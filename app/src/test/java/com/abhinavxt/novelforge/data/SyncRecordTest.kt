@@ -77,4 +77,36 @@ class SyncRecordTest {
         room.close()
         manual.close()
     }
+
+    /** The manga page table must be exactly what Room builds, or Room refuses the database. */
+    @Test
+    fun mangaPagesTableMatchesRoomsOwn() {
+        val room = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        val manual = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context).name(null).callback(
+                object : SupportSQLiteOpenHelper.Callback(1) {
+                    override fun onCreate(db: SupportSQLiteDatabase) = AppDatabase.createMangaPagesTable(db)
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                }
+            ).build()
+        )
+        fun describe(db: SupportSQLiteDatabase): List<String> =
+            listOf(
+                "PRAGMA table_info(manga_pages)",
+                "PRAGMA index_list(manga_pages)",
+                "PRAGMA index_info(index_manga_pages_novelId)"
+            ).flatMap { sql ->
+                db.query(sql).use { c ->
+                    generateSequence { if (c.moveToNext()) c else null }.map { row ->
+                        (0 until row.columnCount).filter { row.getColumnName(it) != "seq" }
+                            .joinToString("|") { row.getColumnName(it) + "=" + row.getString(it) }
+                    }.toList()
+                }
+            }
+        val expected = describe(room.openHelper.writableDatabase)
+        assertTrue(expected.size > 6)
+        assertEquals(expected, describe(manual.writableDatabase))
+        room.close()
+        manual.close()
+    }
 }

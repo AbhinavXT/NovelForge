@@ -90,7 +90,34 @@ data class NovelEntity(
     val language: String? = null,
 
     /** Translate this book's chapters as they're opened. NEW in v26. */
-    val translate: Boolean = false
+    val translate: Boolean = false,
+
+    /** [ContentType.NOVEL] (text) or [ContentType.MANGA] (page images). NEW in v32. */
+    val contentType: String = ContentType.NOVEL,
+
+    /** Manga reader mode (WEBTOON, PAGED_RTL, PAGED_LTR, SPREAD); null follows the app default. NEW in v32. */
+    val readerMode: String? = null
+)
+
+/** Values of [NovelEntity.contentType]. */
+object ContentType {
+    const val NOVEL = "NOVEL"
+    const val MANGA = "MANGA"
+}
+
+/** One page image of a manga chapter; the file lives under filesDir/manga/<novelId>/. NEW in v32. */
+@Entity(
+    tableName = "manga_pages",
+    primaryKeys = ["chapterId", "pageIndex"],
+    indices = [Index("novelId")]
+)
+data class MangaPageEntity(
+    val chapterId: String,
+    val pageIndex: Int,
+    val novelId: String,
+    val fileName: String,
+    val width: Int,
+    val height: Int
 )
 
 /** Where a book sits on the reader's own shelf. Separate from the source's Ongoing/Completed. */
@@ -129,7 +156,9 @@ data class ReadingProgressEntity(
     val currentChapterNumber: Int = 0,
     val paragraphIndex: Int = 0,
     val chaptersRead: Int = 0,
-    val lastReadAt: Long
+    val lastReadAt: Long,
+    /** Manga webtoon only: fraction of the top page's height scrolled past. NEW in v32. */
+    val pageOffset: Float = 0f
 )
 
 @Entity(tableName = "reader_settings")

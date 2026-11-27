@@ -805,7 +805,8 @@ class NovelRepository(
             description = this.description,
             source = this.source,
             status = this.status,
-            chapters = emptyList()
+            chapters = emptyList(),
+            contentType = this.contentType
         )
     }
 
@@ -819,6 +820,7 @@ class NovelRepository(
             source = this.source,
             status = this.status,
             totalChapters = this.chapters.size,
+            contentType = this.contentType,
             // A book just added has nothing new in it yet; without this the
             // detail screen announces every chapter as a new one.
             previousTotalChapters = this.chapters.size

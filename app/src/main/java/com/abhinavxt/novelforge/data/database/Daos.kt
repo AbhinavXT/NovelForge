@@ -1114,3 +1114,22 @@ interface DownloadQueueDao {
     @Query("DELETE FROM download_queue")
     suspend fun deleteAll()
 }
+
+@Dao
+interface MangaPageDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(pages: List<MangaPageEntity>)
+
+    /** Every page of the book in reading order. */
+    @Query("""
+        SELECT p.* FROM manga_pages p JOIN chapters c ON c.id = p.chapterId
+        WHERE p.novelId = :novelId ORDER BY c.number, p.pageIndex
+    """)
+    suspend fun pagesForNovel(novelId: String): List<MangaPageEntity>
+
+    @Query("SELECT * FROM manga_pages WHERE chapterId = :chapterId ORDER BY pageIndex")
+    suspend fun pagesForChapter(chapterId: String): List<MangaPageEntity>
+
+    @Query("DELETE FROM manga_pages WHERE novelId = :novelId")
+    suspend fun deleteForNovel(novelId: String)
+}
