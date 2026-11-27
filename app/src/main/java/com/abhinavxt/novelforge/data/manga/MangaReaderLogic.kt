@@ -248,3 +248,92 @@ fun webtoonScrollTarget(firstItem: Int, sliceHeights: List<Float>, offset: Float
     val (slice, px) = sliceForOffset(sliceHeights, offset)
     return (firstItem + slice) to px
 }
+
+// ───────────── Two-page spreads ─────────────
+
+/** Pages [first, first + count) shown together; count is 1 (alone) or 2 (a pair). */
+data class Spread(val first: Int, val count: Int) {
+    val last: Int get() = first + count - 1
+}
+
+/** A page wider than tall is already a double-page image and always stands alone. */
+fun isWidePage(p: MangaPageRef): Boolean = p.width > p.height
+
+/**
+ * Groups the flat page list into spreads, in page order. Wide pages stand alone, pairs never cross a
+ * chapter, an optional [coverAlone] keeps page 0 on its own, and [shift] pushes the pairing by one page
+ * (one extra leading single) to repair a misaligned book.
+ */
+fun buildSpreads(pages: List<MangaPageRef>, coverAlone: Boolean, shift: Boolean): List<Spread> {
+    val out = ArrayList<Spread>()
+    var singles = (if (coverAlone) 1 else 0) + (if (shift) 1 else 0)
+    var i = 0
+    while (i < pages.size) {
+        val p = pages[i]
+        val next = pages.getOrNull(i + 1)
+        val pair = singles <= 0 && !isWidePage(p) && next != null && !isWidePage(next) &&
+            next.chapterNumber == p.chapterNumber
+        if (singles > 0) singles--
+        if (pair) { out.add(Spread(i, 2)); i += 2 } else { out.add(Spread(i, 1)); i++ }
+    }
+    return out
+}
+
+/** Index of the spread that contains [page] (clamped into range; 0 for no spreads). */
+fun spreadIndexOf(spreads: List<Spread>, page: Int): Int {
+    if (spreads.isEmpty()) return 0
+    val i = spreads.indexOfFirst { page <= it.last }
+    return if (i < 0) spreads.lastIndex else i
+}
+
+/** First page of spread [spreadIndex]; this is the page progress is saved against. */
+fun spreadFirstPage(spreads: List<Spread>, spreadIndex: Int): Int =
+    spreads.getOrNull(spreadIndex)?.first ?: 0
+
+/**
+ * Position after switching to [to]: the same page, except a spread resolves to its first page. Only
+ * webtoon-to-webtoon keeps the in-page offset; everything else starts the page at 0.
+ */
+fun positionForMode(
+    index: Int,
+    offset: Float,
+    from: MangaReaderMode,
+    to: MangaReaderMode,
+    spreads: List<Spread>
+): Pair<Int, Float> = when {
+    to == MangaReaderMode.SPREAD -> spreadFirstPage(spreads, spreadIndexOf(spreads, index)) to 0f
+    from == MangaReaderMode.WEBTOON && to == MangaReaderMode.WEBTOON -> index to offset
+    else -> index to 0f
+}
+
+/** Spreads need room: landscape or at least 600dp wide; otherwise single paging in the same direction. */
+fun effectiveMangaMode(mode: MangaReaderMode, widthDp: Float, heightDp: Float, spreadRtl: Boolean): MangaReaderMode =
+    if (mode == MangaReaderMode.SPREAD && !(widthDp > heightDp || widthDp >= 600f)) {
+        if (spreadRtl) MangaReaderMode.PAGED_RTL else MangaReaderMode.PAGED_LTR
+    } else mode
+
+// ───────────── Zoom math ─────────────
+
+const val MAX_ZOOM = 4f
+
+/** Next scale for a double tap: back to 1x when zoomed, otherwise 2x. */
+fun doubleTapScale(scale: Float): Float = if (scale > 1.01f) 1f else 2f
+
+/**
+ * Translation along one axis that keeps the point at [focal] (relative to the box centre) fixed while
+ * scaling about the centre from [oldScale] to [newScale], given the current translation [t].
+ */
+fun zoomTranslation(t: Float, oldScale: Float, newScale: Float, focal: Float): Float =
+    focal - newScale * (focal - t) / oldScale
+
+/** Clamps a translation so the scaled content ([contentLen] at 1x) never leaves a gap inside the box. */
+fun clampPan(t: Float, scale: Float, boxLen: Float, contentLen: Float): Float {
+    val m = max(0f, (contentLen * scale - boxLen) / 2f)
+    return t.coerceIn(-m, m)
+}
+
+/** Size of content with [aspect] (w/h) fitted inside a box. */
+fun fitSize(boxW: Float, boxH: Float, aspect: Float): Pair<Float, Float> {
+    val a = if (aspect > 0f) aspect else boxW / max(1f, boxH)
+    return if (boxW / a <= boxH) boxW to boxW / a else boxH * a to boxH
+}

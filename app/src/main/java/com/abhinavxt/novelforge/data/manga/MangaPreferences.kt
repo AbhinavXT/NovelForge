@@ -13,7 +13,21 @@ class MangaPreferences(context: Context) {
             if (value == null) remove(KEY_DEFAULT_MODE) else putString(KEY_DEFAULT_MODE, value)
         }.apply()
 
+    /** Direction of two-page spreads for books without their own right-to-left hint; null = never chosen. */
+    var spreadRtl: Boolean?
+        get() = if (prefs.contains(KEY_SPREAD_RTL)) prefs.getBoolean(KEY_SPREAD_RTL, false) else null
+        set(value) = prefs.edit().apply {
+            if (value == null) remove(KEY_SPREAD_RTL) else putBoolean(KEY_SPREAD_RTL, value)
+        }.apply()
+
+    /** Keep the first page of a book on its own when pairing spreads. */
+    var spreadCoverAlone: Boolean
+        get() = prefs.getBoolean(KEY_COVER_ALONE, true)
+        set(value) = prefs.edit().putBoolean(KEY_COVER_ALONE, value).apply()
+
     private companion object {
+        const val KEY_SPREAD_RTL = "spread_rtl"
+        const val KEY_COVER_ALONE = "spread_cover_alone"
         const val KEY_DEFAULT_MODE = "default_reader_mode"
     }
 }

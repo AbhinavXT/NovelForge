@@ -9,6 +9,8 @@ import com.abhinavxt.novelforge.data.manga.MangaPageRef
 import com.abhinavxt.novelforge.data.manga.MangaPreferences
 import com.abhinavxt.novelforge.data.manga.MangaReaderMode
 import com.abhinavxt.novelforge.data.manga.buildPageRefs
+import com.abhinavxt.novelforge.data.manga.buildSpreads
+import com.abhinavxt.novelforge.data.manga.positionForMode
 import com.abhinavxt.novelforge.data.manga.isOpeningPosition
 import com.abhinavxt.novelforge.data.manga.resolveStart
 import com.abhinavxt.novelforge.data.model.ReaderSettings
@@ -37,7 +39,10 @@ sealed interface MangaReaderUiState {
         val pages: List<MangaPageRef>,
         val chapterTitles: Map<Int, String>,
         val startIndex: Int,
-        val startOffset: Float
+        val startOffset: Float,
+        val spreadRtl: Boolean = false,
+        val coverAlone: Boolean = true,
+        val spreadShift: Boolean = false
     ) : MangaReaderUiState
 }
 
@@ -67,6 +72,7 @@ class MangaReaderViewModel(
     private var finishedMarked = false
     private var openingPosition: Pair<Int, Float>? = null
     private var moved = false
+    private var current: MangaPosition? = null
 
     /** Survives viewModelScope cancellation so the last position is written on the way out. */
     private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -104,9 +110,13 @@ class MangaReaderViewModel(
                 savedPage = progress?.paragraphIndex ?: 0,
                 savedOffset = progress?.pageOffset ?: 0f
             )
+            val loadedMode = MangaReaderMode.resolve(book.second, preferences.defaultReaderMode)
             _state.value = MangaReaderUiState.Ready(
                 title = book.first,
-                mode = MangaReaderMode.resolve(book.second, preferences.defaultReaderMode),
+                mode = loadedMode,
+                // The book's own right-to-left hint (from ComicInfo) wins over the app-wide spread direction.
+                spreadRtl = book.second == MangaReaderMode.PAGED_RTL.name || preferences.spreadRtl == true,
+                coverAlone = preferences.spreadCoverAlone,
                 pages = refs,
                 chapterTitles = chapters.associate { it.number to it.title },
                 startIndex = start.index,
@@ -128,6 +138,7 @@ class MangaReaderViewModel(
     fun onPosition(index: Int, offset: Float, atEnd: Boolean = false) {
         val ready = _state.value as? MangaReaderUiState.Ready ?: return
         val page = ready.pages.getOrNull(index) ?: return
+        current = MangaPosition(index, offset)
         if (!moved) {
             val open = openingPosition
             if (open == null || !isOpeningPosition(open.first, open.second, index, offset)) moved = true
@@ -142,6 +153,46 @@ class MangaReaderViewModel(
             finishedMarked = true
             viewModelScope.launch { runCatching { repository.markFinished(novelId) } }
         }
+    }
+
+    /**
+     * Applies a mode change (and optionally makes it the app default). The reader reopens on the page
+     * the reader was on; a spread resolves to its first page. A paged direction also becomes the spread
+     * direction, since the mode name is the only per-book direction there is.
+     */
+    fun setMode(mode: MangaReaderMode, makeDefault: Boolean) {
+        val ready = _state.value as? MangaReaderUiState.Ready ?: return
+        if (makeDefault) preferences.defaultReaderMode = mode.name
+        var rtl = ready.spreadRtl
+        if (mode == MangaReaderMode.PAGED_RTL) rtl = true
+        if (mode == MangaReaderMode.PAGED_LTR) rtl = false
+        if (rtl != ready.spreadRtl) preferences.spreadRtl = rtl
+        if (mode != ready.mode) {
+            viewModelScope.launch { runCatching { repository.setMangaReaderMode(novelId, mode.name) } }
+        }
+        relayout(ready.copy(mode = mode, spreadRtl = rtl))
+    }
+
+    fun setSpreadOptions(rtl: Boolean? = null, coverAlone: Boolean? = null, shift: Boolean? = null) {
+        val ready = _state.value as? MangaReaderUiState.Ready ?: return
+        rtl?.let { preferences.spreadRtl = it }
+        coverAlone?.let { preferences.spreadCoverAlone = it }
+        relayout(
+            ready.copy(
+                spreadRtl = rtl ?: ready.spreadRtl,
+                coverAlone = coverAlone ?: ready.coverAlone,
+                spreadShift = shift ?: ready.spreadShift
+            )
+        )
+    }
+
+    private fun relayout(next: MangaReaderUiState.Ready) {
+        val old = _state.value as? MangaReaderUiState.Ready ?: return
+        val cur = current ?: MangaPosition(old.startIndex, old.startOffset)
+        val spreads = buildSpreads(next.pages, next.coverAlone, next.spreadShift)
+        val (index, offset) = positionForMode(cur.index, cur.offset, old.mode, next.mode, spreads)
+        _state.value = next.copy(startIndex = index, startOffset = offset)
+        onPosition(index, offset)
     }
 
     private suspend fun save(p: MangaPosition) {

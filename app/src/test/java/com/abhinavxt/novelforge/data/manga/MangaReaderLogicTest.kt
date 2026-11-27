@@ -216,4 +216,102 @@ class MangaReaderLogicTest {
         assertTrue(!isOpeningPosition(3, 0.4f, 4, 0.4f))
         assertTrue(!isOpeningPosition(3, 0.4f, 3, 0.7f))
     }
+
+    // ── spreads ──
+
+    private fun refsOf(vararg wide: Boolean, chapter: (Int) -> Int = { 1 }) = wide.mapIndexed { i, w ->
+        MangaPageRef("c${chapter(i)}", chapter(i), i, "$i.jpg", if (w) 1600 else 800, 1200)
+    }
+
+    private fun shape(s: List<Spread>) = s.map { it.first to it.count }
+
+    @Test fun spreadsPairWithCoverAlone() =
+        assertEquals(listOf(0 to 1, 1 to 2, 3 to 2), shape(buildSpreads(refsOf(false, false, false, false, false), true, false)))
+
+    @Test fun spreadsPairWithoutCover() =
+        assertEquals(listOf(0 to 2, 2 to 2, 4 to 1), shape(buildSpreads(refsOf(false, false, false, false, false), false, false)))
+
+    @Test fun shiftFlipsPairing() {
+        val p = refsOf(false, false, false, false, false)
+        assertEquals(listOf(0 to 1, 1 to 1, 2 to 2, 4 to 1), shape(buildSpreads(p, true, true)))
+        assertEquals(listOf(0 to 1, 1 to 2, 3 to 2), shape(buildSpreads(p, false, true)))
+    }
+
+    @Test fun widePagesStandAlone() =
+        assertEquals(listOf(0 to 1, 1 to 1, 2 to 2), shape(buildSpreads(refsOf(false, true, false, false), true, false)))
+
+    @Test fun widePageBreaksAPair() =
+        assertEquals(listOf(0 to 2, 2 to 1, 3 to 2), shape(buildSpreads(refsOf(false, false, true, false, false), false, false)))
+
+    @Test fun oddCountLeavesLastAlone() =
+        assertEquals(listOf(0 to 2, 2 to 1), shape(buildSpreads(refsOf(false, false, false), false, false)))
+
+    @Test fun pairsNeverCrossChapters() =
+        assertEquals(
+            listOf(0 to 2, 2 to 1, 3 to 1),
+            shape(buildSpreads(refsOf(false, false, false, false, chapter = { if (it < 3) 1 else 2 }), false, false))
+        )
+
+    @Test fun emptyBookHasNoSpreads() = assertTrue(buildSpreads(emptyList(), true, false).isEmpty())
+
+    @Test fun pageToSpreadAndBack() {
+        val s = buildSpreads(refsOf(false, false, false, false, false), true, false) // [0] [1,2] [3,4]
+        assertEquals(0, spreadIndexOf(s, 0))
+        assertEquals(1, spreadIndexOf(s, 1))
+        assertEquals(1, spreadIndexOf(s, 2))
+        assertEquals(2, spreadIndexOf(s, 4))
+        assertEquals(2, spreadIndexOf(s, 99))
+        assertEquals(1, spreadFirstPage(s, 1))
+        assertEquals(3, spreadFirstPage(s, 2))
+        assertEquals(0, spreadFirstPage(emptyList(), 0))
+    }
+
+    // ── mode switching ──
+
+    @Test fun switchToSpreadLandsOnFirstPageOfSpread() {
+        val s = buildSpreads(refsOf(false, false, false, false, false), true, false)
+        assertEquals(3 to 0f, positionForMode(4, 0.5f, MangaReaderMode.WEBTOON, MangaReaderMode.SPREAD, s))
+    }
+
+    @Test fun switchBetweenPagedModesKeepsPage() =
+        assertEquals(7 to 0f, positionForMode(7, 0f, MangaReaderMode.PAGED_RTL, MangaReaderMode.PAGED_LTR, emptyList()))
+
+    @Test fun switchToWebtoonStartsPageAtTop() =
+        assertEquals(7 to 0f, positionForMode(7, 0f, MangaReaderMode.SPREAD, MangaReaderMode.WEBTOON, emptyList()))
+
+    @Test fun webtoonToWebtoonKeepsOffset() =
+        assertEquals(7 to 0.4f, positionForMode(7, 0.4f, MangaReaderMode.WEBTOON, MangaReaderMode.WEBTOON, emptyList()))
+
+    @Test fun spreadFallsBackToPagedWhenNarrow() {
+        assertEquals(MangaReaderMode.PAGED_RTL, effectiveMangaMode(MangaReaderMode.SPREAD, 400f, 800f, true))
+        assertEquals(MangaReaderMode.PAGED_LTR, effectiveMangaMode(MangaReaderMode.SPREAD, 400f, 800f, false))
+        assertEquals(MangaReaderMode.SPREAD, effectiveMangaMode(MangaReaderMode.SPREAD, 800f, 400f, false))
+        assertEquals(MangaReaderMode.SPREAD, effectiveMangaMode(MangaReaderMode.SPREAD, 700f, 900f, false))
+        assertEquals(MangaReaderMode.WEBTOON, effectiveMangaMode(MangaReaderMode.WEBTOON, 400f, 800f, false))
+    }
+
+    // ── zoom math ──
+
+    @Test fun doubleTapTogglesBetween1xAnd2x() {
+        assertEquals(2f, doubleTapScale(1f), 0f)
+        assertEquals(1f, doubleTapScale(2f), 0f)
+    }
+
+    @Test fun panIsClampedToContent() {
+        assertEquals(200f, clampPan(500f, 2f, 400f, 400f), 0.001f)
+        assertEquals(-200f, clampPan(-500f, 2f, 400f, 400f), 0.001f)
+        assertEquals(0f, clampPan(50f, 1f, 400f, 400f), 0.001f)
+        // Content narrower than the box: it may only move once it outgrows the box.
+        assertEquals(0f, clampPan(50f, 1.5f, 400f, 200f), 0.001f)
+    }
+
+    @Test fun zoomKeepsFocalPointFixed() {
+        assertEquals(-100f, zoomTranslation(0f, 1f, 2f, 100f), 0.001f)
+        assertEquals(0f, zoomTranslation(0f, 1f, 2f, 0f), 0.001f)
+    }
+
+    @Test fun fitSizeKeepsAspect() {
+        assertEquals(400f to 800f, fitSize(400f, 1000f, 0.5f))
+        assertEquals(500f to 1000f, fitSize(1000f, 1000f, 0.5f))
+    }
 }

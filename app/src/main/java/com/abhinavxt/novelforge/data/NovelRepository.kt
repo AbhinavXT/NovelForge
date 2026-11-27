@@ -211,6 +211,9 @@ class NovelRepository(
     suspend fun getMangaBookInfo(novelId: String): Pair<String, String?>? =
         novelDao.getNovelById(novelId)?.let { it.title to it.readerMode }
 
+    /** Saves a book's own manga reader mode (a MangaReaderMode name; null = follow the app default). */
+    suspend fun setMangaReaderMode(novelId: String, mode: String?) = novelDao.setReaderMode(novelId, mode)
+
     /** Every page of a manga book in reading order. */
     suspend fun getMangaPages(novelId: String): List<com.abhinavxt.novelforge.data.database.MangaPageEntity> =
         database.mangaPageDao().pagesForNovel(novelId)

@@ -6,6 +6,28 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.abhinavxt.novelforge.data.manga.Spread
+import com.abhinavxt.novelforge.data.manga.buildSpreads
+import com.abhinavxt.novelforge.data.manga.effectiveMangaMode
+import com.abhinavxt.novelforge.data.manga.spreadIndexOf
+import com.abhinavxt.novelforge.ui.components.MangaZoomState
+import com.abhinavxt.novelforge.ui.components.mangaZoomGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -129,6 +151,8 @@ fun MangaReaderScreen(
                 state = s,
                 settings = settings,
                 onPosition = viewModel::onPosition,
+                onSetMode = viewModel::setMode,
+                onSpreadOptions = viewModel::setSpreadOptions,
                 onBackClick = onBackClick
             )
         }
@@ -141,13 +165,32 @@ private fun MangaReaderContent(
     state: MangaReaderUiState.Ready,
     settings: ReaderSettings,
     onPosition: (index: Int, offset: Float, atEnd: Boolean) -> Unit,
+    onSetMode: (MangaReaderMode, Boolean) -> Unit,
+    onSpreadOptions: (rtl: Boolean?, coverAlone: Boolean?, shift: Boolean?) -> Unit,
     onBackClick: () -> Unit
 ) {
-    // Spread mode arrives with the zoom task; until then it reads as plain left-to-right paging.
-    val mode = if (state.mode == MangaReaderMode.SPREAD) MangaReaderMode.PAGED_LTR else state.mode
     var chromeVisible by remember { mutableStateOf(false) }
+    var showModeSheet by remember { mutableStateOf(false) }
     var currentIndex by remember { mutableIntStateOf(state.startIndex) }
+    // Where a (re)built reader opens: follows the reader, but a mode change from the view model wins.
+    var start by remember(state.startIndex, state.startOffset) {
+        mutableStateOf(state.startIndex to state.startOffset)
+    }
     val view = LocalView.current
+
+    // Bars stay hidden while reading and come back with the menu (same behaviour as the text reader).
+    DisposableEffect(chromeVisible) {
+        val window = (view.context as? android.app.Activity)?.window
+            ?: return@DisposableEffect onDispose {}
+        val controller = WindowInsetsControllerCompat(window, view)
+        if (chromeVisible) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
+    }
 
     DisposableEffect(settings.keepScreenOn) {
         view.keepScreenOn = settings.keepScreenOn
@@ -156,6 +199,7 @@ private fun MangaReaderContent(
 
     val reportPosition = rememberUpdatedState { index: Int, offset: Float, atEnd: Boolean ->
         currentIndex = index
+        start = index to offset
         onPosition(index, offset, atEnd)
     }
     val chromeDirection = LocalLayoutDirection.current
@@ -165,13 +209,20 @@ private fun MangaReaderContent(
         val density = androidx.compose.ui.platform.LocalDensity.current
         val widthPx = with(density) { maxWidth.roundToPx() }
         val heightPx = with(density) { maxHeight.roundToPx() }
+        val mode = effectiveMangaMode(state.mode, maxWidth.value, maxHeight.value, state.spreadRtl)
+        val spreads = remember(state.pages, mode, state.coverAlone, state.spreadShift) {
+            if (mode == MangaReaderMode.SPREAD) buildSpreads(state.pages, state.coverAlone, state.spreadShift)
+            else state.pages.indices.map { Spread(it, 1) }
+        }
 
         // Reading direction is explicit (paged LTR/RTL), so the system locale must not flip pager or taps.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        key(mode, state.coverAlone, state.spreadShift, state.spreadRtl) {
         if (mode == MangaReaderMode.WEBTOON) {
             WebtoonReader(
                 novelId = novelId,
                 state = state,
+                start = start,
                 settings = settings,
                 widthPx = widthPx,
                 heightPx = heightPx,
@@ -182,13 +233,16 @@ private fun MangaReaderContent(
             PagedReader(
                 novelId = novelId,
                 state = state,
-                mode = mode,
+                spreads = spreads,
+                rtl = mode == MangaReaderMode.PAGED_RTL || (mode == MangaReaderMode.SPREAD && state.spreadRtl),
+                startPage = start.first,
                 settings = settings,
                 widthPx = widthPx,
                 heightPx = heightPx,
                 onPosition = { i, o, e -> reportPosition.value(i, o, e) },
                 onToggleChrome = onTapChrome
             )
+        }
         }
         }
 
@@ -223,6 +277,9 @@ private fun MangaReaderContent(
                         )
                     }
                 }
+                IconButton(onClick = { showModeSheet = true }) {
+                    Icon(Icons.Default.Settings, contentDescription = "Reading mode", tint = Color.White)
+                }
             }
         }
         AnimatedVisibility(
@@ -242,6 +299,14 @@ private fun MangaReaderContent(
                 )
             }
         }
+        if (showModeSheet) {
+            MangaModeSheet(
+                state = state,
+                onDismiss = { showModeSheet = false },
+                onSetMode = onSetMode,
+                onSpreadOptions = onSpreadOptions
+            )
+        }
         }
     }
 }
@@ -254,6 +319,7 @@ private class WebtoonItem(val pageIndex: Int, val sliceIndex: Int, val slice: Sl
 private fun WebtoonReader(
     novelId: String,
     state: MangaReaderUiState.Ready,
+    start: Pair<Int, Float>,
     settings: ReaderSettings,
     widthPx: Int,
     heightPx: Int,
@@ -262,6 +328,7 @@ private fun WebtoonReader(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val zoom = remember { MangaZoomState() }
 
     // One list item per slice; a page of normal proportions is a single slice.
     val items = remember(state.pages, widthPx, heightPx) {
@@ -285,11 +352,11 @@ private fun WebtoonReader(
         webtoonScrollTarget(firstItemOfPage[pageIndex], heightsByPage[pageIndex], offset)
 
     // Logical position (page + fraction), kept so a size change can re-derive the list position.
-    val logical = remember { floatArrayOf(state.startIndex.toFloat(), state.startOffset) }
+    val logical = remember { floatArrayOf(start.first.toFloat(), start.second) }
 
     val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = targetFor(state.startIndex, state.startOffset).first,
-        initialFirstVisibleItemScrollOffset = targetFor(state.startIndex, state.startOffset).second
+        initialFirstVisibleItemIndex = targetFor(start.first, start.second).first,
+        initialFirstVisibleItemScrollOffset = targetFor(start.first, start.second).second
     )
 
     LaunchedEffect(listState, items) {
@@ -331,14 +398,22 @@ private fun WebtoonReader(
     }
     VolumeKeys(settings.volumeKeyNavigation) { forward -> scrollBy(forward) }
 
+    // One zoom layer around the whole list: horizontal pan is clamped, vertical drags scroll the list.
+    Box(
+        Modifier.fillMaxSize().clipToBounds()
+            .mangaTaps(zoom, MangaReaderMode.WEBTOON, settings, null, true) { tap ->
+                when (tap) {
+                    MangaTap.MENU -> onToggleChrome()
+                    MangaTap.NEXT -> scope.launch { scrollBy(true) }
+                    MangaTap.PREVIOUS -> scope.launch { scrollBy(false) }
+                }
+            }
+            .mangaZoomGestures(zoom, webtoon = true, aspect = null)
+    ) {
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().mangaTaps(MangaReaderMode.WEBTOON, settings) { tap ->
-            when (tap) {
-                MangaTap.MENU -> onToggleChrome()
-                MangaTap.NEXT -> scope.launch { scrollBy(true) }
-                MangaTap.PREVIOUS -> scope.launch { scrollBy(false) }
-            }
+        modifier = Modifier.fillMaxSize().graphicsLayer {
+            scaleX = zoom.scale; scaleY = zoom.scale; translationX = zoom.tx
         }
     ) {
         itemsIndexed(items, key = { _, it -> "${it.ref.chapterId}:${it.ref.pageIndex}:${it.sliceIndex}" }) { _, item ->
@@ -351,6 +426,7 @@ private fun WebtoonReader(
             )
         }
     }
+    }
 }
 
 private fun webtoonHeight(item: WebtoonItem, widthPx: Int): Int =
@@ -362,7 +438,9 @@ private fun webtoonHeight(item: WebtoonItem, widthPx: Int): Int =
 private fun PagedReader(
     novelId: String,
     state: MangaReaderUiState.Ready,
-    mode: MangaReaderMode,
+    spreads: List<Spread>,
+    rtl: Boolean,
+    startPage: Int,
     settings: ReaderSettings,
     widthPx: Int,
     heightPx: Int,
@@ -371,26 +449,32 @@ private fun PagedReader(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val rtl = mode == MangaReaderMode.PAGED_RTL
-    val pagerState: PagerState = rememberPagerState(initialPage = state.startIndex) { state.pages.size }
+    val tapMode = if (rtl) MangaReaderMode.PAGED_RTL else MangaReaderMode.PAGED_LTR
+    val pagerState: PagerState = rememberPagerState(initialPage = spreadIndexOf(spreads, startPage)) { spreads.size }
+    val zoom = remember { MangaZoomState() }
 
     LaunchedEffect(pagerState) {
         val queued = HashSet<Int>()
-        snapshotFlow { pagerState.currentPage }.collect { page ->
-            onPosition(page, 0f, page == state.pages.lastIndex)
+        snapshotFlow { pagerState.currentPage }.collect { si ->
+            zoom.reset()
+            val current = spreads[si]
+            onPosition(current.first, 0f, current.last == state.pages.lastIndex)
             val loader = context.imageLoader
-            // Neighbours only: the current page is loaded by its own composable.
-            for (i in listOf(page - PAGED_PRELOAD, page + PAGED_PRELOAD)) {
-                val ref = state.pages.getOrNull(i) ?: continue
-                if (!queued.add(i)) continue
-                val (w, h) = pagedDecodeSize(ref, widthPx, heightPx)
-                loader.enqueue(pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h))
+            // Neighbouring spreads only: the current one is loaded by its own composable.
+            for (n in listOf(spreads.getOrNull(si - PAGED_PRELOAD), spreads.getOrNull(si + PAGED_PRELOAD))) {
+                n ?: continue
+                for (i in n.first..n.last) {
+                    val ref = state.pages[i]
+                    if (!queued.add(i)) continue
+                    val (w, h) = pagedDecodeSize(ref, widthPx / n.count, heightPx)
+                    loader.enqueue(pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h))
+                }
             }
         }
     }
 
     val turn: suspend (forward: Boolean) -> Unit = { forward ->
-        val target = (pagerState.currentPage + if (forward) 1 else -1).coerceIn(0, state.pages.size - 1)
+        val target = (pagerState.currentPage + if (forward) 1 else -1).coerceIn(0, spreads.size - 1)
         pagerState.animateScrollToPage(target)
     }
     VolumeKeys(settings.volumeKeyNavigation) { forward -> turn(forward) }
@@ -398,23 +482,50 @@ private fun PagedReader(
     HorizontalPager(
         state = pagerState,
         reverseLayout = rtl,
-        modifier = Modifier.fillMaxSize().mangaTaps(mode, settings) { tap ->
-            when (tap) {
-                MangaTap.MENU -> onToggleChrome()
-                MangaTap.NEXT -> scope.launch { turn(true) }
-                MangaTap.PREVIOUS -> scope.launch { turn(false) }
+        // Swiping between pages only at 1x; zoomed, a drag pans the page instead.
+        userScrollEnabled = !zoom.zoomed,
+        modifier = Modifier.fillMaxSize(),
+        key = { spreads[it].let { sp -> state.pages[sp.first].let { p -> "${p.chapterId}:${p.pageIndex}:${sp.count}" } } }
+    ) { si ->
+        val sp = spreads[si]
+        val indices = (sp.first..sp.last).toList().let { if (rtl) it.reversed() else it }
+        val aspect = indices.sumOf { state.pages[it].let { p -> p.width.toDouble() / p.height } }.toFloat()
+        Box(
+            Modifier.fillMaxSize().clipToBounds()
+                .mangaTaps(zoom, tapMode, settings, aspect, false) { tap ->
+                    when (tap) {
+                        MangaTap.MENU -> onToggleChrome()
+                        MangaTap.NEXT -> scope.launch { turn(true) }
+                        MangaTap.PREVIOUS -> scope.launch { turn(false) }
+                    }
+                }
+                .mangaZoomGestures(zoom, webtoon = false, aspect = aspect)
+                .graphicsLayer {
+                    if (si == pagerState.currentPage) {
+                        scaleX = zoom.scale; scaleY = zoom.scale
+                        translationX = zoom.tx; translationY = zoom.ty
+                    }
+                }
+        ) {
+            Row(Modifier.fillMaxSize()) {
+                indices.forEachIndexed { k, pi ->
+                    val ref = state.pages[pi]
+                    val (w, h) = pagedDecodeSize(ref, widthPx / sp.count, heightPx)
+                    AsyncImage(
+                        model = pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        // In a pair the two pages meet at the gutter.
+                        alignment = when {
+                            sp.count == 1 -> Alignment.Center
+                            k == 0 -> Alignment.CenterEnd
+                            else -> Alignment.CenterStart
+                        },
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
+                }
             }
-        },
-        key = { state.pages[it].let { p -> "${p.chapterId}:${p.pageIndex}" } }
-    ) { index ->
-        val ref = state.pages[index]
-        val (w, h) = pagedDecodeSize(ref, widthPx, heightPx)
-        AsyncImage(
-            model = pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h),
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize()
-        )
+        }
     }
 }
 
@@ -445,21 +556,84 @@ private fun pageRequest(
         .build()
 }
 
-/** Tap detector for the thirds layout; the action is already direction-resolved. */
+/**
+ * Tap detector for the thirds layout (the action is already direction-resolved) plus double-tap zoom.
+ * While zoomed only the menu zone responds, so a tap never turns the page under a zoomed view.
+ */
 private fun Modifier.mangaTaps(
+    zoom: MangaZoomState,
     mode: MangaReaderMode,
     settings: ReaderSettings,
+    aspect: Float?,
+    lockY: Boolean,
     onTap: (MangaTap) -> Unit
-): Modifier = pointerInput(mode, settings.tapZoneLayout) {
-    detectTapGestures { offset ->
-        onTap(
-            mangaTapAction(
+): Modifier = pointerInput(zoom, mode, settings.tapZoneLayout, aspect, lockY) {
+    detectTapGestures(
+        onDoubleTap = { zoom.toggle(it, size.width.toFloat(), size.height.toFloat(), aspect, lockY) },
+        onTap = { offset ->
+            val action = mangaTapAction(
                 xFrac = offset.x / size.width,
                 yFrac = offset.y / size.height,
                 mode = mode,
                 layout = settings.tapZoneLayout
             )
-        )
+            if (!zoom.zoomed || action == MangaTap.MENU) onTap(action)
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MangaModeSheet(
+    state: MangaReaderUiState.Ready,
+    onDismiss: () -> Unit,
+    onSetMode: (MangaReaderMode, Boolean) -> Unit,
+    onSpreadOptions: (rtl: Boolean?, coverAlone: Boolean?, shift: Boolean?) -> Unit
+) {
+    val options = listOf(
+        MangaReaderMode.WEBTOON to "Webtoon (vertical scroll)",
+        MangaReaderMode.PAGED_RTL to "Paged, right to left",
+        MangaReaderMode.PAGED_LTR to "Paged, left to right",
+        MangaReaderMode.SPREAD to "Two-page spread"
+    )
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Text("Reading mode", style = MaterialTheme.typography.titleMedium)
+            options.forEach { (mode, label) ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .selectable(selected = state.mode == mode, role = Role.RadioButton) { onSetMode(mode, false) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = state.mode == mode, onClick = null)
+                    Spacer(Modifier.width(12.dp))
+                    Text(label)
+                }
+            }
+            if (state.mode == MangaReaderMode.SPREAD) {
+                Text(
+                    "Spreads are used when the screen is landscape or wide; otherwise pages show one at a time.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                SheetSwitch("Right-to-left spreads", state.spreadRtl) { onSpreadOptions(it, null, null) }
+                SheetSwitch("Show the cover alone", state.coverAlone) { onSpreadOptions(null, it, null) }
+                SheetSwitch("Shift pairing by one page", state.spreadShift) { onSpreadOptions(null, null, it) }
+            }
+            TextButton(onClick = { onSetMode(state.mode, true) }) { Text("Set as default for new comics") }
+        }
+    }
+}
+
+@Composable
+private fun SheetSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

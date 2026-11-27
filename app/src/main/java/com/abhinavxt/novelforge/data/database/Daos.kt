@@ -59,6 +59,9 @@ interface NovelDao {
     suspend fun insertSettingsReplace(settings: ReaderSettingsEntity)
 
     // ── NEW: Mark novel as "seen" to clear update badge ─────────
+    @Query("UPDATE novels SET readerMode = :mode WHERE id = :novelId")
+    suspend fun setReaderMode(novelId: String, mode: String?)
+
     @Query("UPDATE novels SET previousTotalChapters = totalChapters WHERE id = :novelId")
     suspend fun markUpdateSeen(novelId: String)
 
