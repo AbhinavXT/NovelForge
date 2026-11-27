@@ -114,6 +114,11 @@ class EpubImporter(
             }
         }
 
+        // An EPUB that is really a comic (fixed-layout, or one picture per page) is a manga book.
+        if (format == DocumentFormat.EPUB) {
+            importAsComic(uri, sourceUri, contentHash)?.let { return@withContext it }
+        }
+
         when (format) {
             DocumentFormat.PDF -> return@withContext ImportResult.Error(
                 "PDF isn't supported. PDFs store page layout rather than text, " +
@@ -136,6 +141,34 @@ class EpubImporter(
                 Logger.e("EpubImporter", "Import failed", e)
                 ImportResult.Error("Import failed: ${e.message ?: "Unknown error"}")
             }
+        }
+    }
+
+    /**
+     * Probes the EPUB (container, OPF and spine only) and imports it as a comic when it is
+     * one. Null means "not a comic": the caller carries on with the text import unchanged.
+     */
+    private suspend fun importAsComic(uri: Uri, sourceUri: String?, contentHash: String?): ImportResult? {
+        val temp = File(context.cacheDir, "epub_probe_${UUID.randomUUID()}.epub")
+        try {
+            val copied = try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(temp).use { out -> input.copyTo(out) }
+                    true
+                } ?: false
+            } catch (e: java.io.IOException) {
+                false
+            }
+            if (!copied) return null
+            val probe = try {
+                java.util.zip.ZipFile(temp).use { com.abhinavxt.novelforge.data.manga.MangaEpubProbe.probe(it) }
+            } catch (e: Exception) {
+                null
+            } ?: return null
+            val fallback = DocumentFormat.displayName(context, uri).substringBeforeLast('.').ifBlank { "Comic" }
+            return MangaImporter(context, database).importEpubComic(temp, probe, contentHash, sourceUri, fallback)
+        } finally {
+            temp.delete()
         }
     }
 

@@ -91,6 +91,38 @@ class MangaImporter(
         }
 
     /**
+     * Import an EPUB that [MangaEpubProbe] found to be a comic. [file] is a readable copy of
+     * the EPUB (the caller deletes it); only the pages the probe listed are extracted.
+     * [fileHash] is the EPUB's hash, already checked for duplicates by the caller.
+     */
+    suspend fun importEpubComic(
+        file: File,
+        probe: MangaEpubProbe.Result,
+        fileHash: String?,
+        sourceUri: String?,
+        fallbackTitle: String
+    ): ImportResult = withContext(Dispatchers.IO) {
+        try {
+            ZipFile(file).use { zip ->
+                val entries = ArrayList<Entry>()
+                val wanted = LinkedHashSet<String>()
+                probe.chapters.forEach { wanted.addAll(it.paths) }
+                for (name in wanted) {
+                    val e = zip.getEntry(name) ?: continue
+                    val path = ComicLayout.safePath(e.name) ?: continue
+                    entries.add(Entry(path, e.size) { zip.getInputStream(e) })
+                }
+                importEntries(entries, fallbackTitle, fileHash, sourceUri, newBudget(), probe)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.e(TAG, "EPUB comic import failed", e)
+            ImportResult.Error("Import failed: ${e.message ?: "Unknown error"}")
+        }
+    }
+
+    /**
      * Import a CBR (RAR4/RAR5) or CB7 (7z) file with libarchive. Archives are read
      * forward-only, so pages and ComicInfo.xml are first extracted to a private
      * directory under the staging root and then fed through the same pipeline as CBZ.
@@ -238,10 +270,17 @@ class MangaImporter(
         fallbackTitle: String,
         fileHash: String?,
         sourceUri: String?,
-        budget: ByteBudget
+        budget: ByteBudget,
+        epub: MangaEpubProbe.Result? = null
     ): ImportResult {
         val bySize = entries.associateBy { it.name }
-        val plans = ComicLayout.group(entries.map { it.name })
+        // An EPUB's chapters and page order come from its spine and contents, not folders.
+        val plans = if (epub != null) {
+            epub.chapters.map { c -> ComicChapterPlan(c.title, c.paths.filter { it in bySize }) }
+                .filter { it.paths.isNotEmpty() }
+        } else {
+            ComicLayout.group(entries.map { it.name })
+        }
         if (plans.isEmpty()) {
             return ImportResult.Error("No images found. A comic needs .jpg, .png, .webp, .gif or .bmp pages.")
         }
@@ -312,7 +351,7 @@ class MangaImporter(
             }
 
             // ComicInfo's Image index refers to the archive's image order, not the surviving rows.
-            val coverPath0 = ComicInfo.resolveCoverPath(comicInfo?.coverPage, plans.flatMap { it.paths })
+            val coverPath0 = epub?.coverPath ?: ComicInfo.resolveCoverPath(comicInfo?.coverPage, plans.flatMap { it.paths })
             val coverRow = rows.firstOrNull { it.path == coverPath0 } ?: rows.first()
             val coverPath = writeCover(File(staging, coverRow.file), coverFile)
 
@@ -320,13 +359,13 @@ class MangaImporter(
             if (!staging.renameTo(finalDir)) throw java.io.IOException("Could not move imported pages into place")
 
             val now = System.currentTimeMillis()
-            val title = (comicInfo?.series ?: comicInfo?.title)?.takeIf { it.isNotBlank() } ?: fallbackTitle
+            val title = (epub?.title ?: comicInfo?.series ?: comicInfo?.title)?.takeIf { it.isNotBlank() } ?: fallbackTitle
             val novel = NovelEntity(
                 id = novelId,
                 title = title,
-                author = comicInfo?.writer ?: "",
+                author = epub?.author ?: comicInfo?.writer ?: "",
                 coverUrl = coverPath,
-                description = comicInfo?.summary ?: "",
+                description = epub?.description ?: comicInfo?.summary ?: "",
                 source = "local",
                 status = "Completed",
                 totalChapters = chapterTitles.size,
@@ -335,10 +374,10 @@ class MangaImporter(
                 lastUpdatedAt = now,
                 sourceUri = sourceUri,
                 contentHash = contentHash,
-                language = comicInfo?.language,
+                language = epub?.language ?: comicInfo?.language,
                 textFingerprint = null,
                 contentType = ContentType.MANGA,
-                readerMode = comicInfo?.readerMode
+                readerMode = epub?.readerMode ?: comicInfo?.readerMode
             )
             val chapters = chapterTitles.mapIndexed { i, t ->
                 val n = i + 1
