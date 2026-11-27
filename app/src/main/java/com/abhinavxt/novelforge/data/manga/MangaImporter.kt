@@ -59,8 +59,9 @@ class MangaImporter(
     suspend fun importCbz(uri: Uri, sourceUri: String? = null): ImportResult =
         withContext(Dispatchers.IO) {
             val temp = File(context.cacheDir, "comic_import_${UUID.randomUUID()}.cbz")
+            val budget = newBudget()
             try {
-                val hash = copyWithHash(uri, temp)
+                val hash = copyWithHash(uri, temp, budget)
                     ?: return@withContext ImportResult.Error("Could not read the file.")
                 novelDao.findByContentHash(hash)?.let { existing ->
                     if (sourceUri != null) novelDao.linkImportedFile(existing.id, hash, sourceUri)
@@ -83,7 +84,7 @@ class MangaImporter(
                         val path = ComicLayout.safePath(e.name) ?: continue
                         entries.add(Entry(path, e.size) { zip.getInputStream(e) })
                     }
-                    importEntries(entries, fallbackTitle, hash, sourceUri)
+                    importEntries(entries, fallbackTitle, hash, sourceUri, budget)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -108,6 +109,7 @@ class MangaImporter(
      */
     suspend fun importFolder(treeUri: Uri): ImportResult = withContext(Dispatchers.IO) {
         try {
+            val budget = newBudget()
             val resolver = context.contentResolver
             val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
             val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
@@ -116,6 +118,9 @@ class MangaImporter(
             val entries = ArrayList<Entry>()
             val queue = ArrayDeque<Triple<String, String, Int>>() // docId, relative prefix, depth
             queue.add(Triple(rootDocId, "", 0))
+            val visited = HashSet<String>()
+            visited.add(rootDocId)
+            var seen = 0 // files and directories both count toward MAX_ENTRIES
             while (queue.isNotEmpty()) {
                 coroutineContext.ensureActive()
                 val (docId, prefix, depth) = queue.removeFirst()
@@ -136,17 +141,17 @@ class MangaImporter(
                         val mime = c.getString(2)
                         val size = if (c.isNull(3)) -1L else c.getLong(3)
                         val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+                        if (++seen > MAX_ENTRIES) {
+                            return@withContext ImportResult.Error(
+                                "This folder has too many files (limit $MAX_ENTRIES)."
+                            )
+                        }
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                            if (depth < MAX_DEPTH && !name.startsWith(".")) {
+                            if (depth < MAX_DEPTH && !name.startsWith(".") && visited.add(childId)) {
                                 queue.add(Triple(childId, rel, depth + 1))
                             }
                         } else {
                             val safe = ComicLayout.safePath(rel) ?: continue
-                            if (entries.size >= MAX_ENTRIES) {
-                                return@withContext ImportResult.Error(
-                                    "This folder has too many files (limit $MAX_ENTRIES)."
-                                )
-                            }
                             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
                             entries.add(Entry(safe, size) {
                                 resolver.openInputStream(docUri)
@@ -156,7 +161,7 @@ class MangaImporter(
                     }
                 }
             }
-            importEntries(entries, title, fileHash = null, sourceUri = null)
+            importEntries(entries, title, fileHash = null, sourceUri = null, budget = budget)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -175,7 +180,8 @@ class MangaImporter(
         entries: List<Entry>,
         fallbackTitle: String,
         fileHash: String?,
-        sourceUri: String?
+        sourceUri: String?,
+        budget: ByteBudget
     ): ImportResult {
         val bySize = entries.associateBy { it.name }
         val plans = ComicLayout.group(entries.map { it.name })
@@ -186,9 +192,10 @@ class MangaImporter(
         val totalBytes = plans.sumOf { p -> p.paths.sumOf { bySize.getValue(it).size.coerceAtLeast(0) } }
         val mangaRoot = File(context.filesDir, "manga")
         mangaRoot.mkdirs()
-        if (totalBytes > mangaRoot.usableSpace - SPACE_MARGIN) {
+        if (totalBytes > budget.remaining) {
             return ImportResult.Error("Not enough free storage to import this comic.")
         }
+        cleanStaleStaging(File(mangaRoot, ".staging"), System.currentTimeMillis(), STALE_STAGING_MS)
 
         val comicInfo = bySize.values
             .firstOrNull { it.name.substringAfterLast('/').equals("ComicInfo.xml", ignoreCase = true) }
@@ -204,7 +211,7 @@ class MangaImporter(
         try {
             val digest = if (fileHash == null) MessageDigest.getInstance("SHA-256") else null
 
-            class PageRow(val chapterNo: Int, val index: Int, val file: String, val w: Int, val h: Int)
+            class PageRow(val chapterNo: Int, val index: Int, val file: String, val w: Int, val h: Int, val path: String)
             val rows = ArrayList<PageRow>()
             val chapterTitles = ArrayList<String>()
 
@@ -221,7 +228,7 @@ class MangaImporter(
                     out.parentFile!!.mkdirs()
                     digest?.update(path.toByteArray(Charsets.UTF_8))
                     entry.open().use { input ->
-                        FileOutputStream(out).use { os -> copyLimited(input, os, digest) }
+                        FileOutputStream(out).use { os -> copyLimited(input, os, digest, budget) }
                     }
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeFile(out.absolutePath, bounds)
@@ -229,7 +236,7 @@ class MangaImporter(
                         out.delete() // not a decodable image; skip it
                         continue
                     }
-                    rows.add(PageRow(chapterNo, index, rel, bounds.outWidth, bounds.outHeight))
+                    rows.add(PageRow(chapterNo, index, rel, bounds.outWidth, bounds.outHeight, path))
                     index++
                 }
                 if (index > 0) chapterTitles.add(plan.title)
@@ -241,7 +248,9 @@ class MangaImporter(
                 novelDao.findByContentHash(contentHash)?.let { return ImportResult.Duplicate(it.title) }
             }
 
-            val coverRow = comicInfo?.coverPage?.let { rows.getOrNull(it) } ?: rows.first()
+            // ComicInfo's Image index refers to the archive's image order, not the surviving rows.
+            val coverPath0 = ComicInfo.resolveCoverPath(comicInfo?.coverPage, plans.flatMap { it.paths })
+            val coverRow = rows.firstOrNull { it.path == coverPath0 } ?: rows.first()
             val coverPath = writeCover(File(staging, coverRow.file), coverFile)
 
             if (!finalDir.parentFile!!.exists()) finalDir.parentFile!!.mkdirs()
@@ -283,12 +292,15 @@ class MangaImporter(
             val pages = rows.map {
                 MangaPageEntity("${novelId}_ch${it.chapterNo}", it.index, novelId, it.file, it.w, it.h)
             }
-            database.withTransaction {
-                novelDao.insertNovel(novel)
-                chapterDao.insertChapters(chapters)
-                pageDao.insertAll(pages)
+            // Commit and flag together: a cancellation after commit must not delete the files.
+            withContext(NonCancellable) {
+                database.withTransaction {
+                    novelDao.insertNovel(novel)
+                    chapterDao.insertChapters(chapters)
+                    pageDao.insertAll(pages)
+                }
+                committed = true
             }
-            committed = true
             return ImportResult.Success(novelId, title, chapterTitles.size)
         } finally {
             if (!committed) {
@@ -303,25 +315,39 @@ class MangaImporter(
         }
     }
 
-    /** Copies at most [MAX_ENTRY_BYTES]; a lying zip header cannot get past this. */
-    private fun copyLimited(input: InputStream, out: OutputStream, digest: MessageDigest?) {
+    private fun newBudget(): ByteBudget {
+        val root = context.filesDir
+        return ByteBudget((root.usableSpace - SPACE_MARGIN).coerceAtLeast(0))
+    }
+
+    /** Copies at most [MAX_ENTRY_BYTES] per entry and counts every byte against [budget]. */
+    private fun copyLimited(input: InputStream, out: OutputStream, digest: MessageDigest?, budget: ByteBudget) {
         val buf = ByteArray(16 * 1024)
         var total = 0L
         while (true) {
             val n = input.read(buf)
             if (n < 0) break
             total += n
+            budget.consume(n.toLong())
             if (total > MAX_ENTRY_BYTES) throw java.io.IOException("A page is larger than the 64 MB limit")
             digest?.update(buf, 0, n)
             out.write(buf, 0, n)
         }
     }
 
-    private fun copyWithHash(uri: Uri, dest: File): String? {
+    private fun copyWithHash(uri: Uri, dest: File, budget: ByteBudget): String? {
         val digest = MessageDigest.getInstance("SHA-256")
         val stream = context.contentResolver.openInputStream(uri) ?: return null
         DigestInputStream(stream, digest).use { input ->
-            FileOutputStream(dest).use { out -> input.copyTo(out) }
+            FileOutputStream(dest).use { out ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    budget.consume(n.toLong())
+                    out.write(buf, 0, n)
+                }
+            }
         }
         return digest.digest().toHex()
     }
@@ -385,10 +411,32 @@ class MangaImporter(
         private const val MAX_DEPTH = 10
         private const val SPACE_MARGIN = 50L * 1024 * 1024
         private const val COVER_WIDTH = 600
+        private const val STALE_STAGING_MS = 60L * 60 * 1000
+
+        /** Deletes abandoned staging directories (e.g. from a killed process) older than [maxAgeMs]. */
+        internal fun cleanStaleStaging(stagingRoot: File, now: Long, maxAgeMs: Long) {
+            stagingRoot.listFiles()?.forEach { dir ->
+                if (now - dir.lastModified() > maxAgeMs) dir.deleteRecursively()
+            }
+        }
 
         /** Deletes everything a comic book keeps on disk: its pages directory. */
         fun deleteBookFiles(context: Context, novelId: String) {
             File(context.filesDir, "manga/$novelId").deleteRecursively()
         }
+    }
+}
+
+/**
+ * Running total of bytes written during one import. [consume] throws once the total
+ * exceeds [limit], so a zip that lies about its sizes cannot fill the disk.
+ */
+internal class ByteBudget(private val limit: Long) {
+    private var used = 0L
+    val remaining: Long get() = limit - used
+
+    fun consume(n: Long) {
+        used += n
+        if (used > limit) throw java.io.IOException("Not enough free storage to import this comic.")
     }
 }
