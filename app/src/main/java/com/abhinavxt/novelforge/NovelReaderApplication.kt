@@ -310,6 +310,10 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         return ImageLoader.Builder(this)
             .okHttpClient(client)
             .crossfade(true)
+            .components {
+                add(com.abhinavxt.novelforge.ui.components.PageSliceKeyer())
+                add(com.abhinavxt.novelforge.ui.components.MangaPageFetcher.Factory())
+            }
             .build()
     }
 }

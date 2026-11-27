@@ -197,6 +197,18 @@ class NovelRepository(
         }
     }
 
+    /** "NOVEL" or "MANGA"; NOVEL when the book is unknown. */
+    suspend fun getContentType(novelId: String): String =
+        novelDao.getNovelById(novelId)?.contentType ?: com.abhinavxt.novelforge.data.database.ContentType.NOVEL
+
+    /** Title and own manga reader mode name (null = follow the app default) of a book. */
+    suspend fun getMangaBookInfo(novelId: String): Pair<String, String?>? =
+        novelDao.getNovelById(novelId)?.let { it.title to it.readerMode }
+
+    /** Every page of a manga book in reading order. */
+    suspend fun getMangaPages(novelId: String): List<com.abhinavxt.novelforge.data.database.MangaPageEntity> =
+        database.mangaPageDao().pagesForNovel(novelId)
+
     suspend fun getNovelById(novelId: String): Novel? {
         val entity = novelDao.getNovelById(novelId) ?: return null
         return entity.toDomainModel()
@@ -275,7 +287,8 @@ class NovelRepository(
         novelId: String,
         chapterId: String,
         chapterNumber: Int,
-        paragraphIndex: Int = 0
+        paragraphIndex: Int = 0,
+        pageOffset: Float = 0f
     ) {
         val existing = progressDao.getProgress(novelId)
 
@@ -296,7 +309,8 @@ class NovelRepository(
                 currentChapterNumber = chapterNumber,
                 paragraphIndex = paragraphIndex,
                 chaptersRead = chaptersRead,
-                lastReadAt = System.currentTimeMillis()
+                lastReadAt = System.currentTimeMillis(),
+                pageOffset = pageOffset
             )
         )
         novelDao.markReading(novelId)

@@ -1,0 +1,175 @@
+package com.abhinavxt.novelforge.data.manga
+
+import com.abhinavxt.novelforge.data.database.MangaPageEntity
+import com.abhinavxt.novelforge.data.model.TapZoneLayout
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** How the manga reader lays pages out. Stored by name in NovelEntity.readerMode / MangaPreferences. */
+enum class MangaReaderMode {
+    WEBTOON, PAGED_LTR, PAGED_RTL, SPREAD;
+
+    companion object {
+        fun parse(name: String?): MangaReaderMode? =
+            name?.let { n -> entries.firstOrNull { it.name == n } }
+
+        /** Book setting, then the app-wide default, then WEBTOON. Unknown names are ignored. */
+        fun resolve(book: String?, global: String?): MangaReaderMode =
+            parse(book) ?: parse(global) ?: WEBTOON
+    }
+}
+
+/**
+ * Page file on disk. MangaPageEntity.fileName is relative to the book directory and already includes
+ * the chapter folder (e.g. "3/0001.jpg"), so no chapter segment is added here.
+ */
+fun mangaPageFile(filesDir: java.io.File, novelId: String, fileName: String): java.io.File =
+    java.io.File(filesDir, "manga/$novelId/$fileName")
+
+/** One page in the flat, whole-book page list. */
+data class MangaPageRef(
+    val chapterId: String,
+    val chapterNumber: Int,
+    val pageIndex: Int,
+    val fileName: String,
+    val width: Int,
+    val height: Int
+)
+
+/** Orders pages by (chapter number, page index); pages of unknown chapters are dropped. */
+fun buildPageRefs(
+    pages: List<MangaPageEntity>,
+    chapterNumbers: Map<String, Int>
+): List<MangaPageRef> = pages.mapNotNull { p ->
+    val n = chapterNumbers[p.chapterId] ?: return@mapNotNull null
+    MangaPageRef(p.chapterId, n, p.pageIndex, p.fileName, max(1, p.width), max(1, p.height))
+}.sortedWith(compareBy({ it.chapterNumber }, { it.pageIndex }))
+
+/**
+ * Flat index of (chapterNumber, pageIndex). A page index past the chapter's end clamps to its last
+ * page; an unknown chapter yields 0 (or -1 when [refs] is empty).
+ */
+fun flatIndexOf(refs: List<MangaPageRef>, chapterNumber: Int, pageIndex: Int): Int {
+    if (refs.isEmpty()) return -1
+    val first = refs.indexOfFirst { it.chapterNumber == chapterNumber }
+    if (first < 0) return 0
+    val last = refs.indexOfLast { it.chapterNumber == chapterNumber }
+    var i = first
+    while (i < last && refs[i].pageIndex < pageIndex) i++
+    return i
+}
+
+/** Where the reader opens: a flat page index and the fraction of that page already scrolled past. */
+data class MangaStart(val index: Int, val offset: Float)
+
+/**
+ * Opening position. A deep-link [targetPage] wins; otherwise the saved position is used only when it
+ * belongs to the chapter being opened; otherwise the chapter's first page.
+ */
+fun resolveStart(
+    refs: List<MangaPageRef>,
+    chapterNumber: Int,
+    targetPage: Int,
+    savedChapterNumber: Int?,
+    savedPage: Int,
+    savedOffset: Float
+): MangaStart {
+    if (refs.isEmpty()) return MangaStart(0, 0f)
+    if (targetPage >= 0) return MangaStart(flatIndexOf(refs, chapterNumber, targetPage), 0f)
+    if (savedChapterNumber != null && savedChapterNumber == chapterNumber) {
+        return MangaStart(flatIndexOf(refs, savedChapterNumber, savedPage), savedOffset.coerceIn(0f, 1f))
+    }
+    return MangaStart(flatIndexOf(refs, chapterNumber, 0), 0f)
+}
+
+/** A horizontal band [top, bottom) of a page, in source pixels. */
+data class SliceRange(val top: Int, val bottom: Int) {
+    val height: Int get() = bottom - top
+}
+
+/** Pages taller than this multiple of their width are cut into slices (long webtoon strips). */
+const val SLICE_RATIO_THRESHOLD = 3f
+
+/** Target slice height in screen heights. */
+const val SLICE_SCREENS = 1.5f
+
+/**
+ * Splits a page into slices of about [SLICE_SCREENS] screen heights when height/width exceeds
+ * [SLICE_RATIO_THRESHOLD]; otherwise one slice. Slices are equal-sized (no sliver at the end) and
+ * cover [0, height) exactly.
+ */
+fun computeSlices(width: Int, height: Int, screenWidthPx: Int, screenHeightPx: Int): List<SliceRange> {
+    if (width <= 0 || height <= 0 || screenWidthPx <= 0 || screenHeightPx <= 0) {
+        return listOf(SliceRange(0, max(height, 1)))
+    }
+    if (height.toFloat() / width <= SLICE_RATIO_THRESHOLD) return listOf(SliceRange(0, height))
+    // Source pixels that fill SLICE_SCREENS screens once scaled to the screen width.
+    val target = max(1f, SLICE_SCREENS * screenHeightPx * width / screenWidthPx)
+    val count = max(2, ceil(height / target).toInt())
+    return List(count) { i ->
+        SliceRange((height.toLong() * i / count).toInt(), (height.toLong() * (i + 1) / count).toInt())
+    }
+}
+
+/** Displayed pixel height of a slice at [screenWidthPx] wide. */
+fun sliceDisplayHeight(width: Int, slice: SliceRange, screenWidthPx: Int): Float =
+    screenWidthPx.toFloat() * slice.height / max(1, width)
+
+/**
+ * Webtoon scroll target for a saved position. [sliceHeights] are the displayed heights of the slices
+ * of ONE page; [offset] is the fraction of the page's total height already scrolled past. Returns the
+ * slice index within the page and the pixel offset into that slice.
+ */
+fun sliceForOffset(sliceHeights: List<Float>, offset: Float): Pair<Int, Int> {
+    if (sliceHeights.isEmpty()) return 0 to 0
+    val total = sliceHeights.sum()
+    var remaining = offset.coerceIn(0f, 1f) * total
+    for (i in sliceHeights.indices) {
+        if (remaining < sliceHeights[i] || i == sliceHeights.lastIndex) {
+            return i to min(remaining, max(0f, sliceHeights[i] - 1f)).roundToInt()
+        }
+        remaining -= sliceHeights[i]
+    }
+    return 0 to 0
+}
+
+/** Inverse of [sliceForOffset]: fraction of the page scrolled past, given the top visible slice. */
+fun offsetForSlice(sliceHeights: List<Float>, sliceIndex: Int, scrollOffsetPx: Int): Float {
+    val total = sliceHeights.sum()
+    if (total <= 0f) return 0f
+    val before = sliceHeights.take(sliceIndex.coerceIn(0, sliceHeights.size)).sum()
+    return ((before + scrollOffsetPx) / total).coerceIn(0f, 1f)
+}
+
+/** What a tap does, independent of reading direction. */
+enum class MangaTap { PREVIOUS, NEXT, MENU }
+
+/**
+ * Tap zones in thirds. Paged: left/right thirds turn the page (reversed for RTL), webtoon: top/bottom
+ * thirds scroll. The middle third toggles the menu. The user's "Off" tap-zone layout turns every tap
+ * into a menu toggle.
+ */
+fun mangaTapAction(
+    xFrac: Float,
+    yFrac: Float,
+    mode: MangaReaderMode,
+    layout: TapZoneLayout
+): MangaTap {
+    if (layout == TapZoneLayout.DISABLED) return MangaTap.MENU
+    return if (mode == MangaReaderMode.WEBTOON) {
+        when {
+            yFrac < 1f / 3f -> MangaTap.PREVIOUS
+            yFrac > 2f / 3f -> MangaTap.NEXT
+            else -> MangaTap.MENU
+        }
+    } else {
+        val rtl = mode == MangaReaderMode.PAGED_RTL
+        when {
+            xFrac < 1f / 3f -> if (rtl) MangaTap.NEXT else MangaTap.PREVIOUS
+            xFrac > 2f / 3f -> if (rtl) MangaTap.PREVIOUS else MangaTap.NEXT
+            else -> MangaTap.MENU
+        }
+    }
+}

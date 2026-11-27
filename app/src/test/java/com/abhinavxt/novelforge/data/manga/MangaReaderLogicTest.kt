@@ -1,0 +1,150 @@
+package com.abhinavxt.novelforge.data.manga
+
+import com.abhinavxt.novelforge.data.database.MangaPageEntity
+import com.abhinavxt.novelforge.data.model.TapZoneLayout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MangaReaderLogicTest {
+
+    private fun page(chapterId: String, index: Int, w: Int = 800, h: Int = 1200) =
+        MangaPageEntity(chapterId, index, "n", "%04d.jpg".format(index + 1), w, h)
+
+    private val refs = buildPageRefs(
+        listOf(page("c2", 1), page("c1", 0), page("c2", 0), page("c1", 1), page("c1", 2), page("ghost", 0)),
+        mapOf("c1" to 1, "c2" to 2)
+    )
+
+    // ── mode resolution ──
+
+    @Test fun bookModeWins() =
+        assertEquals(MangaReaderMode.PAGED_RTL, MangaReaderMode.resolve("PAGED_RTL", "PAGED_LTR"))
+
+    @Test fun globalDefaultWhenBookHasNone() =
+        assertEquals(MangaReaderMode.PAGED_LTR, MangaReaderMode.resolve(null, "PAGED_LTR"))
+
+    @Test fun webtoonWhenNothingSet() = assertEquals(MangaReaderMode.WEBTOON, MangaReaderMode.resolve(null, null))
+
+    @Test fun unknownNamesAreIgnored() =
+        assertEquals(MangaReaderMode.PAGED_LTR, MangaReaderMode.resolve("bogus", "PAGED_LTR"))
+
+    // ── flat page list and index mapping ──
+
+    @Test fun refsAreOrderedAndGhostPagesDropped() {
+        assertEquals(listOf(1 to 0, 1 to 1, 1 to 2, 2 to 0, 2 to 1), refs.map { it.chapterNumber to it.pageIndex })
+    }
+
+    @Test fun flatIndexExactAndClamped() {
+        assertEquals(0, flatIndexOf(refs, 1, 0))
+        assertEquals(3, flatIndexOf(refs, 2, 0))
+        assertEquals(4, flatIndexOf(refs, 2, 1))
+        assertEquals(2, flatIndexOf(refs, 1, 99)) // past the end clamps to the chapter's last page
+        assertEquals(0, flatIndexOf(refs, 7, 0)) // unknown chapter
+        assertEquals(-1, flatIndexOf(emptyList(), 1, 0))
+    }
+
+    // ── start position ──
+
+    @Test fun targetPageBeatsSavedPosition() {
+        assertEquals(MangaStart(1, 0f), resolveStart(refs, 1, 1, 1, 2, 0.5f))
+    }
+
+    @Test fun savedPositionUsedForSameChapter() {
+        assertEquals(MangaStart(4, 0.25f), resolveStart(refs, 2, -1, 2, 1, 0.25f))
+    }
+
+    @Test fun savedPositionIgnoredForOtherChapter() {
+        assertEquals(MangaStart(3, 0f), resolveStart(refs, 2, -1, 1, 2, 0.4f))
+    }
+
+    @Test fun savedOffsetIsClamped() {
+        assertEquals(1f, resolveStart(refs, 1, -1, 1, 0, 7f).offset, 0f)
+    }
+
+    // ── slicing ──
+
+    @Test fun normalPageIsOneSlice() {
+        assertEquals(listOf(SliceRange(0, 1200)), computeSlices(800, 1200, 1080, 2400))
+    }
+
+    @Test fun exactlyThreeTimesWidthIsNotSliced() {
+        assertEquals(1, computeSlices(800, 2400, 1080, 2400).size)
+    }
+
+    @Test fun tallStripIsSlicedContiguously() {
+        val slices = computeSlices(800, 20_000, 1080, 2400)
+        assertTrue(slices.size > 1)
+        assertEquals(0, slices.first().top)
+        assertEquals(20_000, slices.last().bottom)
+        slices.zipWithNext { a, b -> assertEquals(a.bottom, b.top) }
+        // ~1.5 screens: 1.5 * 2400 * 800 / 1080 = 2666 source px per slice.
+        slices.forEach { assertTrue(it.height in 2000..3200) }
+    }
+
+    @Test fun degenerateInputGivesOneSlice() {
+        assertEquals(1, computeSlices(0, 5000, 1080, 2400).size)
+        assertEquals(1, computeSlices(800, 5000, 0, 0).size)
+    }
+
+    // ── offset maths ──
+
+    @Test fun offsetRoundTripsThroughSlices() {
+        val heights = listOf(1000f, 1000f, 500f)
+        val (slice, px) = sliceForOffset(heights, 0.6f) // 1500px down: slice 1, 500px in
+        assertEquals(1, slice)
+        assertEquals(500, px)
+        assertEquals(0.6f, offsetForSlice(heights, slice, px), 0.001f)
+    }
+
+    @Test fun offsetZeroAndOneStayInRange() {
+        val heights = listOf(1000f, 1000f)
+        assertEquals(0 to 0, sliceForOffset(heights, 0f))
+        val (slice, px) = sliceForOffset(heights, 1f)
+        assertEquals(1, slice)
+        assertTrue(px < 1000)
+        assertEquals(0 to 0, sliceForOffset(emptyList(), 0.5f))
+        assertEquals(0f, offsetForSlice(emptyList(), 0, 0), 0f)
+    }
+
+    @Test fun restoreIsWithinOneScreenForSinglePage() {
+        val heights = listOf(3200f)
+        val saved = offsetForSlice(heights, 0, 1234)
+        val (_, px) = sliceForOffset(heights, saved)
+        assertTrue(kotlin.math.abs(px - 1234) <= 1)
+    }
+
+    // ── tap zones ──
+
+    @Test fun pagedLtrTaps() {
+        val m = MangaReaderMode.PAGED_LTR
+        val l = TapZoneLayout.SIDES
+        assertEquals(MangaTap.PREVIOUS, mangaTapAction(0.1f, 0.5f, m, l))
+        assertEquals(MangaTap.MENU, mangaTapAction(0.5f, 0.5f, m, l))
+        assertEquals(MangaTap.NEXT, mangaTapAction(0.9f, 0.5f, m, l))
+    }
+
+    @Test fun pagedRtlTapsAreReversed() {
+        val m = MangaReaderMode.PAGED_RTL
+        val l = TapZoneLayout.SIDES
+        assertEquals(MangaTap.NEXT, mangaTapAction(0.1f, 0.5f, m, l))
+        assertEquals(MangaTap.PREVIOUS, mangaTapAction(0.9f, 0.5f, m, l))
+    }
+
+    @Test fun webtoonUsesTopAndBottomThirds() {
+        val m = MangaReaderMode.WEBTOON
+        val l = TapZoneLayout.SIDES
+        assertEquals(MangaTap.PREVIOUS, mangaTapAction(0.5f, 0.1f, m, l))
+        assertEquals(MangaTap.MENU, mangaTapAction(0.1f, 0.5f, m, l))
+        assertEquals(MangaTap.NEXT, mangaTapAction(0.5f, 0.9f, m, l))
+    }
+
+    @Test fun disabledLayoutOnlyTogglesMenu() {
+        assertEquals(MangaTap.MENU, mangaTapAction(0.9f, 0.9f, MangaReaderMode.PAGED_LTR, TapZoneLayout.DISABLED))
+    }
+
+    @Test fun pageFileIsRelativeToBookDirWithoutExtraChapterSegment() {
+        val f = mangaPageFile(java.io.File("/data/files"), "local_ab", "3/0001.jpg")
+        assertEquals("/data/files/manga/local_ab/3/0001.jpg", f.path)
+    }
+}
