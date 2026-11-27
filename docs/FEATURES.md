@@ -625,7 +625,7 @@ The reader has four layouts. Tap the settings button in the reader to switch; ea
 
 "Set as default for new comics" in the same sheet makes the current layout the default for comics you import later. A ComicInfo.xml right-to-left setting overrides it for that comic.
 
-Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and double-tap again to zoom out. In paged layouts the left and right thirds of the screen turn the page (swapped for right to left); in webtoon scroll the top and bottom thirds scroll. The middle third shows or hides the controls. With tap zones set to Off, every tap toggles the controls. If volume-key navigation is on in settings, volume up goes back and volume down goes forward. The status and navigation bars are hidden while you read and swipe back in from the edge.
+Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and double-tap again to zoom out. In paged layouts the left and right thirds of the screen turn the page (swapped for right to left); in webtoon scroll the top and bottom thirds scroll. The middle third shows or hides the controls. With tap zones set to Off, every tap toggles the controls. If volume-key navigation is on in settings, volume up goes back and volume down goes forward. The status and navigation bars are hidden while you read and come back with the controls.
 
 Your place is saved by chapter and page, with the scroll position in webtoon mode. The book's page shows Continue Reading and opens there.
 
@@ -636,7 +636,7 @@ Features that work on text are hidden: translation, the story so far, the codex,
 #### Backup, sync and stats
 
 - **Backup.** The backup keeps each comic's entry, progress and reader settings, but not its pages. Restoring on the same phone keeps pages that are still there. A comic whose pages are gone shows **Re-import file** on its page. Pick the original file, or for a comic made from a folder, the same folder, and it is rebuilt with your progress intact.
-- **Sync.** Progress and reading position sync like a book's. Pages don't sync, so a comic that arrives on another device needs Re-import file there.
+- **Sync.** Progress and reading position sync like a book's, between devices that have each imported the same file. Pages don't sync, and a comic is never added to another device by sync.
 - **Stats.** Time spent reading a comic counts in your reading time and chapters. It is left out of the words-per-minute figure, which comes from text books only.
 
 ---
