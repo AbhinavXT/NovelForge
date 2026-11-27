@@ -75,6 +75,8 @@ internal fun NovelHeader(
     estimatedTimeToFinish: String? = null,
     onToggleLibrary: () -> Unit,
     onStartReading: () -> Unit,
+    onReimport: () -> Unit = {},
+    reimporting: Boolean = false,
     hasProgress: Boolean = false,
     onDownloadAll: () -> Unit,
     onDownloadNext: (count: Int?) -> Unit
@@ -326,13 +328,22 @@ internal fun NovelHeader(
                     }
                 }
 
+                // A comic without its page files (restored or synced) cannot be read until re-imported.
+                val needsReimport = isArchived && novel.contentType == "MANGA"
                 Button(
-                    onClick = onStartReading,
-                    enabled = novel.chapters.isNotEmpty(),
+                    onClick = if (needsReimport) onReimport else onStartReading,
+                    enabled = if (needsReimport) !reimporting else novel.chapters.isNotEmpty(),
                     modifier = if (isLocalNovel || !AppConfig.ONLINE_SOURCES_ENABLED)
                         Modifier.fillMaxWidth() else Modifier.weight(1f)
                 ) {
-                    Text(if (hasProgress) "Continue" else "Read")
+                    Text(
+                        when {
+                            needsReimport && reimporting -> "Re-importing..."
+                            needsReimport -> "Re-import file"
+                            hasProgress -> "Continue"
+                            else -> "Read"
+                        }
+                    )
                 }
             }
 

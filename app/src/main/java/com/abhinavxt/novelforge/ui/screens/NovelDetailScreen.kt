@@ -77,6 +77,17 @@ fun NovelDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val isArchived by viewModel.isArchived.collectAsState()
+    val reimporting by viewModel.reimporting.collectAsState()
+    val screenContext = androidx.compose.ui.platform.LocalContext.current
+    // Re-import of a comic whose pages are missing: pick the original file.
+    val reimportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) viewModel.reimportComic(uri) }
+    LaunchedEffect(viewModel) {
+        viewModel.reimportMessages.collect {
+            android.widget.Toast.makeText(screenContext, it, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
 
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication
     var showTranslation by remember { mutableStateOf(false) }
@@ -272,6 +283,8 @@ fun NovelDetailScreen(
                         },
                         isLocalNovel = state.isLocalNovel,
                         isArchived = isArchived,
+                        reimporting = reimporting,
+                        onReimport = { reimportLauncher.launch(arrayOf("*/*")) },
                         downloadState = downloadState,
                         downloadingChapters = allDownloadingChapters,
                         exportingChapters = exportingChapters,

@@ -64,8 +64,8 @@ class MangaImporter(
      * a duplicate is rejected before anything is extracted.
      * [sourceUri] is recorded on the book when the caller holds lasting access.
      */
-    suspend fun importCbz(uri: Uri, sourceUri: String? = null): ImportResult =
-        importFile(uri, sourceUri, "cbz") { temp, fallbackTitle, hash, budget ->
+    suspend fun importCbz(uri: Uri, sourceUri: String? = null, existing: NovelEntity? = null): ImportResult =
+        importFile(uri, sourceUri, "cbz", existing) { temp, fallbackTitle, hash, budget ->
             try {
                 ZipFile(temp).use { zip ->
                     val entries = ArrayList<Entry>()
@@ -82,7 +82,7 @@ class MangaImporter(
                         val path = ComicLayout.safePath(e.name) ?: continue
                         entries.add(Entry(path, e.size) { zip.getInputStream(e) })
                     }
-                    importEntries(entries, fallbackTitle, hash, sourceUri, budget)
+                    importEntries(entries, fallbackTitle, hash, sourceUri, budget, existing)
                 }
             } catch (e: java.util.zip.ZipException) {
                 Logger.e(TAG, "Not a readable zip", e)
@@ -127,8 +127,8 @@ class MangaImporter(
      * forward-only, so pages and ComicInfo.xml are first extracted to a private
      * directory under the staging root and then fed through the same pipeline as CBZ.
      */
-    suspend fun importArchive(uri: Uri, sourceUri: String? = null): ImportResult =
-        importFile(uri, sourceUri, "cbr") { temp, fallbackTitle, hash, budget ->
+    suspend fun importArchive(uri: Uri, sourceUri: String? = null, existing: NovelEntity? = null): ImportResult =
+        importFile(uri, sourceUri, "cbr", existing) { temp, fallbackTitle, hash, budget ->
             val rawDir = File(File(File(context.filesDir, "manga"), ".staging"), "raw-${UUID.randomUUID()}")
             val ctx = coroutineContext
             try {
@@ -153,7 +153,7 @@ class MangaImporter(
                 val entries = extracted.map { x ->
                     Entry(x.name, x.file.length(), x.file) { x.file.inputStream() }
                 }
-                importEntries(entries, fallbackTitle, hash, sourceUri, budget)
+                importEntries(entries, fallbackTitle, hash, sourceUri, budget, existing)
             } finally {
                 rawDir.deleteRecursively()
             }
@@ -167,6 +167,7 @@ class MangaImporter(
         uri: Uri,
         sourceUri: String?,
         tempExt: String,
+        existing: NovelEntity?,
         process: suspend (temp: File, fallbackTitle: String, hash: String, budget: ByteBudget) -> ImportResult
     ): ImportResult = withContext(Dispatchers.IO) {
         val temp = File(context.cacheDir, "comic_import_${UUID.randomUUID()}.$tempExt")
@@ -174,9 +175,13 @@ class MangaImporter(
         try {
             val hash = copyWithHash(uri, temp, budget)
                 ?: return@withContext ImportResult.Error("Could not read the file.")
-            novelDao.findByContentHash(hash)?.let { existing ->
-                if (sourceUri != null) novelDao.linkImportedFile(existing.id, hash, sourceUri)
-                return@withContext ImportResult.Duplicate(existing.title)
+            if (existing != null) {
+                if (!hashMatches(existing.contentHash, hash)) return@withContext ImportResult.Error(DIFFERENT_COMIC)
+            } else {
+                novelDao.findByContentHash(hash)?.let { dup ->
+                    if (sourceUri != null) novelDao.linkImportedFile(dup.id, hash, sourceUri)
+                    return@withContext ImportResult.Duplicate(dup.title)
+                }
             }
             val displayName = DocumentFormat.displayName(context, uri)
             val fallbackTitle = displayName.substringBeforeLast('.').ifBlank { "Comic" }
@@ -271,7 +276,8 @@ class MangaImporter(
         fileHash: String?,
         sourceUri: String?,
         budget: ByteBudget,
-        epub: MangaEpubProbe.Result? = null
+        epub: MangaEpubProbe.Result? = null,
+        existing: NovelEntity? = null
     ): ImportResult {
         val bySize = entries.associateBy { it.name }
         // An EPUB's chapters and page order come from its spine and contents, not folders.
@@ -302,7 +308,10 @@ class MangaImporter(
             ?.let { e -> runCatching { e.open().use { it.readBytes() } }.getOrNull() }
             ?.let { ComicInfo.parse(it) }
 
-        val novelId = "local_${UUID.randomUUID().toString().take(8)}"
+        // Re-extraction rebuilds pages under the same book and chapter ids.
+        val novelId = existing?.id ?: "local_${UUID.randomUUID().toString().take(8)}"
+        val oldDir = File(File(mangaRoot, ".staging"), "old-${UUID.randomUUID()}")
+        var movedOld = false
         val staging = File(File(mangaRoot, ".staging"), UUID.randomUUID().toString())
         val finalDir = File(mangaRoot, novelId)
         val coverFile = File(File(context.filesDir, "covers"), "$novelId.jpg")
@@ -346,7 +355,7 @@ class MangaImporter(
             if (rows.isEmpty()) return ImportResult.Error("None of the images in this comic could be read.")
 
             val contentHash = fileHash ?: digest!!.digest().toHex()
-            if (fileHash == null) {
+            if (fileHash == null && existing == null) {
                 novelDao.findByContentHash(contentHash)?.let { return ImportResult.Duplicate(it.title) }
             }
 
@@ -356,6 +365,10 @@ class MangaImporter(
             val coverPath = writeCover(File(staging, coverRow.file), coverFile)
 
             if (!finalDir.parentFile!!.exists()) finalDir.parentFile!!.mkdirs()
+            if (existing != null && finalDir.exists()) {
+                movedOld = finalDir.renameTo(oldDir)
+                if (!movedOld) finalDir.deleteRecursively()
+            }
             if (!staging.renameTo(finalDir)) throw java.io.IOException("Could not move imported pages into place")
 
             val now = System.currentTimeMillis()
@@ -398,23 +411,58 @@ class MangaImporter(
             // Commit and flag together: a cancellation after commit must not delete the files.
             withContext(NonCancellable) {
                 database.withTransaction {
-                    novelDao.insertNovel(novel)
-                    chapterDao.insertChapters(chapters)
+                    if (existing != null) {
+                        // Same book, same chapter ids: progress, bookmarks and shelves stay attached.
+                        pageDao.deleteForNovel(novelId)
+                        chapterDao.insertChaptersIfAbsent(chapters)
+                        chapterDao.markAllDownloaded(novelId, now)
+                        novelDao.markComicReimported(novelId, chapterTitles.size, coverPath)
+                    } else {
+                        novelDao.insertNovel(novel)
+                        chapterDao.insertChapters(chapters)
+                    }
                     pageDao.insertAll(pages)
                 }
                 committed = true
+                oldDir.deleteRecursively()
             }
-            return ImportResult.Success(novelId, title, chapterTitles.size)
+            return ImportResult.Success(novelId, existing?.title ?: title, chapterTitles.size)
         } finally {
             if (!committed) {
                 withContext(NonCancellable) {
                     staging.deleteRecursively()
                     finalDir.deleteRecursively()
-                    coverFile.delete()
+                    if (movedOld) oldDir.renameTo(finalDir)
+                    if (existing == null) coverFile.delete()
                 }
             }
             // Drop the staging parent when this was the only import in flight.
             File(mangaRoot, ".staging").delete()
+        }
+    }
+
+    /**
+     * Rebuilds the pages of an existing comic (restored from a backup or synced from another
+     * device) from a file. [uri] is a file the user picked; null falls back to the stored
+     * source if it is still readable. The file must be the same comic (matching content hash).
+     * Comics imported from a folder have no single file to read, and report a mismatch.
+     */
+    suspend fun reextract(novelId: String, uri: Uri?): ImportResult = withContext(Dispatchers.IO) {
+        val novel = novelDao.getNovelById(novelId)
+        if (novel == null || novel.contentType != ContentType.MANGA) {
+            return@withContext ImportResult.Error("This comic is no longer in your library.")
+        }
+        val target = uri ?: novel.sourceUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        val readable = target != null && runCatching {
+            context.contentResolver.openInputStream(target)?.use { true } ?: false
+        }.getOrDefault(false)
+        if (target == null || !readable) {
+            return@withContext ImportResult.Error(NEEDS_FILE)
+        }
+        when (DocumentFormat.detect(context, target)) {
+            DocumentFormat.CBZ -> importCbz(target, null, novel)
+            DocumentFormat.COMIC_ARCHIVE -> importArchive(target, null, novel)
+            else -> ImportResult.Error("Pick the original CBZ, CBR or CB7 file.")
         }
     }
 
@@ -493,6 +541,12 @@ class MangaImporter(
 
     companion object {
         private const val TAG = "MangaImporter"
+        const val DIFFERENT_COMIC = "This file is a different comic"
+        const val NEEDS_FILE = "Pick the original CBZ, CBR or CB7 file. Comics imported from a folder can't be rebuilt from a single file."
+
+        /** A re-extract file must hash to the book's own hash; a book with no stored hash cannot be checked. */
+        internal fun hashMatches(expected: String?, actual: String): Boolean =
+            expected == null || expected.equals(actual, ignoreCase = true)
         private const val MAX_ENTRIES = 20_000
         private const val MAX_COMIC_INFO_BYTES = 1L * 1024 * 1024
         private const val MAX_DEPTH = 10

@@ -96,6 +96,8 @@ internal fun NovelDetailContent(
     onUpdateHighlightNote: (Long, String?) -> Unit = { _, _ -> },
     onToggleLibrary: () -> Unit,
     onChapterClick: (chapterId: String, chapterUrl: String) -> Unit,
+    onReimport: () -> Unit = {},
+    reimporting: Boolean = false,
     onDownloadChapter: (Chapter) -> Unit,
     onExportChapterAudio: (Chapter) -> Unit,
     onExportAllAudio: () -> Unit,
@@ -214,6 +216,8 @@ internal fun NovelDetailContent(
                 estimatedTimeToFinish = estimatedTimeToFinish,
                 onToggleLibrary = onToggleLibrary,
                 hasProgress = hasProgress,
+                onReimport = onReimport,
+                reimporting = reimporting,
                 onStartReading = {
                     val target = com.abhinavxt.novelforge.data.manga.readButtonChapterId(
                         novel.chapters.map { it.id }, currentReadingChapterId
@@ -628,7 +632,9 @@ internal fun NovelDetailContent(
                             exportState = exportState,
                             isLocalNovel = isLocalNovel,
                             isComic = isComic,
-                            onClick = { onChapterClick(chapter.id, chapter.url) },
+                            onClick = {
+                                if (isComic && isArchived) onReimport() else onChapterClick(chapter.id, chapter.url)
+                            },
                             onLongPress = { startFromChapter = chapter },
                             onDownload = { onDownloadChapter(chapter) },
                             onExportAudio = { onExportChapterAudio(chapter) },

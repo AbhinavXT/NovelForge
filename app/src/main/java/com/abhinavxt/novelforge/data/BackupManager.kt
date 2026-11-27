@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
+import com.abhinavxt.novelforge.data.database.ContentType
 import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.data.database.PronunciationEntry
 import com.abhinavxt.novelforge.data.database.TextReplacementEntity
@@ -41,6 +42,12 @@ data class BackupData(
         const val BACKUP_VERSION = 2
     }
 }
+
+/**
+ * Pages are not in the backup, and replacing the novel row can also drop its page rows, so a
+ * restored comic always comes back archived and offers "Re-import file".
+ */
+internal fun restoredComicNeedsReimport(contentType: String?): Boolean = contentType == ContentType.MANGA
 
 data class NovelBackup(
     val id: String,
@@ -91,7 +98,10 @@ data class NovelBackup(
     // v25 book language; null in older backups.
     val language: String? = null,
     // v26 translate switch; null in older backups.
-    val translate: Boolean? = null
+    val translate: Boolean? = null,
+    // v32 comics; null in older backups, which restore as NOVEL / null. Page images are not backed up.
+    val contentType: String? = null,
+    val readerMode: String? = null
 )
 
 data class ChapterBackup(
@@ -111,7 +121,9 @@ data class ReadingProgressBackup(
     val currentChapterNumber: Int,
     val paragraphIndex: Int,
     val chaptersRead: Int,
-    val lastReadAt: Long
+    val lastReadAt: Long,
+    /** Webtoon scroll fraction; null in older backups. */
+    val pageOffset: Float? = null
 )
 
 data class ReaderSettingsBackup(
@@ -262,7 +274,9 @@ class BackupManager(
                     readingStatus = novel.readingStatus,
                     readerSettingsJson = novel.readerSettingsJson,
                     language = novel.language,
-                    translate = novel.translate
+                    translate = novel.translate,
+                    contentType = novel.contentType,
+                    readerMode = novel.readerMode
                 )
             }
 
@@ -286,7 +300,8 @@ class BackupManager(
                     currentChapterNumber = prog.currentChapterNumber,
                     paragraphIndex = prog.paragraphIndex,
                     chaptersRead = prog.chaptersRead,
-                    lastReadAt = prog.lastReadAt
+                    lastReadAt = prog.lastReadAt,
+                    pageOffset = prog.pageOffset
                 )
             }
 
@@ -452,14 +467,18 @@ class BackupManager(
                     // archived book in all but name; marking it so lets the
                     // library offer to bring the text back from the file.
                     archivedAt = novelBackup.archivedAt
-                        ?: if (!includeDownloads && novelBackup.source == "local") {
+                        ?: if (restoredComicNeedsReimport(novelBackup.contentType)
+                            || (!includeDownloads && novelBackup.source == "local")
+                        ) {
                             System.currentTimeMillis()
                         } else null,
                     textFingerprint = novelBackup.textFingerprint,
                     readingStatus = novelBackup.readingStatus,
                     readerSettingsJson = novelBackup.readerSettingsJson,
                     language = novelBackup.language,
-                    translate = novelBackup.translate == true
+                    translate = novelBackup.translate == true,
+                    contentType = novelBackup.contentType ?: ContentType.NOVEL,
+                    readerMode = novelBackup.readerMode
                 )
                 repository.insertNovelForRestore(novelEntity)
                 novelsRestored++
@@ -492,7 +511,8 @@ class BackupManager(
                     currentChapterNumber = progressBackup.currentChapterNumber,
                     paragraphIndex = progressBackup.paragraphIndex,
                     chaptersRead = progressBackup.chaptersRead,
-                    lastReadAt = progressBackup.lastReadAt
+                    lastReadAt = progressBackup.lastReadAt,
+                    pageOffset = progressBackup.pageOffset ?: 0f
                 )
                 repository.insertProgressForRestore(progressEntity)
             }

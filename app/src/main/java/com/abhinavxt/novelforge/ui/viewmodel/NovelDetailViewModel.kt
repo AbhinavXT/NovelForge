@@ -59,6 +59,41 @@ class NovelDetailViewModel(
         .map { novelId in it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    /** True while a comic is being rebuilt from its file. */
+    private val _reimporting = MutableStateFlow(false)
+    val reimporting: StateFlow<Boolean> = _reimporting.asStateFlow()
+
+    /** One-shot result text for a toast after "Re-import file". */
+    private val _reimportMessages = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val reimportMessages: kotlinx.coroutines.flow.SharedFlow<String> = _reimportMessages
+
+    /**
+     * Rebuilds an archived comic's pages (restored from a backup or synced from another device)
+     * from [uri], or from the stored source file when [uri] is null.
+     */
+    fun reimportComic(uri: android.net.Uri?) {
+        if (_reimporting.value) return
+        _reimporting.value = true
+        viewModelScope.launch {
+            val result = try {
+                com.abhinavxt.novelforge.data.manga.MangaImporter(appContext).reextract(novelId, uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                com.abhinavxt.novelforge.data.epub.EpubImporter.ImportResult.Error("Re-import failed: ${e.message ?: "unknown error"}")
+            }
+            _reimporting.value = false
+            when (result) {
+                is com.abhinavxt.novelforge.data.epub.EpubImporter.ImportResult.Success -> {
+                    _reimportMessages.tryEmit("Comic restored")
+                    loadNovel()
+                }
+                is com.abhinavxt.novelforge.data.epub.EpubImporter.ImportResult.Error -> _reimportMessages.tryEmit(result.message)
+                else -> _reimportMessages.tryEmit("Could not re-import this file")
+            }
+        }
+    }
+
     private val _uiState = MutableStateFlow<NovelDetailUiState>(NovelDetailUiState.Loading)
     val uiState: StateFlow<NovelDetailUiState> = _uiState.asStateFlow()
 

@@ -152,6 +152,13 @@ interface NovelDao {
         uri: String?
     )
 
+    /** A comic's pages are back (re-extracted): clear the archive mark and refresh count and cover. */
+    @Query(
+        "UPDATE novels SET archivedAt = NULL, totalChapters = :totalChapters, " +
+                "coverUrl = COALESCE(:coverUrl, coverUrl) WHERE id = :novelId"
+    )
+    suspend fun markComicReimported(novelId: String, totalChapters: Int, coverUrl: String?)
+
     @Query("SELECT id FROM novels WHERE archivedAt IS NOT NULL")
     fun getArchivedNovelIds(): Flow<List<String>>
 
@@ -328,6 +335,9 @@ interface ChapterDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChapters(chapters: List<ChapterEntity>)
+
+    @Query("UPDATE chapters SET isDownloaded = 1, downloadedAt = :now WHERE novelId = :novelId")
+    suspend fun markAllDownloaded(novelId: String, now: Long)
 
     /** Adds only the chapters that have no row yet; existing rows keep their downloaded text. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
