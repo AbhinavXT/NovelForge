@@ -85,6 +85,9 @@ class EpubImporter(
         if (format == DocumentFormat.CBZ) {
             return@withContext MangaImporter(context, database).importCbz(uri, sourceUri)
         }
+        if (format == DocumentFormat.COMIC_ARCHIVE) {
+            return@withContext MangaImporter(context, database).importArchive(uri, sourceUri)
+        }
 
         // Hash only what we would actually import — hashing a PDF we are
         // about to reject reads the whole file to learn nothing.
@@ -167,6 +170,7 @@ class EpubImporter(
             DocumentFormat.MARKDOWN -> parseTextLike(uri, markdown = true)
             DocumentFormat.PDF,
             DocumentFormat.CBZ,
+            DocumentFormat.COMIC_ARCHIVE,
             DocumentFormat.UNSUPPORTED ->
                 ParseResult.Failed("Unsupported file type. Supported: .epub, .txt, .md")
         }

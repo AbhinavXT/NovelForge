@@ -245,10 +245,14 @@ object LibraryFolder {
                         // name, and asking the provider for a MIME type per
                         // file would undo the point of a single query.
                         val format = DocumentFormat.fromFileName(name)
-                        // Only .cbz counts as a comic here: a plain .zip in a
-                        // library folder is as likely to be a backup or download.
-                        val isComic = format == DocumentFormat.CBZ &&
-                            name.endsWith(".cbz", ignoreCase = true)
+                        // Only .cbz, .cbr and .cb7 count as comics here: a plain
+                        // .zip, .rar or .7z in a library folder is as likely to be
+                        // a backup or download.
+                        val isComic = (format == DocumentFormat.CBZ &&
+                            name.endsWith(".cbz", ignoreCase = true)) ||
+                            (format == DocumentFormat.COMIC_ARCHIVE &&
+                                (name.endsWith(".cbr", ignoreCase = true) ||
+                                    name.endsWith(".cb7", ignoreCase = true)))
                         if (format != DocumentFormat.EPUB &&
                             format != DocumentFormat.TEXT &&
                             format != DocumentFormat.MARKDOWN &&

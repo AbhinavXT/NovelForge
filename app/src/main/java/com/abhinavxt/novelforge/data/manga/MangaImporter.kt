@@ -23,7 +23,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
-import java.io.OutputStream
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.UUID
@@ -31,7 +30,7 @@ import java.util.zip.ZipFile
 import kotlin.coroutines.coroutineContext
 
 /**
- * Imports comics (CBZ/ZIP files and folders of images) as MANGA books.
+ * Imports comics (CBZ/ZIP, CBR/CB7 files and folders of images) as MANGA books.
  *
  * Pages are extracted to `filesDir/manga/<novelId>/<chapterNo>/<0001>.<ext>`;
  * [MangaPageEntity.fileName] is the path relative to the book directory
@@ -48,8 +47,17 @@ class MangaImporter(
     private val chapterDao = database.chapterDao()
     private val pageDao = database.mangaPageDao()
 
-    /** A readable file inside an archive or folder. [name] is its normalised relative path. */
-    private class Entry(val name: String, val size: Long, val open: () -> InputStream)
+    /**
+     * A readable file inside an archive or folder. [name] is its normalised relative path.
+     * [localFile] is set when the bytes already sit in a private staging file (RAR/7z
+     * extraction), so the pipeline can move it instead of copying it again.
+     */
+    private class Entry(
+        val name: String,
+        val size: Long,
+        val localFile: File? = null,
+        val open: () -> InputStream
+    )
 
     /**
      * Import a CBZ/ZIP file. The file is copied to the cache while hashing, so
@@ -57,18 +65,8 @@ class MangaImporter(
      * [sourceUri] is recorded on the book when the caller holds lasting access.
      */
     suspend fun importCbz(uri: Uri, sourceUri: String? = null): ImportResult =
-        withContext(Dispatchers.IO) {
-            val temp = File(context.cacheDir, "comic_import_${UUID.randomUUID()}.cbz")
-            val budget = newBudget()
+        importFile(uri, sourceUri, "cbz") { temp, fallbackTitle, hash, budget ->
             try {
-                val hash = copyWithHash(uri, temp, budget)
-                    ?: return@withContext ImportResult.Error("Could not read the file.")
-                novelDao.findByContentHash(hash)?.let { existing ->
-                    if (sourceUri != null) novelDao.linkImportedFile(existing.id, hash, sourceUri)
-                    return@withContext ImportResult.Duplicate(existing.title)
-                }
-                val displayName = DocumentFormat.displayName(context, uri)
-                val fallbackTitle = displayName.substringBeforeLast('.').ifBlank { "Comic" }
                 ZipFile(temp).use { zip ->
                     val entries = ArrayList<Entry>()
                     val all = zip.entries()
@@ -77,7 +75,7 @@ class MangaImporter(
                         val e = all.nextElement()
                         if (e.isDirectory) continue
                         if (++count > MAX_ENTRIES) {
-                            return@withContext ImportResult.Error(
+                            return@use ImportResult.Error(
                                 "This archive has too many files (limit $MAX_ENTRIES)."
                             )
                         }
@@ -86,21 +84,79 @@ class MangaImporter(
                     }
                     importEntries(entries, fallbackTitle, hash, sourceUri, budget)
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
             } catch (e: java.util.zip.ZipException) {
                 Logger.e(TAG, "Not a readable zip", e)
-                ImportResult.Error(
-                    "Could not open this file as a CBZ/ZIP archive. CBR and CB7 are not supported; " +
-                        "convert the comic to CBZ first."
-                )
-            } catch (e: Exception) {
-                Logger.e(TAG, "CBZ import failed", e)
-                ImportResult.Error("Import failed: ${e.message ?: "Unknown error"}")
-            } finally {
-                temp.delete()
+                ImportResult.Error("Could not open this file as a CBZ/ZIP archive.")
             }
         }
+
+    /**
+     * Import a CBR (RAR4/RAR5) or CB7 (7z) file with libarchive. Archives are read
+     * forward-only, so pages and ComicInfo.xml are first extracted to a private
+     * directory under the staging root and then fed through the same pipeline as CBZ.
+     */
+    suspend fun importArchive(uri: Uri, sourceUri: String? = null): ImportResult =
+        importFile(uri, sourceUri, "cbr") { temp, fallbackTitle, hash, budget ->
+            val rawDir = File(File(File(context.filesDir, "manga"), ".staging"), "raw-${UUID.randomUUID()}")
+            val ctx = coroutineContext
+            try {
+                val extracted = try {
+                    LibArchiveEntrySource(temp).use { source ->
+                        ArchiveExtractor.extract(source, rawDir, budget, MAX_ENTRIES) { ctx.ensureActive() }
+                    }
+                } catch (e: PasswordProtectedArchiveException) {
+                    return@importFile ImportResult.Error(e.message!!)
+                } catch (e: TooManyEntriesException) {
+                    return@importFile ImportResult.Error(e.message!!)
+                } catch (e: me.zhanghai.android.libarchive.ArchiveException) {
+                    Logger.e(TAG, "Not a readable archive", e)
+                    return@importFile ImportResult.Error(
+                        "Could not open this file as a CBR/CB7 archive. It may be corrupt or in an unsupported format."
+                    )
+                } catch (e: UnsatisfiedLinkError) {
+                    Logger.e(TAG, "libarchive unavailable", e)
+                    return@importFile ImportResult.Error("CBR/CB7 import is not available on this device.")
+                }
+                val entries = extracted.map { x ->
+                    Entry(x.name, x.file.length(), x.file) { x.file.inputStream() }
+                }
+                importEntries(entries, fallbackTitle, hash, sourceUri, budget)
+            } finally {
+                rawDir.deleteRecursively()
+            }
+        }
+
+    /**
+     * Copies [uri] to the cache while hashing, rejects duplicates, then runs [process]
+     * on the copy. The copy is always deleted.
+     */
+    private suspend fun importFile(
+        uri: Uri,
+        sourceUri: String?,
+        tempExt: String,
+        process: suspend (temp: File, fallbackTitle: String, hash: String, budget: ByteBudget) -> ImportResult
+    ): ImportResult = withContext(Dispatchers.IO) {
+        val temp = File(context.cacheDir, "comic_import_${UUID.randomUUID()}.$tempExt")
+        val budget = newBudget()
+        try {
+            val hash = copyWithHash(uri, temp, budget)
+                ?: return@withContext ImportResult.Error("Could not read the file.")
+            novelDao.findByContentHash(hash)?.let { existing ->
+                if (sourceUri != null) novelDao.linkImportedFile(existing.id, hash, sourceUri)
+                return@withContext ImportResult.Duplicate(existing.title)
+            }
+            val displayName = DocumentFormat.displayName(context, uri)
+            val fallbackTitle = displayName.substringBeforeLast('.').ifBlank { "Comic" }
+            process(temp, fallbackTitle, hash, budget)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.e(TAG, "Comic import failed", e)
+            ImportResult.Error("Import failed: ${e.message ?: "Unknown error"}")
+        } finally {
+            temp.delete()
+        }
+    }
 
     /**
      * Import a folder of images picked with the system folder picker
@@ -189,7 +245,10 @@ class MangaImporter(
             return ImportResult.Error("No images found. A comic needs .jpg, .png, .webp, .gif or .bmp pages.")
         }
 
-        val totalBytes = plans.sumOf { p -> p.paths.sumOf { bySize.getValue(it).size.coerceAtLeast(0) } }
+        // Entries already on disk in a private file are moved, not copied, so they need no more space.
+        val totalBytes = plans.sumOf { p ->
+            p.paths.sumOf { path -> bySize.getValue(path).let { if (it.localFile != null) 0L else it.size.coerceAtLeast(0) } }
+        }
         val mangaRoot = File(context.filesDir, "manga")
         mangaRoot.mkdirs()
         if (totalBytes > budget.remaining) {
@@ -227,8 +286,11 @@ class MangaImporter(
                     val out = File(staging, rel)
                     out.parentFile!!.mkdirs()
                     digest?.update(path.toByteArray(Charsets.UTF_8))
-                    entry.open().use { input ->
-                        FileOutputStream(out).use { os -> copyLimited(input, os, digest, budget) }
+                    val moved = digest == null && entry.localFile?.renameTo(out) == true
+                    if (!moved) {
+                        entry.open().use { input ->
+                            FileOutputStream(out).use { os -> copyLimited(input, os, digest, budget) }
+                        }
                     }
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeFile(out.absolutePath, bounds)
@@ -321,21 +383,6 @@ class MangaImporter(
         return ByteBudget((root.usableSpace - SPACE_MARGIN).coerceAtLeast(0))
     }
 
-    /** Copies at most [MAX_ENTRY_BYTES] per entry and counts every byte against [budget]. */
-    private fun copyLimited(input: InputStream, out: OutputStream, digest: MessageDigest?, budget: ByteBudget) {
-        val buf = ByteArray(16 * 1024)
-        var total = 0L
-        while (true) {
-            val n = input.read(buf)
-            if (n < 0) break
-            total += n
-            budget.consume(n.toLong())
-            if (total > MAX_ENTRY_BYTES) throw java.io.IOException("A page is larger than the 64 MB limit")
-            digest?.update(buf, 0, n)
-            out.write(buf, 0, n)
-        }
-    }
-
     private fun copyWithHash(uri: Uri, dest: File, budget: ByteBudget): String? {
         val digest = MessageDigest.getInstance("SHA-256")
         val stream = context.contentResolver.openInputStream(uri) ?: return null
@@ -407,7 +454,6 @@ class MangaImporter(
     companion object {
         private const val TAG = "MangaImporter"
         private const val MAX_ENTRIES = 20_000
-        private const val MAX_ENTRY_BYTES = 64L * 1024 * 1024
         private const val MAX_COMIC_INFO_BYTES = 1L * 1024 * 1024
         private const val MAX_DEPTH = 10
         private const val SPACE_MARGIN = 50L * 1024 * 1024
