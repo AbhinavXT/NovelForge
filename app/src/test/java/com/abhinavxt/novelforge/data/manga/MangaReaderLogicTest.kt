@@ -314,4 +314,97 @@ class MangaReaderLogicTest {
         assertEquals(400f to 800f, fitSize(400f, 1000f, 0.5f))
         assertEquals(500f to 1000f, fitSize(1000f, 1000f, 0.5f))
     }
+
+    // ── per-book spread direction ──
+
+    @Test fun parseAcceptsEveryModeIncludingLegacySpread() {
+        for (m in MangaReaderMode.entries) assertEquals(m, MangaReaderMode.parse(m.name))
+        assertEquals(MangaReaderMode.SPREAD, MangaReaderMode.parse("SPREAD"))
+        assertEquals(MangaReaderMode.SPREAD_RTL, MangaReaderMode.parse("SPREAD_RTL"))
+        assertEquals(MangaReaderMode.SPREAD_LTR, MangaReaderMode.parse("SPREAD_LTR"))
+        assertEquals(null, MangaReaderMode.parse("spread_rtl"))
+    }
+
+    @Test fun isSpreadCoversAllSpreadVariantsOnly() {
+        assertEquals(
+            setOf(MangaReaderMode.SPREAD, MangaReaderMode.SPREAD_RTL, MangaReaderMode.SPREAD_LTR),
+            MangaReaderMode.entries.filter { it.isSpread }.toSet()
+        )
+    }
+
+    @Test fun spreadDirectionResolution() {
+        assertEquals(true, spreadRtlFor(MangaReaderMode.SPREAD_RTL, false))
+        assertEquals(false, spreadRtlFor(MangaReaderMode.SPREAD_LTR, true))
+        assertEquals(true, spreadRtlFor(MangaReaderMode.SPREAD, true))
+        assertEquals(false, spreadRtlFor(MangaReaderMode.SPREAD, false))
+        assertEquals(false, spreadRtlFor(MangaReaderMode.SPREAD, null))
+    }
+
+    @Test fun switchingToSpreadKeepsThePagedDirection() {
+        assertEquals(MangaReaderMode.SPREAD_RTL, pickSpreadMode(MangaReaderMode.SPREAD, MangaReaderMode.PAGED_RTL, false))
+        assertEquals(MangaReaderMode.SPREAD_LTR, pickSpreadMode(MangaReaderMode.SPREAD, MangaReaderMode.PAGED_LTR, true))
+        assertEquals(MangaReaderMode.SPREAD_RTL, pickSpreadMode(MangaReaderMode.SPREAD, MangaReaderMode.WEBTOON, true))
+        assertEquals(MangaReaderMode.SPREAD_LTR, pickSpreadMode(MangaReaderMode.SPREAD, MangaReaderMode.WEBTOON, null))
+        assertEquals(MangaReaderMode.SPREAD_LTR, pickSpreadMode(MangaReaderMode.SPREAD_LTR, MangaReaderMode.PAGED_RTL, true))
+        assertEquals(MangaReaderMode.PAGED_RTL, pickSpreadMode(MangaReaderMode.PAGED_RTL, MangaReaderMode.SPREAD_LTR, false))
+    }
+
+    @Test fun booksKeepTheirOwnSpreadDirection() {
+        val global: Boolean? = null
+        val bookA = pickSpreadMode(MangaReaderMode.SPREAD, MangaReaderMode.PAGED_RTL, global)
+        val bookB = pickSpreadMode(MangaReaderMode.SPREAD, MangaReaderMode.PAGED_LTR, global)
+        assertEquals(true, spreadRtlFor(bookA, global))
+        assertEquals(false, spreadRtlFor(bookB, global))
+    }
+
+    @Test fun spreadRtlModeReversesSideTaps() {
+        assertEquals(MangaTap.NEXT, mangaTapAction(0.1f, 0.5f, MangaReaderMode.SPREAD_RTL, TapZoneLayout.SIDES))
+        assertEquals(MangaTap.NEXT, mangaTapAction(0.9f, 0.5f, MangaReaderMode.SPREAD_LTR, TapZoneLayout.SIDES))
+    }
+
+    @Test fun narrowScreenFallbackUsesSpreadDirection() {
+        assertEquals(MangaReaderMode.PAGED_RTL, effectiveMangaMode(MangaReaderMode.SPREAD_RTL, 400f, 800f, true))
+        assertEquals(MangaReaderMode.PAGED_LTR, effectiveMangaMode(MangaReaderMode.SPREAD_LTR, 400f, 800f, false))
+        assertEquals(MangaReaderMode.SPREAD_RTL, effectiveMangaMode(MangaReaderMode.SPREAD_RTL, 800f, 400f, true))
+    }
+
+    @Test fun fallbackKeepsTheShownPageWhenSpreadsDoNotFit() {
+        val s = listOf(Spread(0, 1), Spread(1, 2), Spread(3, 2))
+        assertEquals(4 to 0f, positionForMode(4, 0f, MangaReaderMode.PAGED_LTR, MangaReaderMode.SPREAD_LTR, s, spreadsActive = false))
+        assertEquals(3 to 0f, positionForMode(4, 0f, MangaReaderMode.PAGED_LTR, MangaReaderMode.SPREAD_LTR, s, spreadsActive = true))
+        assertTrue(spreadFits(800f, 400f))
+        assertTrue(spreadFits(500f, 900f).not())
+        assertTrue(spreadFits(600f, 900f))
+    }
+
+    // ── tap decisions ──
+
+    @Test fun sideTapsActImmediatelyOnlyWhenNotZoomed() {
+        assertTrue(tapActsImmediately(MangaTap.NEXT, false))
+        assertTrue(tapActsImmediately(MangaTap.PREVIOUS, false))
+        assertTrue(!tapActsImmediately(MangaTap.MENU, false))
+        assertTrue(!tapActsImmediately(MangaTap.NEXT, true))
+        assertTrue(!tapActsImmediately(MangaTap.PREVIOUS, true))
+    }
+
+    @Test fun onlyMenuTapActsAfterDoubleTapTimeout() {
+        assertTrue(deferredTapActs(MangaTap.MENU))
+        assertTrue(!deferredTapActs(MangaTap.NEXT))
+        assertTrue(!deferredTapActs(MangaTap.PREVIOUS))
+    }
+
+    @Test fun doubleTapZoomsInCentreOnlyAndResetsAnywhereWhenZoomed() {
+        assertTrue(doubleTapActs(MangaTap.MENU, false))
+        assertTrue(!doubleTapActs(MangaTap.NEXT, false))
+        assertTrue(!doubleTapActs(MangaTap.PREVIOUS, false))
+        assertTrue(doubleTapActs(MangaTap.NEXT, true))
+        assertTrue(doubleTapActs(MangaTap.PREVIOUS, true))
+        assertTrue(doubleTapActs(MangaTap.MENU, true))
+    }
+
+    @Test fun disabledTapZonesMakeEverywhereTheZoomZone() {
+        val a = mangaTapAction(0.05f, 0.5f, MangaReaderMode.PAGED_RTL, TapZoneLayout.DISABLED)
+        assertTrue(doubleTapActs(a, false))
+        assertTrue(!tapActsImmediately(a, false))
+    }
 }

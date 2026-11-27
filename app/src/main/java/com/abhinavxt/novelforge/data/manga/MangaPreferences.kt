@@ -13,7 +13,7 @@ class MangaPreferences(context: Context) {
             if (value == null) remove(KEY_DEFAULT_MODE) else putString(KEY_DEFAULT_MODE, value)
         }.apply()
 
-    /** Direction of two-page spreads for books without their own right-to-left hint; null = never chosen. */
+    /** Fallback direction for legacy plain-SPREAD data; new spread choices store SPREAD_RTL or SPREAD_LTR per book. Null = never chosen. */
     var spreadRtl: Boolean?
         get() = if (prefs.contains(KEY_SPREAD_RTL)) prefs.getBoolean(KEY_SPREAD_RTL, false) else null
         set(value) = prefs.edit().apply {

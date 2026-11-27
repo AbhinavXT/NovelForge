@@ -95,7 +95,7 @@ data class NovelEntity(
     /** [ContentType.NOVEL] (text) or [ContentType.MANGA] (page images). NEW in v32. */
     val contentType: String = ContentType.NOVEL,
 
-    /** Manga reader mode (WEBTOON, PAGED_RTL, PAGED_LTR, SPREAD); null follows the app default. NEW in v32. */
+    /** Manga reader mode (WEBTOON, PAGED_RTL, PAGED_LTR, SPREAD_RTL, SPREAD_LTR, legacy SPREAD); null follows the app default. NEW in v32. */
     val readerMode: String? = null
 )
 

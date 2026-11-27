@@ -28,7 +28,6 @@ import com.abhinavxt.novelforge.data.manga.effectiveMangaMode
 import com.abhinavxt.novelforge.data.manga.spreadIndexOf
 import com.abhinavxt.novelforge.ui.components.MangaZoomState
 import com.abhinavxt.novelforge.ui.components.mangaZoomGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -74,6 +73,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.runtime.derivedStateOf
+import com.abhinavxt.novelforge.data.manga.deferredTapActs
+import com.abhinavxt.novelforge.data.manga.doubleTapActs
+import com.abhinavxt.novelforge.data.manga.spreadFits
+import com.abhinavxt.novelforge.data.manga.tapActsImmediately
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -165,8 +174,8 @@ private fun MangaReaderContent(
     state: MangaReaderUiState.Ready,
     settings: ReaderSettings,
     onPosition: (index: Int, offset: Float, atEnd: Boolean) -> Unit,
-    onSetMode: (MangaReaderMode, Boolean) -> Unit,
-    onSpreadOptions: (rtl: Boolean?, coverAlone: Boolean?, shift: Boolean?) -> Unit,
+    onSetMode: (MangaReaderMode, Boolean, Boolean) -> Unit,
+    onSpreadOptions: (rtl: Boolean?, coverAlone: Boolean?, shift: Boolean?, spreadsFit: Boolean) -> Unit,
     onBackClick: () -> Unit
 ) {
     var chromeVisible by remember { mutableStateOf(false) }
@@ -192,6 +201,16 @@ private fun MangaReaderContent(
         onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
     }
 
+    // Bring the bars back as soon as the reader starts to leave, not only once it is disposed (which
+    // happens after the exit transition).
+    val leave = {
+        (view.context as? android.app.Activity)?.window?.let {
+            WindowInsetsControllerCompat(it, view).show(WindowInsetsCompat.Type.systemBars())
+        }
+        onBackClick()
+    }
+    BackHandler(onBack = leave)
+
     DisposableEffect(settings.keepScreenOn) {
         view.keepScreenOn = settings.keepScreenOn
         onDispose { view.keepScreenOn = false }
@@ -209,9 +228,10 @@ private fun MangaReaderContent(
         val density = androidx.compose.ui.platform.LocalDensity.current
         val widthPx = with(density) { maxWidth.roundToPx() }
         val heightPx = with(density) { maxHeight.roundToPx() }
+        val fits = spreadFits(maxWidth.value, maxHeight.value)
         val mode = effectiveMangaMode(state.mode, maxWidth.value, maxHeight.value, state.spreadRtl)
         val spreads = remember(state.pages, mode, state.coverAlone, state.spreadShift) {
-            if (mode == MangaReaderMode.SPREAD) buildSpreads(state.pages, state.coverAlone, state.spreadShift)
+            if (mode.isSpread) buildSpreads(state.pages, state.coverAlone, state.spreadShift)
             else state.pages.indices.map { Spread(it, 1) }
         }
 
@@ -234,7 +254,7 @@ private fun MangaReaderContent(
                 novelId = novelId,
                 state = state,
                 spreads = spreads,
-                rtl = mode == MangaReaderMode.PAGED_RTL || (mode == MangaReaderMode.SPREAD && state.spreadRtl),
+                rtl = mode == MangaReaderMode.PAGED_RTL || (mode.isSpread && state.spreadRtl),
                 startPage = start.first,
                 settings = settings,
                 widthPx = widthPx,
@@ -260,7 +280,7 @@ private fun MangaReaderContent(
                     .statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBackClick) {
+                IconButton(onClick = leave) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                 }
                 Column(Modifier.weight(1f)) {
@@ -303,8 +323,8 @@ private fun MangaReaderContent(
             MangaModeSheet(
                 state = state,
                 onDismiss = { showModeSheet = false },
-                onSetMode = onSetMode,
-                onSpreadOptions = onSpreadOptions
+                onSetMode = { m, d -> onSetMode(m, d, fits) },
+                onSpreadOptions = { r, c, sh -> onSpreadOptions(r, c, sh, fits) }
             )
         }
         }
@@ -452,6 +472,8 @@ private fun PagedReader(
     val tapMode = if (rtl) MangaReaderMode.PAGED_RTL else MangaReaderMode.PAGED_LTR
     val pagerState: PagerState = rememberPagerState(initialPage = spreadIndexOf(spreads, startPage)) { spreads.size }
     val zoom = remember { MangaZoomState() }
+    // Read through derivedStateOf so the pager recomposes only when this flips, not on every pinch frame.
+    val scrollEnabled by remember(zoom) { derivedStateOf { !zoom.zoomed } }
 
     LaunchedEffect(pagerState) {
         val queued = HashSet<Int>()
@@ -483,7 +505,7 @@ private fun PagedReader(
         state = pagerState,
         reverseLayout = rtl,
         // Swiping between pages only at 1x; zoomed, a drag pans the page instead.
-        userScrollEnabled = !zoom.zoomed,
+        userScrollEnabled = scrollEnabled,
         modifier = Modifier.fillMaxSize(),
         key = { spreads[it].let { sp -> state.pages[sp.first].let { p -> "${p.chapterId}:${p.pageIndex}:${sp.count}" } } }
     ) { si ->
@@ -558,7 +580,9 @@ private fun pageRequest(
 
 /**
  * Tap detector for the thirds layout (the action is already direction-resolved) plus double-tap zoom.
- * While zoomed only the menu zone responds, so a tap never turns the page under a zoomed view.
+ * At 1x a side-zone tap acts the moment the finger lifts; only the centre zone waits out the double-tap
+ * timeout (menu toggle vs. zoom in). Zoomed, a double tap anywhere resets the zoom and side taps do
+ * nothing, so a tap never turns the page under a zoomed view.
  */
 private fun Modifier.mangaTaps(
     zoom: MangaZoomState,
@@ -568,18 +592,35 @@ private fun Modifier.mangaTaps(
     lockY: Boolean,
     onTap: (MangaTap) -> Unit
 ): Modifier = pointerInput(zoom, mode, settings.tapZoneLayout, aspect, lockY) {
-    detectTapGestures(
-        onDoubleTap = { zoom.toggle(it, size.width.toFloat(), size.height.toFloat(), aspect, lockY) },
-        onTap = { offset ->
-            val action = mangaTapAction(
-                xFrac = offset.x / size.width,
-                yFrac = offset.y / size.height,
-                mode = mode,
-                layout = settings.tapZoneLayout
-            )
-            if (!zoom.zoomed || action == MangaTap.MENU) onTap(action)
+    awaitEachGesture {
+        awaitFirstDown()
+        val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+        val action = mangaTapAction(
+            xFrac = up.position.x / size.width,
+            yFrac = up.position.y / size.height,
+            mode = mode,
+            layout = settings.tapZoneLayout
+        )
+        val zoomed = zoom.zoomed
+        if (tapActsImmediately(action, zoomed)) {
+            up.consume()
+            onTap(action)
+            return@awaitEachGesture
         }
-    )
+        up.consume()
+        val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
+            awaitFirstDown()
+            waitForUpOrCancellation()
+        }
+        if (second != null) {
+            second.consume()
+            if (doubleTapActs(action, zoomed)) {
+                zoom.toggle(second.position, size.width.toFloat(), size.height.toFloat(), aspect, lockY)
+            }
+        } else if (deferredTapActs(action)) {
+            onTap(action)
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -596,22 +637,24 @@ private fun MangaModeSheet(
         MangaReaderMode.PAGED_LTR to "Paged, left to right",
         MangaReaderMode.SPREAD to "Two-page spread"
     )
+    // Any spread variant selects the single "Two-page spread" row.
+    val selected = { m: MangaReaderMode -> if (m == MangaReaderMode.SPREAD) state.mode.isSpread else state.mode == m }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Text("Reading mode", style = MaterialTheme.typography.titleMedium)
             options.forEach { (mode, label) ->
                 Row(
                     Modifier.fillMaxWidth()
-                        .selectable(selected = state.mode == mode, role = Role.RadioButton) { onSetMode(mode, false) }
+                        .selectable(selected = selected(mode), role = Role.RadioButton) { onSetMode(mode, false) }
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    RadioButton(selected = state.mode == mode, onClick = null)
+                    RadioButton(selected = selected(mode), onClick = null)
                     Spacer(Modifier.width(12.dp))
                     Text(label)
                 }
             }
-            if (state.mode == MangaReaderMode.SPREAD) {
+            if (state.mode.isSpread) {
                 Text(
                     "Spreads are used when the screen is landscape or wide; otherwise pages show one at a time.",
                     style = MaterialTheme.typography.bodySmall

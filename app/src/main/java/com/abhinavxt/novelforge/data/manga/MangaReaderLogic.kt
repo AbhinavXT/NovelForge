@@ -9,7 +9,12 @@ import kotlin.math.roundToInt
 
 /** How the manga reader lays pages out. Stored by name in NovelEntity.readerMode / MangaPreferences. */
 enum class MangaReaderMode {
-    WEBTOON, PAGED_LTR, PAGED_RTL, SPREAD;
+    WEBTOON, PAGED_LTR, PAGED_RTL,
+
+    /** Two-page spread; plain SPREAD is the legacy name and takes its direction from the app default. */
+    SPREAD, SPREAD_RTL, SPREAD_LTR;
+
+    val isSpread: Boolean get() = this == SPREAD || this == SPREAD_RTL || this == SPREAD_LTR
 
     companion object {
         fun parse(name: String?): MangaReaderMode? =
@@ -19,6 +24,33 @@ enum class MangaReaderMode {
         fun resolve(book: String?, global: String?): MangaReaderMode =
             parse(book) ?: parse(global) ?: WEBTOON
     }
+}
+
+/**
+ * Direction of spreads in [mode]: SPREAD_RTL / SPREAD_LTR carry their own; plain SPREAD (old data)
+ * follows [defaultRtl], the app-wide fallback (null = never chosen = left to right).
+ */
+fun spreadRtlFor(mode: MangaReaderMode, defaultRtl: Boolean?): Boolean = when (mode) {
+    MangaReaderMode.SPREAD_RTL -> true
+    MangaReaderMode.SPREAD_LTR -> false
+    MangaReaderMode.SPREAD -> defaultRtl == true
+    else -> false
+}
+
+/**
+ * The mode to store when the user asks for [requested]. Asking for a spread without a direction keeps
+ * the direction of [previous] (a paged or spread mode); a webtoon [previous] falls back to [defaultRtl].
+ * Any other request is returned unchanged.
+ */
+fun pickSpreadMode(requested: MangaReaderMode, previous: MangaReaderMode, defaultRtl: Boolean?): MangaReaderMode {
+    if (requested == MangaReaderMode.SPREAD_RTL || requested == MangaReaderMode.SPREAD_LTR) return requested
+    if (requested != MangaReaderMode.SPREAD) return requested
+    val rtl = when (previous) {
+        MangaReaderMode.PAGED_RTL, MangaReaderMode.SPREAD_RTL -> true
+        MangaReaderMode.PAGED_LTR, MangaReaderMode.SPREAD_LTR -> false
+        else -> defaultRtl == true
+    }
+    return if (rtl) MangaReaderMode.SPREAD_RTL else MangaReaderMode.SPREAD_LTR
 }
 
 /**
@@ -181,7 +213,7 @@ fun mangaTapAction(
             else -> MangaTap.MENU
         }
     } else {
-        val rtl = mode == MangaReaderMode.PAGED_RTL
+        val rtl = mode == MangaReaderMode.PAGED_RTL || mode == MangaReaderMode.SPREAD_RTL
         when {
             xFrac < 1f / 3f -> if (rtl) MangaTap.NEXT else MangaTap.PREVIOUS
             xFrac > 2f / 3f -> if (rtl) MangaTap.PREVIOUS else MangaTap.NEXT
@@ -189,6 +221,18 @@ fun mangaTapAction(
         }
     }
 }
+
+/** True when a first tap acts at once on release: only page turns / scrolls, and only at 1x. */
+fun tapActsImmediately(action: MangaTap, zoomed: Boolean): Boolean = !zoomed && action != MangaTap.MENU
+
+/** True when a single tap that waited out the double-tap timeout should act (zoomed, only the menu zone). */
+fun deferredTapActs(action: MangaTap): Boolean = action == MangaTap.MENU
+
+/**
+ * Whether a double tap does anything: zoomed, anywhere resets the zoom; at 1x, only the centre (menu)
+ * zone zooms in, so the side zones never delay or swallow a page turn.
+ */
+fun doubleTapActs(action: MangaTap, zoomed: Boolean): Boolean = zoomed || action == MangaTap.MENU
 
 // ───────────── Decode size limits ─────────────
 
@@ -299,16 +343,20 @@ fun positionForMode(
     offset: Float,
     from: MangaReaderMode,
     to: MangaReaderMode,
-    spreads: List<Spread>
+    spreads: List<Spread>,
+    spreadsActive: Boolean = true
 ): Pair<Int, Float> = when {
-    to == MangaReaderMode.SPREAD -> spreadFirstPage(spreads, spreadIndexOf(spreads, index)) to 0f
+    to.isSpread && spreadsActive -> spreadFirstPage(spreads, spreadIndexOf(spreads, index)) to 0f
     from == MangaReaderMode.WEBTOON && to == MangaReaderMode.WEBTOON -> index to offset
     else -> index to 0f
 }
 
-/** Spreads need room: landscape or at least 600dp wide; otherwise single paging in the same direction. */
+/** Spreads need room: landscape or at least 600dp wide. */
+fun spreadFits(widthDp: Float, heightDp: Float): Boolean = widthDp > heightDp || widthDp >= 600f
+
+/** Without room for spreads, single paging in the same direction ([spreadRtl] = direction of the spread mode). */
 fun effectiveMangaMode(mode: MangaReaderMode, widthDp: Float, heightDp: Float, spreadRtl: Boolean): MangaReaderMode =
-    if (mode == MangaReaderMode.SPREAD && !(widthDp > heightDp || widthDp >= 600f)) {
+    if (mode.isSpread && !spreadFits(widthDp, heightDp)) {
         if (spreadRtl) MangaReaderMode.PAGED_RTL else MangaReaderMode.PAGED_LTR
     } else mode
 
