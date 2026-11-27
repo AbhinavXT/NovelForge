@@ -80,11 +80,11 @@ class MangaEpubProbeTest {
     private fun pages(r: MangaEpubProbe.Result) = r.chapters.flatMap { it.paths }
 
     @Test
-    fun `fixed layout is a comic even with captions, pages in spine order`() {
+    fun `fixed layout is a comic with short captions, pages in spine order`() {
         val docs = listOf(
-            imgDoc("Text/c.xhtml", "../Images/z-last.png", "A fairly long caption that is well over forty characters, for sure."),
-            imgDoc("Text/a.xhtml", "../Images/a-first.png", "Another long caption that is well over forty characters, easily."),
-            imgDoc("Text/b.xhtml", "../Images/m-mid.png", "A third long caption that is well over forty characters, yes.")
+            imgDoc("Text/c.xhtml", "../Images/z-last.png", "Short caption one"),
+            imgDoc("Text/a.xhtml", "../Images/a-first.png", "Short caption two"),
+            imgDoc("Text/b.xhtml", "../Images/m-mid.png", "Short caption three")
         )
         val zip = build(
             docs, listOf("Images/z-last.png", "Images/a-first.png", "Images/m-mid.png"),
@@ -222,5 +222,38 @@ class MangaEpubProbeTest {
         val f = File.createTempFile("notepub", ".zip").also { it.deleteOnExit() }
         ZipOutputStream(f.outputStream()).use { it.putNextEntry(ZipEntry("a.txt")); it.write(1); it.closeEntry() }
         assertNull(MangaEpubProbe.probe(ZipFile(f)))
+    }
+
+    @Test
+    fun `fixed layout picture book with real text per page is not a comic`() {
+        val text = "Once upon a time a small fox walked through the forest and met a friendly owl."
+        val docs = (1..6).map { Doc("Text/p$it.xhtml", page("""<p>$text</p><img src="../Images/$it.png" alt=""/>""")) }
+        val zip = build(docs, comicImages(6), metaExtra = """<meta property="rendition:layout">pre-paginated</meta>""")
+        assertNull(MangaEpubProbe.probe(zip))
+    }
+
+    @Test
+    fun `fixed layout with half the pages image-only is a comic`() {
+        val text = "Once upon a time a small fox walked through the forest and met a friendly owl."
+        val docs = comicDocs(3) + (4..6).map { Doc("Text/p$it.xhtml", page("""<p>$text</p><img src="../Images/$it.png" alt=""/>""")) }
+        val zip = build(docs, comicImages(6), metaExtra = """<meta property="rendition:layout">pre-paginated</meta>""")
+        assertNotNull(MangaEpubProbe.probe(zip))
+    }
+
+    @Test
+    fun `long flowable text book bails out early and returns null`() {
+        val long = "Words ".repeat(600)
+        val docs = (1..50).map { Doc("Text/c$it.xhtml", page("<p>$long</p>")) }
+        assertNull(MangaEpubProbe.probe(build(docs, emptyList())))
+    }
+
+    @Test
+    fun `isComic rule`() {
+        assertTrue(MangaEpubProbe.isComic(true, 5, 10, 99999))
+        assertFalse(MangaEpubProbe.isComic(true, 4, 10, 0))
+        assertTrue(MangaEpubProbe.isComic(false, 8, 10, 100))
+        assertFalse(MangaEpubProbe.isComic(false, 8, 10, 2000))
+        assertFalse(MangaEpubProbe.isComic(false, 7, 10, 0))
+        assertFalse(MangaEpubProbe.isComic(false, 0, 0, 0))
     }
 }

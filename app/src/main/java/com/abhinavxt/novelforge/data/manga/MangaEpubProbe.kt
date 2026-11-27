@@ -14,9 +14,10 @@ import javax.xml.parsers.DocumentBuilderFactory
  * and the spine XHTML files are read, each size-capped; image bytes are never touched, so
  * the check is cheap enough to run on every EPUB import.
  *
- * Manga when the package says `rendition:layout = pre-paginated`, or when at least
- * [IMAGE_ONLY_SHARE] of the spine documents hold at most [MAX_PAGE_TEXT] characters of text
- * and exactly one image, and the whole book holds under [MAX_BOOK_TEXT] characters.
+ * A pre-paginated book is a comic when at least [FIXED_IMAGE_SHARE] of its spine documents are
+ * image-only (at most [MAX_PAGE_TEXT] characters of text and exactly one image), so a fixed-layout
+ * picture book with real paragraphs stays a text book. A flowable book is a comic when at least
+ * [IMAGE_ONLY_SHARE] are image-only and the whole book holds under [MAX_BOOK_TEXT] characters.
  * An illustrated light novel (real paragraphs between pictures) stays a text book.
  */
 object MangaEpubProbe {
@@ -24,6 +25,7 @@ object MangaEpubProbe {
     const val MAX_PAGE_TEXT = 40
     const val MAX_BOOK_TEXT = 2000
     const val IMAGE_ONLY_SHARE = 0.8
+    const val FIXED_IMAGE_SHARE = 0.5
     private const val MAX_DOC_BYTES = 2 * 1024 * 1024
     private const val MAX_XML_BYTES = 4 * 1024 * 1024
     private const val MAX_ENTRIES = 20_000
@@ -50,6 +52,18 @@ object MangaEpubProbe {
         probeUnsafe(zip)
     } catch (e: Exception) {
         null
+    } catch (e: OutOfMemoryError) {
+        null
+    } catch (e: StackOverflowError) {
+        null
+    }
+
+    /** The comic decision, kept pure so it can be tested on its own. */
+    internal fun isComic(prePaginated: Boolean, imageOnlyDocs: Int, readable: Int, totalText: Long): Boolean {
+        if (readable == 0) return false
+        val share = imageOnlyDocs.toDouble() / readable
+        return if (prePaginated) share >= FIXED_IMAGE_SHARE
+        else share >= IMAGE_ONLY_SHARE && totalText < MAX_BOOK_TEXT
     }
 
     private fun probeUnsafe(zip: ZipFile): Result? {
@@ -91,12 +105,24 @@ object MangaEpubProbe {
         var totalText = 0L
         var imageOnlyDocs = 0
         var readable = 0
-        for (item in spineItems) {
-            val key = resolve(names, opfDir, item.href) ?: continue
+        // Readable docs are those whose entry exists; counted up front so the bail-out can use the total.
+        val spineKeys = spineItems.mapNotNull { resolve(names, opfDir, it.href) }
+        for (key in spineKeys) {
+            if (!prePaginated) {
+                // Early bail-out: too many text documents, or too much text, can no longer be a comic.
+                val textDocs = readable - imageOnlyDocs
+                if (totalText >= MAX_BOOK_TEXT || textDocs * 5 > spineKeys.size) return null
+            }
             val bytes = readEntry(zip, key, MAX_DOC_BYTES)
             readable++
             if (bytes == null) { totalText += MAX_DOC_BYTES; docs.add(Doc(key, emptyList())); continue }
-            val html = Jsoup.parse(ComicInfo.decodeXml(bytes))
+            val html = try {
+                Jsoup.parse(ComicInfo.decodeXml(bytes))
+            } catch (e: OutOfMemoryError) {
+                return null
+            } catch (e: StackOverflowError) {
+                return null
+            }
             val root = html.body()
             val textLen = root.text().trim().length
             totalText += textLen
@@ -114,9 +140,7 @@ object MangaEpubProbe {
         }
         if (readable == 0) return null
 
-        val isManga = prePaginated ||
-            (imageOnlyDocs.toDouble() / readable >= IMAGE_ONLY_SHARE && totalText < MAX_BOOK_TEXT)
-        if (!isManga) return null
+        if (!isComic(prePaginated, imageOnlyDocs, readable, totalText)) return null
 
         // Pages in spine order; a picture shown twice is one page.
         val pagePaths = ArrayList<String>()
