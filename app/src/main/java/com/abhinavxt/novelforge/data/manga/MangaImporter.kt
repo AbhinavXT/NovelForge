@@ -82,7 +82,7 @@ class MangaImporter(
                         val path = ComicLayout.safePath(e.name) ?: continue
                         entries.add(Entry(path, e.size) { zip.getInputStream(e) })
                     }
-                    importEntries(entries, fallbackTitle, hash, sourceUri, budget, existing)
+                    importEntries(entries, fallbackTitle, hash, sourceUri, budget, existing = existing)
                 }
             } catch (e: java.util.zip.ZipException) {
                 Logger.e(TAG, "Not a readable zip", e)
@@ -112,7 +112,7 @@ class MangaImporter(
                     val path = ComicLayout.safePath(e.name) ?: continue
                     entries.add(Entry(path, e.size) { zip.getInputStream(e) })
                 }
-                importEntries(entries, fallbackTitle, fileHash, sourceUri, newBudget(), probe)
+                importEntries(entries, fallbackTitle, fileHash, sourceUri, newBudget(), epub = probe)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -153,7 +153,7 @@ class MangaImporter(
                 val entries = extracted.map { x ->
                     Entry(x.name, x.file.length(), x.file) { x.file.inputStream() }
                 }
-                importEntries(entries, fallbackTitle, hash, sourceUri, budget, existing)
+                importEntries(entries, fallbackTitle, hash, sourceUri, budget, existing = existing)
             } finally {
                 rawDir.deleteRecursively()
             }
