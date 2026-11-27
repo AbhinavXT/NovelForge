@@ -137,10 +137,14 @@ class RoomSyncStore(
                     // The progress row needs a chapter id; an online book's ids come from its source,
                     // so without the fetched chapter row there is nothing to point at yet.
                     val ch = db.chapterDao().getChapterRefByNumber(id, n) ?: return null
+                    // A webtoon's scroll fraction is not on the wire; keep it when the incoming
+                    // position is the very chapter and page this device is already on.
+                    val local = db.readingProgressDao().getProgress(id)
                     db.readingProgressDao().saveProgress(
                         ReadingProgressEntity(
                             id, ch.id, n, para, p.int("chaptersRead") ?: 0,
                             p.long("lastReadAt") ?: System.currentTimeMillis(),
+                            pageOffset = keptPageOffset(local, ch.id, para),
                         )
                     )
                     AppliedRow(id, digest("progress", n, para))
@@ -597,3 +601,7 @@ class RoomSyncStore(
         return md.digest().take(8).joinToString("") { "%02x".format(it) }
     }
 }
+
+/** The local webtoon scroll fraction survives a progress apply that lands on the same chapter and page. */
+internal fun keptPageOffset(local: ReadingProgressEntity?, chapterId: String, paragraph: Int): Float =
+    if (local != null && local.currentChapterId == chapterId && local.paragraphIndex == paragraph) local.pageOffset else 0f

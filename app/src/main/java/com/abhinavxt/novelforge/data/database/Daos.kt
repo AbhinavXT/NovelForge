@@ -689,6 +689,20 @@ interface ReadingStatDao {
     @Query("SELECT COALESCE(SUM(readingTimeMs), 0) FROM reading_stats")
     suspend fun getTotalReadingTimeMs(): Long
 
+    /** Reading time over text books only: comic sessions carry no words and would drag WPM down. */
+    @Query(
+        "SELECT COALESCE(SUM(readingTimeMs), 0) FROM reading_stats " +
+                "WHERE novelId NOT IN (SELECT id FROM novels WHERE contentType = 'MANGA')"
+    )
+    suspend fun getTextReadingTimeMs(): Long
+
+    /** Words over text books only (see [getTextReadingTimeMs]). */
+    @Query(
+        "SELECT COALESCE(SUM(wordsRead), 0) FROM reading_stats " +
+                "WHERE novelId NOT IN (SELECT id FROM novels WHERE contentType = 'MANGA')"
+    )
+    suspend fun getTextWordsRead(): Int
+
     // Total chapters completed
     @Query("SELECT COUNT(*) FROM reading_stats")
     suspend fun getTotalChaptersCompleted(): Int

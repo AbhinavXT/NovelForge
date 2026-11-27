@@ -198,8 +198,9 @@ class ReadingStatsTracker(private val dao: ReadingStatDao) {
      * screen open without reading, or skipped through very quickly).
      */
     suspend fun getUserWPM(): Int = withContext(Dispatchers.IO) {
-        val totalWords = dao.getTotalWordsRead()
-        val totalTimeMs = dao.getTotalReadingTimeMs()
+        // Comic sessions count toward time read but not toward speed.
+        val totalWords = dao.getTextWordsRead()
+        val totalTimeMs = dao.getTextReadingTimeMs()
         val totalMinutes = totalTimeMs / 60_000.0
 
         // A minute or two (often idle, with the screen on) gave speeds like
