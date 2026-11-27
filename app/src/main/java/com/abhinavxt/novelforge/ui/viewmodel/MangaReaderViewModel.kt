@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -69,7 +71,9 @@ class MangaReaderViewModel(
     init {
         viewModelScope.launch { load() }
         viewModelScope.launch {
-            position.debounce(SAVE_DEBOUNCE_MS).collect { it?.let { p -> save(p) } }
+            // Debounce saves when the reader settles; sample saves during continuous scrolling.
+            merge(position.debounce(SAVE_DEBOUNCE_MS), position.sample(SAVE_INTERVAL_MS))
+                .collect { it?.let { p -> save(p) } }
         }
     }
 
@@ -112,8 +116,11 @@ class MangaReaderViewModel(
         }
     }
 
-    /** Called by the screen whenever the visible page (or scroll within it) changes. */
-    fun onPosition(index: Int, offset: Float) {
+    /**
+     * Called by the screen whenever the visible page (or scroll within it) changes. [atEnd] is true
+     * when the bottom of the book's last page is on screen.
+     */
+    fun onPosition(index: Int, offset: Float, atEnd: Boolean = false) {
         val ready = _state.value as? MangaReaderUiState.Ready ?: return
         val page = ready.pages.getOrNull(index) ?: return
         position.value = MangaPosition(index, offset)
@@ -122,7 +129,7 @@ class MangaReaderViewModel(
             // A manga session counts time only: there are no words to credit.
             viewModelScope.launch { statsTracker?.startSession(novelId, page.chapterId, "") }
         }
-        if (!finishedMarked && index == ready.pages.lastIndex) {
+        if (!finishedMarked && atEnd && index == ready.pages.lastIndex) {
             finishedMarked = true
             viewModelScope.launch { runCatching { repository.markFinished(novelId) } }
         }
@@ -155,6 +162,7 @@ class MangaReaderViewModel(
 
     companion object {
         private const val SAVE_DEBOUNCE_MS = 700L
+        private const val SAVE_INTERVAL_MS = 2000L
 
         fun provideFactory(
             novelId: String,

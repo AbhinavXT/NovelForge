@@ -147,4 +147,48 @@ class MangaReaderLogicTest {
         val f = mangaPageFile(java.io.File("/data/files"), "local_ab", "3/0001.jpg")
         assertEquals("/data/files/manga/local_ab/3/0001.jpg", f.path)
     }
+
+    // ── decode caps ──
+
+    @Test fun hugePngIsSampledDown() {
+        // 4000x6000 on a 1080x2400 screen: 24M px > 3 screens (7.8M), so at least 2.
+        val s = decodeSampleSize(4000, 6000, 2160, 1080, 2400)
+        assertEquals(2, s)
+        assertTrue((4000L / s) * (6000L / s) <= 3L * 1080 * 2400)
+    }
+
+    @Test fun stripSliceRespectsSideCap() {
+        // A whole 1080x20000 strip decoded at once must have sides <= 4096.
+        val s = decodeSampleSize(1080, 20_000, 1080, 1080, 2400)
+        assertEquals(8, s)
+        assertTrue(20_000 / s <= MAX_DECODE_SIDE)
+    }
+
+    @Test fun smallPageIsUnchanged() = assertEquals(1, decodeSampleSize(800, 1200, 800, 1080, 2400))
+
+    @Test fun slicesStayWithinDecodedHeightCap() {
+        for (w in listOf(800, 1080, 3000)) {
+            val sample = widthSampleSize(w, 1080)
+            for (sl in computeSlices(w, 60_000, 1080, 2400)) assertTrue(sl.height / sample <= MAX_DECODE_SIDE)
+        }
+        // Tall tablet screen: 1.5 screens would be 5400 source px; the 4096 cap wins.
+        for (sl in computeSlices(1000, 40_000, 1000, 3600)) assertTrue(sl.height <= MAX_DECODE_SIDE)
+    }
+
+    // ── webtoon position mapping ──
+
+    @Test fun scrollTargetMapsFractionToSlice() {
+        assertEquals(12 to 100, webtoonScrollTarget(10, listOf(1000f, 1000f, 1000f), 2100f / 3000f))
+        assertEquals(0 to 0, webtoonScrollTarget(-1, listOf(1000f), 0.5f))
+    }
+
+    @Test fun scrollTargetKeepsPositionAcrossWidthChange() {
+        val offset = 0.5f
+        val portrait = webtoonScrollTarget(4, listOf(900f, 900f), offset)
+        val landscape = webtoonScrollTarget(4, listOf(2000f, 2000f, 2000f), offset)
+        assertEquals(5 to 0, portrait)
+        assertEquals(5 to 1000, landscape)
+        val back = offsetForSlice(listOf(2000f, 2000f, 2000f), landscape.first - 4, landscape.second)
+        assertEquals(offset, back, 0.001f)
+    }
 }

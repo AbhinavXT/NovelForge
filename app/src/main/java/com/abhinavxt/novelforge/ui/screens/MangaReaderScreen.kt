@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +55,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -78,7 +81,7 @@ import com.abhinavxt.novelforge.data.manga.mangaPageFile
 import com.abhinavxt.novelforge.data.manga.mangaTapAction
 import com.abhinavxt.novelforge.data.manga.offsetForSlice
 import com.abhinavxt.novelforge.data.manga.sliceDisplayHeight
-import com.abhinavxt.novelforge.data.manga.sliceForOffset
+import com.abhinavxt.novelforge.data.manga.webtoonScrollTarget
 import com.abhinavxt.novelforge.data.model.ReaderSettings
 import com.abhinavxt.novelforge.ui.components.PageSlice
 import com.abhinavxt.novelforge.ui.viewmodel.MangaReaderUiState
@@ -102,9 +105,10 @@ fun MangaReaderScreen(
     onBackClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val preferences = remember { MangaPreferences(context) }
     val viewModel: MangaReaderViewModel = viewModel(
         factory = MangaReaderViewModel.provideFactory(
-            novelId, chapterId, targetPage, repository, statsTracker, MangaPreferences(context)
+            novelId, chapterId, targetPage, repository, statsTracker, preferences
         )
     )
     val state by viewModel.state.collectAsState()
@@ -136,7 +140,7 @@ private fun MangaReaderContent(
     novelId: String,
     state: MangaReaderUiState.Ready,
     settings: ReaderSettings,
-    onPosition: (index: Int, offset: Float) -> Unit,
+    onPosition: (index: Int, offset: Float, atEnd: Boolean) -> Unit,
     onBackClick: () -> Unit
 ) {
     // Spread mode arrives with the zoom task; until then it reads as plain left-to-right paging.
@@ -150,10 +154,11 @@ private fun MangaReaderContent(
         onDispose { view.keepScreenOn = false }
     }
 
-    val reportPosition = rememberUpdatedState { index: Int, offset: Float ->
+    val reportPosition = rememberUpdatedState { index: Int, offset: Float, atEnd: Boolean ->
         currentIndex = index
-        onPosition(index, offset)
+        onPosition(index, offset, atEnd)
     }
+    val chromeDirection = LocalLayoutDirection.current
     val onTapChrome = { chromeVisible = !chromeVisible }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -161,6 +166,8 @@ private fun MangaReaderContent(
         val widthPx = with(density) { maxWidth.roundToPx() }
         val heightPx = with(density) { maxHeight.roundToPx() }
 
+        // Reading direction is explicit (paged LTR/RTL), so the system locale must not flip pager or taps.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         if (mode == MangaReaderMode.WEBTOON) {
             WebtoonReader(
                 novelId = novelId,
@@ -168,7 +175,7 @@ private fun MangaReaderContent(
                 settings = settings,
                 widthPx = widthPx,
                 heightPx = heightPx,
-                onPosition = { i, o -> reportPosition.value(i, o) },
+                onPosition = { i, o, e -> reportPosition.value(i, o, e) },
                 onToggleChrome = onTapChrome
             )
         } else {
@@ -179,13 +186,15 @@ private fun MangaReaderContent(
                 settings = settings,
                 widthPx = widthPx,
                 heightPx = heightPx,
-                onPosition = { i, o -> reportPosition.value(i, o) },
+                onPosition = { i, o, e -> reportPosition.value(i, o, e) },
                 onToggleChrome = onTapChrome
             )
+        }
         }
 
         val page = state.pages.getOrNull(currentIndex)
         val chapterPages = page?.let { p -> state.pages.count { it.chapterNumber == p.chapterNumber } } ?: 0
+        CompositionLocalProvider(LocalLayoutDirection provides chromeDirection) {
         AnimatedVisibility(
             visible = chromeVisible,
             enter = fadeIn(),
@@ -233,6 +242,7 @@ private fun MangaReaderContent(
                 )
             }
         }
+        }
     }
 }
 
@@ -247,7 +257,7 @@ private fun WebtoonReader(
     settings: ReaderSettings,
     widthPx: Int,
     heightPx: Int,
-    onPosition: (Int, Float) -> Unit,
+    onPosition: (Int, Float, Boolean) -> Unit,
     onToggleChrome: () -> Unit
 ) {
     val context = LocalContext.current
@@ -260,41 +270,57 @@ private fun WebtoonReader(
                 .mapIndexed { si, s -> WebtoonItem(pi, si, s, ref) }
         }
     }
+    // Per-page first item and displayed slice heights, computed once per items list.
     val firstItemOfPage = remember(items) {
         IntArray(state.pages.size) { -1 }.also { arr ->
             items.forEachIndexed { i, it -> if (arr[it.pageIndex] < 0) arr[it.pageIndex] = i }
         }
     }
-    fun heightsOfPage(pageIndex: Int): List<Float> {
-        val first = firstItemOfPage[pageIndex]
-        if (first < 0) return emptyList()
-        return items.drop(first).takeWhile { it.pageIndex == pageIndex }
-            .map { sliceDisplayHeight(it.ref.width, it.slice, widthPx) }
+    val heightsByPage = remember(items) {
+        val out = List(state.pages.size) { ArrayList<Float>() }
+        items.forEach { out[it.pageIndex].add(sliceDisplayHeight(it.ref.width, it.slice, widthPx)) }
+        out
     }
+    fun targetFor(pageIndex: Int, offset: Float): Pair<Int, Int> =
+        webtoonScrollTarget(firstItemOfPage[pageIndex], heightsByPage[pageIndex], offset)
+
+    // Logical position (page + fraction), kept so a size change can re-derive the list position.
+    val logical = remember { floatArrayOf(state.startIndex.toFloat(), state.startOffset) }
 
     val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = run {
-            val (slice, _) = sliceForOffset(heightsOfPage(state.startIndex), state.startOffset)
-            max(0, firstItemOfPage[state.startIndex] + slice)
-        },
-        initialFirstVisibleItemScrollOffset = sliceForOffset(heightsOfPage(state.startIndex), state.startOffset).second
+        initialFirstVisibleItemIndex = targetFor(state.startIndex, state.startOffset).first,
+        initialFirstVisibleItemScrollOffset = targetFor(state.startIndex, state.startOffset).second
     )
 
     LaunchedEffect(listState, items) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (idx, scrollOffset) ->
-                val item = items.getOrNull(idx) ?: return@collect
-                val offset = offsetForSlice(heightsOfPage(item.pageIndex), item.sliceIndex, scrollOffset)
-                onPosition(item.pageIndex, offset)
-            }
+        // Items were rebuilt (first run or new viewport size): restore from the logical position
+        // before observing, so the stale item index is never reported.
+        val (restoreIndex, restoreOffset) = targetFor(logical[0].toInt(), logical[1])
+        listState.scrollToItem(restoreIndex, restoreOffset)
+        snapshotFlow {
+            Triple(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, !listState.canScrollForward)
+        }.collect { (idx, scrollOffset, atEnd) ->
+            val item = items.getOrNull(idx) ?: return@collect
+            val offset = offsetForSlice(heightsByPage[item.pageIndex], item.sliceIndex, scrollOffset)
+            logical[0] = item.pageIndex.toFloat()
+            logical[1] = offset
+            onPosition(item.pageIndex, offset, atEnd)
+        }
     }
 
-    // Preload three items either side of the top one.
+    // Preload three items either side of the visible range, skipping visible ones and ones already queued.
     LaunchedEffect(listState, items) {
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { idx ->
+        val queued = HashSet<Int>()
+        snapshotFlow {
+            val v = listState.layoutInfo.visibleItemsInfo
+            (v.firstOrNull()?.index ?: listState.firstVisibleItemIndex) to
+                (v.lastOrNull()?.index ?: listState.firstVisibleItemIndex)
+        }.collect { (first, last) ->
             val loader = context.imageLoader
-            for (i in (idx - WEBTOON_PRELOAD)..(idx + WEBTOON_PRELOAD)) {
+            val candidates = ((first - WEBTOON_PRELOAD) until first) + ((last + 1)..(last + WEBTOON_PRELOAD))
+            for (i in candidates) {
                 val item = items.getOrNull(i) ?: continue
+                if (!queued.add(i)) continue
                 loader.enqueue(pageRequest(context, novelId, item.ref, item.slice, widthPx, webtoonHeight(item, widthPx)))
             }
         }
@@ -340,7 +366,7 @@ private fun PagedReader(
     settings: ReaderSettings,
     widthPx: Int,
     heightPx: Int,
-    onPosition: (Int, Float) -> Unit,
+    onPosition: (Int, Float, Boolean) -> Unit,
     onToggleChrome: () -> Unit
 ) {
     val context = LocalContext.current
@@ -349,11 +375,14 @@ private fun PagedReader(
     val pagerState: PagerState = rememberPagerState(initialPage = state.startIndex) { state.pages.size }
 
     LaunchedEffect(pagerState) {
+        val queued = HashSet<Int>()
         snapshotFlow { pagerState.currentPage }.collect { page ->
-            onPosition(page, 0f)
+            onPosition(page, 0f, page == state.pages.lastIndex)
             val loader = context.imageLoader
-            for (i in (page - PAGED_PRELOAD)..(page + PAGED_PRELOAD)) {
+            // Neighbours only: the current page is loaded by its own composable.
+            for (i in listOf(page - PAGED_PRELOAD, page + PAGED_PRELOAD)) {
                 val ref = state.pages.getOrNull(i) ?: continue
+                if (!queued.add(i)) continue
                 val (w, h) = pagedDecodeSize(ref, widthPx, heightPx)
                 loader.enqueue(pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h))
             }

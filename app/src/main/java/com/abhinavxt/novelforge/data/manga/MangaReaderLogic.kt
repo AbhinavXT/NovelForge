@@ -106,7 +106,12 @@ fun computeSlices(width: Int, height: Int, screenWidthPx: Int, screenHeightPx: I
     }
     if (height.toFloat() / width <= SLICE_RATIO_THRESHOLD) return listOf(SliceRange(0, height))
     // Source pixels that fill SLICE_SCREENS screens once scaled to the screen width.
-    val target = max(1f, SLICE_SCREENS * screenHeightPx * width / screenWidthPx)
+    // Also keep each slice at most MAX_DECODE_SIDE tall once decoded (after width-based sampling).
+    val sample = widthSampleSize(width, screenWidthPx)
+    val target = min(
+        max(1f, SLICE_SCREENS * screenHeightPx * width / screenWidthPx),
+        (MAX_DECODE_SIDE * sample).toFloat()
+    )
     val count = max(2, ceil(height / target).toInt())
     return List(count) { i ->
         SliceRange((height.toLong() * i / count).toInt(), (height.toLong() * (i + 1) / count).toInt())
@@ -172,4 +177,63 @@ fun mangaTapAction(
             else -> MangaTap.MENU
         }
     }
+}
+
+// ───────────── Decode size limits ─────────────
+
+/** No decoded bitmap is wider or taller than this, whatever the screen. */
+const val MAX_DECODE_SIDE = 4096
+
+/** A decoded bitmap holds at most this many screens' worth of pixels. */
+const val MAX_DECODE_SCREENS = 3f
+
+/** Largest power of two that keeps the decoded width at or above [targetWidth]. */
+fun widthSampleSize(sourceWidth: Int, targetWidth: Int): Int {
+    var s = 1
+    val target = max(1, targetWidth)
+    while (sourceWidth / (s * 2) >= target) s *= 2
+    return s
+}
+
+/**
+ * Smallest power-of-two inSampleSize for decoding a [srcWidth] x [srcHeight] region so the result has
+ * at most [MAX_DECODE_SCREENS] screens of pixels and neither side exceeds [MAX_DECODE_SIDE].
+ */
+fun decodeSampleSizeCap(srcWidth: Int, srcHeight: Int, screenWidthPx: Int, screenHeightPx: Int): Int {
+    val w = max(1, srcWidth).toLong()
+    val h = max(1, srcHeight).toLong()
+    val maxPixels = max(1L, (MAX_DECODE_SCREENS * max(1, screenWidthPx) * max(1, screenHeightPx)).toLong())
+    var s = 1
+    while (s < 1 shl 16) {
+        val dw = (w + s - 1) / s
+        val dh = (h + s - 1) / s
+        if (dw <= MAX_DECODE_SIDE && dh <= MAX_DECODE_SIDE && dw * dh <= maxPixels) break
+        s *= 2
+    }
+    return s
+}
+
+/** The sample size the fetcher uses: width-based, raised as needed to respect the decode cap. */
+fun decodeSampleSize(
+    srcWidth: Int,
+    srcHeight: Int,
+    targetWidth: Int,
+    screenWidthPx: Int,
+    screenHeightPx: Int
+): Int = max(
+    widthSampleSize(srcWidth, targetWidth),
+    decodeSampleSizeCap(srcWidth, srcHeight, screenWidthPx, screenHeightPx)
+)
+
+// ───────────── Webtoon position mapping ─────────────
+
+/**
+ * List item index and pixel offset for a logical position: [sliceHeights] are the displayed slice
+ * heights of the page, [firstItem] the index of that page's first slice item, [offset] the fraction of
+ * the page scrolled past. Used on first open and again whenever the viewport size changes.
+ */
+fun webtoonScrollTarget(firstItem: Int, sliceHeights: List<Float>, offset: Float): Pair<Int, Int> {
+    if (firstItem < 0) return 0 to 0
+    val (slice, px) = sliceForOffset(sliceHeights, offset)
+    return (firstItem + slice) to px
 }

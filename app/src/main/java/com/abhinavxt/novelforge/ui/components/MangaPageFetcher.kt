@@ -16,6 +16,7 @@ import coil.size.Dimension
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import java.io.File
+import com.abhinavxt.novelforge.data.manga.decodeSampleSize
 import kotlin.math.max
 
 /**
@@ -24,10 +25,13 @@ import kotlin.math.max
  */
 data class PageSlice(val file: File, val top: Int, val bottom: Int)
 
-/** Memory-cache key; includes the file's timestamp so a re-imported page never shows stale pixels. */
+/** Memory-cache key. Page files are immutable once imported, so path, bounds and size are enough (no disk access). */
 class PageSliceKeyer : Keyer<PageSlice> {
-    override fun key(data: PageSlice, options: Options): String =
-        "manga:${data.file.path}:${data.file.lastModified()}:${data.top}:${data.bottom}"
+    override fun key(data: PageSlice, options: Options): String {
+        val w = (options.size.width as? Dimension.Pixels)?.px ?: -1
+        val h = (options.size.height as? Dimension.Pixels)?.px ?: -1
+        return "manga:${data.file.path}:${data.top}:${data.bottom}:${w}x$h"
+    }
 }
 
 /**
@@ -43,7 +47,8 @@ class MangaPageFetcher(
     override suspend fun fetch(): FetchResult = runInterruptible(Dispatchers.IO) {
         val targetWidth = (options.size.width as? Dimension.Pixels)?.px
             ?: options.context.resources.displayMetrics.widthPixels
-        val bitmap = decode(data, targetWidth)
+        val metrics = options.context.resources.displayMetrics
+        val bitmap = decode(data, targetWidth, metrics.widthPixels, metrics.heightPixels)
         DrawableResult(
             drawable = BitmapDrawable(options.context.resources, bitmap),
             isSampled = true,
@@ -57,17 +62,9 @@ class MangaPageFetcher(
     }
 
     internal companion object {
-        /** Largest power of two that keeps the decoded width at or above [targetWidth]. */
-        fun sampleSizeFor(sourceWidth: Int, targetWidth: Int): Int {
-            var s = 1
-            val target = max(1, targetWidth)
-            while (sourceWidth / (s * 2) >= target) s *= 2
-            return s
-        }
-
         private fun isJpeg(file: File): Boolean = file.extension.lowercase().let { it == "jpg" || it == "jpeg" }
 
-        fun decode(slice: PageSlice, targetWidth: Int): Bitmap {
+        fun decode(slice: PageSlice, targetWidth: Int, screenW: Int, screenH: Int): Bitmap {
             val config = if (isJpeg(slice.file)) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
             val decoder = try {
                 BitmapRegionDecoder.newInstance(slice.file.path, false)
@@ -79,7 +76,7 @@ class MangaPageFetcher(
                     val top = slice.top.coerceIn(0, max(0, decoder.height - 1))
                     val bottom = slice.bottom.coerceIn(top + 1, decoder.height)
                     val opts = BitmapFactory.Options().apply {
-                        inSampleSize = sampleSizeFor(decoder.width, targetWidth)
+                        inSampleSize = decodeSampleSize(decoder.width, bottom - top, targetWidth, screenW, screenH)
                         inPreferredConfig = config
                     }
                     return decoder.decodeRegion(Rect(0, top, decoder.width, bottom), opts)
@@ -88,13 +85,14 @@ class MangaPageFetcher(
                     decoder.recycle()
                 }
             }
-            return decodeWholeAndCrop(slice, targetWidth, config)
+            return decodeWholeAndCrop(slice, targetWidth, screenW, screenH, config)
         }
 
-        private fun decodeWholeAndCrop(slice: PageSlice, targetWidth: Int, config: Bitmap.Config): Bitmap {
+        private fun decodeWholeAndCrop(slice: PageSlice, targetWidth: Int, screenW: Int, screenH: Int, config: Bitmap.Config): Bitmap {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(slice.file.path, bounds)
-            val sample = sampleSizeFor(bounds.outWidth, targetWidth)
+            // The whole image is decoded here, so the cap applies to its full size.
+            val sample = decodeSampleSize(bounds.outWidth, bounds.outHeight, targetWidth, screenW, screenH)
             val full = BitmapFactory.decodeFile(
                 slice.file.path,
                 BitmapFactory.Options().apply {
