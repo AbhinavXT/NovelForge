@@ -191,8 +191,11 @@ fun NovelDetailScreen(
                     )
                 }
 
+                // Translate, story recap and codex read chapter text; a comic has none.
+                val isComic = (uiState as? NovelDetailUiState.Success)?.novel?.contentType == "MANGA"
+
                 // Translation — only for a library book, whose row holds the switch
-                if ((uiState as? NovelDetailUiState.Success)?.isInLibrary == true) {
+                if (!isComic && (uiState as? NovelDetailUiState.Success)?.isInLibrary == true) {
                     IconButton(onClick = { showTranslation = true }) {
                         Icon(
                             imageVector = Icons.Default.Translate,
@@ -201,7 +204,7 @@ fun NovelDetailScreen(
                     }
                 }
 
-                if (storyAvailable && (uiState as? NovelDetailUiState.Success)?.isInLibrary == true) {
+                if (!isComic && storyAvailable && (uiState as? NovelDetailUiState.Success)?.isInLibrary == true) {
                     IconButton(onClick = { showStory = true }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Notes,
@@ -211,11 +214,13 @@ fun NovelDetailScreen(
                 }
 
                 // Character Codex — who's who, spoiler-safe
-                IconButton(onClick = onCodexClick) {
-                    Icon(
-                        imageVector = Icons.Default.Groups,
-                        contentDescription = "Character codex"
-                    )
+                if (!isComic) {
+                    IconButton(onClick = onCodexClick) {
+                        Icon(
+                            imageVector = Icons.Default.Groups,
+                            contentDescription = "Character codex"
+                        )
+                    }
                 }
             }
         }

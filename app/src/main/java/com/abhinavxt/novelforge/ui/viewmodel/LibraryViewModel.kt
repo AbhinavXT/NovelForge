@@ -117,6 +117,22 @@ enum class LibraryFilter(val displayName: String, val status: ReadingStatus? = n
     DROPPED("Dropped", ReadingStatus.DROPPED)
 }
 
+/** Books, comics, or both. Composes with the status filter, search and category. */
+enum class LibraryTypeFilter(val displayName: String) {
+    ALL("All"),
+    BOOKS("Books"),
+    COMICS("Comics")
+}
+
+val Novel.isComic: Boolean get() = contentType == "MANGA"
+
+/** Pure so the combination with the other filters can be tested. */
+fun List<Novel>.filterByType(filter: LibraryTypeFilter): List<Novel> = when (filter) {
+    LibraryTypeFilter.ALL -> this
+    LibraryTypeFilter.BOOKS -> filter { !it.isComic }
+    LibraryTypeFilter.COMICS -> filter { it.isComic }
+}
+
 enum class LibrarySort(val displayName: String) {
     LAST_READ("Last Read"),
     RECENTLY_ADDED("Recently Added"),
@@ -140,6 +156,9 @@ class LibraryViewModel(
 
     private val _currentFilter = MutableStateFlow(LibraryFilter.ALL)
     val currentFilter: StateFlow<LibraryFilter> = _currentFilter.asStateFlow()
+
+    private val _typeFilter = MutableStateFlow(LibraryTypeFilter.ALL)
+    val typeFilter: StateFlow<LibraryTypeFilter> = _typeFilter.asStateFlow()
 
     private val _currentSort = MutableStateFlow(LibrarySort.LAST_READ)
     val currentSort: StateFlow<LibrarySort> = _currentSort.asStateFlow()
@@ -251,6 +270,7 @@ class LibraryViewModel(
 
     fun archive(novel: Novel) {
         val archive = bookArchive ?: return
+        if (novel.isComic) return // pages, not text: nothing to archive
         runBusy(novel.id) {
             val result = archive.archive(novel.id)
             archiveEvents.send(ArchiveEvent.Message(result.describe(novel.title)))
@@ -285,6 +305,7 @@ class LibraryViewModel(
         announce: Boolean
     ): Boolean {
         val archive = bookArchive ?: return false
+        if (novel.isComic) return true
         val result = if (fileUri != null) {
             archive.restoreFromPickedFile(novel.id, fileUri, acceptChanges)
         } else {
@@ -412,11 +433,14 @@ class LibraryViewModel(
         val progressMap = _readingProgressMap.value
         val query = _searchQuery.value.trim()
 
+        // Type filter (books / comics) composes with everything below
+        val typed = novels.filterByType(_typeFilter.value)
+
         // Search — title or author, case-insensitive
         val searched = if (query.isEmpty()) {
-            novels
+            typed
         } else {
-            novels.filter {
+            typed.filter {
                 it.title.contains(query, ignoreCase = true) ||
                         it.author.contains(query, ignoreCase = true)
             }
@@ -458,6 +482,11 @@ class LibraryViewModel(
 
     fun setFilter(filter: LibraryFilter) {
         _currentFilter.value = filter
+        applyFilterAndSort()
+    }
+
+    fun setTypeFilter(filter: LibraryTypeFilter) {
+        _typeFilter.value = filter
         applyFilterAndSort()
     }
 

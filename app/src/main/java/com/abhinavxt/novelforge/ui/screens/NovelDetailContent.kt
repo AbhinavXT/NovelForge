@@ -120,6 +120,8 @@ internal fun NovelDetailContent(
     onResetM4B: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    // Audio export, voices and M4B all read chapter text; a comic has none.
+    val isComic = novel.contentType == "MANGA"
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var showDownloadedOnly by remember { mutableStateOf(false) }
@@ -336,7 +338,7 @@ internal fun NovelDetailContent(
                     val totalCount = novel.chapters.size
                     val isAnyExporting = exportingChapters.isNotEmpty()
 
-                    if ((downloadedCount > 0 || exportedCount > 0 || !isLocalNovel) && AppConfig.ONLINE_SOURCES_ENABLED) {
+                    if (!isComic && (downloadedCount > 0 || exportedCount > 0 || !isLocalNovel) && AppConfig.ONLINE_SOURCES_ENABLED) {
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -446,7 +448,7 @@ internal fun NovelDetailContent(
                 // M4B Audiobook generation — appears when all chapters are exported
                 val allChaptersExported = audioExportedChapters.size == novel.chapters.size
                         && novel.chapters.isNotEmpty()
-                if (allChaptersExported) {
+                if (!isComic && allChaptersExported) {
                     item {
                         OutlinedButton(
                             onClick = {
@@ -535,12 +537,14 @@ internal fun NovelDetailContent(
                             .background(MaterialTheme.colorScheme.surface)
                     ) {
                         // Voice picker row
-                        AudioVoicePicker(
-                            availableVoices = availableVoices,
-                            currentVoice = currentVoice,
-                            onVoiceSelected = onVoiceSelected,
-                            onShowModelDownload = onShowModelDownload
-                        )
+                        if (!isComic) {
+                            AudioVoicePicker(
+                                availableVoices = availableVoices,
+                                currentVoice = currentVoice,
+                                onVoiceSelected = onVoiceSelected,
+                                onShowModelDownload = onShowModelDownload
+                            )
+                        }
 
                         // Search + filter in one block
                         ChapterSearchBar(
@@ -623,6 +627,7 @@ internal fun NovelDetailContent(
                             isAudioExported = chapter.id in audioExportedChapters,
                             exportState = exportState,
                             isLocalNovel = isLocalNovel,
+                            isComic = isComic,
                             onClick = { onChapterClick(chapter.id, chapter.url) },
                             onLongPress = { startFromChapter = chapter },
                             onDownload = { onDownloadChapter(chapter) },

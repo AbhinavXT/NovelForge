@@ -77,6 +77,7 @@ fun ArchiveResult.describe(title: String): String = when (this) {
         "Archived \"$title\" — about ${formatSize(freedBytes)} freed"
     ArchiveResult.AlreadyArchived -> "\"$title\" is already archived"
     ArchiveResult.NotLocal -> "Only imported books can be archived"
+    ArchiveResult.NotText -> "Comics can't be archived"
     ArchiveResult.NoFile ->
         "Can't archive \"$title\": the app doesn't know which file it came " +
                 "from. Import the file again to link it, then archive."

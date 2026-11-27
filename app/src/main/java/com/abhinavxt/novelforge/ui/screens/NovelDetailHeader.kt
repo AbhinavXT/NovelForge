@@ -226,6 +226,20 @@ internal fun NovelHeader(
                             }
                         }
 
+                        if (novel.contentType == "MANGA") {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "Comic",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+
                         // Opening still works; the text comes back from the
                         // file first, which is why the first open is slower.
                         if (isArchived) {

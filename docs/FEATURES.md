@@ -596,6 +596,10 @@ Any novel can leave the same way it came in. Library → long-press a novel → 
 
 Only downloaded chapters are exported (the export works fully offline). Chapters stream into the file one at a time, so exporting a 2,000-chapter novel doesn't strain memory. And it round-trips: an exported EPUB re-imports into NovelForge with the same chapters, text, and cover - useful for archiving before pruning downloads, or for moving a book to a dedicated e-reader.
 
+### Comics in the library
+
+Comics (.cbz files or a folder of page images) sit in the same library as books, with a "Comic" badge on the cover and in the list. A type filter above the status chips (All, Books, Comics) narrows the shelf and combines with the status chips, search and categories. Library -> + -> "Import books or comics" takes .cbz files along with EPUBs; "Import comic folder" turns a folder of page images into one comic. Features that work on text are hidden for comics: translation, the story so far, the codex, audio export and voices, highlights export, EPUB export, and archiving. Storage settings list the space comic pages use.
+
 ---
 
 ## Translation

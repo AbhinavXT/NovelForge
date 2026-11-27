@@ -116,6 +116,8 @@ import com.abhinavxt.novelforge.ui.components.ArchiveProblemDialog
 import com.abhinavxt.novelforge.ui.viewmodel.BookProgress
 import com.abhinavxt.novelforge.ui.viewmodel.ImportState
 import com.abhinavxt.novelforge.ui.viewmodel.LibraryFilter
+import com.abhinavxt.novelforge.ui.viewmodel.LibraryTypeFilter
+import com.abhinavxt.novelforge.ui.viewmodel.isComic
 import com.abhinavxt.novelforge.ui.viewmodel.LibrarySort
 import com.abhinavxt.novelforge.ui.viewmodel.LibraryViewModel
 import com.abhinavxt.novelforge.util.NetworkMonitor
@@ -142,6 +144,7 @@ fun LibraryScreen(
     val novels by viewModel.libraryNovels.collectAsState()
     val importState by viewModel.importState.collectAsState()
     val currentFilter by viewModel.currentFilter.collectAsState()
+    val typeFilter by viewModel.typeFilter.collectAsState()
     val currentSort by viewModel.currentSort.collectAsState()
     val novelsWithUpdates by viewModel.novelsWithUpdates.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
@@ -477,6 +480,11 @@ fun LibraryScreen(
         )
     }
 
+    // A folder of page images becomes one comic.
+    val comicFolderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri -> if (uri != null) viewModel.importComicFolder(uri) }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
@@ -495,13 +503,23 @@ fun LibraryScreen(
                     onDismissRequest = { addMenuExpanded = false }
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Import book files") },
+                        text = { Text("Import books or comics") },
                         leadingIcon = {
                             Icon(Icons.Default.FileOpen, contentDescription = null)
                         },
                         onClick = {
                             addMenuExpanded = false
                             epubPickerLauncher.launch(DocumentFormat.PICKER_MIME_TYPES)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Import comic folder") },
+                        leadingIcon = {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null)
+                        },
+                        onClick = {
+                            addMenuExpanded = false
+                            comicFolderPicker.launch(null)
                         }
                     )
                     DropdownMenuItem(
@@ -729,6 +747,24 @@ fun LibraryScreen(
                                 )
                             }
                         )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Type chips: books / comics
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LibraryTypeFilter.entries.forEach { type ->
+                            FilterChip(
+                                selected = typeFilter == type,
+                                onClick = { viewModel.setTypeFilter(type) },
+                                label = { Text(type.displayName) }
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -1103,6 +1139,13 @@ private fun LibraryGridItem(
                         .padding(4.dp)
                 )
             }
+            if (novel.isComic) {
+                ComicBadge(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                )
+            }
             if (hasUpdate) {
                 Box(
                     modifier = Modifier
@@ -1247,6 +1290,10 @@ private fun LibraryNovelItem(
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
+                        if (novel.isComic) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            ComicBadge()
+                        }
                         if (isArchived) {
                             Spacer(modifier = Modifier.width(6.dp))
                             ArchivedBadge()
@@ -1368,17 +1415,20 @@ private fun NovelOptionsDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Move to another source") }
                 }
-                TextButton(
-                    onClick = onExportAnnotations,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Export highlights & notes") }
-                TextButton(
-                    onClick = onExportEpub,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Export as EPUB") }
+                // Comics have no text to highlight, export or archive.
+                if (!novel.isComic) {
+                    TextButton(
+                        onClick = onExportAnnotations,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Export highlights & notes") }
+                    TextButton(
+                        onClick = onExportEpub,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Export as EPUB") }
+                }
                 // Only imported books: an online book frees space by
                 // deleting its downloads, which it can fetch again.
-                if (novel.source == "local") {
+                if (novel.source == "local" && !novel.isComic) {
                     if (isArchived) {
                         TextButton(
                             onClick = onRestore,
@@ -1649,3 +1699,19 @@ private fun SaveWebPageDialog(
 /** Cheap sanity check: has a dot, no spaces, not empty. */
 private fun looksLikeUrl(text: String): Boolean =
     text.isNotBlank() && !text.contains(' ') && text.contains('.')
+/** Marks a comic among books, in the grid and the list. */
+@Composable
+private fun ComicBadge(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        shape = MaterialTheme.shapes.extraSmall
+    ) {
+        Text(
+            text = "Comic",
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            color = MaterialTheme.colorScheme.onTertiaryContainer
+        )
+    }
+}

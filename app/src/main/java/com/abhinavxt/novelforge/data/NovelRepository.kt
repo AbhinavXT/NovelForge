@@ -105,7 +105,13 @@ class NovelRepository(
 
     suspend fun addToLibrary(novel: Novel) {
         database.withTransaction {
-            val novelEntity = novel.toEntity()
+            // REPLACE would reset what a domain Novel cannot carry; keep a
+            // comic's type and reader mode if the row already exists.
+            val existing = novelDao.getNovelById(novel.id)
+            val novelEntity = novel.toEntity().let {
+                if (existing == null) it
+                else it.copy(contentType = existing.contentType, readerMode = existing.readerMode)
+            }
             novelDao.insertNovel(novelEntity)
 
             val chapterEntities = novel.chapters.map { chapter ->
@@ -755,7 +761,9 @@ class NovelRepository(
                     previousTotalChapters = target.chapters.size,
                     readingStatus = old.readingStatus,
                     readerSettingsJson = old.readerSettingsJson,
-                    language = old.language
+                    language = old.language,
+                    contentType = old.contentType,
+                    readerMode = old.readerMode
                 )
             )
             chapterDao.insertChapters(target.chapters.map {

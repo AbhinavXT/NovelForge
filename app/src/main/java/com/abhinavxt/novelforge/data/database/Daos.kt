@@ -154,7 +154,7 @@ interface NovelDao {
 
     /** Imported books still holding their text, in the order a bulk archive works through them. */
     @Query(
-        "SELECT id FROM novels WHERE source = 'local' AND archivedAt IS NULL " +
+        "SELECT id FROM novels WHERE source = 'local' AND archivedAt IS NULL AND contentType != 'MANGA' " +
                 "ORDER BY title COLLATE NOCASE"
     )
     suspend fun getUnarchivedLocalNovelIds(): List<String>
