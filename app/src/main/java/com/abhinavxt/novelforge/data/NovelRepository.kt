@@ -180,6 +180,7 @@ class NovelRepository(
             updateDao.deleteForNovel(novelId)               // Phase 6: updates feed rows
             database.translationDao().deleteOriginals(novelId)
             database.translationDao().deleteGlossary(novelId)
+            database.mangaPageDao().deleteForNovel(novelId) // no FK on manga_pages
         }
     }
 
@@ -784,6 +785,7 @@ class NovelRepository(
             codexDao.clearScanInfo(oldId)
             updateDao.deleteForNovel(oldId)
             chapterDao.deleteChaptersForNovel(oldId)
+            database.mangaPageDao().deleteForNovel(oldId)
             novelDao.deleteNovelById(oldId)
         }
         try {

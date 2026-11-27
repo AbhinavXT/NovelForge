@@ -17,6 +17,9 @@ import android.provider.OpenableColumns
 enum class DocumentFormat {
     EPUB,
     TEXT,
+
+    /** A comic book archive (.cbz, or a .zip of page images); imported as a manga book. */
+    CBZ,
     MARKDOWN,
 
     /**
@@ -43,6 +46,9 @@ enum class DocumentFormat {
             "application/epub+zip",
             "text/plain",
             "text/markdown",
+            "application/vnd.comicbook+zip",
+            "application/x-cbz",
+            "application/zip",
             // Providers that cannot classify a file fall back to this. Without
             // it, .epub files on Google Drive are greyed out and unpickable.
             "application/octet-stream"
@@ -67,6 +73,7 @@ enum class DocumentFormat {
                 in MARKDOWN_EXTENSIONS -> MARKDOWN
                 in TEXT_EXTENSIONS -> TEXT
                 "pdf" -> PDF
+                "cbz", "zip" -> CBZ
                 else -> UNSUPPORTED
             }
 
@@ -79,6 +86,8 @@ enum class DocumentFormat {
                 "application/epub+zip", "application/x-epub" -> EPUB
                 "text/markdown", "text/x-markdown" -> MARKDOWN
                 "application/pdf" -> PDF
+                "application/vnd.comicbook+zip", "application/x-cbz", "application/zip",
+                "application/x-zip-compressed" -> CBZ
                 null -> UNSUPPORTED
                 else -> if (mime.startsWith("text/")) TEXT else UNSUPPORTED
             }

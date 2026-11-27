@@ -5,6 +5,7 @@ import android.net.Uri
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.NovelEntity
+import com.abhinavxt.novelforge.data.manga.MangaImporter
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -80,6 +81,11 @@ class EpubImporter(
         val sourceUri = if (rememberSource) uri.toString() else null
         val format = DocumentFormat.detect(context, uri)
 
+        // Comics have their own pipeline (it hashes while copying the file).
+        if (format == DocumentFormat.CBZ) {
+            return@withContext MangaImporter(context, database).importCbz(uri, sourceUri)
+        }
+
         // Hash only what we would actually import — hashing a PDF we are
         // about to reject reads the whole file to learn nothing.
         val contentHash = when (format) {
@@ -130,6 +136,10 @@ class EpubImporter(
         }
     }
 
+    /** Import a folder of comic images picked with the folder picker (a tree URI). */
+    suspend fun importComicFolder(treeUri: Uri): ImportResult =
+        MangaImporter(context, database).importFolder(treeUri)
+
     /** Outcome of turning a file into an [EpubBook] without saving anything. */
     sealed interface ParseResult {
         data class Parsed(val book: EpubBook) : ParseResult
@@ -156,6 +166,7 @@ class EpubImporter(
             DocumentFormat.TEXT -> parseTextLike(uri, markdown = false)
             DocumentFormat.MARKDOWN -> parseTextLike(uri, markdown = true)
             DocumentFormat.PDF,
+            DocumentFormat.CBZ,
             DocumentFormat.UNSUPPORTED ->
                 ParseResult.Failed("Unsupported file type. Supported: .epub, .txt, .md")
         }
@@ -364,6 +375,9 @@ class EpubImporter(
         if (coverFile.exists()) {
             coverFile.delete()
         }
+
+        // Comic pages (no-op for text books).
+        MangaImporter.deleteBookFiles(context, novelId)
 
         // Database cleanup is handled by NovelRepository.removeFromLibrary()
     }

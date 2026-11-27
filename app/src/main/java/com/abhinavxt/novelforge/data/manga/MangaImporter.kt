@@ -1,0 +1,394 @@
+package com.abhinavxt.novelforge.data.manga
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.room.withTransaction
+import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.ChapterEntity
+import com.abhinavxt.novelforge.data.database.ContentType
+import com.abhinavxt.novelforge.data.database.MangaPageEntity
+import com.abhinavxt.novelforge.data.database.NovelEntity
+import com.abhinavxt.novelforge.data.epub.DocumentFormat
+import com.abhinavxt.novelforge.data.epub.EpubImporter.ImportResult
+import com.abhinavxt.novelforge.util.Logger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.zip.ZipFile
+import kotlin.coroutines.coroutineContext
+
+/**
+ * Imports comics (CBZ/ZIP files and folders of images) as MANGA books.
+ *
+ * Pages are extracted to `filesDir/manga/<novelId>/<chapterNo>/<0001>.<ext>`;
+ * [MangaPageEntity.fileName] is the path relative to the book directory
+ * (`"<chapterNo>/<0001>.<ext>"`). Chapter rows carry no text (`content = null`,
+ * `isDownloaded = true`). Extraction happens in `manga/.staging/<uuid>`, which is
+ * renamed into place just before a single DB transaction, and removed on any
+ * failure or cancellation.
+ */
+class MangaImporter(
+    private val context: Context,
+    private val database: AppDatabase = AppDatabase.getDatabase(context)
+) {
+    private val novelDao = database.novelDao()
+    private val chapterDao = database.chapterDao()
+    private val pageDao = database.mangaPageDao()
+
+    /** A readable file inside an archive or folder. [name] is its normalised relative path. */
+    private class Entry(val name: String, val size: Long, val open: () -> InputStream)
+
+    /**
+     * Import a CBZ/ZIP file. The file is copied to the cache while hashing, so
+     * a duplicate is rejected before anything is extracted.
+     * [sourceUri] is recorded on the book when the caller holds lasting access.
+     */
+    suspend fun importCbz(uri: Uri, sourceUri: String? = null): ImportResult =
+        withContext(Dispatchers.IO) {
+            val temp = File(context.cacheDir, "comic_import_${UUID.randomUUID()}.cbz")
+            try {
+                val hash = copyWithHash(uri, temp)
+                    ?: return@withContext ImportResult.Error("Could not read the file.")
+                novelDao.findByContentHash(hash)?.let { existing ->
+                    if (sourceUri != null) novelDao.linkImportedFile(existing.id, hash, sourceUri)
+                    return@withContext ImportResult.Duplicate(existing.title)
+                }
+                val displayName = DocumentFormat.displayName(context, uri)
+                val fallbackTitle = displayName.substringBeforeLast('.').ifBlank { "Comic" }
+                ZipFile(temp).use { zip ->
+                    val entries = ArrayList<Entry>()
+                    val all = zip.entries()
+                    var count = 0
+                    while (all.hasMoreElements()) {
+                        val e = all.nextElement()
+                        if (e.isDirectory) continue
+                        if (++count > MAX_ENTRIES) {
+                            return@withContext ImportResult.Error(
+                                "This archive has too many files (limit $MAX_ENTRIES)."
+                            )
+                        }
+                        val path = ComicLayout.safePath(e.name) ?: continue
+                        entries.add(Entry(path, e.size) { zip.getInputStream(e) })
+                    }
+                    importEntries(entries, fallbackTitle, hash, sourceUri)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: java.util.zip.ZipException) {
+                Logger.e(TAG, "Not a readable zip", e)
+                ImportResult.Error(
+                    "Could not open this file as a CBZ/ZIP archive. CBR and CB7 are not supported; " +
+                        "convert the comic to CBZ first."
+                )
+            } catch (e: Exception) {
+                Logger.e(TAG, "CBZ import failed", e)
+                ImportResult.Error("Import failed: ${e.message ?: "Unknown error"}")
+            } finally {
+                temp.delete()
+            }
+        }
+
+    /**
+     * Import a folder of images picked with the system folder picker
+     * (ACTION_OPEN_DOCUMENT_TREE). Subfolders that hold images become chapters.
+     * No lasting grant on [treeUri] is kept.
+     */
+    suspend fun importFolder(treeUri: Uri): ImportResult = withContext(Dispatchers.IO) {
+        try {
+            val resolver = context.contentResolver
+            val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+            val title = queryName(rootUri)?.ifBlank { null } ?: "Comic"
+
+            val entries = ArrayList<Entry>()
+            val queue = ArrayDeque<Triple<String, String, Int>>() // docId, relative prefix, depth
+            queue.add(Triple(rootDocId, "", 0))
+            while (queue.isNotEmpty()) {
+                coroutineContext.ensureActive()
+                val (docId, prefix, depth) = queue.removeFirst()
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+                resolver.query(
+                    children,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        DocumentsContract.Document.COLUMN_SIZE
+                    ),
+                    null, null, null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val childId = c.getString(0) ?: continue
+                        val name = c.getString(1) ?: continue
+                        val mime = c.getString(2)
+                        val size = if (c.isNull(3)) -1L else c.getLong(3)
+                        val rel = if (prefix.isEmpty()) name else "$prefix/$name"
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (depth < MAX_DEPTH && !name.startsWith(".")) {
+                                queue.add(Triple(childId, rel, depth + 1))
+                            }
+                        } else {
+                            val safe = ComicLayout.safePath(rel) ?: continue
+                            if (entries.size >= MAX_ENTRIES) {
+                                return@withContext ImportResult.Error(
+                                    "This folder has too many files (limit $MAX_ENTRIES)."
+                                )
+                            }
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                            entries.add(Entry(safe, size) {
+                                resolver.openInputStream(docUri)
+                                    ?: throw java.io.IOException("Could not open $safe")
+                            })
+                        }
+                    }
+                }
+            }
+            importEntries(entries, title, fileHash = null, sourceUri = null)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.e(TAG, "Folder import failed", e)
+            ImportResult.Error("Import failed: ${e.message ?: "Unknown error"}")
+        }
+    }
+
+    /**
+     * Shared pipeline: plan chapters, extract into staging, build the cover,
+     * move into place, write the DB rows in one transaction.
+     * [fileHash] null means "hash the page paths and bytes while extracting"
+     * (folders); the duplicate check then happens after extraction.
+     */
+    private suspend fun importEntries(
+        entries: List<Entry>,
+        fallbackTitle: String,
+        fileHash: String?,
+        sourceUri: String?
+    ): ImportResult {
+        val bySize = entries.associateBy { it.name }
+        val plans = ComicLayout.group(entries.map { it.name })
+        if (plans.isEmpty()) {
+            return ImportResult.Error("No images found. A comic needs .jpg, .png, .webp, .gif or .bmp pages.")
+        }
+
+        val totalBytes = plans.sumOf { p -> p.paths.sumOf { bySize.getValue(it).size.coerceAtLeast(0) } }
+        val mangaRoot = File(context.filesDir, "manga")
+        mangaRoot.mkdirs()
+        if (totalBytes > mangaRoot.usableSpace - SPACE_MARGIN) {
+            return ImportResult.Error("Not enough free storage to import this comic.")
+        }
+
+        val comicInfo = bySize.values
+            .firstOrNull { it.name.substringAfterLast('/').equals("ComicInfo.xml", ignoreCase = true) }
+            ?.takeIf { it.size in 0..MAX_COMIC_INFO_BYTES }
+            ?.let { e -> runCatching { e.open().use { it.readBytes() } }.getOrNull() }
+            ?.let { ComicInfo.parse(it) }
+
+        val novelId = "local_${UUID.randomUUID().toString().take(8)}"
+        val staging = File(File(mangaRoot, ".staging"), UUID.randomUUID().toString())
+        val finalDir = File(mangaRoot, novelId)
+        val coverFile = File(File(context.filesDir, "covers"), "$novelId.jpg")
+        var committed = false
+        try {
+            val digest = if (fileHash == null) MessageDigest.getInstance("SHA-256") else null
+
+            class PageRow(val chapterNo: Int, val index: Int, val file: String, val w: Int, val h: Int)
+            val rows = ArrayList<PageRow>()
+            val chapterTitles = ArrayList<String>()
+
+            for (plan in plans) {
+                coroutineContext.ensureActive()
+                val chapterNo = chapterTitles.size + 1
+                var index = 0
+                for (path in plan.paths) {
+                    coroutineContext.ensureActive()
+                    val entry = bySize.getValue(path)
+                    val ext = ComicLayout.extensionOf(path)
+                    val rel = "$chapterNo/${"%04d".format(index + 1)}.$ext"
+                    val out = File(staging, rel)
+                    out.parentFile!!.mkdirs()
+                    digest?.update(path.toByteArray(Charsets.UTF_8))
+                    entry.open().use { input ->
+                        FileOutputStream(out).use { os -> copyLimited(input, os, digest) }
+                    }
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(out.absolutePath, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                        out.delete() // not a decodable image; skip it
+                        continue
+                    }
+                    rows.add(PageRow(chapterNo, index, rel, bounds.outWidth, bounds.outHeight))
+                    index++
+                }
+                if (index > 0) chapterTitles.add(plan.title)
+            }
+            if (rows.isEmpty()) return ImportResult.Error("None of the images in this comic could be read.")
+
+            val contentHash = fileHash ?: digest!!.digest().toHex()
+            if (fileHash == null) {
+                novelDao.findByContentHash(contentHash)?.let { return ImportResult.Duplicate(it.title) }
+            }
+
+            val coverRow = comicInfo?.coverPage?.let { rows.getOrNull(it) } ?: rows.first()
+            val coverPath = writeCover(File(staging, coverRow.file), coverFile)
+
+            if (!finalDir.parentFile!!.exists()) finalDir.parentFile!!.mkdirs()
+            if (!staging.renameTo(finalDir)) throw java.io.IOException("Could not move imported pages into place")
+
+            val now = System.currentTimeMillis()
+            val title = (comicInfo?.series ?: comicInfo?.title)?.takeIf { it.isNotBlank() } ?: fallbackTitle
+            val novel = NovelEntity(
+                id = novelId,
+                title = title,
+                author = comicInfo?.writer ?: "",
+                coverUrl = coverPath,
+                description = comicInfo?.summary ?: "",
+                source = "local",
+                status = "Completed",
+                totalChapters = chapterTitles.size,
+                addedToLibraryAt = now,
+                lastUpdatedAt = now,
+                sourceUri = sourceUri,
+                contentHash = contentHash,
+                language = comicInfo?.language,
+                textFingerprint = null,
+                contentType = ContentType.MANGA,
+                readerMode = comicInfo?.readerMode
+            )
+            val chapters = chapterTitles.mapIndexed { i, t ->
+                val n = i + 1
+                ChapterEntity(
+                    id = "${novelId}_ch$n",
+                    novelId = novelId,
+                    number = n,
+                    title = t,
+                    url = "local://$novelId/$n",
+                    isDownloaded = true,
+                    content = null,
+                    downloadedAt = now
+                )
+            }
+            val pages = rows.map {
+                MangaPageEntity("${novelId}_ch${it.chapterNo}", it.index, novelId, it.file, it.w, it.h)
+            }
+            database.withTransaction {
+                novelDao.insertNovel(novel)
+                chapterDao.insertChapters(chapters)
+                pageDao.insertAll(pages)
+            }
+            committed = true
+            return ImportResult.Success(novelId, title, chapterTitles.size)
+        } finally {
+            if (!committed) {
+                withContext(NonCancellable) {
+                    staging.deleteRecursively()
+                    finalDir.deleteRecursively()
+                    coverFile.delete()
+                }
+            }
+            // Drop the staging parent when this was the only import in flight.
+            File(mangaRoot, ".staging").delete()
+        }
+    }
+
+    /** Copies at most [MAX_ENTRY_BYTES]; a lying zip header cannot get past this. */
+    private fun copyLimited(input: InputStream, out: OutputStream, digest: MessageDigest?) {
+        val buf = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > MAX_ENTRY_BYTES) throw java.io.IOException("A page is larger than the 64 MB limit")
+            digest?.update(buf, 0, n)
+            out.write(buf, 0, n)
+        }
+    }
+
+    private fun copyWithHash(uri: Uri, dest: File): String? {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val stream = context.contentResolver.openInputStream(uri) ?: return null
+        DigestInputStream(stream, digest).use { input ->
+            FileOutputStream(dest).use { out -> input.copyTo(out) }
+        }
+        return digest.digest().toHex()
+    }
+
+    private fun queryName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(
+            uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null
+        )?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull()
+
+    /**
+     * 600px-wide JPEG at covers/<id>.jpg. A tall strip (ratio above 2) is cropped
+     * to 2:3 from the top. Returns the path, or null when the cover could not be made
+     * (the book is still imported).
+     */
+    private fun writeCover(page: File, dest: File): String? = try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(page.absolutePath, bounds)
+        val w = bounds.outWidth
+        val h = bounds.outHeight
+        val sample = (w / COVER_WIDTH).coerceAtLeast(1).let { Integer.highestOneBit(it) }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        var bmp: Bitmap? = if (h.toFloat() / w > 2f) {
+            val region = Rect(0, 0, w, (w * 1.5f).toInt())
+            val decoder = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                BitmapRegionDecoder.newInstance(page.absolutePath)
+            } else {
+                @Suppress("DEPRECATION") BitmapRegionDecoder.newInstance(page.absolutePath, false)
+            }
+            try { decoder?.decodeRegion(region, opts) } finally { decoder?.recycle() }
+        } else {
+            BitmapFactory.decodeFile(page.absolutePath, opts)
+        }
+        if (bmp == null) {
+            null
+        } else {
+            if (bmp.width > COVER_WIDTH) {
+                val scaled = Bitmap.createScaledBitmap(
+                    bmp, COVER_WIDTH, (bmp.height * COVER_WIDTH.toFloat() / bmp.width).toInt().coerceAtLeast(1), true
+                )
+                if (scaled !== bmp) bmp.recycle()
+                bmp = scaled
+            }
+            dest.parentFile!!.mkdirs()
+            FileOutputStream(dest).use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            bmp.recycle()
+            dest.absolutePath
+        }
+    } catch (e: Exception) {
+        Logger.e(TAG, "Cover generation failed", e)
+        null
+    }
+
+    private fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
+
+    companion object {
+        private const val TAG = "MangaImporter"
+        private const val MAX_ENTRIES = 20_000
+        private const val MAX_ENTRY_BYTES = 64L * 1024 * 1024
+        private const val MAX_COMIC_INFO_BYTES = 1L * 1024 * 1024
+        private const val MAX_DEPTH = 10
+        private const val SPACE_MARGIN = 50L * 1024 * 1024
+        private const val COVER_WIDTH = 600
+
+        /** Deletes everything a comic book keeps on disk: its pages directory. */
+        fun deleteBookFiles(context: Context, novelId: String) {
+            File(context.filesDir, "manga/$novelId").deleteRecursively()
+        }
+    }
+}

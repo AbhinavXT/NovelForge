@@ -1123,7 +1123,7 @@ interface MangaPageDao {
     /** Every page of the book in reading order. */
     @Query("""
         SELECT p.* FROM manga_pages p JOIN chapters c ON c.id = p.chapterId
-        WHERE p.novelId = :novelId ORDER BY c.number, p.pageIndex
+        WHERE p.novelId = :novelId ORDER BY c.number, p.chapterId, p.pageIndex
     """)
     suspend fun pagesForNovel(novelId: String): List<MangaPageEntity>
 

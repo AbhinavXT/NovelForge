@@ -552,6 +552,29 @@ class LibraryViewModel(
         }
     }
 
+    /** Import a folder of comic page images (a tree Uri from the folder picker) as one book. */
+    fun importComicFolder(treeUri: Uri) {
+        val importer = epubImporter ?: return
+
+        viewModelScope.launch {
+            _importState.value = ImportState.Importing
+
+            when (val result = importer.importComicFolder(treeUri)) {
+                is EpubImporter.ImportResult.Success -> {
+                    loadNovelsWithDownloads()
+                    _importState.value = ImportState.Success(
+                        title = result.title,
+                        chapterCount = result.chapterCount
+                    )
+                }
+                is EpubImporter.ImportResult.Error ->
+                    _importState.value = ImportState.Error(result.message)
+                is EpubImporter.ImportResult.Duplicate ->
+                    _importState.value = ImportState.AlreadyInLibrary(result.existingTitle)
+            }
+        }
+    }
+
     /**
      * Import one hand-picked file, keeping lasting access to it when Android
      * allows so the book can later be archived and re-read from the file.
