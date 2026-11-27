@@ -438,4 +438,12 @@ class MangaReaderLogicTest {
         assertTrue(doubleTapActs(a, false))
         assertTrue(!tapActsImmediately(a, false))
     }
+
+    @Test fun webtoonZoomLayerLeavesVerticalAndDiagonalDragsToTheList() {
+        assertTrue(!webtoonZoomConsumes(1, 0f, 30f))
+        assertTrue(!webtoonZoomConsumes(1, 10f, 12f))
+        assertTrue(!webtoonZoomConsumes(1, 15f, 10f))
+        assertTrue(webtoonZoomConsumes(1, 30f, 5f))
+        assertTrue(webtoonZoomConsumes(2, 0f, 30f))
+    }
 }

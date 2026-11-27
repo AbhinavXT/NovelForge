@@ -19,7 +19,7 @@ import com.abhinavxt.novelforge.data.manga.clampPan
 import com.abhinavxt.novelforge.data.manga.doubleTapScale
 import com.abhinavxt.novelforge.data.manga.fitSize
 import com.abhinavxt.novelforge.data.manga.zoomTranslation
-import kotlin.math.abs
+import com.abhinavxt.novelforge.data.manga.webtoonZoomConsumes
 
 /** Zoom and pan of one reader layer, applied with graphicsLayer about the layer's centre. */
 @Stable
@@ -77,7 +77,7 @@ fun Modifier.mangaZoomGestures(state: MangaZoomState, webtoon: Boolean, aspect: 
                     val centroid = event.calculateCentroid(useCurrent = false)
                     if (centroid != Offset.Unspecified && (zoom != 1f || pan != Offset.Zero)) {
                         state.transform(zoom, centroid, pan, size.width.toFloat(), size.height.toFloat(), aspect, webtoon)
-                        val consume = pressed >= 2 || !webtoon || abs(pan.x) > abs(pan.y)
+                        val consume = !webtoon || webtoonZoomConsumes(pressed, pan.x, pan.y)
                         if (consume) event.changes.forEach { if (it.positionChanged()) it.consume() }
                     }
                 }

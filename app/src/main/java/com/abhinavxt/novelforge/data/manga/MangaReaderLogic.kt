@@ -394,3 +394,10 @@ fun fitSize(boxW: Float, boxH: Float, aspect: Float): Pair<Float, Float> {
     val a = if (aspect > 0f) aspect else boxW / max(1f, boxH)
     return if (boxW / a <= boxH) boxW to boxW / a else boxH * a to boxH
 }
+
+/**
+ * Whether the webtoon zoom layer takes a zoomed one-finger move (initial pass) from the list: a pinch always,
+ * otherwise only a clearly horizontal pan, so a vertical or slightly diagonal drag still scrolls the list.
+ */
+fun webtoonZoomConsumes(pressedPointers: Int, panX: Float, panY: Float): Boolean =
+    pressedPointers >= 2 || kotlin.math.abs(panX) > 2f * kotlin.math.abs(panY)

@@ -108,6 +108,22 @@ fun NovelDetailScreen(
             }
         )
     }
+    var reimportError by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    reimportError?.let { msg ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { reimportError = null },
+            title = { androidx.compose.material3.Text("Could not re-import") },
+            text = { androidx.compose.material3.Text(msg) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { reimportError = null }) {
+                    androidx.compose.material3.Text("OK")
+                }
+            }
+        )
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.reimportErrors.collect { reimportError = it }
+    }
     LaunchedEffect(viewModel) {
         viewModel.reimportMessages.collect {
             android.widget.Toast.makeText(screenContext, it, android.widget.Toast.LENGTH_LONG).show()

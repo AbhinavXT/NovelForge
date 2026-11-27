@@ -628,10 +628,13 @@ private fun Modifier.mangaTaps(
             return@awaitEachGesture
         }
         up.consume()
+        var dragged = false
         val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
             awaitFirstDown()
-            waitForUpOrCancellation()
+            waitForUpOrCancellation().also { if (it == null) dragged = true }
         }
+        // A second touch that became a drag is a scroll, not a tap: never act on it.
+        if (dragged) return@awaitEachGesture
         if (second != null) {
             second.consume()
             if (doubleTapActs(action, zoomed)) {

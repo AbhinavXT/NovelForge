@@ -67,6 +67,10 @@ class NovelDetailViewModel(
     private val _reimportMessages = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
     val reimportMessages: kotlinx.coroutines.flow.SharedFlow<String> = _reimportMessages
 
+    /** Re-import failures, shown in a dialog so they are not missed. */
+    private val _reimportErrors = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val reimportErrors: kotlinx.coroutines.flow.SharedFlow<String> = _reimportErrors
+
     /**
      * Rebuilds an archived comic's pages (restored from a backup or synced from another device)
      * from [uri], or from the stored source file when [uri] is null.
@@ -93,8 +97,8 @@ class NovelDetailViewModel(
                     _reimportMessages.tryEmit("Comic restored")
                     loadNovel()
                 }
-                is com.abhinavxt.novelforge.data.epub.EpubImporter.ImportResult.Error -> _reimportMessages.tryEmit(result.message)
-                else -> _reimportMessages.tryEmit("Could not re-import this file")
+                is com.abhinavxt.novelforge.data.epub.EpubImporter.ImportResult.Error -> _reimportErrors.tryEmit(result.message)
+                else -> _reimportErrors.tryEmit("Could not re-import this file")
             }
         }
     }
