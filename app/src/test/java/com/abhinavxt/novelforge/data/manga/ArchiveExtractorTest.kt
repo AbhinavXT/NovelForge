@@ -40,6 +40,24 @@ class ArchiveExtractorTest {
         assertEquals("aaa", r[0].file.readText())
     }
 
+    @Test fun nonRegularEntriesAreSkipped() {
+        val link = ArchiveItem("link.png", false, false, isRegular = false) { ByteArrayInputStream(ByteArray(0)) }
+        val r = run(listOf(link, item("real.png", "abc")))
+        assertEquals(listOf("real.png"), r.map { it.name })
+    }
+
+    @Test fun cancellationIsCheckedWhileCopying() {
+        val big = ArchiveItem("a.png", false, false) { ByteArrayInputStream(ByteArray(100_000)) }
+        var calls = 0
+        try {
+            ArchiveExtractor.extract(Fake(listOf(big)), tmp.newFolder(), ByteBudget(1_000_000), 10) {
+                if (++calls > 3) throw java.util.concurrent.CancellationException()
+            }
+            fail()
+        } catch (e: java.util.concurrent.CancellationException) {
+        }
+    }
+
     @Test fun hostileNamesAreSkippedAndOutputNamesAreGenerated() {
         val dir = tmp.newFolder()
         val r = ArchiveExtractor.extract(

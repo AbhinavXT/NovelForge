@@ -113,7 +113,8 @@ class MangaImporter(
                     return@importFile ImportResult.Error(
                         "Could not open this file as a CBR/CB7 archive. It may be corrupt or in an unsupported format."
                     )
-                } catch (e: UnsatisfiedLinkError) {
+                } catch (e: Throwable) {
+                    if (e !is UnsatisfiedLinkError && e !is NoClassDefFoundError && e !is ExceptionInInitializerError) throw e
                     Logger.e(TAG, "libarchive unavailable", e)
                     return@importFile ImportResult.Error("CBR/CB7 import is not available on this device.")
                 }

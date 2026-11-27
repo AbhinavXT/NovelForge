@@ -94,3 +94,6 @@
 # Installed-plugin metadata is persisted with Gson; renamed fields would
 # orphan every installed plugin after an update.
 -keep class com.abhinavxt.novelforge.data.source.plugin.InstalledPlugin { <fields>; }
+
+# libarchive JNI classes are looked up by name from native code.
+-keep class me.zhanghai.android.libarchive.** { *; }

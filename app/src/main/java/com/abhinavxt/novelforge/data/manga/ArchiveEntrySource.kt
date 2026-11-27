@@ -17,6 +17,8 @@ internal class ArchiveItem(
     val name: String,
     val isDirectory: Boolean,
     val encrypted: Boolean,
+    /** False for symlinks, hardlinks and devices; those are never extracted. */
+    val isRegular: Boolean = true,
     val open: () -> InputStream
 )
 
@@ -40,11 +42,13 @@ internal fun copyLimited(
     out: OutputStream,
     digest: MessageDigest?,
     budget: ByteBudget,
-    maxBytes: Long = MangaLimits.MAX_ENTRY_BYTES
+    maxBytes: Long = MangaLimits.MAX_ENTRY_BYTES,
+    checkCancelled: () -> Unit = {}
 ) {
     val buf = ByteArray(16 * 1024)
     var total = 0L
     while (true) {
+        checkCancelled()
         val n = input.read(buf)
         if (n < 0) break
         total += n
@@ -80,7 +84,7 @@ internal object ArchiveExtractor {
         while (true) {
             checkCancelled()
             val item = source.next() ?: break
-            if (item.isDirectory) continue
+            if (item.isDirectory || !item.isRegular) continue
             if (++count > maxEntries) throw TooManyEntriesException(maxEntries)
             val path = ComicLayout.safePath(item.name) ?: continue
             val isInfo = path.substringAfterLast('/').equals("ComicInfo.xml", ignoreCase = true)
@@ -89,7 +93,7 @@ internal object ArchiveExtractor {
             val out = File(dir, "e${"%05d".format(++index)}")
             try {
                 item.open().use { input ->
-                    FileOutputStream(out).use { os -> copyLimited(input, os, null, budget) }
+                    FileOutputStream(out).use { os -> copyLimited(input, os, null, budget, checkCancelled = checkCancelled) }
                 }
             } catch (e: Throwable) {
                 out.delete()
@@ -113,7 +117,7 @@ internal class LibArchiveEntrySource(file: File) : EntrySource {
                 Archive.readSupportFormatRar5(a)
                 Archive.readSupportFormat7zip(a)
                 Archive.readSupportFormatZip(a)
-                Archive.readOpenFileName(a, file.path.toByteArray(Charsets.UTF_8), 64 * 1024L)
+                Archive.readOpenFileName(a, file.path.toByteArray(Charsets.UTF_8) + 0, 64 * 1024L)
             }
         } catch (e: Throwable) {
             runCatching { Archive.readFree(a) }
@@ -123,6 +127,7 @@ internal class LibArchiveEntrySource(file: File) : EntrySource {
     }
 
     override fun next(): ArchiveItem? {
+        if (archive == 0L) throw IOException("Archive closed")
         val entry = wrap { Archive.readNextHeader(archive) }
         if (entry == 0L) return null
         val name = ArchiveEntry.pathnameUtf8(entry)
@@ -132,8 +137,15 @@ internal class LibArchiveEntrySource(file: File) : EntrySource {
             name = name,
             isDirectory = ArchiveEntry.filetype(entry) == ArchiveEntry.AE_IFDIR,
             encrypted = ArchiveEntry.isEncrypted(entry) || ArchiveEntry.isDataEncrypted(entry),
+            isRegular = isRegularFile(entry),
             open = { DataStream() }
         )
+    }
+
+    private fun isRegularFile(entry: Long): Boolean {
+        if (ArchiveEntry.hardlinkIsSet(entry) || ArchiveEntry.symlink(entry) != null) return false
+        val type = ArchiveEntry.filetype(entry)
+        return type == ArchiveEntry.AE_IFREG || type == 0
     }
 
     override fun close() {
@@ -155,6 +167,7 @@ internal class LibArchiveEntrySource(file: File) : EntrySource {
 
         override fun read(b: ByteArray, off: Int, len: Int): Int {
             if (len == 0) return 0
+            if (archive == 0L) throw IOException("Archive closed")
             if (!buf.hasRemaining()) {
                 if (done) return -1
                 buf.clear()
