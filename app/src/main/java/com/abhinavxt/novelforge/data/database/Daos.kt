@@ -339,6 +339,28 @@ interface ChapterDao {
     @Query("UPDATE chapters SET isDownloaded = 1, downloadedAt = :now WHERE novelId = :novelId")
     suspend fun markAllDownloaded(novelId: String, now: Long)
 
+    @Query("UPDATE chapters SET title = :title WHERE id = :chapterId")
+    suspend fun updateChapterTitle(chapterId: String, title: String)
+
+    /**
+     * After a comic is rebuilt with fewer chapters: drops chapter rows that have no pages
+     * and no bookmark or reading position pointing at them.
+     */
+    @Query("""
+        DELETE FROM chapters WHERE novelId = :novelId
+        AND id NOT IN (SELECT chapterId FROM manga_pages WHERE novelId = :novelId)
+        AND id NOT IN (SELECT chapterId FROM bookmarks WHERE novelId = :novelId)
+        AND id NOT IN (SELECT currentChapterId FROM reading_progress WHERE novelId = :novelId)
+    """)
+    suspend fun deleteComicChaptersWithoutPages(novelId: String)
+
+    /** Chapters of a comic that still have no pages (kept for their bookmarks or progress) are not downloaded. */
+    @Query("""
+        UPDATE chapters SET isDownloaded = 0, downloadedAt = NULL WHERE novelId = :novelId
+        AND id NOT IN (SELECT chapterId FROM manga_pages WHERE novelId = :novelId)
+    """)
+    suspend fun markComicChaptersWithoutPagesNotDownloaded(novelId: String)
+
     /** Adds only the chapters that have no row yet; existing rows keep their downloaded text. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertChaptersIfAbsent(chapters: List<ChapterEntity>)

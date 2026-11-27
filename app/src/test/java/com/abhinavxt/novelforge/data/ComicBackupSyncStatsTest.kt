@@ -72,7 +72,6 @@ class ComicBackupSyncStatsTest {
         val n = gson.fromJson(oldNovel, NovelBackup::class.java)
         assertNull(n.contentType)
         assertNull(n.readerMode)
-        assertFalse(restoredComicNeedsReimport(n.contentType))
         val oldProgress = """{"novelId":"a","currentChapterId":"c","currentChapterNumber":1,"paragraphIndex":2,"chaptersRead":0,"lastReadAt":1}"""
         val p = gson.fromJson(oldProgress, ReadingProgressBackup::class.java)
         assertNull(p.pageOffset)
@@ -80,10 +79,33 @@ class ComicBackupSyncStatsTest {
     }
 
     @Test
-    fun restoredComic_isMarkedForReimport_novelIsNot() {
-        assertTrue(restoredComicNeedsReimport(ContentType.MANGA))
-        assertFalse(restoredComicNeedsReimport(ContentType.NOVEL))
-        assertFalse(restoredComicNeedsReimport(null))
+    fun restoredComic_staysReadableWhenPagesSurvive() {
+        assertFalse(restoredComicNeedsReimport(null, 12, dirExists = true, firstPageFileExists = true))
+    }
+
+    @Test
+    fun restoredComic_archivedWhenPagesAreGone() {
+        assertTrue(restoredComicNeedsReimport(null, 0, dirExists = true, firstPageFileExists = true))
+        assertTrue(restoredComicNeedsReimport(null, 12, dirExists = false, firstPageFileExists = false))
+        assertTrue(restoredComicNeedsReimport(null, 12, dirExists = true, firstPageFileExists = false))
+    }
+
+    @Test
+    fun restoredComic_keepsBackupArchivedAt() {
+        assertTrue(restoredComicNeedsReimport(5L, 12, dirExists = true, firstPageFileExists = true))
+    }
+
+    @Test
+    fun reimportKind_fileWhenSourceKnown_bothOtherwise() {
+        assertEquals(MangaImporter.Companion.ReimportKind.FILE, MangaImporter.reimportKindFor("content://x"))
+        assertEquals(MangaImporter.Companion.ReimportKind.BOTH, MangaImporter.reimportKindFor(null))
+    }
+
+    @Test
+    fun hashMismatchMessage_cases() {
+        assertNull(MangaImporter.hashMismatchMessage("abc", "ABC"))
+        assertEquals(MangaImporter.DIFFERENT_COMIC, MangaImporter.hashMismatchMessage("abc", "abd"))
+        assertEquals(MangaImporter.NO_HASH, MangaImporter.hashMismatchMessage(null, "abc"))
     }
 
     // ---- re-extract ------------------------------------------------------------------------
@@ -91,7 +113,7 @@ class ComicBackupSyncStatsTest {
     @Test
     fun reextract_hashCheck() {
         assertTrue(MangaImporter.hashMatches("abc", "ABC"))
-        assertTrue(MangaImporter.hashMatches(null, "abc"))
+        assertFalse(MangaImporter.hashMatches(null, "abc"))
         assertFalse(MangaImporter.hashMatches("abc", "abd"))
         assertEquals("This file is a different comic", MangaImporter.DIFFERENT_COMIC)
     }

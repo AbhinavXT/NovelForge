@@ -44,10 +44,17 @@ data class BackupData(
 }
 
 /**
- * Pages are not in the backup, and replacing the novel row can also drop its page rows, so a
- * restored comic always comes back archived and offers "Re-import file".
+ * Pages are not in the backup, but replacing the novel row leaves its page rows and files alone
+ * (no foreign keys), so a comic restored on the same device stays readable. A comic is archived
+ * only when the backup says so, or when its pages are really gone: no page rows, or no pages
+ * directory, or the first page file missing.
  */
-internal fun restoredComicNeedsReimport(contentType: String?): Boolean = contentType == ContentType.MANGA
+internal fun restoredComicNeedsReimport(
+    backupArchivedAt: Long?,
+    pageRowCount: Int,
+    dirExists: Boolean,
+    firstPageFileExists: Boolean
+): Boolean = backupArchivedAt != null || pageRowCount == 0 || !dirExists || !firstPageFileExists
 
 data class NovelBackup(
     val id: String,
@@ -416,6 +423,19 @@ class BackupManager(
     /**
      * Restore from a backup file
      */
+    /** True for a backed-up comic whose pages are not on this device any more. */
+    private suspend fun comicPagesGone(n: NovelBackup): Boolean {
+        if (n.contentType != ContentType.MANGA) return false
+        val pages = repository.getMangaPages(n.id)
+        val dir = java.io.File(context.filesDir, "manga/${n.id}")
+        return restoredComicNeedsReimport(
+            null,
+            pages.size,
+            dir.isDirectory,
+            pages.firstOrNull()?.let { java.io.File(dir, it.fileName).exists() } ?: false
+        )
+    }
+
     suspend fun restoreBackup(uri: Uri, includeDownloads: Boolean = true): BackupResult = withContext(Dispatchers.IO) {
         // The whole restore holds the sync gate: no sync can publish half-restored rows, and a sync
         // that was running finishes first. Every exit (return, exception) releases it.
@@ -467,7 +487,7 @@ class BackupManager(
                     // archived book in all but name; marking it so lets the
                     // library offer to bring the text back from the file.
                     archivedAt = novelBackup.archivedAt
-                        ?: if (restoredComicNeedsReimport(novelBackup.contentType)
+                        ?: if (comicPagesGone(novelBackup)
                             || (!includeDownloads && novelBackup.source == "local")
                         ) {
                             System.currentTimeMillis()

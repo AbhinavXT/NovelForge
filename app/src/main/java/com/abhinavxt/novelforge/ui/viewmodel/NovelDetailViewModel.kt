@@ -71,12 +71,17 @@ class NovelDetailViewModel(
      * Rebuilds an archived comic's pages (restored from a backup or synced from another device)
      * from [uri], or from the stored source file when [uri] is null.
      */
-    fun reimportComic(uri: android.net.Uri?) {
+    suspend fun reimportKind(): com.abhinavxt.novelforge.data.manga.MangaImporter.Companion.ReimportKind =
+        com.abhinavxt.novelforge.data.manga.MangaImporter(appContext).reimportKind(novelId)
+
+    /** [isFolder] true rebuilds a folder-imported comic from the picked folder tree. */
+    fun reimportComic(uri: android.net.Uri?, isFolder: Boolean = false) {
         if (_reimporting.value) return
         _reimporting.value = true
         viewModelScope.launch {
             val result = try {
-                com.abhinavxt.novelforge.data.manga.MangaImporter(appContext).reextract(novelId, uri)
+                val importer = com.abhinavxt.novelforge.data.manga.MangaImporter(appContext)
+                if (isFolder && uri != null) importer.reextractFolder(novelId, uri) else importer.reextract(novelId, uri)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

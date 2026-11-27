@@ -176,7 +176,7 @@ class MangaImporter(
             val hash = copyWithHash(uri, temp, budget)
                 ?: return@withContext ImportResult.Error("Could not read the file.")
             if (existing != null) {
-                if (!hashMatches(existing.contentHash, hash)) return@withContext ImportResult.Error(DIFFERENT_COMIC)
+                hashMismatchMessage(existing.contentHash, hash)?.let { return@withContext ImportResult.Error(it) }
             } else {
                 novelDao.findByContentHash(hash)?.let { dup ->
                     if (sourceUri != null) novelDao.linkImportedFile(dup.id, hash, sourceUri)
@@ -199,9 +199,10 @@ class MangaImporter(
     /**
      * Import a folder of images picked with the system folder picker
      * (ACTION_OPEN_DOCUMENT_TREE). Subfolders that hold images become chapters.
-     * No lasting grant on [treeUri] is kept.
+     * No lasting grant on [treeUri] is kept. With [existing], the pages of that comic are
+     * rebuilt instead, provided the folder hashes to the comic's stored hash.
      */
-    suspend fun importFolder(treeUri: Uri): ImportResult = withContext(Dispatchers.IO) {
+    suspend fun importFolder(treeUri: Uri, existing: NovelEntity? = null): ImportResult = withContext(Dispatchers.IO) {
         try {
             val budget = newBudget()
             val resolver = context.contentResolver
@@ -255,7 +256,7 @@ class MangaImporter(
                     }
                 }
             }
-            importEntries(entries, title, fileHash = null, sourceUri = null, budget = budget)
+            importEntries(entries, title, fileHash = null, sourceUri = null, budget = budget, existing = existing)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -316,6 +317,7 @@ class MangaImporter(
         val finalDir = File(mangaRoot, novelId)
         val coverFile = File(File(context.filesDir, "covers"), "$novelId.jpg")
         var committed = false
+        var placedNew = false
         try {
             val digest = if (fileHash == null) MessageDigest.getInstance("SHA-256") else null
 
@@ -355,8 +357,12 @@ class MangaImporter(
             if (rows.isEmpty()) return ImportResult.Error("None of the images in this comic could be read.")
 
             val contentHash = fileHash ?: digest!!.digest().toHex()
-            if (fileHash == null && existing == null) {
-                novelDao.findByContentHash(contentHash)?.let { return ImportResult.Duplicate(it.title) }
+            if (fileHash == null) {
+                if (existing == null) {
+                    novelDao.findByContentHash(contentHash)?.let { return ImportResult.Duplicate(it.title) }
+                } else {
+                    hashMismatchMessage(existing.contentHash, contentHash)?.let { return ImportResult.Error(it) }
+                }
             }
 
             // ComicInfo's Image index refers to the archive's image order, not the surviving rows.
@@ -367,9 +373,13 @@ class MangaImporter(
             if (!finalDir.parentFile!!.exists()) finalDir.parentFile!!.mkdirs()
             if (existing != null && finalDir.exists()) {
                 movedOld = finalDir.renameTo(oldDir)
-                if (!movedOld) finalDir.deleteRecursively()
+                if (!movedOld) {
+                    // Leave the old pages and rows exactly as they were.
+                    return ImportResult.Error("Could not replace the existing pages. Nothing was changed.")
+                }
             }
             if (!staging.renameTo(finalDir)) throw java.io.IOException("Could not move imported pages into place")
+            placedNew = true
 
             val now = System.currentTimeMillis()
             val title = (epub?.title ?: comicInfo?.series ?: comicInfo?.title)?.takeIf { it.isNotBlank() } ?: fallbackTitle
@@ -414,14 +424,19 @@ class MangaImporter(
                     if (existing != null) {
                         // Same book, same chapter ids: progress, bookmarks and shelves stay attached.
                         pageDao.deleteForNovel(novelId)
+                        pageDao.insertAll(pages)
                         chapterDao.insertChaptersIfAbsent(chapters)
                         chapterDao.markAllDownloaded(novelId, now)
+                        chapters.forEach { chapterDao.updateChapterTitle(it.id, it.title) }
+                        // A shorter rebuild: chapters without pages go, unless they hold bookmarks or progress.
+                        chapterDao.deleteComicChaptersWithoutPages(novelId)
+                        chapterDao.markComicChaptersWithoutPagesNotDownloaded(novelId)
                         novelDao.markComicReimported(novelId, chapterTitles.size, coverPath)
                     } else {
                         novelDao.insertNovel(novel)
                         chapterDao.insertChapters(chapters)
+                        pageDao.insertAll(pages)
                     }
-                    pageDao.insertAll(pages)
                 }
                 committed = true
                 oldDir.deleteRecursively()
@@ -431,7 +446,7 @@ class MangaImporter(
             if (!committed) {
                 withContext(NonCancellable) {
                     staging.deleteRecursively()
-                    finalDir.deleteRecursively()
+                    if (placedNew) finalDir.deleteRecursively()
                     if (movedOld) oldDir.renameTo(finalDir)
                     if (existing == null) coverFile.delete()
                 }
@@ -445,7 +460,7 @@ class MangaImporter(
      * Rebuilds the pages of an existing comic (restored from a backup or synced from another
      * device) from a file. [uri] is a file the user picked; null falls back to the stored
      * source if it is still readable. The file must be the same comic (matching content hash).
-     * Comics imported from a folder have no single file to read, and report a mismatch.
+     * Comics imported from a folder are rebuilt with [reextractFolder] instead.
      */
     suspend fun reextract(novelId: String, uri: Uri?): ImportResult = withContext(Dispatchers.IO) {
         val novel = novelDao.getNovelById(novelId)
@@ -465,6 +480,19 @@ class MangaImporter(
             else -> ImportResult.Error("Pick the original CBZ, CBR or CB7 file.")
         }
     }
+
+    /** Rebuilds a comic that was imported from a folder; [treeUri] must hash to the stored hash. */
+    suspend fun reextractFolder(novelId: String, treeUri: Uri): ImportResult = withContext(Dispatchers.IO) {
+        val novel = novelDao.getNovelById(novelId)
+        if (novel == null || novel.contentType != ContentType.MANGA) {
+            return@withContext ImportResult.Error("This comic is no longer in your library.")
+        }
+        importFolder(treeUri, novel)
+    }
+
+    /** Which picker "Re-import" should offer for [novelId]. */
+    suspend fun reimportKind(novelId: String): ReimportKind =
+        reimportKindFor(novelDao.getNovelById(novelId)?.sourceUri)
 
     private fun newBudget(): ByteBudget {
         val root = context.filesDir
@@ -542,11 +570,30 @@ class MangaImporter(
     companion object {
         private const val TAG = "MangaImporter"
         const val DIFFERENT_COMIC = "This file is a different comic"
-        const val NEEDS_FILE = "Pick the original CBZ, CBR or CB7 file. Comics imported from a folder can't be rebuilt from a single file."
+        const val NEEDS_FILE = "Pick the original CBZ, CBR or CB7 file, or the original folder."
 
-        /** A re-extract file must hash to the book's own hash; a book with no stored hash cannot be checked. */
+        const val NO_HASH = "This comic can't be verified; delete it and import the file again"
+
+        enum class ReimportKind { FILE, BOTH }
+
+        /**
+         * Folder imports record no sourceUri (and hash paths plus bytes, indistinguishable from a
+         * file hash), while a file import with lasting access records one. So a stored sourceUri
+         * means a file; without one the kind is unknown and both pickers are offered.
+         */
+        internal fun reimportKindFor(sourceUri: String?): ReimportKind =
+            if (sourceUri != null) ReimportKind.FILE else ReimportKind.BOTH
+
+        /** A re-extract source must hash to the book's own hash; a book with no stored hash cannot be checked. */
         internal fun hashMatches(expected: String?, actual: String): Boolean =
-            expected == null || expected.equals(actual, ignoreCase = true)
+            expected != null && expected.equals(actual, ignoreCase = true)
+
+        /** Error text when [actual] is not acceptable for a book stored with [expected]; null when it matches. */
+        internal fun hashMismatchMessage(expected: String?, actual: String): String? = when {
+            expected == null -> NO_HASH
+            hashMatches(expected, actual) -> null
+            else -> DIFFERENT_COMIC
+        }
         private const val MAX_ENTRIES = 20_000
         private const val MAX_COMIC_INFO_BYTES = 1L * 1024 * 1024
         private const val MAX_DEPTH = 10

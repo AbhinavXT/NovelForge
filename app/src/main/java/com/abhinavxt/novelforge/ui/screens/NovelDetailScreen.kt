@@ -83,6 +83,31 @@ fun NovelDetailScreen(
     val reimportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri -> if (uri != null) viewModel.reimportComic(uri) }
+    // Comics imported from a folder are rebuilt from the same folder.
+    val reimportFolderLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri -> if (uri != null) viewModel.reimportComic(uri, isFolder = true) }
+    var showReimportChoice by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val reimportScope = androidx.compose.runtime.rememberCoroutineScope()
+    if (showReimportChoice) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showReimportChoice = false },
+            title = { androidx.compose.material3.Text("Re-import comic") },
+            text = { androidx.compose.material3.Text("Was this comic imported from a file or from a folder?") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showReimportChoice = false
+                    reimportLauncher.launch(arrayOf("*/*"))
+                }) { androidx.compose.material3.Text("File") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showReimportChoice = false
+                    reimportFolderLauncher.launch(null)
+                }) { androidx.compose.material3.Text("Folder") }
+            }
+        )
+    }
     LaunchedEffect(viewModel) {
         viewModel.reimportMessages.collect {
             android.widget.Toast.makeText(screenContext, it, android.widget.Toast.LENGTH_LONG).show()
@@ -284,7 +309,15 @@ fun NovelDetailScreen(
                         isLocalNovel = state.isLocalNovel,
                         isArchived = isArchived,
                         reimporting = reimporting,
-                        onReimport = { reimportLauncher.launch(arrayOf("*/*")) },
+                        onReimport = {
+                            reimportScope.launch {
+                                when (viewModel.reimportKind()) {
+                                    com.abhinavxt.novelforge.data.manga.MangaImporter.Companion.ReimportKind.FILE ->
+                                        reimportLauncher.launch(arrayOf("*/*"))
+                                    else -> showReimportChoice = true
+                                }
+                            }
+                        },
                         downloadState = downloadState,
                         downloadingChapters = allDownloadingChapters,
                         exportingChapters = exportingChapters,
