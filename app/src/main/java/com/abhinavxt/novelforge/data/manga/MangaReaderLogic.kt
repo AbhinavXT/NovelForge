@@ -330,7 +330,16 @@ fun spreadIndexOf(spreads: List<Spread>, page: Int): Int {
     return if (i < 0) spreads.lastIndex else i
 }
 
-/** First page of spread [spreadIndex]; this is the page progress is saved against. */
+/**
+ * Page progress is reported against for spread [spreadIndex]: its last page, the furthest page shown.
+ * Reporting the first page lost the end of the book (a final pair saved as the page before it) and
+ * made every rotation step the saved position back, because the spread containing the saved page
+ * resolves to the same pair again.
+ */
+fun spreadProgressPage(spreads: List<Spread>, spreadIndex: Int): Int =
+    spreads.getOrNull(spreadIndex)?.last ?: 0
+
+/** First page of spread [spreadIndex]; this is where a spread layout is entered from another mode. */
 fun spreadFirstPage(spreads: List<Spread>, spreadIndex: Int): Int =
     spreads.getOrNull(spreadIndex)?.first ?: 0
 

@@ -155,7 +155,16 @@ fun MangaReaderScreen(
                 Text(s.message, color = Color.White)
                 TextButton(onClick = onBackClick) { Text("Go back") }
             }
-            is MangaReaderUiState.Ready -> MangaReaderContent(
+            is MangaReaderUiState.Ready -> {
+                val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) viewModel.flush()
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+                MangaReaderContent(
                 novelId = novelId,
                 state = s,
                 settings = settings,
@@ -164,6 +173,7 @@ fun MangaReaderScreen(
                 onSpreadOptions = viewModel::setSpreadOptions,
                 onBackClick = onBackClick
             )
+            }
         }
     }
 }
@@ -247,6 +257,7 @@ private fun MangaReaderContent(
                 widthPx = widthPx,
                 heightPx = heightPx,
                 onPosition = { i, o, e -> reportPosition.value(i, o, e) },
+                onPageShown = { currentIndex = it },
                 onToggleChrome = onTapChrome
             )
         } else {
@@ -344,6 +355,7 @@ private fun WebtoonReader(
     widthPx: Int,
     heightPx: Int,
     onPosition: (Int, Float, Boolean) -> Unit,
+    onPageShown: (Int) -> Unit,
     onToggleChrome: () -> Unit
 ) {
     val context = LocalContext.current
@@ -378,6 +390,14 @@ private fun WebtoonReader(
         initialFirstVisibleItemIndex = targetFor(start.first, start.second).first,
         initialFirstVisibleItemScrollOffset = targetFor(start.first, start.second).second
     )
+
+    // Drives the "Page N / M" counter: recomputed per scroll frame but changes only when the page does.
+    val shownPage by remember(listState, items) {
+        derivedStateOf { items.getOrNull(listState.firstVisibleItemIndex)?.pageIndex ?: -1 }
+    }
+    LaunchedEffect(listState, items) {
+        snapshotFlow { shownPage }.collect { if (it >= 0) onPageShown(it) }
+    }
 
     LaunchedEffect(listState, items) {
         // Items were rebuilt (first run or new viewport size): restore from the logical position
@@ -480,7 +500,7 @@ private fun PagedReader(
         snapshotFlow { pagerState.currentPage }.collect { si ->
             zoom.reset()
             val current = spreads[si]
-            onPosition(current.first, 0f, current.last == state.pages.lastIndex)
+            onPosition(current.last, 0f, current.last == state.pages.lastIndex)
             val loader = context.imageLoader
             // Neighbouring spreads only: the current one is loaded by its own composable.
             for (n in listOf(spreads.getOrNull(si - PAGED_PRELOAD), spreads.getOrNull(si + PAGED_PRELOAD))) {
@@ -645,7 +665,7 @@ private fun MangaModeSheet(
             options.forEach { (mode, label) ->
                 Row(
                     Modifier.fillMaxWidth()
-                        .selectable(selected = selected(mode), role = Role.RadioButton) { onSetMode(mode, false) }
+                        .selectable(selected = selected(mode), role = Role.RadioButton) { onSetMode(mode, false); onDismiss() }
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -663,7 +683,7 @@ private fun MangaModeSheet(
                 SheetSwitch("Show the cover alone", state.coverAlone) { onSpreadOptions(null, it, null) }
                 SheetSwitch("Shift pairing by one page", state.spreadShift) { onSpreadOptions(null, null, it) }
             }
-            TextButton(onClick = { onSetMode(state.mode, true) }) { Text("Set as default for new comics") }
+            TextButton(onClick = { onSetMode(state.mode, true); onDismiss() }) { Text("Set as default for new comics") }
         }
     }
 }

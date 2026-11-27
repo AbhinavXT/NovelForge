@@ -227,9 +227,14 @@ class MangaReaderViewModel(
         }
     }
 
+    /** Writes the latest position now (screen stopped, rotation) instead of waiting for the debounce. */
+    fun flush() {
+        val pending = position.value ?: return
+        flushScope.launch(NonCancellable) { save(pending) }
+    }
+
     override fun onCleared() {
-        val pending = position.value
-        flushScope.launch(NonCancellable) { pending?.let { save(it) } }
+        flush()
         statsTracker?.endSessionDetached()
         super.onCleared()
     }

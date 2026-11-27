@@ -368,6 +368,37 @@ class MangaReaderLogicTest {
         assertEquals(MangaReaderMode.SPREAD_RTL, effectiveMangaMode(MangaReaderMode.SPREAD_RTL, 800f, 400f, true))
     }
 
+    @Test fun spreadProgressIsTheLastPageShown() {
+        val s = buildSpreads(refsOf(false, false, false, false, false, false), true, false) // [0] [1,2] [3,4] [5]
+        assertEquals(listOf(0, 2, 4, 5), s.indices.map { spreadProgressPage(s, it) })
+        assertEquals(0, spreadProgressPage(emptyList(), 0))
+    }
+
+    @Test fun finishedBookInSpreadModeResumesOnItsLastSpread() {
+        // Even pairing (cover not alone): [0,1] [2,3] [4,5]; reaching the end saves page 5, not 4.
+        val s = buildSpreads(refsOf(false, false, false, false, false, false), false, false)
+        val saved = spreadProgressPage(s, s.lastIndex)
+        assertEquals(5, saved)
+        assertEquals(s.lastIndex, spreadIndexOf(s, saved))
+    }
+
+    @Test fun rotationRoundTripNeverStepsTheSavedPageBack() {
+        val pages = refsOf(false, false, false, false, false, false)
+        val spreads = buildSpreads(pages, true, false) // [0] [1,2] [3,4] [5]
+        val singles = pages.indices.map { Spread(it, 1) }
+        var saved = spreadProgressPage(spreads, 3) // reached 6/6 in landscape
+        repeat(3) {
+            // portrait shows the saved page itself, reports it unchanged
+            assertEquals(saved, spreadProgressPage(singles, spreadIndexOf(singles, saved)))
+            // back to landscape: the containing spread reports its last page
+            saved = spreadProgressPage(spreads, spreadIndexOf(spreads, saved))
+        }
+        assertEquals(5, saved)
+        // a mid-book pair is stable too
+        val mid = spreadProgressPage(spreads, 2)
+        assertEquals(mid, spreadProgressPage(spreads, spreadIndexOf(spreads, mid)))
+    }
+
     @Test fun fallbackKeepsTheShownPageWhenSpreadsDoNotFit() {
         val s = listOf(Spread(0, 1), Spread(1, 2), Spread(3, 2))
         assertEquals(4 to 0f, positionForMode(4, 0f, MangaReaderMode.PAGED_LTR, MangaReaderMode.SPREAD_LTR, s, spreadsActive = false))
