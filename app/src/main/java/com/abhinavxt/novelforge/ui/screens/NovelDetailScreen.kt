@@ -26,6 +26,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -126,6 +127,16 @@ fun NovelDetailScreen(
     val availableVoices by ttsManager.availableVoices.collectAsState()
     val currentVoice by ttsManager.currentVoice.collectAsState()
     val currentReadingChapterId by viewModel.currentReadingChapterId.collectAsState()
+    val hasProgress by viewModel.hasProgress.collectAsState()
+    // Progress changes in the reader; pick it up when returning to this page.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) viewModel.loadReadingProgress()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showModelDownloadDialog by remember { mutableStateOf(false) }
@@ -296,6 +307,7 @@ fun NovelDetailScreen(
                         },
                         onShowModelDownload = { showModelDownloadDialog = true },
                         currentReadingChapterId = currentReadingChapterId,
+                        hasProgress = hasProgress,
                         estimatedTimeToFinish = estimatedTimeToFinish,
                         m4bBuildState = m4bBuildState,
                         onGenerateM4B = { viewModel.generateM4BAudiobook() },

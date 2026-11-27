@@ -267,6 +267,7 @@ class MangaImporter(
                 source = "local",
                 status = "Completed",
                 totalChapters = chapterTitles.size,
+                previousTotalChapters = chapterTitles.size,
                 addedToLibraryAt = now,
                 lastUpdatedAt = now,
                 sourceUri = sourceUri,

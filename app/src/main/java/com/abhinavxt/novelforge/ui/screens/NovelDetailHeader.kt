@@ -75,6 +75,7 @@ internal fun NovelHeader(
     estimatedTimeToFinish: String? = null,
     onToggleLibrary: () -> Unit,
     onStartReading: () -> Unit,
+    hasProgress: Boolean = false,
     onDownloadAll: () -> Unit,
     onDownloadNext: (count: Int?) -> Unit
 ) {
@@ -317,7 +318,7 @@ internal fun NovelHeader(
                     modifier = if (isLocalNovel || !AppConfig.ONLINE_SOURCES_ENABLED)
                         Modifier.fillMaxWidth() else Modifier.weight(1f)
                 ) {
-                    Text("Read")
+                    Text(if (hasProgress) "Continue" else "Read")
                 }
             }
 

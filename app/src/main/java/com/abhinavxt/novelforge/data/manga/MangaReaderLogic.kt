@@ -84,6 +84,17 @@ fun resolveStart(
     return MangaStart(flatIndexOf(refs, chapterNumber, 0), 0f)
 }
 
+/**
+ * Chapter the detail page's Read / Continue button opens: the saved chapter when it still exists in
+ * [chapterIds], otherwise the first chapter (null for an empty book).
+ */
+fun readButtonChapterId(chapterIds: List<String>, savedChapterId: String?): String? =
+    if (savedChapterId != null && savedChapterId in chapterIds) savedChapterId else chapterIds.firstOrNull()
+
+/** True when a reported reader position is just the position the reader opened at (no user movement yet). */
+fun isOpeningPosition(startIndex: Int, startOffset: Float, index: Int, offset: Float): Boolean =
+    index == startIndex && kotlin.math.abs(offset - startOffset) < 0.02f
+
 /** A horizontal band [top, bottom) of a page, in source pixels. */
 data class SliceRange(val top: Int, val bottom: Int) {
     val height: Int get() = bottom - top

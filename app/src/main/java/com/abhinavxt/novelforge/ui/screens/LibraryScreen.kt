@@ -416,7 +416,7 @@ fun LibraryScreen(
         when (val state = importState) {
             is ImportState.Success -> {
                 snackbarHostState.showSnackbar(
-                    message = "Imported \"${state.title}\" (${state.chapterCount} chapters)",
+                    message = "Imported \"${state.title}\" (${state.chapterCount} ${if (state.chapterCount == 1) "chapter" else "chapters"})",
                     duration = SnackbarDuration.Short
                 )
                 viewModel.clearImportState()

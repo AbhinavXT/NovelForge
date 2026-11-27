@@ -127,6 +127,10 @@ class NovelDetailViewModel(
     private val _newChapterCount = MutableStateFlow(0)
     val newChapterCount: StateFlow<Int> = _newChapterCount.asStateFlow()
 
+    /** True once the book has saved reading progress; the Read button then says Continue. */
+    private val _hasProgress = MutableStateFlow(false)
+    val hasProgress: StateFlow<Boolean> = _hasProgress.asStateFlow()
+
     init {
         loadNovel()
         loadBookmarks()
@@ -318,12 +322,13 @@ class NovelDetailViewModel(
     /**
      * Load reading progress so the chapter list can auto-scroll to where the user left off.
      */
-    private fun loadReadingProgress() {
+    fun loadReadingProgress() {
         viewModelScope.launch {
             try {
                 val progress = repository.getReadingProgress(novelId)
                 if (progress != null) {
                     _currentReadingChapterId.value = progress.currentChapterId
+                    _hasProgress.value = true
                     Logger.d("NovelDetailVM", "Reading progress: chapter=${progress.currentChapterId}")
                 }
             } catch (e: Exception) {
@@ -340,6 +345,8 @@ class NovelDetailViewModel(
      * totalChapters and previousTotalChapters in NovelEntity.
      */
     private fun loadNewChapterCount() {
+        // Local imports never gain chapters; books imported before this fix carry a stale 0 baseline.
+        if (isLocalNovel) return
         viewModelScope.launch {
             try {
                 _newChapterCount.value = repository.getNewChapterCount(novelId)

@@ -300,6 +300,7 @@ class EpubImporter(
             source = "local", // Mark as local source
             status = "Completed", // Imported documents are complete by definition
             totalChapters = epub.chapters.size,
+            previousTotalChapters = epub.chapters.size,
             addedToLibraryAt = System.currentTimeMillis(),
             lastUpdatedAt = System.currentTimeMillis(),
             sourceUri = sourceUri,

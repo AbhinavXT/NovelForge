@@ -112,6 +112,7 @@ internal fun NovelDetailContent(
     onBookmarkClick: (BookmarkEntity) -> Unit,
     onShowModelDownload: () -> Unit,
     currentReadingChapterId: String? = null,
+    hasProgress: Boolean = false,
     estimatedTimeToFinish: String? = null,
     m4bBuildState: M4BAudiobookBuilder.BuildState = M4BAudiobookBuilder.BuildState.Idle,
     onGenerateM4B: () -> Unit = {},
@@ -210,8 +211,12 @@ internal fun NovelDetailContent(
                 downloadState = downloadState,
                 estimatedTimeToFinish = estimatedTimeToFinish,
                 onToggleLibrary = onToggleLibrary,
+                hasProgress = hasProgress,
                 onStartReading = {
-                    novel.chapters.firstOrNull()?.let { chapter ->
+                    val target = com.abhinavxt.novelforge.data.manga.readButtonChapterId(
+                        novel.chapters.map { it.id }, currentReadingChapterId
+                    )
+                    novel.chapters.firstOrNull { it.id == target }?.let { chapter ->
                         onChapterClick(chapter.id, chapter.url)
                     }
                 },

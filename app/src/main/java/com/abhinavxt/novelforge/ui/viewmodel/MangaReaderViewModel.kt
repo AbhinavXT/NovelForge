@@ -9,6 +9,7 @@ import com.abhinavxt.novelforge.data.manga.MangaPageRef
 import com.abhinavxt.novelforge.data.manga.MangaPreferences
 import com.abhinavxt.novelforge.data.manga.MangaReaderMode
 import com.abhinavxt.novelforge.data.manga.buildPageRefs
+import com.abhinavxt.novelforge.data.manga.isOpeningPosition
 import com.abhinavxt.novelforge.data.manga.resolveStart
 import com.abhinavxt.novelforge.data.model.ReaderSettings
 import com.abhinavxt.novelforge.util.Logger
@@ -64,6 +65,8 @@ class MangaReaderViewModel(
     private var lastSaved: MangaPosition? = null
     private var sessionChapterId: String? = null
     private var finishedMarked = false
+    private var openingPosition: Pair<Int, Float>? = null
+    private var moved = false
 
     /** Survives viewModelScope cancellation so the last position is written on the way out. */
     private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -109,6 +112,8 @@ class MangaReaderViewModel(
                 startIndex = start.index,
                 startOffset = start.offset
             )
+            // Do not save the opening position: only real movement may overwrite saved progress.
+            openingPosition = start.index to start.offset
             onPosition(start.index, start.offset)
         } catch (e: Exception) {
             Logger.e("MangaReaderViewModel", "load failed", e)
@@ -123,7 +128,11 @@ class MangaReaderViewModel(
     fun onPosition(index: Int, offset: Float, atEnd: Boolean = false) {
         val ready = _state.value as? MangaReaderUiState.Ready ?: return
         val page = ready.pages.getOrNull(index) ?: return
-        position.value = MangaPosition(index, offset)
+        if (!moved) {
+            val open = openingPosition
+            if (open == null || !isOpeningPosition(open.first, open.second, index, offset)) moved = true
+        }
+        if (moved) position.value = MangaPosition(index, offset)
         if (sessionChapterId != page.chapterId) {
             sessionChapterId = page.chapterId
             // A manga session counts time only: there are no words to credit.

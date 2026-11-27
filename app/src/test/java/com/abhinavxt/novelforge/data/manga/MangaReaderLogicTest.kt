@@ -191,4 +191,29 @@ class MangaReaderLogicTest {
         val back = offsetForSlice(listOf(2000f, 2000f, 2000f), landscape.first - 4, landscape.second)
         assertEquals(offset, back, 0.001f)
     }
+
+    // ── Read / Continue ──
+
+    @Test fun readButtonUsesSavedChapterElseFirst() {
+        val ids = listOf("c1", "c2", "c3")
+        assertEquals("c2", readButtonChapterId(ids, "c2"))
+        assertEquals("c1", readButtonChapterId(ids, null))
+        assertEquals("c1", readButtonChapterId(ids, "gone"))
+        assertEquals(null, readButtonChapterId(emptyList(), "c2"))
+    }
+
+    @Test fun savedChapterRouteResumesPageAndOffset() {
+        val s = resolveStart(refs, 2, -1, 2, 1, 0.4f)
+        assertEquals(MangaStart(flatIndexOf(refs, 2, 1), 0.4f), s)
+    }
+
+    @Test fun otherChapterRouteStartsAtPageZero() {
+        assertEquals(MangaStart(flatIndexOf(refs, 1, 0), 0f), resolveStart(refs, 1, -1, 2, 1, 0.4f))
+    }
+
+    @Test fun openingPositionIsNotMovement() {
+        assertTrue(isOpeningPosition(3, 0.4f, 3, 0.405f))
+        assertTrue(!isOpeningPosition(3, 0.4f, 4, 0.4f))
+        assertTrue(!isOpeningPosition(3, 0.4f, 3, 0.7f))
+    }
 }
