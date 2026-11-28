@@ -199,7 +199,7 @@ class JsPlugin private constructor(
             if (missing.isNotEmpty()) {
                 throw PluginException("$fileName: missing exported functions: ${missing.joinToString()}")
             }
-            val api = parseApi(ScriptableObject.getProperty(exports, "api"), fileName)
+            val api = parseApi(ScriptableObject.getProperty(exports, "api"), fileName, log)
             val preferences = parsePreferences(ScriptableObject.getProperty(exports, "preferences"), log)
             val capabilities = PluginCapabilities(
                 canBrowse = ScriptableObject.getProperty(exports, "browseNovels") is Function,
@@ -215,8 +215,13 @@ class JsPlugin private constructor(
             JsPlugin(scope, exports, info, capabilities, callTimeoutMs)
         }
 
-        private fun parseApi(raw: Any?, fileName: String): Int {
-            val n = toKotlin(raw) as? Double ?: return PLUGIN_API_DEFAULT
+        private fun parseApi(raw: Any?, fileName: String, log: (String) -> Unit): Int {
+            if (raw == null || raw === org.mozilla.javascript.Scriptable.NOT_FOUND || Undefined.isUndefined(raw)) return PLUGIN_API_DEFAULT
+            val n = toKotlin(raw) as? Double
+            if (n == null || n.isNaN() || n < 1.0) {
+                log("$fileName: ignoring invalid api value, using API $PLUGIN_API_DEFAULT")
+                return PLUGIN_API_DEFAULT
+            }
             val api = n.toInt()
             if (api > PLUGIN_API) {
                 throw PluginException("$fileName: needs newer app (plugin needs API $api, this app supports $PLUGIN_API)")

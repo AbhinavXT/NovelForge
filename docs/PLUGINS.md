@@ -97,7 +97,8 @@ duplicate `key`) are skipped and logged; they never stop the plugin loading.
 Read a value with `prefs.get(key, fallback?)`. It returns the stored value,
 else the declared default, else `fallback`, else `null`. It is read-only:
 plugins cannot change settings. Text and select values are strings, switches
-booleans.
+booleans. A stored value is returned only if it is a string or a boolean (and, for a declared
+preference, matches the declared type); anything else is ignored.
 
 **Top-level caveat:** the declared defaults are only known after the script
 has run, so `prefs.get` at the top level (e.g. `const BASE = prefs.get("domain", SITE)`)

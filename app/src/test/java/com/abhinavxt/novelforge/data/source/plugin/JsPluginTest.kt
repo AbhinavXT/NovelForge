@@ -432,4 +432,12 @@ class JsPluginTest {
           parseChapter: function () { return ""; }
         };
     """.trimIndent()
+
+    @Test
+    fun `invalid api value is logged and defaults`() {
+        val logs = mutableListOf<String>()
+        val plugin = JsPlugin.load(withExports("api: -3,"), "bad.js", http, log = { logs += it })
+        assertEquals(PLUGIN_API_DEFAULT, plugin.capabilities.api)
+        assertEquals(1, logs.size)
+    }
 }

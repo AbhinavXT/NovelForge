@@ -168,4 +168,90 @@ class PluginManagerIndexTest {
         assertEquals(setOf("a"), PluginManager.updateStatus.value.changedUpstream.keys)
         assertTrue(PluginManager.updatesAvailable().isEmpty())
     }
+
+    private val official = PluginManager.OFFICIAL_REPO
+    private fun officialUrl(name: String) = official.substringBeforeLast('/') + "/" + name
+
+    @Test
+    fun `official repo hash mismatch fails too`() = runBlocking {
+        files[officialUrl("r.js")] = script("readnovelfull").toByteArray()
+        val entry = RepoPlugin("readnovelfull", "R", "1.0.0", "", "en", officialUrl("r.js"), null, official, sha256 = "0".repeat(64))
+        val result = PluginManager.install(entry)
+        assertTrue(result.exceptionOrNull()!!.message!!.contains("verification"))
+        assertTrue(PluginManager.installed.value.none { it.id == "readnovelfull" })
+    }
+
+    @Test
+    fun `checkUpdates with auto-update installs only first-party compatible updates`() = runBlocking {
+        PluginManager.addRepo(official)
+        // Installed: a first-party plugin (will get a compatible update), one with an
+        // incompatible update, one changed upstream, and a third-party one with an update.
+        val fpOld = script("readnovelfull", "1.0.0").toByteArray()
+        val incOld = script("mtlnovel", "1.0.0").toByteArray()
+        val chgBytes = script("lnori", "1.0.0").toByteArray()
+        files[officialUrl("fp.js")] = fpOld
+        files[officialUrl("inc.js")] = incOld
+        files[officialUrl("chg.js")] = chgBytes
+        files["https://repo.test/tp.js"] = script("thirdparty", "1.0.0").toByteArray()
+        fun entry(id: String, url: String, r: String) = RepoPlugin(id, id, "1.0.0", "", "en", url, null, r)
+        PluginManager.install(entry("readnovelfull", officialUrl("fp.js"), official)).getOrThrow()
+        PluginManager.install(entry("mtlnovel", officialUrl("inc.js"), official)).getOrThrow()
+        PluginManager.install(entry("lnori", officialUrl("chg.js"), official).copy(sha256 = sha(chgBytes))).getOrThrow()
+        PluginManager.install(entry("thirdparty", "https://repo.test/tp.js", repo)).getOrThrow()
+
+        files[officialUrl("fp2.js")] = script("readnovelfull", "1.1.0").toByteArray()
+        files[officialUrl("inc2.js")] = script("mtlnovel", "2.0.0").toByteArray()
+        files["https://repo.test/tp2.js"] = script("thirdparty", "2.0.0").toByteArray()
+        files[official] = ("""[
+          {"id":"readnovelfull","name":"R","version":"1.1.0","url":"fp2.js"},
+          {"id":"mtlnovel","name":"M","version":"2.0.0","url":"inc2.js","api":99},
+          {"id":"lnori","name":"L","version":"1.0.0","url":"chg.js","sha256":"${"f".repeat(64)}"}
+        ]""").toByteArray()
+        index("""[{"id":"thirdparty","name":"T","version":"2.0.0","url":"tp2.js"}]""")
+
+        PluginManager.checkUpdates(autoUpdateFirstParty = true)
+
+        val v = PluginManager.installed.value.associate { it.id to it.version }
+        assertEquals("1.1.0", v["readnovelfull"])
+        assertEquals("1.0.0", v["mtlnovel"])
+        assertEquals("1.0.0", v["lnori"])
+        assertEquals("1.0.0", v["thirdparty"])
+        assertEquals(setOf("thirdparty"), PluginManager.updateStatus.value.updates.keys)
+        assertEquals(1, PluginManager.updateCount.value)
+        assertEquals(setOf("mtlnovel"), PluginManager.updateStatus.value.needsNewerApp.keys)
+        assertEquals(setOf("lnori"), PluginManager.updateStatus.value.changedUpstream.keys)
+    }
+
+    @Test
+    fun `old installed json without the new fields loads`() {
+        PluginManager.resetForTests()
+        val dir = File(context.filesDir, "plugins").apply { mkdirs() }
+        File(dir, "js-old.js").writeText(script("old"))
+        File(dir, "installed.json").writeText(
+            """[{"id":"old","name":"Old","version":"1.0.0","site":"https://example.test","lang":"en","iconUrl":null,"scriptUrl":null}]""",
+        )
+        PluginManager.init(context)
+        val p = PluginManager.installed.value.single { it.id == "old" }
+        assertNull(p.repo)
+        assertNull(p.sha256)
+        assertFalse(p.nsfw)
+        assertNull(p.api)
+        assertNull(p.installedAt)
+    }
+
+    @Test
+    fun `decodeScript strips a leading BOM and the hash covers the raw bytes`() = runBlocking {
+        val raw = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + script("bom").toByteArray()
+        assertEquals(script("bom"), PluginManager.decodeScript(raw))
+        files["https://repo.test/bom.js"] = raw
+        val p = PluginManager.install(
+            RepoPlugin("bom", "Bom", "1.0.0", "", "en", "https://repo.test/bom.js", null, repo, sha256 = sha(raw)),
+        ).getOrThrow()
+        assertEquals(sha(raw), p.sha256)
+        assertEquals(script("bom"), File(context.filesDir, "plugins/js-bom.js").readText())
+        // A BOM-prefixed index also parses.
+        files[repo] = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + """[{"id":"x","name":"X","version":"1.0.0","url":"x.js"}]""".toByteArray()
+        assertTrue(PluginManager.refreshRepos().isEmpty())
+        assertTrue(PluginManager.available.value.any { it.id == "x" })
+    }
 }

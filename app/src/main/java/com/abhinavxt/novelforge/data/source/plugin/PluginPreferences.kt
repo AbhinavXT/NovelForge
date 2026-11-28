@@ -69,7 +69,12 @@ fun pluginPrefsFileName(sourceId: String): String = "plugin_prefs_$sourceId"
 fun sharedPreferencesStore(context: Context, sourceId: String): PluginPrefStore {
     val sp = context.applicationContext.getSharedPreferences(pluginPrefsFileName(sourceId), Context.MODE_PRIVATE)
     return object : PluginPrefStore {
-        override fun get(key: String): Any? = sp.all[key]?.takeIf { it is String || it is Boolean }
+        override fun get(key: String): Any? {
+            if (!sp.contains(key)) return null
+            return try { sp.getString(key, null) } catch (e: ClassCastException) {
+                try { if (sp.contains(key)) sp.getBoolean(key, false) else null } catch (e2: ClassCastException) { null }
+            }
+        }
         override fun put(key: String, value: Any) {
             val e = sp.edit()
             when (value) {

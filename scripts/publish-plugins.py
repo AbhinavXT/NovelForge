@@ -61,7 +61,7 @@ def main():
         published["url"] = dest_rel
         data = open(src, "rb").read()
         published["sha256"] = hashlib.sha256(data).hexdigest()
-        m = re.search(r"\bapi\s*:\s*(\d+)", data.decode("utf-8", errors="replace"))
+        m = re.search(r"^\s*api\s*:\s*(\d+)\s*,?\s*(?://.*)?$", data.decode("utf-8", errors="replace"), re.M)
         if m:
             published["api"] = int(m.group(1))
         else:

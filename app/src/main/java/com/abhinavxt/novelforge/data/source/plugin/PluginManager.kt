@@ -44,7 +44,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -206,9 +209,12 @@ object PluginManager {
     private val _updateStatus = MutableStateFlow(UpdateStatus())
     val updateStatus: StateFlow<UpdateStatus> = _updateStatus.asStateFlow()
 
-    private val _updateCount = MutableStateFlow(0)
-    /** Number of compatible updates available (third-party ones included; never auto-installed). */
-    val updateCount: StateFlow<Int> = _updateCount.asStateFlow()
+    /** Number of compatible updates available (third-party ones included; never auto-installed). Derived from [updateStatus]. */
+    val updateCount: StateFlow<Int> = _updateStatus
+        .map { it.updates.size }
+        .stateIn(CoroutineScope(Dispatchers.Unconfined), SharingStarted.Eagerly, 0)
+
+    private val updateLock = Any()
 
     /** Tests only: replaces the network. */
     @androidx.annotation.VisibleForTesting
@@ -248,7 +254,6 @@ object PluginManager {
         bundled = emptyList()
         fetcher = null
         _updateStatus.value = UpdateStatus()
-        _updateCount.value = 0
         appContextField = null
     }
 
@@ -347,7 +352,7 @@ object PluginManager {
         if (entry.sha256 == null && entry.repo == OFFICIAL_REPO) {
             Logger.d(TAG, "${entry.id}: official index gives no sha256")
         }
-        val script = bytes.toString(Charsets.UTF_8)
+        val script = decodeScript(bytes)
         val plugin = installScript(
             script,
             scriptUrl = entry.url.takeIf { entry.repo != BUNDLED },
@@ -391,7 +396,7 @@ object PluginManager {
     /** Compatible repository entries newer than the installed copy, keyed by plugin id. */
     fun updatesAvailable(): Map<String, RepoPlugin> = _updateStatus.value.updates
 
-    private fun recomputeUpdates() {
+    private fun recomputeUpdates() = synchronized(updateLock) {
         val byId = _available.value.associateBy { it.id }
         val updates = linkedMapOf<String, RepoPlugin>()
         val newer = linkedMapOf<String, RepoPlugin>()
@@ -406,7 +411,6 @@ object PluginManager {
             }
         }
         _updateStatus.value = UpdateStatus(updates, newer, changed)
-        _updateCount.value = updates.size
     }
 
     /**
@@ -593,7 +597,7 @@ object PluginManager {
                     api = entry.api,
                     installedAt = System.currentTimeMillis(),
                 )
-                writeScript(plugin, bytes.toString(Charsets.UTF_8))
+                writeScript(plugin, decodeScript(bytes))
                 _installed.value = _installed.value.filter { it.id != entry.id } + plugin
                 changed = true
             } catch (e: Exception) {
@@ -662,7 +666,7 @@ object PluginManager {
         }
     }
 
-    private fun download(url: String, limit: Long): String = downloadBytes(url, limit).toString(Charsets.UTF_8)
+    private fun download(url: String, limit: Long): String = decodeScript(downloadBytes(url, limit))
 
     private fun downloadBytes(url: String, limit: Long): ByteArray {
         fetcher?.let { return it(url, limit) }
@@ -674,6 +678,9 @@ object PluginManager {
             return source.readByteArray()
         }
     }
+
+    /** UTF-8 decode that drops a leading BOM; hashes are always taken over the raw bytes. */
+    internal fun decodeScript(bytes: ByteArray): String = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
 
     private fun sha256Hex(bytes: ByteArray): String =
         java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
