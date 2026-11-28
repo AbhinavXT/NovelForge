@@ -1,0 +1,19 @@
+package com.abhinavxt.novelforge.data.source.plugin
+
+/**
+ * Version of the host API that source plugins are written against.
+ *
+ * One integer, raised by one for every additive change; nothing is ever removed.
+ * Plugins written before versioning existed count as API 1. A plugin (or its index
+ * entry) may declare `api: N`, meaning it needs host API N or newer; the app refuses
+ * to install or load a plugin whose `api` is above [PLUGIN_API].
+ *
+ * History:
+ * - 1: the original runtime (fetch, html, module.exports source object).
+ * - 2: plugin settings (`preferences` export, read-only `prefs.get`), `api` export,
+ *      index fields nsfw / api / sha256.
+ */
+const val PLUGIN_API = 2
+
+/** API level assumed for a plugin or index entry that declares none. */
+const val PLUGIN_API_DEFAULT = 1
