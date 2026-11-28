@@ -82,6 +82,28 @@ fun PluginsScreen(
     var showAddRepo by remember { mutableStateOf(false) }
     var confirmUninstall by remember { mutableStateOf<InstalledPlugin?>(null) }
 
+    val pending by viewModel.pendingInstall.collectAsState()
+    pending?.let { p ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissPending,
+            title = { Text("Run code from ${if (p.fileName != null) "a file" else "this repository"}?") },
+            text = {
+                Text(
+                    buildString {
+                        append(p.name)
+                        p.version?.let { append(" $it") }
+                        append("\nFrom: ${p.origin}\nSHA-256: ${p.sha256}")
+                        if (p.nsfw) append("\nMarked adult content")
+                        if (p.unverified) append("\nNot verified against a repository checksum")
+                        append("\n\nThis plugin is third-party code. It can read what you browse through it and make network requests. Only continue if you trust the source.")
+                    },
+                )
+            },
+            confirmButton = { TextButton(onClick = viewModel::confirmPending) { Text("Install and trust") } },
+            dismissButton = { TextButton(onClick = viewModel::dismissPending) { Text("Cancel") } },
+        )
+    }
+
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.installFromFile(it) }
     }

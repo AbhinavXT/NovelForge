@@ -121,6 +121,33 @@ data class UpdateStatus(
     val changedUpstream: Map<String, RepoPlugin> = emptyMap(),
 )
 
+/**
+ * A third-party plugin that has been downloaded or read but not run, waiting for the
+ * user's approval ([PluginManager.confirm]). Nothing in it comes from executing the script.
+ */
+class PendingInstall internal constructor(
+    /** Plugin id from the index entry; null for a file install (it is only known by running the script). */
+    val id: String?,
+    /** Index entry name, or the file name for a file install. */
+    val name: String,
+    /** Index entry version; null for a file install. */
+    val version: String?,
+    /** Repository index URL, or [PluginTrustStore.FILE_ORIGIN]. */
+    val origin: String,
+    /** SHA-256 of the exact bytes that will be installed. */
+    val sha256: String,
+    val nsfw: Boolean,
+    /** No hash in the index to check the download against (always true for a file). */
+    val unverified: Boolean,
+    val fileName: String?,
+    internal val bytes: ByteArray,
+    internal val entry: RepoPlugin?,
+)
+
+/** [PluginManager.install] refused to run third-party code without approval; [pending] is what to show the user. */
+class ApprovalRequiredException(val pending: PendingInstall) :
+    Exception("'${pending.name}' is from ${pending.origin} and needs your approval before it can run")
+
 object PluginManager {
 
     private const val TAG = "PluginManager"
@@ -129,6 +156,7 @@ object PluginManager {
     private const val MAX_SCRIPT_BYTES = 2L * 1024 * 1024
     private const val MAX_INDEX_BYTES = 4L * 1024 * 1024
     private const val PREF_DECLINED = "declined_bundled"
+    private const val PREF_TRUST_MIGRATED = "trust_migrated"
     private const val PREF_LAST_AUTO_UPDATE = "last_auto_update"
     private const val AUTO_UPDATE_INTERVAL_MS = 12L * 60 * 60 * 1000
 
@@ -189,9 +217,16 @@ object PluginManager {
     private val appContext: Context get() = appContextField ?: error("PluginManager.init() was not called")
     private val pluginDir: File get() = File(appContext.filesDir, "plugins")
     private val installedFile: File get() = File(pluginDir, "installed.json")
+    private var trustStoreField: PluginTrustStore? = null
+    private val trustStore: PluginTrustStore get() = trustStoreField ?: error("PluginManager.init() was not called")
 
     private val _installed = MutableStateFlow<List<InstalledPlugin>>(emptyList())
     val installed: StateFlow<List<InstalledPlugin>> = _installed.asStateFlow()
+
+    private val _untrusted = MutableStateFlow<List<InstalledPlugin>>(emptyList())
+
+    /** Installed third-party plugins without a valid approval. Not registered as sources and never run; see [trust]. */
+    val untrusted: StateFlow<List<InstalledPlugin>> = _untrusted.asStateFlow()
 
     private val _repos = MutableStateFlow<List<String>>(emptyList())
     val repos: StateFlow<List<String>> = _repos.asStateFlow()
@@ -200,7 +235,13 @@ object PluginManager {
     val available: StateFlow<List<RepoPlugin>> = _available.asStateFlow()
 
     /** Shared transport for every plugin's fetch(). */
-    val http: PluginHttp = OkHttpPluginHttp()
+    val http: PluginHttp = PluginHttp { (httpForTests ?: realHttp).execute(it) }
+
+    private val realHttp: PluginHttp by lazy { OkHttpPluginHttp() }
+
+    /** Tests only: replaces the transport behind every plugin's fetch(). */
+    @androidx.annotation.VisibleForTesting
+    internal var httpForTests: PluginHttp? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -230,12 +271,16 @@ object PluginManager {
         if (appContextField != null) return
         appContextField = context.applicationContext
         _repos.value = loadRepos()
+        trustStoreField = PluginTrustStore(File(pluginDir, "trust.json"))
         _installed.value = readInstalled()
+        migrateTrust()
         bundled = readBundledIndex()
         syncBundled()
         _available.value = bundled
         recomputeUpdates()
-        val sources = _installed.value.map { register(it) }
+        val (trusted, notTrusted) = _installed.value.partition { isTrusted(it) }
+        _untrusted.value = notTrusted
+        val sources = trusted.map { register(it) }
         // Compile scripts in the background so the first search, or the
         // Browse screen reading a plugin's filters, rarely waits for it.
         scope.launch {
@@ -249,10 +294,13 @@ object PluginManager {
     internal fun resetForTests() {
         _installed.value.forEach { SourceManager.unregisterSource(it.sourceId) }
         _installed.value = emptyList()
+        _untrusted.value = emptyList()
+        trustStoreField = null
         _available.value = emptyList()
         _repos.value = emptyList()
         bundled = emptyList()
         fetcher = null
+        httpForTests = null
         _updateStatus.value = UpdateStatus()
         appContextField = null
     }
@@ -340,47 +388,148 @@ object PluginManager {
 
     // ── Install / uninstall ─────────────────────────────────────────────
 
+    private fun isFirstPartyOrigin(repo: String?) = repo == BUNDLED || repo == OFFICIAL_REPO
+
+    /** Origin a plugin counts as having for trust purposes. */
+    private fun originOf(plugin: InstalledPlugin): String = plugin.repo ?: PluginTrustStore.FILE_ORIGIN
+
+    /**
+     * Whether [plugin] may run: bundled and official-repository plugins always; anything else
+     * only with a record for the same origin (and, for a file install, the same script hash).
+     */
+    private fun isTrusted(plugin: InstalledPlugin): Boolean {
+        if (isFirstPartyOrigin(plugin.repo)) return true
+        val record = trustStore.get(plugin.id) ?: return false
+        if (record.origin != originOf(plugin)) return false
+        if (record.origin == PluginTrustStore.FILE_ORIGIN && plugin.sha256 != null && record.sha256 != plugin.sha256) {
+            return false
+        }
+        return true
+    }
+
+    /** Whether installing [entry] over the current state needs no approval. */
+    private fun needsNoApproval(entry: RepoPlugin): Boolean {
+        if (isFirstPartyOrigin(entry.repo)) return true
+        // A same-origin update of an approved plugin, and only when the index lets us verify the bytes.
+        val current = _installed.value.find { it.id == entry.id } ?: return false
+        return entry.sha256 != null && originOf(current) == entry.repo &&
+            _untrusted.value.none { it.id == current.id } && isTrusted(current)
+    }
+
+    /**
+     * Installs from a repository. Bundled and official entries (and a same-origin update of an
+     * already approved plugin) install directly. Anything else fails with
+     * [ApprovalRequiredException] carrying a [PendingInstall] and runs nothing: show it to the
+     * user and call [confirm] if they approve.
+     */
     suspend fun install(entry: RepoPlugin): Result<InstalledPlugin> = runCatchingIo {
+        val bytes = fetchVerified(entry)
+        if (!needsNoApproval(entry)) throw ApprovalRequiredException(pendingFor(entry, bytes))
+        installVerified(entry, bytes)
+    }
+
+    /**
+     * Downloads and verifies a third-party entry without running it. Fails for bundled/official
+     * entries (use [install]).
+     */
+    suspend fun prepareInstall(entry: RepoPlugin): Result<PendingInstall> = runCatchingIo {
+        if (isFirstPartyOrigin(entry.repo)) throw PluginException("'${entry.name}' is first-party and needs no approval")
+        pendingFor(entry, fetchVerified(entry))
+    }
+
+    /**
+     * Reads a local .js file for installation without running it. Only the file name and hash
+     * are known; the plugin's own name is not available until it runs.
+     */
+    suspend fun prepareFromFile(bytes: ByteArray, fileName: String): Result<PendingInstall> = runCatchingIo {
+        if (bytes.size > MAX_SCRIPT_BYTES) throw IOException("Script is larger than 2 MB")
+        PendingInstall(
+            id = null, name = fileName, version = null, origin = PluginTrustStore.FILE_ORIGIN,
+            sha256 = sha256Hex(bytes), nsfw = false, unverified = true, fileName = fileName,
+            bytes = bytes, entry = null,
+        )
+    }
+
+    /**
+     * The user approved [pending]: validates the script (this is the first time it runs), records
+     * trust, writes it and registers it. On any failure the trust record and files are put back.
+     */
+    suspend fun confirm(pending: PendingInstall): Result<InstalledPlugin> = runCatchingIo {
+        if (sha256Hex(pending.bytes) != pending.sha256) throw PluginException("The script changed after it was prepared")
+        val entry = pending.entry
+        if (entry != null) {
+            installVerified(entry, pending.bytes)
+        } else {
+            installScript(
+                decodeScript(pending.bytes), pending.bytes, scriptUrl = null, expectedId = null, iconUrl = null,
+                firstPartyOrigin = false, repo = null, sha256 = pending.sha256, nsfw = false, api = null,
+                trustOrigin = PluginTrustStore.FILE_ORIGIN,
+            )
+        }
+    }
+
+    /**
+     * Approves an installed plugin that was left unregistered (see [untrusted]) for its current
+     * origin and script hash, and registers it.
+     */
+    suspend fun trust(pluginId: String): Result<InstalledPlugin> = mutex.withLock {
+        runCatchingIo {
+            val plugin = _installed.value.find { it.id == pluginId }
+                ?: throw PluginException("'$pluginId' is not installed")
+            val actual = sha256Hex(scriptFile(plugin).readBytes())
+            if (plugin.sha256 != null && plugin.sha256 != actual) {
+                throw PluginException("'${plugin.name}' has changed on disk since it was installed")
+            }
+            trustStore.put(plugin.id, TrustRecord(originOf(plugin), plugin.sha256 ?: actual, System.currentTimeMillis()))
+            _untrusted.value = _untrusted.value.filter { it.id != pluginId }
+            register(plugin)
+            plugin
+        }
+    }
+
+    private fun fetchVerified(entry: RepoPlugin): ByteArray {
         if (entry.incompatible) {
             throw PluginException("'${entry.name}' needs a newer version of NovelForge")
         }
         val bytes = if (entry.repo == BUNDLED) readAssetBytes(entry.url) else downloadBytes(entry.url, MAX_SCRIPT_BYTES)
-        val actual = sha256Hex(bytes)
-        if (entry.sha256 != null && entry.sha256 != actual) {
+        if (entry.sha256 != null && entry.sha256 != sha256Hex(bytes)) {
             throw PluginException("'${entry.name}' failed verification: the download does not match the repository's checksum")
         }
         if (entry.sha256 == null && entry.repo == OFFICIAL_REPO) {
             Logger.d(TAG, "${entry.id}: official index gives no sha256")
         }
-        val script = decodeScript(bytes)
+        return bytes
+    }
+
+    private fun pendingFor(entry: RepoPlugin, bytes: ByteArray) = PendingInstall(
+        id = entry.id, name = entry.name, version = entry.version, origin = entry.repo,
+        sha256 = sha256Hex(bytes), nsfw = entry.nsfw, unverified = entry.unverified, fileName = null,
+        bytes = bytes, entry = entry,
+    )
+
+    private suspend fun installVerified(entry: RepoPlugin, bytes: ByteArray): InstalledPlugin {
         val plugin = installScript(
-            script,
+            decodeScript(bytes),
+            bytes,
             scriptUrl = entry.url.takeIf { entry.repo != BUNDLED },
             expectedId = entry.id,
             iconUrl = entry.iconUrl,
-            firstPartyOrigin = entry.repo == BUNDLED || entry.repo == OFFICIAL_REPO,
+            firstPartyOrigin = isFirstPartyOrigin(entry.repo),
             repo = entry.repo,
-            sha256 = actual,
+            sha256 = sha256Hex(bytes),
             nsfw = entry.nsfw,
             api = entry.api,
+            trustOrigin = entry.repo.takeUnless { isFirstPartyOrigin(it) },
         )
         setDeclined(entry.id, false)
-        plugin
-    }
-
-    /** Installs a script the user picked from storage (handy while writing a plugin). */
-    suspend fun installFromScript(script: String): Result<InstalledPlugin> = runCatchingIo {
-        if (script.length > MAX_SCRIPT_BYTES) throw IOException("Script is larger than 2 MB")
-        installScript(
-            script, scriptUrl = null, expectedId = null, iconUrl = null, firstPartyOrigin = false,
-            repo = null, sha256 = sha256Hex(script.toByteArray(Charsets.UTF_8)), nsfw = false, api = null,
-        )
+        return plugin
     }
 
     suspend fun uninstall(pluginId: String): Result<Unit> = mutex.withLock {
         runCatchingIo {
             val plugin = _installed.value.find { it.id == pluginId } ?: return@runCatchingIo
-            if (SourceManager.getAllSources().size <= 1) {
+            val wasRegistered = _untrusted.value.none { it.id == pluginId }
+            if (wasRegistered && SourceManager.getAllSources().size <= 1) {
                 throw IllegalStateException("Can't remove the last source")
             }
             SourceManager.unregisterSource(plugin.sourceId)
@@ -388,6 +537,8 @@ object PluginManager {
             if (bundled.any { it.id == pluginId }) setDeclined(pluginId, true)
             scriptFile(plugin).delete()
             _installed.value = _installed.value.filter { it.id != pluginId }
+            _untrusted.value = _untrusted.value.filter { it.id != pluginId }
+            trustStore.remove(pluginId)
             writeInstalled()
             recomputeUpdates()
         }
@@ -436,6 +587,7 @@ object PluginManager {
 
     private suspend fun installScript(
         script: String,
+        bytes: ByteArray,
         scriptUrl: String?,
         expectedId: String?,
         iconUrl: String?,
@@ -445,6 +597,8 @@ object PluginManager {
         sha256: String,
         nsfw: Boolean,
         api: Int?,
+        /** Origin to record trust for once the script validates; null for first-party installs. */
+        trustOrigin: String?,
     ): InstalledPlugin = mutex.withLock {
         // Evaluating it is the validation: syntax, exports, required functions.
         val info = JsPlugin.load(script, "plugin.js", http).info
@@ -478,9 +632,25 @@ object PluginManager {
             api = api,
             installedAt = System.currentTimeMillis(),
         )
-        writeScript(plugin, script)
-        _installed.value = _installed.value.filter { it.id != info.id } + plugin
-        writeInstalled()
+        val previousTrust = trustStore.get(info.id)
+        val target = scriptFile(plugin)
+        val previousScript = if (target.exists()) target.readBytes() else null
+        val previousInstalled = _installed.value
+        try {
+            if (trustOrigin != null) {
+                trustStore.put(info.id, TrustRecord(trustOrigin, sha256, System.currentTimeMillis()))
+            }
+            writeScript(plugin, bytes)
+            _installed.value = _installed.value.filter { it.id != info.id } + plugin
+            writeInstalled()
+        } catch (e: Exception) {
+            // Put everything back as it was.
+            trustStore.restore(info.id, previousTrust)
+            _installed.value = previousInstalled
+            if (previousScript != null) target.writeBytes(previousScript) else target.delete()
+            throw e
+        }
+        _untrusted.value = _untrusted.value.filter { it.id != info.id }
         register(plugin)
         recomputeUpdates()
         plugin
@@ -499,11 +669,11 @@ object PluginManager {
     private fun scriptFile(plugin: InstalledPlugin) = File(pluginDir, plugin.sourceId + ".js")
 
     /** Writes a plugin's script atomically (temp file, then rename). */
-    private fun writeScript(plugin: InstalledPlugin, script: String) {
+    private fun writeScript(plugin: InstalledPlugin, bytes: ByteArray) {
         pluginDir.mkdirs()
         val target = scriptFile(plugin)
         val tmp = File(pluginDir, target.name + ".tmp")
-        tmp.writeText(script)
+        tmp.writeBytes(bytes)
         if (!tmp.renameTo(target)) {
             tmp.delete()
             throw IOException("Could not write ${target.name}")
@@ -597,7 +767,7 @@ object PluginManager {
                     api = entry.api,
                     installedAt = System.currentTimeMillis(),
                 )
-                writeScript(plugin, decodeScript(bytes))
+                writeScript(plugin, bytes)
                 _installed.value = _installed.value.filter { it.id != entry.id } + plugin
                 changed = true
             } catch (e: Exception) {
@@ -605,6 +775,44 @@ object PluginManager {
             }
         }
         if (changed) writeInstalled()
+    }
+
+    /**
+     * One-time, on the first start after trust was introduced: approves every third-party plugin
+     * already installed so users' sources don't vanish. The origin is the plugin's stored repo,
+     * else the repository whose index folder its script URL lives in, else "file".
+     */
+    private fun migrateTrust() {
+        if (prefs().getBoolean(PREF_TRUST_MIGRATED, false)) return
+        try {
+            val now = System.currentTimeMillis()
+            var repoFixed = false
+            _installed.value = _installed.value.map { p ->
+                if (isFirstPartyOrigin(p.repo) || trustStore.get(p.id) != null) return@map p
+                val origin = p.repo ?: repoForScriptUrl(p.scriptUrl)
+                val fixed = if (p.repo == null && origin != null) { repoFixed = true; p.copy(repo = origin) } else p
+                // Official plugins are trusted implicitly: nothing to record.
+                if (!isFirstPartyOrigin(fixed.repo)) {
+                    val file = scriptFile(fixed)
+                    val hash = fixed.sha256 ?: if (file.exists()) sha256Hex(file.readBytes()) else null
+                    trustStore.put(fixed.id, TrustRecord(origin ?: PluginTrustStore.FILE_ORIGIN, hash, now))
+                }
+                fixed
+            }
+            if (repoFixed) writeInstalled()
+            prefs().edit().putBoolean(PREF_TRUST_MIGRATED, true).apply()
+        } catch (e: Exception) {
+            // Not marked done: it will be retried next start. Plugins stay unregistered meanwhile.
+            Logger.e(TAG, "trust migration failed: ${e.message}")
+        }
+    }
+
+    private fun repoForScriptUrl(scriptUrl: String?): String? {
+        if (scriptUrl == null) return null
+        return _repos.value.firstOrNull { repo ->
+            val dir = runCatching { URI(repo).resolve(".").toString() }.getOrNull() ?: return@firstOrNull false
+            scriptUrl.startsWith(dir)
+        }
     }
 
     private fun prefs() = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

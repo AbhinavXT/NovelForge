@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -102,7 +103,7 @@ class PluginManagerIndexTest {
         val bytes = script("hashed").toByteArray()
         files["https://repo.test/a.js"] = bytes
         val entry = RepoPlugin("hashed", "Hashed", "1.0.0", "", "en", "https://repo.test/a.js", null, repo, nsfw = true, api = 2, sha256 = sha(bytes))
-        val p = PluginManager.install(entry).getOrThrow()
+        val p = installApproved(entry).getOrThrow()
         assertEquals(sha(bytes), p.sha256)
         assertEquals(repo, p.repo)
         assertTrue(p.nsfw)
@@ -116,12 +117,12 @@ class PluginManagerIndexTest {
         files["https://repo.test/p.js"] = bytes
         val entry = RepoPlugin("plain", "Plain", "1.0.0", "", "en", "https://repo.test/p.js", null, repo)
         assertTrue(entry.unverified)
-        assertEquals(sha(bytes), PluginManager.install(entry).getOrThrow().sha256)
+        assertEquals(sha(bytes), installApproved(entry).getOrThrow().sha256)
     }
 
     @Test
     fun `file install stores a hash and no repo`() = runBlocking {
-        val p = PluginManager.installFromScript(script("fromfile")).getOrThrow()
+        val p = installFileApproved(script("fromfile")).getOrThrow()
         assertNull(p.repo)
         assertEquals(sha(script("fromfile").toByteArray()), p.sha256)
     }
@@ -129,7 +130,7 @@ class PluginManagerIndexTest {
     @Test
     fun `api above the app is incompatible, not installable and not counted`() = runBlocking {
         files["https://repo.test/a.js"] = script("a", "1.0.0").toByteArray()
-        PluginManager.install(
+        installApproved(
             RepoPlugin("a", "A", "1.0.0", "", "en", "https://repo.test/a.js", null, repo),
         ).getOrThrow()
         files["https://repo.test/a2.js"] = script("a", "2.0.0").toByteArray()
@@ -149,7 +150,7 @@ class PluginManagerIndexTest {
     @Test
     fun `compatible newer version is counted`() = runBlocking {
         files["https://repo.test/a.js"] = script("a", "1.0.0").toByteArray()
-        PluginManager.install(RepoPlugin("a", "A", "1.0.0", "", "en", "https://repo.test/a.js", null, repo)).getOrThrow()
+        installApproved(RepoPlugin("a", "A", "1.0.0", "", "en", "https://repo.test/a.js", null, repo)).getOrThrow()
         index("""[{"id":"a","name":"A","version":"1.1.0","url":"a2.js"}]""")
         PluginManager.checkUpdates(autoUpdateFirstParty = false)
         assertEquals(1, PluginManager.updateCount.value)
@@ -159,7 +160,7 @@ class PluginManagerIndexTest {
     fun `same version with a different hash is changed upstream, not counted`() = runBlocking {
         val bytes = script("a").toByteArray()
         files["https://repo.test/a.js"] = bytes
-        PluginManager.install(RepoPlugin("a", "A", "1.0.0", "", "en", "https://repo.test/a.js", null, repo, sha256 = sha(bytes))).getOrThrow()
+        installApproved(RepoPlugin("a", "A", "1.0.0", "", "en", "https://repo.test/a.js", null, repo, sha256 = sha(bytes))).getOrThrow()
         index("""[{"id":"a","name":"A","version":"1.0.0","url":"a.js","sha256":"${"f".repeat(64)}"}]""")
 
         PluginManager.checkUpdates(autoUpdateFirstParty = false)
@@ -197,7 +198,7 @@ class PluginManagerIndexTest {
         PluginManager.install(entry("readnovelfull", officialUrl("fp.js"), official)).getOrThrow()
         PluginManager.install(entry("mtlnovel", officialUrl("inc.js"), official)).getOrThrow()
         PluginManager.install(entry("lnori", officialUrl("chg.js"), official).copy(sha256 = sha(chgBytes))).getOrThrow()
-        PluginManager.install(entry("thirdparty", "https://repo.test/tp.js", repo)).getOrThrow()
+        installApproved(entry("thirdparty", "https://repo.test/tp.js", repo)).getOrThrow()
 
         files[officialUrl("fp2.js")] = script("readnovelfull", "1.1.0").toByteArray()
         files[officialUrl("inc2.js")] = script("mtlnovel", "2.0.0").toByteArray()
@@ -244,11 +245,11 @@ class PluginManagerIndexTest {
         val raw = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + script("bom").toByteArray()
         assertEquals(script("bom"), PluginManager.decodeScript(raw))
         files["https://repo.test/bom.js"] = raw
-        val p = PluginManager.install(
+        val p = installApproved(
             RepoPlugin("bom", "Bom", "1.0.0", "", "en", "https://repo.test/bom.js", null, repo, sha256 = sha(raw)),
         ).getOrThrow()
         assertEquals(sha(raw), p.sha256)
-        assertEquals(script("bom"), File(context.filesDir, "plugins/js-bom.js").readText())
+        assertArrayEquals(raw, File(context.filesDir, "plugins/js-bom.js").readBytes())
         // A BOM-prefixed index also parses.
         files[repo] = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + """[{"id":"x","name":"X","version":"1.0.0","url":"x.js"}]""".toByteArray()
         assertTrue(PluginManager.refreshRepos().isEmpty())

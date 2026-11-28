@@ -2,9 +2,12 @@ package com.abhinavxt.novelforge.ui.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.abhinavxt.novelforge.data.source.plugin.ApprovalRequiredException
 import com.abhinavxt.novelforge.data.source.plugin.InstalledPlugin
+import com.abhinavxt.novelforge.data.source.plugin.PendingInstall
 import com.abhinavxt.novelforge.data.source.plugin.PluginManager
 import com.abhinavxt.novelforge.data.source.plugin.RepoPlugin
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +27,13 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
 
     val repos: StateFlow<List<String>> = PluginManager.repos
     val installed: StateFlow<List<InstalledPlugin>> = PluginManager.installed
+
+    /** Installed plugins that are not approved and therefore not running. */
+    val untrusted: StateFlow<List<InstalledPlugin>> = PluginManager.untrusted
+
+    private val _pending = MutableStateFlow<PendingInstall?>(null)
+    /** A third-party install waiting for the user's approval; nothing of it has run. */
+    val pendingInstall: StateFlow<PendingInstall?> = _pending.asStateFlow()
 
     /** Plugin id -> newer repository entry. */
     val updates: StateFlow<Map<String, RepoPlugin>> =
@@ -75,7 +85,32 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
     fun install(entry: RepoPlugin) = track(entry.id) {
         PluginManager.install(entry)
             .onSuccess { _messages.emit("Installed ${it.name} ${it.version}") }
-            .onFailure { _messages.emit("Couldn't install ${entry.name}: ${it.message}") }
+            .onFailure {
+                if (it is ApprovalRequiredException) _pending.value = it.pending
+                else _messages.emit("Couldn't install ${entry.name}: ${it.message}")
+            }
+    }
+
+    /** The user approved [pendingInstall]: install and run it. */
+    fun confirmPending() {
+        val pending = _pending.value ?: return
+        _pending.value = null
+        track(pending.id ?: FROM_FILE) {
+            PluginManager.confirm(pending)
+                .onSuccess { _messages.emit("Installed ${it.name} ${it.version}") }
+                .onFailure { _messages.emit("Not a valid plugin: ${it.message}") }
+        }
+    }
+
+    fun dismissPending() {
+        _pending.value = null
+    }
+
+    /** Approves an installed plugin that is not running yet. */
+    fun trust(plugin: InstalledPlugin) = track(plugin.id) {
+        PluginManager.trust(plugin.id)
+            .onSuccess { _messages.emit("Trusted ${plugin.name}") }
+            .onFailure { _messages.emit("Couldn't trust ${plugin.name}: ${it.message}") }
     }
 
     fun uninstall(plugin: InstalledPlugin) = track(plugin.id) {
@@ -85,19 +120,22 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun installFromFile(uri: Uri) = track(FROM_FILE) {
-        val script = withContext(Dispatchers.IO) {
+        val read = withContext(Dispatchers.IO) {
             runCatching {
-                getApplication<Application>().contentResolver.openInputStream(uri)
-                    ?.use { it.readBytes().toString(Charsets.UTF_8) }
+                val resolver = getApplication<Application>().contentResolver
+                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "plugin.js"
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                if (bytes == null) null else name to bytes
             }.getOrNull()
         }
-        if (script == null) {
+        if (read == null) {
             _messages.emit("Couldn't read that file")
             return@track
         }
-        PluginManager.installFromScript(script)
-            .onSuccess { _messages.emit("Installed ${it.name} ${it.version}") }
-            .onFailure { _messages.emit("Not a valid plugin: ${it.message}") }
+        PluginManager.prepareFromFile(read.second, read.first)
+            .onSuccess { _pending.value = it }
+            .onFailure { _messages.emit("Couldn't read that file: ${it.message}") }
     }
 
     private fun track(key: String, block: suspend () -> Unit) {

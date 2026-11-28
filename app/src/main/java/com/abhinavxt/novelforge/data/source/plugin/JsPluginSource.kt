@@ -70,12 +70,28 @@ class JsPluginSource(
 
     private fun runtime(): JsPlugin = loaded ?: synchronized(this) {
         loaded ?: JsPlugin.load(
-            script = scriptFile.readText(),
+            script = readVerifiedScript(),
             fileName = scriptFile.name,
             http = http,
             log = { Logger.d(TAG, "[${plugin.id}] $it") },
             prefs = prefStore,
         ).also { loaded = it }
+    }
+
+    /**
+     * The script text, after checking the file still has the bytes that were installed (and, for
+     * third-party plugins, approved). A record without a hash is a legacy install and is allowed.
+     */
+    private fun readVerifiedScript(): String {
+        val bytes = scriptFile.readBytes()
+        val expected = plugin.sha256
+        if (expected != null) {
+            val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            if (actual != expected) {
+                throw PluginException("'${plugin.name}' was modified after it was installed; reinstall it")
+            }
+        }
+        return PluginManager.decodeScript(bytes)
     }
 
     /**
