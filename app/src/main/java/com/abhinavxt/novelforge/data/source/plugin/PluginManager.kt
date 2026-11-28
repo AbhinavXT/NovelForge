@@ -69,6 +69,14 @@ data class InstalledPlugin(
     val scriptUrl: String?,
     /** Set for bundled plugins that replaced a built-in source; see LEGACY_SOURCES. */
     val legacySourceId: String? = null,
+    /** Index URL it came from, [PluginManager.BUNDLED], or null for a file install. Null in old records. */
+    val repo: String? = null,
+    /** Lowercase hex SHA-256 of the installed script bytes; null in old records. */
+    val sha256: String? = null,
+    val nsfw: Boolean = false,
+    /** Host API level the plugin declared (null = PLUGIN_API_DEFAULT). */
+    val api: Int? = null,
+    val installedAt: Long? = null,
 ) {
     val sourceId: String get() = legacySourceId ?: PluginManager.sourceIdFor(id)
 
@@ -87,6 +95,27 @@ data class RepoPlugin(
     val iconUrl: String?,
     val repo: String,
     val legacySourceId: String? = null,
+    val nsfw: Boolean = false,
+    /** Host API level the entry needs; null = PLUGIN_API_DEFAULT. */
+    val api: Int? = null,
+    /** Lowercase hex SHA-256 of the script bytes as served; null when the index gives none. */
+    val sha256: String? = null,
+) {
+    /** Needs a newer app than this one; cannot be installed. */
+    val incompatible: Boolean get() = (api ?: PLUGIN_API_DEFAULT) > PLUGIN_API
+
+    /** Nothing to verify the download against, and not from the app bundle. */
+    val unverified: Boolean get() = sha256 == null && repo != PluginManager.BUNDLED
+}
+
+/** Result of the last update check. All maps are keyed by plugin id. */
+data class UpdateStatus(
+    /** Newer version, compatible with this app. Only these are counted. */
+    val updates: Map<String, RepoPlugin> = emptyMap(),
+    /** Newer version that needs a newer app. */
+    val needsNewerApp: Map<String, RepoPlugin> = emptyMap(),
+    /** Same version, but the index hash differs from what is installed. */
+    val changedUpstream: Map<String, RepoPlugin> = emptyMap(),
 )
 
 object PluginManager {
@@ -174,6 +203,17 @@ object PluginManager {
 
     private var bundled: List<RepoPlugin> = emptyList()
 
+    private val _updateStatus = MutableStateFlow(UpdateStatus())
+    val updateStatus: StateFlow<UpdateStatus> = _updateStatus.asStateFlow()
+
+    private val _updateCount = MutableStateFlow(0)
+    /** Number of compatible updates available (third-party ones included; never auto-installed). */
+    val updateCount: StateFlow<Int> = _updateCount.asStateFlow()
+
+    /** Tests only: replaces the network. */
+    @androidx.annotation.VisibleForTesting
+    internal var fetcher: ((url: String, limit: Long) -> ByteArray)? = null
+
     /**
      * Registers every installed plugin with SourceManager. Synchronous on
      * purpose: it only reads one small JSON file (scripts compile lazily), and
@@ -188,6 +228,7 @@ object PluginManager {
         bundled = readBundledIndex()
         syncBundled()
         _available.value = bundled
+        recomputeUpdates()
         val sources = _installed.value.map { register(it) }
         // Compile scripts in the background so the first search, or the
         // Browse screen reading a plugin's filters, rarely waits for it.
@@ -205,6 +246,9 @@ object PluginManager {
         _available.value = emptyList()
         _repos.value = emptyList()
         bundled = emptyList()
+        fetcher = null
+        _updateStatus.value = UpdateStatus()
+        _updateCount.value = 0
         appContextField = null
     }
 
@@ -231,6 +275,7 @@ object PluginManager {
     fun removeRepo(url: String) {
         _repos.value = _repos.value - url
         _available.value = _available.value.filter { it.repo != url }
+        recomputeUpdates()
         saveRepos()
     }
 
@@ -256,11 +301,14 @@ object PluginManager {
             .groupBy { it.id }
             .map { (_, entries) -> entries.reduce { best, e -> if (compareVersions(e.version, best.version) > 0) e else best } }
             .sortedBy { it.name.lowercase() }
+        recomputeUpdates()
         errors
     }
 
-    private fun fetchIndex(repo: String): List<RepoPlugin> {
-        val body = download(repo, MAX_INDEX_BYTES)
+    private fun fetchIndex(repo: String): List<RepoPlugin> =
+        parseIndex(download(repo, MAX_INDEX_BYTES), repo)
+
+    internal fun parseIndex(body: String, repo: String): List<RepoPlugin> {
         val type = object : TypeToken<List<Map<String, Any?>>>() {}.type
         val entries: List<Map<String, Any?>> = gson.fromJson(body, type)
             ?: throw IOException("index is empty")
@@ -278,6 +326,9 @@ object PluginManager {
                 url = url,
                 iconUrl = s("iconUrl")?.let { runCatching { URI(repo).resolve(it).toString() }.getOrNull() },
                 repo = repo,
+                nsfw = e["nsfw"] == true,
+                api = (e["api"] as? Number)?.toInt(),
+                sha256 = s("sha256")?.lowercase(),
             )
         }
     }
@@ -285,13 +336,28 @@ object PluginManager {
     // ── Install / uninstall ─────────────────────────────────────────────
 
     suspend fun install(entry: RepoPlugin): Result<InstalledPlugin> = runCatchingIo {
-        val script = if (entry.repo == BUNDLED) readAsset(entry.url) else download(entry.url, MAX_SCRIPT_BYTES)
+        if (entry.incompatible) {
+            throw PluginException("'${entry.name}' needs a newer version of NovelForge")
+        }
+        val bytes = if (entry.repo == BUNDLED) readAssetBytes(entry.url) else downloadBytes(entry.url, MAX_SCRIPT_BYTES)
+        val actual = sha256Hex(bytes)
+        if (entry.sha256 != null && entry.sha256 != actual) {
+            throw PluginException("'${entry.name}' failed verification: the download does not match the repository's checksum")
+        }
+        if (entry.sha256 == null && entry.repo == OFFICIAL_REPO) {
+            Logger.d(TAG, "${entry.id}: official index gives no sha256")
+        }
+        val script = bytes.toString(Charsets.UTF_8)
         val plugin = installScript(
             script,
             scriptUrl = entry.url.takeIf { entry.repo != BUNDLED },
             expectedId = entry.id,
             iconUrl = entry.iconUrl,
             firstPartyOrigin = entry.repo == BUNDLED || entry.repo == OFFICIAL_REPO,
+            repo = entry.repo,
+            sha256 = actual,
+            nsfw = entry.nsfw,
+            api = entry.api,
         )
         setDeclined(entry.id, false)
         plugin
@@ -300,7 +366,10 @@ object PluginManager {
     /** Installs a script the user picked from storage (handy while writing a plugin). */
     suspend fun installFromScript(script: String): Result<InstalledPlugin> = runCatchingIo {
         if (script.length > MAX_SCRIPT_BYTES) throw IOException("Script is larger than 2 MB")
-        installScript(script, scriptUrl = null, expectedId = null, iconUrl = null, firstPartyOrigin = false)
+        installScript(
+            script, scriptUrl = null, expectedId = null, iconUrl = null, firstPartyOrigin = false,
+            repo = null, sha256 = sha256Hex(script.toByteArray(Charsets.UTF_8)), nsfw = false, api = null,
+        )
     }
 
     suspend fun uninstall(pluginId: String): Result<Unit> = mutex.withLock {
@@ -315,16 +384,50 @@ object PluginManager {
             scriptFile(plugin).delete()
             _installed.value = _installed.value.filter { it.id != pluginId }
             writeInstalled()
+            recomputeUpdates()
         }
     }
 
-    /** Repository entries that are newer than the installed copy, keyed by plugin id. */
-    fun updatesAvailable(): Map<String, RepoPlugin> {
+    /** Compatible repository entries newer than the installed copy, keyed by plugin id. */
+    fun updatesAvailable(): Map<String, RepoPlugin> = _updateStatus.value.updates
+
+    private fun recomputeUpdates() {
         val byId = _available.value.associateBy { it.id }
-        return _installed.value.mapNotNull { p ->
-            val remote = byId[p.id] ?: return@mapNotNull null
-            if (compareVersions(remote.version, p.version) > 0) p.id to remote else null
-        }.toMap()
+        val updates = linkedMapOf<String, RepoPlugin>()
+        val newer = linkedMapOf<String, RepoPlugin>()
+        val changed = linkedMapOf<String, RepoPlugin>()
+        for (p in _installed.value) {
+            val remote = byId[p.id] ?: continue
+            val cmp = compareVersions(remote.version, p.version)
+            when {
+                cmp > 0 -> if (remote.incompatible) newer[p.id] = remote else updates[p.id] = remote
+                cmp == 0 && !remote.incompatible && remote.sha256 != null &&
+                    p.sha256 != null && remote.sha256 != p.sha256 -> changed[p.id] = remote
+            }
+        }
+        _updateStatus.value = UpdateStatus(updates, newer, changed)
+        _updateCount.value = updates.size
+    }
+
+    /**
+     * Refreshes every repository index and recomputes [updateStatus] / [updateCount].
+     * With [autoUpdateFirstParty], first-party plugins the official repository has a
+     * newer, compatible version of are installed. Third-party plugins and "changed
+     * upstream" entries are never installed here.
+     */
+    suspend fun checkUpdates(autoUpdateFirstParty: Boolean) {
+        val errors = refreshRepos()
+        if (!autoUpdateFirstParty || OFFICIAL_REPO !in _repos.value) return
+        // Offline, or the repository is down: try again later.
+        if (errors.any { it.startsWith(OFFICIAL_REPO) }) return
+        prefs().edit().putLong(PREF_LAST_AUTO_UPDATE, System.currentTimeMillis()).apply()
+        val firstParty = firstPartyIds()
+        for ((id, remote) in updatesAvailable()) {
+            if (id !in firstParty || remote.repo != OFFICIAL_REPO) continue
+            install(remote)
+                .onSuccess { Logger.d(TAG, "auto-updated $id to ${it.version}") }
+                .onFailure { Logger.e(TAG, "auto-update of $id failed: ${it.message}") }
+        }
     }
 
     private suspend fun installScript(
@@ -334,6 +437,10 @@ object PluginManager {
         iconUrl: String?,
         /** From the bundle or the official repository: may use a built-in source's id. */
         firstPartyOrigin: Boolean,
+        repo: String?,
+        sha256: String,
+        nsfw: Boolean,
+        api: Int?,
     ): InstalledPlugin = mutex.withLock {
         // Evaluating it is the validation: syntax, exports, required functions.
         val info = JsPlugin.load(script, "plugin.js", http).info
@@ -361,11 +468,17 @@ object PluginManager {
             scriptUrl = scriptUrl,
             // An update keeps the id it replaced; only the bundle can grant one.
             legacySourceId = legacy,
+            repo = repo,
+            sha256 = sha256,
+            nsfw = nsfw,
+            api = api,
+            installedAt = System.currentTimeMillis(),
         )
         writeScript(plugin, script)
         _installed.value = _installed.value.filter { it.id != info.id } + plugin
         writeInstalled()
         register(plugin)
+        recomputeUpdates()
         plugin
     }
 
@@ -402,32 +515,22 @@ object PluginManager {
 
     /**
      * Keeps NovelForge's own plugins current between app releases: at most
-     * every 12 hours, re-reads the repositories and installs any newer
-     * version of a first-party plugin that the official repository offers.
-     * Third-party plugins are never updated without the user.
+     * every 12 hours, checks for updates and installs newer first-party ones.
      */
     private suspend fun autoUpdateFirstParty() {
         if (OFFICIAL_REPO !in _repos.value) return
         val now = System.currentTimeMillis()
         val last = prefs().getLong(PREF_LAST_AUTO_UPDATE, 0L)
         if (now - last in 0 until AUTO_UPDATE_INTERVAL_MS) return
-
-        // Offline, or the repository is down: try again on the next start.
-        if (refreshRepos().any { it.startsWith(OFFICIAL_REPO) }) return
-        prefs().edit().putLong(PREF_LAST_AUTO_UPDATE, now).apply()
-        val firstParty = firstPartyIds()
-        for ((id, remote) in updatesAvailable()) {
-            if (id !in firstParty || remote.repo != OFFICIAL_REPO) continue
-            install(remote)
-                .onSuccess { Logger.d(TAG, "auto-updated $id to ${it.version}") }
-                .onFailure { Logger.e(TAG, "auto-update of $id failed: ${it.message}") }
-        }
+        checkUpdates(autoUpdateFirstParty = true)
     }
 
     // ── Bundled plugins ─────────────────────────────────────────────────
 
-    private fun readAsset(name: String): String =
-        appContext.assets.open("$ASSET_DIR/$name").use { it.readBytes().toString(Charsets.UTF_8) }
+    private fun readAssetBytes(name: String): ByteArray =
+        appContext.assets.open("$ASSET_DIR/$name").use { it.readBytes() }
+
+    private fun readAsset(name: String): String = readAssetBytes(name).toString(Charsets.UTF_8)
 
     private fun readBundledIndex(): List<RepoPlugin> = try {
         val type = object : TypeToken<List<Map<String, Any?>>>() {}.type
@@ -449,6 +552,9 @@ object PluginManager {
                 iconUrl = s("iconUrl"),
                 repo = BUNDLED,
                 legacySourceId = legacy,
+                nsfw = e["nsfw"] == true,
+                api = (e["api"] as? Number)?.toInt(),
+                sha256 = s("sha256")?.lowercase(),
             )
         }
     } catch (e: Exception) {
@@ -471,6 +577,7 @@ object PluginManager {
                 else compareVersions(entry.version, current.version) > 0
             if (!wanted) continue
             try {
+                val bytes = readAssetBytes(entry.url)
                 val plugin = InstalledPlugin(
                     id = entry.id,
                     name = entry.name,
@@ -480,8 +587,13 @@ object PluginManager {
                     iconUrl = entry.iconUrl,
                     scriptUrl = null,
                     legacySourceId = entry.legacySourceId,
+                    repo = BUNDLED,
+                    sha256 = sha256Hex(bytes),
+                    nsfw = entry.nsfw,
+                    api = entry.api,
+                    installedAt = System.currentTimeMillis(),
                 )
-                writeScript(plugin, readAsset(entry.url))
+                writeScript(plugin, bytes.toString(Charsets.UTF_8))
                 _installed.value = _installed.value.filter { it.id != entry.id } + plugin
                 changed = true
             } catch (e: Exception) {
@@ -550,13 +662,21 @@ object PluginManager {
         }
     }
 
-    private fun download(url: String, limit: Long): String {
+    private fun download(url: String, limit: Long): String = downloadBytes(url, limit).toString(Charsets.UTF_8)
+
+    private fun downloadBytes(url: String, limit: Long): ByteArray {
+        fetcher?.let { return it(url, limit) }
         val request = Request.Builder().url(url).header("User-Agent", DEFAULT_USER_AGENT).build()
         SourceHttp.client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            return readLimited(response.body ?: throw IOException("empty response"), limit)
+            val source = (response.body ?: throw IOException("empty response")).source()
+            if (source.request(limit + 1)) throw IOException("response larger than ${limit / 1024 / 1024} MB")
+            return source.readByteArray()
         }
     }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     /** Numeric, dot-separated comparison; non-numeric parts compare as 0. */
     fun compareVersions(a: String, b: String): Int {
