@@ -483,7 +483,7 @@ object PluginManager {
     }
 
     private fun register(plugin: InstalledPlugin): JsPluginSource =
-        JsPluginSource(plugin, scriptFile(plugin), http)
+        JsPluginSource(plugin, scriptFile(plugin), http, prefStore = sharedPreferencesStore(appContext, plugin.sourceId))
             .also { SourceManager.registerSource(it) }
 
     /**
