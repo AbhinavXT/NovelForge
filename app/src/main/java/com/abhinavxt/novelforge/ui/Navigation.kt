@@ -193,6 +193,15 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.MenuBook
     )
 
+    object SourceSettings : Screen(
+        route = "source_settings/{sourceId}",
+        title = "Source settings",
+        icon = Icons.Default.Settings
+    ) {
+        fun createRoute(sourceId: String): String =
+            "source_settings/${URLEncoder.encode(sourceId, "UTF-8")}"
+    }
+
     object AnnasArchive : Screen(
         route = "annas_archive?q={q}",
         title = "Anna's Archive",
@@ -578,6 +587,19 @@ fun NavigationHost(
 
                 composable(Screen.Plugins.route) {
                     PluginsScreen(
+                        onBackClick = { navController.popBackStack() }
+                    )
+                }
+
+                composable(
+                    route = Screen.SourceSettings.route,
+                    arguments = listOf(navArgument("sourceId") { type = NavType.StringType })
+                ) { backStackEntry ->
+                    SourceSettingsScreen(
+                        sourceId = URLDecoder.decode(
+                            backStackEntry.arguments?.getString("sourceId").orEmpty(),
+                            "UTF-8"
+                        ),
                         onBackClick = { navController.popBackStack() }
                     )
                 }
