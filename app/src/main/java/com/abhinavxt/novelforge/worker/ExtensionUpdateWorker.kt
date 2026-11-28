@@ -21,6 +21,7 @@ import androidx.work.WorkerParameters
 import com.abhinavxt.novelforge.data.source.plugin.PluginManager
 import com.abhinavxt.novelforge.util.Logger
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Periodic worker that checks plugin repositories and notifies when updates are
@@ -49,11 +50,18 @@ class ExtensionUpdateWorker(
                     .values.map { it.name }.sorted()
                 if (notify(names)) {
                     prefs.edit().putStringSet(PREF_NOTIFIED, decision.newNotified).apply()
+                } else {
+                    // Not posted (no permission): still drop entries that are no longer pending,
+                    // but leave the new ones un-notified so they are announced once allowed.
+                    val pruned = previous intersect pendingKeys.values.toSet()
+                    if (pruned != previous) prefs.edit().putStringSet(PREF_NOTIFIED, pruned).apply()
                 }
             } else if (decision.newNotified != previous) {
                 prefs.edit().putStringSet(PREF_NOTIFIED, decision.newNotified).apply()
             }
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Logger.e(TAG, "Extension update check failed", e)
             Result.retry()
