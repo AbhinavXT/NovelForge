@@ -13,8 +13,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /** What the settings screen needs from a source; lets the ViewModel be tested without a JS runtime. */
 interface SourceSettingsTarget {
@@ -63,8 +67,9 @@ class SourceSettingsViewModel(
     /** Message for a snackbar (e.g. a rejected value); call [messageShown] after showing it. */
     val message: StateFlow<String?> = _message.asStateFlow()
 
-    private var target: SourceSettingsTarget? = null
-    private var prefs: PluginPreferences? = null
+    /** Serialises writes so snapshots are published in the order the edits were made. */
+    private val writeLock = Mutex()
+    private val pending = AtomicInteger(0)
 
     init {
         this.scope.launch { load() }
@@ -79,8 +84,6 @@ class SourceSettingsViewModel(
                     ?: return@withContext SourceSettingsState.Error(
                         "The plugin could not be loaded, so its settings are unavailable."
                     )
-                target = t
-                prefs = p
                 snapshot(t, p)
             } catch (e: Exception) {
                 SourceSettingsState.Error(e.message ?: "The plugin failed to load.")
@@ -93,38 +96,71 @@ class SourceSettingsViewModel(
         items = p.declared.map { SourceSettingItem(it, p.get(it.key) ?: it.default, p.isCustomised(it.key)) },
     )
 
+    /** Shows [value] straight away so a second tap before the write finishes sees the new value. */
+    private fun showOptimistically(key: String, value: Any) {
+        _state.update { s ->
+            if (s is SourceSettingsState.Ready) {
+                s.copy(items = s.items.map { if (it.pref.key == key) it.copy(value = value) else it })
+            } else s
+        }
+    }
+
     /** Stores [value] for [key] and reloads the plugin so the change takes effect. */
     fun setValue(key: String, value: Any) {
-        scope.launch {
-            val result = withContext(io) {
-                val t = target ?: return@withContext null
-                val p = prefs ?: return@withContext null
-                if (!p.set(key, value)) return@withContext null
-                reloaded(t, p)
-            }
-            if (result == null) _message.value = "That value is not allowed for this setting."
-            else _state.value = result
-        }
+        showOptimistically(key, value)
+        write { p -> p.set(key, value) }
     }
 
     /** Clears every stored value (back to the declared defaults) and reloads the plugin. */
     fun resetToDefaults() {
-        scope.launch {
-            val result = withContext(io) {
-                val t = target ?: return@withContext null
-                val p = prefs ?: return@withContext null
-                p.resetAll()
-                reloaded(t, p)
-            }
-            if (result != null) _state.value = result
+        write { p ->
+            p.resetAll()
+            true
         }
     }
 
-    private fun reloaded(t: SourceSettingsTarget, p: PluginPreferences): SourceSettingsState = try {
-        t.reload()
-        snapshot(t, p)
-    } catch (e: Exception) {
-        SourceSettingsState.Error(e.message ?: "The plugin failed to reload.")
+    /**
+     * Looks the source up afresh (it may have been uninstalled or untrusted meanwhile), applies
+     * [edit], reloads and publishes a snapshot. Only the last of several queued edits publishes,
+     * so an older snapshot never overwrites a newer optimistic value.
+     */
+    private fun write(edit: (PluginPreferences) -> Boolean) {
+        pending.incrementAndGet()
+        scope.launch {
+            try {
+                val outcome = writeLock.withLock { withContext(io) { apply(edit) } }
+                if (outcome.error != null) _message.value = outcome.error
+                // The last queued edit publishes; earlier ones would only show stale values.
+                if (pending.get() == 1) outcome.state?.let { _state.value = it }
+            } finally {
+                pending.decrementAndGet()
+            }
+        }
+    }
+
+    private class Outcome(val state: SourceSettingsState?, val error: String? = null)
+
+    private fun apply(edit: (PluginPreferences) -> Boolean): Outcome {
+        val t = try {
+            lookup(sourceId)
+        } catch (e: Exception) {
+            null
+        } ?: return Outcome(null, "This source is no longer installed.")
+        val p = try {
+            t.preferences()
+        } catch (e: Exception) {
+            null
+        } ?: return Outcome(null, "The plugin could not be loaded, so its settings are unavailable.")
+        val accepted = edit(p)
+        if (!accepted) return Outcome(snapshot(t, p), "That value is not allowed for this setting.")
+        val error = try {
+            t.reload()
+            null
+        } catch (e: Exception) {
+            e.message ?: "The plugin failed to reload."
+        }
+        // The value is stored even if the reload failed: keep the list visible and report the error.
+        return Outcome(snapshot(t, p), error)
     }
 
     fun messageShown() {

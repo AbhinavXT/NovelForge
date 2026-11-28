@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
@@ -38,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,8 +74,8 @@ fun SourceSettingsScreen(
         }
     }
 
-    var menuOpen by remember { mutableStateOf(false) }
-    var confirmReset by remember { mutableStateOf(false) }
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
     val ready = state as? SourceSettingsState.Ready
 
     Scaffold(
@@ -155,7 +157,7 @@ private fun BoxScope.CenteredText(text: String, color: Color) {
 @Composable
 private fun SettingRow(item: SourceSettingItem, onChange: (Any) -> Unit) {
     val pref = item.pref
-    var dialog by remember { mutableStateOf(false) }
+    var dialog by rememberSaveable { mutableStateOf(false) }
     val summary: (@Composable () -> Unit)? =
         pref.summary?.takeIf { it.isNotBlank() }?.let { s -> { Text(s) } }
 
@@ -166,7 +168,7 @@ private fun SettingRow(item: SourceSettingItem, onChange: (Any) -> Unit) {
                 headlineContent = { Text(pref.title) },
                 supportingContent = summary,
                 trailingContent = { Switch(checked = checked, onCheckedChange = null) },
-                modifier = Modifier.clickable(role = Role.Switch) { onChange(!checked) },
+                modifier = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
             )
         }
         PluginPrefType.TEXT -> {
@@ -186,7 +188,7 @@ private fun SettingRow(item: SourceSettingItem, onChange: (Any) -> Unit) {
                 modifier = Modifier.clickable { dialog = true },
             )
             if (dialog) {
-                var text by remember { mutableStateOf(value) }
+                var text by rememberSaveable(value) { mutableStateOf(value) }
                 AlertDialog(
                     onDismissRequest = { dialog = false },
                     title = { Text(pref.title) },

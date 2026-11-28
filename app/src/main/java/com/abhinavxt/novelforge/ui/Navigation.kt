@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui
 
+import android.net.Uri
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -199,7 +200,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.Settings
     ) {
         fun createRoute(sourceId: String): String =
-            "source_settings/${URLEncoder.encode(sourceId, "UTF-8")}"
+            "source_settings/${Uri.encode(sourceId)}"
     }
 
     object AnnasArchive : Screen(
@@ -596,10 +597,8 @@ fun NavigationHost(
                     arguments = listOf(navArgument("sourceId") { type = NavType.StringType })
                 ) { backStackEntry ->
                     SourceSettingsScreen(
-                        sourceId = URLDecoder.decode(
-                            backStackEntry.arguments?.getString("sourceId").orEmpty(),
-                            "UTF-8"
-                        ),
+                        // Navigation already percent-decodes path arguments (matching Uri.encode above).
+                        sourceId = backStackEntry.arguments?.getString("sourceId").orEmpty(),
                         onBackClick = { navController.popBackStack() }
                     )
                 }

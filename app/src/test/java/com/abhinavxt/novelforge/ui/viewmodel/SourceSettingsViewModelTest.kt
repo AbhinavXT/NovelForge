@@ -28,8 +28,12 @@ class SourceSettingsViewModelTest {
         private val prefs: PluginPreferences?,
     ) : SourceSettingsTarget {
         var reloads = 0
+        var onReload: (Int) -> Unit = {}
         override fun preferences() = prefs
-        override fun reload() { reloads++ }
+        override fun reload() {
+            reloads++
+            onReload(reloads)
+        }
     }
 
     private fun vm(target: SourceSettingsTarget?, id: String = "s") = SourceSettingsViewModel(
@@ -103,5 +107,63 @@ class SourceSettingsViewModelTest {
         assertEquals("a.com", m.ready().items[0].value)
         assertTrue(m.ready().items.none { it.customised })
         assertEquals(2, t.reloads)
+    }
+
+    @Test
+    fun `two rapid changes end showing the latest value`() {
+        val t = target()
+        // The first reload is slow, so without serialisation its snapshot would land last.
+        t.onReload = { n -> if (n == 1) Thread.sleep(200) }
+        val m = SourceSettingsViewModel(
+            sourceId = "s",
+            lookup = { t },
+            io = Dispatchers.IO,
+            scope = CoroutineScope(Dispatchers.Default),
+        )
+        waitFor { m.state.value is SourceSettingsState.Ready }
+        m.setValue("lang", "fr")
+        m.setValue("lang", "en")
+        // Optimistic: the UI already shows the newest value.
+        assertEquals("en", m.ready().items[2].value)
+        waitFor { t.reloads == 2 }
+        Thread.sleep(100)
+        assertEquals("en", m.ready().items[2].value)
+        assertTrue(!m.ready().items[2].customised || m.ready().items[2].value == "en")
+    }
+
+    @Test
+    fun `reload failure keeps settings visible and reports the error`() {
+        val t = target()
+        t.onReload = { throw IllegalStateException("boom") }
+        val m = vm(t)
+        m.setValue("hd", true)
+        val s = m.ready()
+        assertEquals(true, s.items[1].value)
+        assertEquals("boom", m.message.value)
+    }
+
+    @Test
+    fun `source that disappears reports an error instead of writing`() {
+        val t = target()
+        var present: SourceSettingsTarget? = t
+        val m = SourceSettingsViewModel(
+            sourceId = "s",
+            lookup = { present },
+            io = Dispatchers.Unconfined,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+        present = null
+        m.setValue("host", "b.com")
+        assertNotNull(m.message.value)
+        assertEquals(0, t.reloads)
+        assertEquals(null, t.preferences()!!.get("host").takeIf { t.preferences()!!.isCustomised("host") })
+    }
+
+    private fun waitFor(timeoutMs: Long = 5000, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (!cond()) {
+            check(System.currentTimeMillis() < end) { "timed out" }
+            Thread.sleep(10)
+        }
     }
 }
