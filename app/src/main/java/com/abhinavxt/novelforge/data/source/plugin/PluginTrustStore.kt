@@ -76,3 +76,51 @@ class PluginTrustStore(private val file: File) {
         const val FILE_ORIGIN = "file"
     }
 }
+
+/** What a script file looked like when its hash was last computed. */
+data class ScriptFingerprint(val size: Long, val mtime: Long, val sha256: String)
+
+/**
+ * Remembers (size, lastModified, sha256) per script file in script_hashes.json so a cold start
+ * only re-hashes a script whose size or mtime changed. A cache entry is only a shortcut for
+ * reading the file again; the hash it holds is still compared to the one recorded at install.
+ */
+class ScriptHashCache(private val file: File) {
+
+    private val gson = Gson()
+    private val lock = Any()
+    private var cache: Map<String, ScriptFingerprint>? = null
+
+    private fun load(): Map<String, ScriptFingerprint> = cache ?: run {
+        val loaded: Map<String, ScriptFingerprint> = try {
+            if (!file.exists()) emptyMap()
+            else gson.fromJson<Map<String, ScriptFingerprint?>>(
+                file.readText(), object : TypeToken<Map<String, ScriptFingerprint?>>() {}.type,
+            ).orEmpty().mapNotNull { (k, v) -> if (v?.sha256 != null) k to v else null }.toMap()
+        } catch (e: Exception) {
+            Logger.e("ScriptHashCache", "script_hashes.json unreadable, rehashing everything: ${e.message}")
+            emptyMap()
+        }
+        cache = loaded
+        loaded
+    }
+
+    fun get(name: String): ScriptFingerprint? = synchronized(lock) { load()[name] }
+
+    fun put(name: String, fp: ScriptFingerprint) = synchronized(lock) { save(load() + (name to fp)) }
+
+    fun remove(name: String) = synchronized(lock) { if (name in load()) save(load() - name) }
+
+    private fun save(updated: Map<String, ScriptFingerprint>) {
+        cache = updated
+        try {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(gson.toJson(updated))
+            if (!tmp.renameTo(file)) tmp.delete()
+        } catch (e: Exception) {
+            // Only a cache: the worst case is hashing again next start.
+            Logger.e("ScriptHashCache", "could not write ${file.name}: ${e.message}")
+        }
+    }
+}

@@ -299,6 +299,7 @@ class PluginTrustTest {
         )
 
         PluginManager.init(context)
+        runBlocking { PluginManager.awaitInitForTests() }
         assertTrue(PluginManager.untrusted.value.isEmpty())
         listOf("viarepo", "byurl", "fromfile", "official").forEach {
             assertNotNull(it, SourceManager.getSource("js-$it"))
@@ -428,6 +429,9 @@ class PluginTrustTest {
         PluginManager.resetForTests()
         PluginManager.httpForTests = PluginHttp { fetched += it.url; PluginResponse(200, it.url, "", emptyMap()) }
         PluginManager.init(context)
+        // Hashing a changed file happens off the main thread; nothing is registered before it passes.
+        assertNull(SourceManager.getSource("js-tp"))
+        PluginManager.awaitInitForTests()
         assertNull(SourceManager.getSource("js-tp"))
         assertEquals(listOf("tp"), PluginManager.untrusted.value.map { it.id })
         assertEquals(PluginManager.REASON_FILE_CHANGED, PluginManager.untrustedReasons.value["tp"])

@@ -124,6 +124,12 @@ data class UpdateStatus(
     val needsNewerApp: Map<String, RepoPlugin> = emptyMap(),
     /** Same version, but the index hash differs from what is installed. */
     val changedUpstream: Map<String, RepoPlugin> = emptyMap(),
+    /**
+     * Ids in [updates] whose entry comes from the official repository but whose installed copy came
+     * from somewhere else (another repo or a file). Never auto-installed; the UI should warn that
+     * installing replaces a plugin from another repo.
+     */
+    val replacesOtherOrigin: Set<String> = emptySet(),
 )
 
 /**
@@ -169,6 +175,7 @@ object PluginManager {
     private const val PREF_DECLINED = "declined_bundled"
     private const val PREF_TRUST_MIGRATED = "trust_migrated"
     private const val PREF_LAST_AUTO_UPDATE = "last_auto_update"
+    private const val PREF_OFFICIAL_IDS = "official_index_ids"
     private const val AUTO_UPDATE_INTERVAL_MS = 12L * 60 * 60 * 1000
 
     /**
@@ -263,8 +270,28 @@ object PluginManager {
 
     private var bundled: List<RepoPlugin> = emptyList()
 
-    /** Ids listed by the official repository's index the last time it was fetched. */
+    /** Ids listed by the official repository's index the last time it was fetched (persisted across starts). */
     private var officialIndexIds: Set<String> = emptySet()
+
+    /** Entries of the official index from the last successful fetch, by id. Memory only. */
+    private var officialEntries: Map<String, RepoPlugin> = emptyMap()
+
+    private var hashCacheField: ScriptHashCache? = null
+    private val hashCache: ScriptHashCache get() = hashCacheField ?: error("PluginManager.init() was not called")
+
+    /** Tests only: number of times a script was read and hashed by the start-up / load checks. */
+    @androidx.annotation.VisibleForTesting
+    internal val hashCountForTests = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Tests only: "afterTemp" / "afterInstalled" throws [SimulatedCrash] at that point of an install. */
+    @androidx.annotation.VisibleForTesting
+    internal var crashPointForTests: String? = null
+
+    /** Tests only: when false, init() hashes on the calling thread even if it is the main thread. */
+    @androidx.annotation.VisibleForTesting
+    internal var deferHashingFromMain = true
+
+    private var verification: kotlinx.coroutines.Job? = null
 
     private val _updateStatus = MutableStateFlow(UpdateStatus())
     val updateStatus: StateFlow<UpdateStatus> = _updateStatus.asStateFlow()
@@ -290,24 +317,146 @@ object PluginManager {
         if (appContextField != null) return
         appContextField = context.applicationContext
         _repos.value = loadRepos()
+        officialIndexIds = prefs().getStringSet(PREF_OFFICIAL_IDS, emptySet()).orEmpty().toSet()
         trustStoreField = PluginTrustStore(File(pluginDir, "trust.json"))
+        hashCacheField = ScriptHashCache(File(pluginDir, "script_hashes.json"))
         _installed.value = readInstalled()
         migrateTrust()
         bundled = readBundledIndex()
         syncBundled()
         _available.value = bundled
-        val reasons = _installed.value.mapNotNull { p -> untrustedReason(p)?.let { p.id to it } }.toMap()
-        val (notTrusted, trusted) = _installed.value.partition { it.id in reasons }
-        _untrusted.value = notTrusted
-        _untrustedReasons.value = reasons
+        // A script is checked against the hash recorded at install before it is registered. The
+        // hash of an unchanged file comes from the cache; anything that has to be read and hashed
+        // is moved off the main thread, and its source is registered only once the check passes.
+        val offMain = !(deferHashingFromMain && isMainThread())
+        val deferred = mutableListOf<InstalledPlugin>()
+        val sources = mutableListOf<JsPluginSource>()
+        for (p in _installed.value.toList()) {
+            recoverInterruptedWrite(p)
+            val cached = if (p.sha256 == null) null else cachedHash(scriptFile(p))
+            when {
+                p.sha256 == null -> settle(p, true)?.let { sources += it }
+                cached != null -> settle(p, cached == p.sha256)?.let { sources += it }
+                offMain -> settle(p, hashOnDisk(scriptFile(p)) == p.sha256)?.let { sources += it }
+                else -> deferred += p
+            }
+        }
         recomputeUpdates()
-        val sources = trusted.map { register(it) }
         // Compile scripts in the background so the first search, or the
         // Browse screen reading a plugin's filters, rarely waits for it.
-        scope.launch {
-            sources.forEach { it.warmUp() }
+        verification = scope.launch {
+            for (p in deferred) {
+                val actual = hashOnDisk(scriptFile(p))
+                mutex.withLock {
+                    if (_installed.value.any { it == p }) {
+                        settle(p, actual == p.sha256)?.let { sources += it }
+                        recomputeUpdates()
+                    }
+                }
+            }
+            sources.toList().forEach { it.warmUp() }
             autoUpdateFirstParty()
         }
+    }
+
+    /** Tests only: waits for the background part of init() (hash checks, warm-up, auto-update). */
+    @androidx.annotation.VisibleForTesting
+    internal suspend fun awaitInitForTests() { verification?.join() }
+
+    private fun isMainThread(): Boolean =
+        runCatching { android.os.Looper.getMainLooper()?.thread == Thread.currentThread() }.getOrDefault(false)
+
+    /**
+     * Decides what init does with [p] given whether its script matches the recorded hash: registers
+     * it, or lists it as untrusted. A bundled plugin that no longer matches is restored from the
+     * APK first. Returns the registered source, or null.
+     */
+    private fun settle(p: InstalledPlugin, hashOk: Boolean): JsPluginSource? {
+        var plugin = p
+        var ok = hashOk
+        if (!ok && p.repo == BUNDLED) {
+            restoreBundled(p)?.let { plugin = it; ok = true }
+        }
+        val reason = when {
+            !ok -> {
+                Logger.e(TAG, "${p.id}: script on disk does not match its recorded hash; not registering it")
+                REASON_FILE_CHANGED
+            }
+            !isTrusted(plugin) -> REASON_NOT_APPROVED
+            else -> null
+        }
+        if (reason == null) return register(plugin)
+        _untrusted.value = _untrusted.value.filter { it.id != p.id } + plugin
+        _untrustedReasons.value = _untrustedReasons.value + (p.id to reason)
+        return null
+    }
+
+    /** Puts a bundled plugin's script back from the APK, if the asset matches what the index/record says. */
+    private fun restoreBundled(p: InstalledPlugin): InstalledPlugin? = try {
+        val entry = bundled.find { it.id == p.id }
+        val expected = entry?.sha256 ?: p.sha256.takeIf { entry != null && entry.version == p.version }
+        if (entry == null || expected == null) null
+        else {
+            val bytes = readAssetBytes(entry.url)
+            val actual = sha256Hex(bytes)
+            if (actual != expected) {
+                Logger.e(TAG, "${p.id}: bundled asset does not match its recorded hash; not restoring")
+                null
+            } else {
+                val restored = p.copy(sha256 = actual)
+                writeScript(restored, bytes)
+                _installed.value = _installed.value.map { if (it.id == p.id) restored else it }
+                writeInstalled()
+                Logger.d(TAG, "${p.id}: restored the bundled script")
+                restored
+            }
+        }
+    } catch (e: Exception) {
+        Logger.e(TAG, "restoring bundled ${p.id} failed: ${e.message}")
+        null
+    }
+
+    /**
+     * An install that was interrupted after installed.json was updated leaves the new script as
+     * <name>.js.tmp: finish it. A leftover temp file that is not what installed.json expects is dropped.
+     */
+    private fun recoverInterruptedWrite(p: InstalledPlugin) {
+        val target = scriptFile(p)
+        val tmp = File(pluginDir, target.name + ".tmp")
+        if (!tmp.exists()) return
+        try {
+            if (p.sha256 != null && sha256Hex(tmp.readBytes()) == p.sha256 && tmp.renameTo(target)) {
+                recordFingerprint(target, p.sha256)
+                Logger.d(TAG, "${p.id}: finished an interrupted update")
+            } else {
+                tmp.delete()
+            }
+        } catch (e: Exception) {
+            Logger.e(TAG, "${p.id}: could not recover ${tmp.name}: ${e.message}")
+        }
+    }
+
+    /** Hash of [file] from the cache, or null when the file changed (size/mtime) or was never hashed. */
+    private fun cachedHash(file: File): String? {
+        val fp = hashCache.get(file.name) ?: return null
+        return fp.sha256.takeIf { file.exists() && file.length() == fp.size && file.lastModified() == fp.mtime }
+    }
+
+    /** Reads and hashes [file], refreshing the cache. Null if it cannot be read. */
+    private fun hashOnDisk(file: File): String? = try {
+        hashCountForTests.incrementAndGet()
+        // Stat first: if the file changes while it is read, the fingerprint is stale and it is hashed again.
+        val size = file.length()
+        val mtime = file.lastModified()
+        val hash = sha256Hex(file.readBytes())
+        hashCache.put(file.name, ScriptFingerprint(size, mtime, hash))
+        hash
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun recordFingerprint(file: File, sha256: String) {
+        runCatching { hashCache.put(file.name, ScriptFingerprint(file.length(), file.lastModified(), sha256)) }
     }
 
     /** Tests only: forget everything init() set up, so it can run again with another Context. */
@@ -318,6 +467,10 @@ object PluginManager {
         _untrusted.value = emptyList()
         _untrustedReasons.value = emptyMap()
         officialIndexIds = emptySet()
+        officialEntries = emptyMap()
+        hashCacheField = null
+        verification = null
+        crashPointForTests = null
         trustStoreField = null
         _available.value = emptyList()
         _repos.value = emptyList()
@@ -359,12 +512,12 @@ object PluginManager {
     suspend fun refreshRepos(): List<String> = withContext(Dispatchers.IO) {
         val errors = mutableListOf<String>()
         val all = mutableListOf<RepoPlugin>()
-        var officialIds: Set<String>? = null
+        var officialFetched: List<RepoPlugin>? = null
         for (repo in _repos.value) {
             try {
                 val entries = fetchIndex(repo)
                 all += entries
-                if (repo == OFFICIAL_REPO) officialIds = entries.map { it.id }.toSet()
+                if (repo == OFFICIAL_REPO) officialFetched = entries
             } catch (e: Exception) {
                 Logger.e(TAG, "repo $repo failed: ${e.message}")
                 errors += "$repo: ${e.message ?: e.javaClass.simpleName}"
@@ -373,17 +526,27 @@ object PluginManager {
         // First-party ids may only come from the bundle or the official
         // repository: anything else listing them would replace a built-in
         // source (and inherit its library ids).
-        officialIds?.let { officialIndexIds = it }
-        val firstParty = firstPartyIds()
+        officialFetched?.let { entries ->
+            officialIndexIds = entries.map { it.id }.toSet()
+            officialEntries = entries.associateBy { it.id }
+            prefs().edit().putStringSet(PREF_OFFICIAL_IDS, officialIndexIds).apply()
+        }
         val trusted = all.filter {
-            val ok = it.id !in firstParty || it.repo == OFFICIAL_REPO
+            val ok = it.repo == OFFICIAL_REPO || mayOccupyId(it.id, it.repo)
             if (!ok) Logger.e(TAG, "ignoring '${it.id}' from ${it.repo}: that id belongs to a first-party plugin")
             ok
         }
-        // Bundled entries first so they win ties; otherwise the highest version wins.
+        // Bundled entries first so they win ties; otherwise the highest version wins, and between
+        // equal versions the entry from the repo the plugin is installed from.
+        val installedRepo = _installed.value.associate { it.id to originOf(it) }
         _available.value = (bundled + trusted)
             .groupBy { it.id }
-            .map { (_, entries) -> entries.reduce { best, e -> if (compareVersions(e.version, best.version) > 0) e else best } }
+            .map { (id, entries) ->
+                entries.reduce { best, e ->
+                    val c = compareVersions(e.version, best.version)
+                    if (c > 0 || (c == 0 && e.repo == installedRepo[id] && best.repo != installedRepo[id])) e else best
+                }
+            }
             .sortedBy { it.name.lowercase() }
         recomputeUpdates()
         errors
@@ -438,27 +601,28 @@ object PluginManager {
         return true
     }
 
-    /** Null when [plugin] may run, else why not. Checks the script on disk against the recorded hash first. */
-    private fun untrustedReason(plugin: InstalledPlugin): String? {
-        val expected = plugin.sha256
-        if (expected != null) {
-            val actual = try { sha256Hex(scriptFile(plugin).readBytes()) } catch (e: Exception) { null }
-            if (actual != expected) {
-                Logger.e(TAG, "${plugin.id}: script on disk does not match its recorded hash; not registering it")
-                return REASON_FILE_CHANGED
-            }
-        }
-        return if (isTrusted(plugin)) null else REASON_NOT_APPROVED
-    }
-
     private fun setUntrustedRemoved(pluginId: String) {
         _untrusted.value = _untrusted.value.filter { it.id != pluginId }
         _untrustedReasons.value = _untrustedReasons.value - pluginId
     }
 
+    /**
+     * Whether a plugin from third-party origin [repo] (null: a file) may hold [id]. Any id that is
+     * not first-party, and an id first-party only because the official index lists it, when the
+     * user already has it installed from this very repo (so its own updates keep working). Never
+     * a different third-party repo or a file, and never an id that ships with the app or is a
+     * legacy official-only one.
+     */
+    private fun mayOccupyId(id: String, repo: String?): Boolean {
+        if (id !in firstPartyIds()) return true
+        if (repo == null || isFirstPartyOrigin(repo)) return false
+        if (bundled.any { it.id == id } || id in OFFICIAL_ONLY) return false
+        return _installed.value.any { it.id == id && it.repo == repo }
+    }
+
     /** Refuses a non-first-party entry that claims a first-party plugin's id. */
     private fun checkNotImpersonating(entry: RepoPlugin) {
-        if (!isFirstPartyOrigin(entry.repo) && entry.id in firstPartyIds()) {
+        if (!isFirstPartyOrigin(entry.repo) && !mayOccupyId(entry.id, entry.repo)) {
             throw PluginException("'${entry.id}' is the id of a built-in source; a plugin from elsewhere can't replace it")
         }
     }
@@ -545,6 +709,7 @@ object PluginManager {
                 throw PluginException("'${plugin.name}' has changed on disk since it was installed")
             }
             trustStore.put(plugin.id, TrustRecord(originOf(plugin), plugin.sha256 ?: actual, System.currentTimeMillis()))
+            recordFingerprint(scriptFile(plugin), actual)
             setUntrustedRemoved(pluginId)
             register(plugin)
             recomputeUpdates()
@@ -606,6 +771,7 @@ object PluginManager {
             // Don't quietly reinstall a bundled plugin the user removed.
             if (bundled.any { it.id == pluginId }) setDeclined(pluginId, true)
             scriptFile(plugin).delete()
+            hashCache.remove(scriptFile(plugin).name)
             _installed.value = _installed.value.filter { it.id != pluginId }
             setUntrustedRemoved(pluginId)
             trustStore.remove(pluginId)
@@ -622,6 +788,7 @@ object PluginManager {
         val updates = linkedMapOf<String, RepoPlugin>()
         val newer = linkedMapOf<String, RepoPlugin>()
         val changed = linkedMapOf<String, RepoPlugin>()
+        val replaces = linkedSetOf<String>()
         val notRunning = _untrusted.value.mapTo(HashSet()) { it.id }
         for (p in _installed.value) {
             // Not approved (or changed on disk): not a source the user is running, so nothing to update or announce.
@@ -629,32 +796,56 @@ object PluginManager {
             val remote = byId[p.id] ?: continue
             val cmp = compareVersions(remote.version, p.version)
             when {
-                cmp > 0 -> if (remote.incompatible) newer[p.id] = remote else updates[p.id] = remote
-                cmp == 0 && !remote.incompatible && remote.sha256 != null &&
+                cmp > 0 -> if (remote.incompatible) newer[p.id] = remote else {
+                    updates[p.id] = remote
+                    if (remote.repo == OFFICIAL_REPO && !isFirstPartyOrigin(p.repo)) replaces += p.id
+                }
+                cmp == 0 && !remote.incompatible && remote.sha256 != null && remote.repo == originOf(p) &&
                     p.sha256 != null && remote.sha256 != p.sha256 -> changed[p.id] = remote
             }
         }
-        _updateStatus.value = UpdateStatus(updates, newer, changed)
+        _updateStatus.value = UpdateStatus(updates, newer, changed, replaces)
     }
 
     /**
      * Refreshes every repository index and recomputes [updateStatus] / [updateCount].
-     * With [autoUpdateFirstParty], first-party plugins the official repository has a
-     * newer, compatible version of are installed. Third-party plugins and "changed
-     * upstream" entries are never installed here.
+     * With [autoUpdateFirstParty], plugins whose installed origin is bundled or the official
+     * repository are updated from the official repository. A plugin installed from anywhere else
+     * is never replaced here, even when the official index lists its id (see
+     * [UpdateStatus.replacesOtherOrigin]), and neither are third-party or "changed upstream" entries.
+     * Whenever the official index was fetched, first-party plugins whose script changed on disk
+     * are re-downloaded from it and verified against its checksum.
      */
     suspend fun checkUpdates(autoUpdateFirstParty: Boolean) {
         val errors = refreshRepos()
-        if (!autoUpdateFirstParty || OFFICIAL_REPO !in _repos.value) return
         // Offline, or the repository is down: try again later.
-        if (errors.any { it.startsWith(OFFICIAL_REPO) }) return
+        if (OFFICIAL_REPO !in _repos.value || errors.any { it.startsWith(OFFICIAL_REPO) }) return
+        restoreOfficial()
+        if (!autoUpdateFirstParty) return
         prefs().edit().putLong(PREF_LAST_AUTO_UPDATE, System.currentTimeMillis()).apply()
-        val firstParty = firstPartyIds()
         for ((id, remote) in updatesAvailable()) {
-            if (id !in firstParty || remote.repo != OFFICIAL_REPO) continue
+            val current = _installed.value.find { it.id == id } ?: continue
+            if (!isFirstPartyOrigin(current.repo) || remote.repo != OFFICIAL_REPO) continue
             install(remote)
                 .onSuccess { Logger.d(TAG, "auto-updated $id to ${it.version}") }
                 .onFailure { Logger.e(TAG, "auto-update of $id failed: ${it.message}") }
+        }
+    }
+
+    /** Re-downloads official plugins left unregistered as "file changed"; only with a checksum in the index to verify against. */
+    private suspend fun restoreOfficial() {
+        for ((id, reason) in _untrustedReasons.value) {
+            if (reason != REASON_FILE_CHANGED) continue
+            val current = _installed.value.find { it.id == id } ?: continue
+            if (current.repo != OFFICIAL_REPO) continue
+            val entry = officialEntries[id]
+            if (entry == null || entry.sha256 == null) {
+                Logger.e(TAG, "$id: changed on disk, and the official index has no checksum to restore it from")
+                continue
+            }
+            install(entry)
+                .onSuccess { Logger.d(TAG, "restored $id from the official repository") }
+                .onFailure { Logger.e(TAG, "restoring $id failed: ${it.message}") }
         }
     }
 
@@ -681,7 +872,7 @@ object PluginManager {
         if (expectedId != null && info.id != expectedId) {
             throw PluginException("Script declares id '${info.id}', repository says '$expectedId'")
         }
-        if (!firstPartyOrigin && info.id in firstPartyIds()) {
+        if (!firstPartyOrigin && !mayOccupyId(info.id, repo)) {
             throw PluginException("'${info.id}' is the id of a built-in source; a plugin from elsewhere can't replace it")
         }
         if (sourceIdFor(info.id) == "js-") throw PluginException("Plugin id '${info.id}' has no letters or digits")
@@ -709,22 +900,38 @@ object PluginManager {
             installedAt = System.currentTimeMillis(),
         )
         val previousTrust = trustStore.get(info.id)
-        val target = scriptFile(plugin)
-        val previousScript = if (target.exists()) target.readBytes() else null
         val previousInstalled = _installed.value
+        val previous = previousInstalled.find { it.id == info.id }
+        val target = scriptFile(plugin)
+        var tmp: File? = null
         try {
             if (trustOrigin != null) {
                 trustStore.put(info.id, TrustRecord(trustOrigin, sha256, System.currentTimeMillis()))
+            } else if (previousTrust != null) {
+                // First-party now: a record from the origin it replaced would be stale.
+                trustStore.remove(info.id)
             }
-            writeScript(plugin, bytes)
+            // Temp file first, then installed.json, then the rename: a crash in between never
+            // leaves a valid script that installed.json disagrees with (see recoverInterruptedWrite).
+            tmp = writeScriptTemp(plugin, bytes)
+            if (crashPointForTests == "afterTemp") throw SimulatedCrash()
             _installed.value = _installed.value.filter { it.id != info.id } + plugin
             writeInstalled()
+            if (crashPointForTests == "afterInstalled") throw SimulatedCrash()
+            commitScript(tmp, target, sha256)
         } catch (e: Exception) {
             // Put everything back as it was.
             trustStore.restore(info.id, previousTrust)
             _installed.value = previousInstalled
-            if (previousScript != null) target.writeBytes(previousScript) else target.delete()
+            tmp?.delete()
+            runCatching { writeInstalled() }
             throw e
+        }
+        // A different source id (the official plugin took a legacy id): retire the old registration and file.
+        if (previous != null && previous.sourceId != plugin.sourceId) {
+            SourceManager.unregisterSource(previous.sourceId)
+            scriptFile(previous).delete()
+            hashCache.remove(scriptFile(previous).name)
         }
         setUntrustedRemoved(info.id)
         register(plugin)
@@ -746,14 +953,22 @@ object PluginManager {
 
     /** Writes a plugin's script atomically (temp file, then rename). */
     private fun writeScript(plugin: InstalledPlugin, bytes: ByteArray) {
+        commitScript(writeScriptTemp(plugin, bytes), scriptFile(plugin), sha256Hex(bytes))
+    }
+
+    private fun writeScriptTemp(plugin: InstalledPlugin, bytes: ByteArray): File {
         pluginDir.mkdirs()
-        val target = scriptFile(plugin)
-        val tmp = File(pluginDir, target.name + ".tmp")
+        val tmp = File(pluginDir, scriptFile(plugin).name + ".tmp")
         tmp.writeBytes(bytes)
+        return tmp
+    }
+
+    private fun commitScript(tmp: File, target: File, sha256: String) {
         if (!tmp.renameTo(target)) {
             tmp.delete()
             throw IOException("Could not write ${target.name}")
         }
+        recordFingerprint(target, sha256)
     }
 
     /**
@@ -1042,3 +1257,6 @@ private class OkHttpPluginHttp : PluginHttp {
         const val MAX_BODY_BYTES = 10L * 1024 * 1024
     }
 }
+
+/** Tests only: stands in for the process dying; an Error so no rollback code runs. */
+internal class SimulatedCrash : Error("simulated crash")
