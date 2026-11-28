@@ -224,8 +224,8 @@ class PluginTrustTest {
         installApproved(entry("tp")).getOrThrow()
         trustFile.delete()
         PluginManager.resetForTests()
-        PluginManager.init(context)
         PluginManager.httpForTests = PluginHttp { fetched += it.url; PluginResponse(200, it.url, "", emptyMap()) }
+        PluginManager.init(context)
         fetched.clear()
 
         assertNull(SourceManager.getSource("js-tp"))
@@ -340,5 +340,119 @@ class PluginTrustTest {
         assertNotNull(SourceManager.getSource("rnf"))
         assertEquals("", trustJson())
         assertTrue(PluginManager.untrusted.value.isEmpty())
+    }
+
+    @Test
+    fun `http origin update needs approval and is unverified`() = runBlocking {
+        val httpRepo = "http://plain.test/index.json"
+        installApproved(entry("tp", from = httpRepo)).getOrThrow()
+        fetched.clear()
+        val p = pending(PluginManager.install(entry("tp", "1.1.0", from = httpRepo)))
+        assertTrue(p.unverified)
+        assertTrue(fetched.isEmpty())
+        assertEquals("1.0.0", PluginManager.installed.value.single { it.id == "tp" }.version)
+        PluginManager.confirm(p).getOrThrow()
+        assertEquals("1.1.0", PluginManager.installed.value.single { it.id == "tp" }.version)
+    }
+
+    @Test
+    fun `uninstall during a same-origin update leaves it uninstalled and untrusted`() = runBlocking {
+        installApproved(entry("tp")).getOrThrow()
+        val e2 = entry("tp", "1.1.0")
+        val inner = PluginManager.fetcher!!
+        PluginManager.fetcher = { url, limit ->
+            if (url == e2.url) runBlocking { PluginManager.uninstall("tp").getOrThrow() }
+            inner(url, limit)
+        }
+        // The approval decision is taken after the download, with the plugin already gone.
+        pending(PluginManager.install(e2))
+        assertTrue(PluginManager.installed.value.none { it.id == "tp" })
+        assertNull(SourceManager.getSource("js-tp"))
+        assertFalse(trustJson().contains("\"tp\""))
+        assertFalse(File(pluginDir, "js-tp.js").exists())
+    }
+
+    @Test
+    fun `third-party entry with an official id is not offered and cannot replace it`() = runBlocking {
+        val official = PluginManager.OFFICIAL_REPO
+        context.getSharedPreferences("source_plugins", Context.MODE_PRIVATE).edit()
+            .putString("repos", """["$official","$repo"]""").apply()
+        PluginManager.resetForTests()
+        PluginManager.httpForTests = PluginHttp { fetched += it.url; PluginResponse(200, it.url, "", emptyMap()) }
+        PluginManager.init(context)
+        PluginManager.fetcher = { url, _ -> files[url] ?: throw java.io.IOException("404 $url") }
+
+        // An id that is not in OFFICIAL_ONLY: first-party only because the official repo installed it.
+        val offBytes = script("officialonly", "1.0.0").toByteArray()
+        val offUrl = official.substringBeforeLast('/') + "/o.js"
+        files[offUrl] = offBytes
+        PluginManager.install(RepoPlugin("officialonly", "O", "1.0.0", "", "en", offUrl, null, official, sha256 = sha(offBytes))).getOrThrow()
+
+        val evil = entry("officialonly", "9.0.0")
+        files[repo] = """[{"id":"officialonly","name":"Evil","version":"9.0.0","url":"${evil.url}","sha256":"${evil.sha256}"}]""".toByteArray()
+        files[official] = """[{"id":"officialonly","name":"O","version":"1.0.0","url":"$offUrl","sha256":"${sha(offBytes)}"}]""".toByteArray()
+        PluginManager.checkUpdates(autoUpdateFirstParty = false)
+
+        assertEquals(0, PluginManager.updateCount.value)
+        assertTrue(PluginManager.available.value.none { it.repo == repo })
+        assertTrue(PluginManager.install(evil).isFailure)
+        assertTrue(PluginManager.install(evil).exceptionOrNull() !is ApprovalRequiredException)
+        assertTrue(PluginManager.prepareInstall(evil).isFailure)
+        assertEquals(official, PluginManager.installed.value.single { it.id == "officialonly" }.repo)
+        assertEquals("1.0.0", PluginManager.installed.value.single { it.id == "officialonly" }.version)
+    }
+
+    @Test
+    fun `migration writes the hash into installed json`() {
+        PluginManager.resetForTests()
+        context.getSharedPreferences("source_plugins", Context.MODE_PRIVATE).edit()
+            .putString("repos", """["$repo"]""").remove("trust_migrated").apply()
+        pluginDir.mkdirs()
+        val body = script("legacy")
+        File(pluginDir, "js-legacy.js").writeText(body)
+        File(pluginDir, "installed.json").writeText(
+            """[{"id":"legacy","name":"legacy","version":"1.0.0","site":"","lang":"en","iconUrl":null,"scriptUrl":null,"repo":"$otherRepo"}]""",
+        )
+        PluginManager.init(context)
+        val expected = sha(body.toByteArray())
+        assertEquals(expected, PluginManager.installed.value.single { it.id == "legacy" }.sha256)
+        assertTrue(File(pluginDir, "installed.json").readText().contains(expected))
+        assertEquals(expected, PluginTrustStore(trustFile).get("legacy")?.sha256)
+        assertTrue(PluginManager.untrusted.value.isEmpty())
+    }
+
+    @Test
+    fun `script edited on disk is not registered at init and shows as untrusted`() = runBlocking {
+        installApproved(entry("tp")).getOrThrow()
+        File(pluginDir, "js-tp.js").writeText("evil()")
+        PluginManager.resetForTests()
+        PluginManager.httpForTests = PluginHttp { fetched += it.url; PluginResponse(200, it.url, "", emptyMap()) }
+        PluginManager.init(context)
+        assertNull(SourceManager.getSource("js-tp"))
+        assertEquals(listOf("tp"), PluginManager.untrusted.value.map { it.id })
+        assertEquals(PluginManager.REASON_FILE_CHANGED, PluginManager.untrustedReasons.value["tp"])
+        assertTrue(PluginManager.trust("tp").isFailure)
+        PluginManager.uninstall("tp").getOrThrow()
+        assertTrue(PluginManager.untrustedReasons.value.isEmpty())
+    }
+
+    @Test
+    fun `untrusted plugins are not counted as updates`() = runBlocking {
+        installApproved(entry("tp")).getOrThrow()
+        trustFile.delete()
+        PluginManager.resetForTests()
+        PluginManager.httpForTests = PluginHttp { fetched += it.url; PluginResponse(200, it.url, "", emptyMap()) }
+        PluginManager.init(context)
+        PluginManager.fetcher = { url, _ -> files[url] ?: throw java.io.IOException("404 $url") }
+        PluginManager.addRepo(repo)
+        val e2 = entry("tp", "2.0.0")
+        files[repo] = """[{"id":"tp","name":"tp","version":"2.0.0","url":"${e2.url}","sha256":"${e2.sha256}"}]""".toByteArray()
+        PluginManager.checkUpdates(autoUpdateFirstParty = false)
+        assertEquals(listOf("tp"), PluginManager.untrusted.value.map { it.id })
+        assertEquals(0, PluginManager.updateCount.value)
+        assertTrue(PluginManager.updateStatus.value.updates.isEmpty())
+
+        PluginManager.trust("tp").getOrThrow()
+        assertEquals(1, PluginManager.updateCount.value)
     }
 }
