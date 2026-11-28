@@ -46,6 +46,8 @@ class JsPluginSource(
     val plugin: InstalledPlugin,
     private val scriptFile: File,
     private val http: PluginHttp,
+    /** Where this source's settings live (see [sharedPreferencesStore]); null means no settings. */
+    private val prefStore: PluginPrefStore? = null,
 ) : BrowseSource {
 
     override val id: String = plugin.sourceId
@@ -64,6 +66,7 @@ class JsPluginSource(
     private val requiresExplicitIds: Boolean = id in PluginManager.HARDCODED_URL_PREFIXES
 
     @Volatile private var loaded: JsPlugin? = null
+    @Volatile private var cachedFilters: BrowseFilters? = null
 
     private fun runtime(): JsPlugin = loaded ?: synchronized(this) {
         loaded ?: JsPlugin.load(
@@ -71,7 +74,25 @@ class JsPluginSource(
             fileName = scriptFile.name,
             http = http,
             log = { Logger.d(TAG, "[${plugin.id}] $it") },
+            prefs = prefStore,
         ).also { loaded = it }
+    }
+
+    /**
+     * Drops the compiled script and cached filters so the next call re-runs the
+     * script and sees changed settings. Calls already running finish on the old runtime.
+     */
+    fun reload() {
+        synchronized(this) {
+            loaded = null
+            cachedFilters = null
+        }
+    }
+
+    /** The declared settings with their current values; null without a store or if the script doesn't load. */
+    fun preferences(): PluginPreferences? {
+        val store = prefStore ?: return null
+        return runtimeOrNull()?.let { PluginPreferences(it.capabilities.preferences, store) }
     }
 
     /** Compiles the script now. Failures are left for the first real call to report. */
@@ -96,15 +117,18 @@ class JsPluginSource(
 
     override val canBrowse: Boolean get() = capabilities()?.canBrowse == true
 
-    override val filters: BrowseFilters by lazy {
-        val raw = capabilities()?.filters ?: return@lazy BrowseFilters()
+    override val filters: BrowseFilters
+        get() = cachedFilters ?: synchronized(this) { cachedFilters ?: buildFilters().also { cachedFilters = it } }
+
+    private fun buildFilters(): BrowseFilters {
+        val raw = capabilities()?.filters ?: return BrowseFilters()
         fun options(key: String) = (raw[key] as? List<*>).orEmpty()
             .filterIsInstance<Map<*, *>>()
             .mapNotNull { o ->
                 val value = o["value"]?.toString() ?: return@mapNotNull null
                 FilterOption(label = o["label"]?.toString() ?: value, value = value)
             }
-        BrowseFilters(categories = options("categories"), orderBys = options("orderBys"), tags = options("tags"))
+        return BrowseFilters(categories = options("categories"), orderBys = options("orderBys"), tags = options("tags"))
     }
 
     /** `rateLimitMs`: wait this long before each call, one call at a time. */

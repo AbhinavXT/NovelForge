@@ -90,6 +90,10 @@ data class PluginCapabilities(
     val filters: Map<*, *>?,
     val rateLimitMs: Long,
     val stripCredits: Boolean,
+    /** Host API level the plugin declared (`api`); [PLUGIN_API_DEFAULT] when it declares none. */
+    val api: Int = PLUGIN_API_DEFAULT,
+    /** Valid entries of the `preferences` export, in declaration order. */
+    val preferences: List<PluginPreference> = emptyList(),
 )
 
 class JsPlugin private constructor(
@@ -158,11 +162,13 @@ class JsPlugin private constructor(
             fileName: String,
             http: PluginHttp,
             log: (String) -> Unit = {},
+            prefs: PluginPrefStore? = null,
             loadTimeoutMs: Long = DEFAULT_LOAD_TIMEOUT_MS,
             callTimeoutMs: Long = DEFAULT_CALL_TIMEOUT_MS,
         ): JsPlugin = withContext(loadTimeoutMs, "loading $fileName") { cx ->
             val scope = cx.initSafeStandardObjects()
-            Bridge(scope, http, log).install()
+            val bridge = Bridge(scope, http, log, prefs)
+            bridge.install()
             cx.evaluateString(scope, PRELUDE, "prelude.js", 1, null)
             cx.evaluateString(scope, script, fileName, 1, null)
 
@@ -193,14 +199,70 @@ class JsPlugin private constructor(
             if (missing.isNotEmpty()) {
                 throw PluginException("$fileName: missing exported functions: ${missing.joinToString()}")
             }
+            val api = parseApi(ScriptableObject.getProperty(exports, "api"), fileName)
+            val preferences = parsePreferences(ScriptableObject.getProperty(exports, "preferences"), log)
             val capabilities = PluginCapabilities(
                 canBrowse = ScriptableObject.getProperty(exports, "browseNovels") is Function,
                 filters = toKotlin(ScriptableObject.getProperty(exports, "filters")) as? Map<*, *>,
                 rateLimitMs = ((toKotlin(ScriptableObject.getProperty(exports, "rateLimitMs")) as? Double) ?: 0.0)
                     .toLong().coerceIn(0L, 10_000L),
                 stripCredits = ScriptableObject.getProperty(exports, "stripCredits") != false,
+                api = api,
+                preferences = preferences,
             )
+            // From here on prefs.get also falls back to the declared defaults.
+            bridge.declared = preferences.associateBy { it.key }
             JsPlugin(scope, exports, info, capabilities, callTimeoutMs)
+        }
+
+        private fun parseApi(raw: Any?, fileName: String): Int {
+            val n = toKotlin(raw) as? Double ?: return PLUGIN_API_DEFAULT
+            val api = n.toInt()
+            if (api > PLUGIN_API) {
+                throw PluginException("$fileName: needs newer app (plugin needs API $api, this app supports $PLUGIN_API)")
+            }
+            return api.coerceAtLeast(PLUGIN_API_DEFAULT)
+        }
+
+        /** Reads the `preferences` export; invalid entries are logged and skipped. */
+        private fun parsePreferences(raw: Any?, log: (String) -> Unit): List<PluginPreference> {
+            val entries = toKotlin(raw) as? List<*> ?: return emptyList()
+            val seen = HashSet<String>()
+            val out = ArrayList<PluginPreference>()
+            for ((i, entry) in entries.withIndex()) {
+                val m = entry as? Map<*, *>
+                if (m == null) { log("preferences[$i] skipped: not an object"); continue }
+                fun s(k: String) = (m[k] as? String)?.trim()?.ifEmpty { null }
+                val key = s("key")
+                if (key == null) { log("preferences[$i] skipped: missing key"); continue }
+                val type = PluginPrefType.fromKey(s("type"))
+                if (type == null) { log("preferences[$i] '$key' skipped: missing or unknown type"); continue }
+                if (key in seen) { log("preferences[$i] '$key' skipped: duplicate key"); continue }
+                val options = (m["options"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().mapNotNull { o ->
+                    val v = o["value"] as? String ?: return@mapNotNull null
+                    PluginPrefOption((o["label"] as? String)?.ifBlank { null } ?: v, v)
+                }
+                if (type == PluginPrefType.SELECT && options.isEmpty()) {
+                    log("preferences[$i] '$key' skipped: select without options")
+                    continue
+                }
+                val default: Any = when (type) {
+                    PluginPrefType.TEXT -> m["default"] as? String ?: ""
+                    PluginPrefType.SWITCH -> m["default"] as? Boolean ?: false
+                    PluginPrefType.SELECT -> (m["default"] as? String)?.takeIf { d -> options.any { it.value == d } }
+                        ?: options.first().value
+                }
+                seen += key
+                out += PluginPreference(
+                    key = key,
+                    type = type,
+                    title = s("title") ?: key,
+                    summary = s("summary"),
+                    default = default,
+                    options = if (type == PluginPrefType.SELECT) options else emptyList(),
+                )
+            }
+            return out
         }
 
         // ── Context management ──────────────────────────────────────────
@@ -284,7 +346,14 @@ private class Bridge(
     private val scope: ScriptableObject,
     private val http: PluginHttp,
     private val log: (String) -> Unit,
+    private val prefs: PluginPrefStore?,
 ) {
+    /**
+     * Declared preferences, filled in once the script has run. While the script's
+     * top level executes it is empty, so there a stored value or the fallback applies.
+     */
+    @Volatile var declared: Map<String, PluginPreference> = emptyMap()
+
     private val nodeProto = NativeObject().also {
         it.parentScope = scope
         it.prototype = ScriptableObject.getObjectPrototype(scope)
@@ -307,6 +376,24 @@ private class Bridge(
             }
         }
         ScriptableObject.putProperty(scope, "console", console)
+
+        // Read-only settings: prefs.get(key, fallback?) -> stored > declared default > fallback > null.
+        val prefsObj = NativeObject().also {
+            it.parentScope = scope
+            it.prototype = ScriptableObject.getObjectPrototype(scope)
+        }
+        fn(prefsObj, "get", 2) { _, _, a ->
+            val key = argString(a, 0) ?: throw ScriptRuntime.typeError("prefs.get: key must be a string")
+            val decl = declared[key]
+            val stored = try { prefs?.get(key) } catch (e: RuntimeException) { null }
+            val fallback = a.getOrNull(1)?.takeUnless { Undefined.isUndefined(it) }
+            when {
+                (stored is String || stored is Boolean) && (decl == null || decl.accepts(stored)) -> stored
+                decl != null -> decl.default
+                else -> fallback
+            }
+        }
+        ScriptableObject.putProperty(scope, "prefs", prefsObj)
 
         // AES-GCM decryption for sites that ship encrypted chapter text.
         // key: UTF-8 string (16/24/32 bytes); iv, tag, data: base64.

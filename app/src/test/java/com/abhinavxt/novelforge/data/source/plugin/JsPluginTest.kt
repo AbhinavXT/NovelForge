@@ -309,6 +309,120 @@ class JsPluginTest {
         assertEquals(PluginCapabilities(false, null, 0L, true), JsPlugin.load(minimal("return [];"), "m.js", http).capabilities)
     }
 
+    private fun withExports(extra: String, top: String = "") = """
+        $top
+        module.exports = {
+          id: "t", name: "T", version: "1", site: "https://x.test",
+          $extra
+          popularNovels: function (page) { return [{ name: String(prefs.get("domain", "fb")) }]; },
+          searchNovels: function () { return []; },
+          parseNovel: function () { return null; },
+          parseChapter: function () { return ""; }
+        };
+    """.trimIndent()
+
+    private fun popularName(plugin: JsPlugin): Any? =
+        ((plugin.call("popularNovels", 1) as List<*>)[0] as Map<*, *>)["name"]
+
+    @Test
+    fun `preferences are parsed and invalid entries skipped`() {
+        val logs = mutableListOf<String>()
+        val plugin = JsPlugin.load(
+            withExports(
+                """
+                preferences: [
+                  { key: "domain", type: "text", title: "Domain", summary: "Mirror", default: "a.test" },
+                  { key: "nsfw", type: "switch", title: "Adult", default: true },
+                  { key: "quality", type: "select", title: "Quality", default: "hi",
+                    options: [{ label: "Low", value: "lo" }, { label: "High", value: "hi" }] },
+                  { type: "text", title: "no key" },
+                  { key: "notype", title: "no type" },
+                  { key: "weird", type: "slider", title: "unknown type" },
+                  { key: "empty", type: "select", title: "no options" },
+                  { key: "domain", type: "text", title: "dup" },
+                  "garbage"
+                ],
+                """.trimIndent(),
+            ),
+            "p.js", http, log = { logs += it },
+        )
+        val prefs = plugin.capabilities.preferences
+        assertEquals(listOf("domain", "nsfw", "quality"), prefs.map { it.key })
+        assertEquals("a.test", prefs[0].default)
+        assertEquals("Mirror", prefs[0].summary)
+        assertEquals(true, prefs[1].default)
+        assertEquals(PluginPrefType.SELECT, prefs[2].type)
+        assertEquals(listOf(PluginPrefOption("Low", "lo"), PluginPrefOption("High", "hi")), prefs[2].options)
+        assertEquals(6, logs.size)
+    }
+
+    @Test
+    fun `prefs get order is stored then default then fallback then null`() {
+        val store = MemoryPluginPrefStore()
+        val declared = JsPlugin.load(
+            withExports("""preferences: [{ key: "domain", type: "text", title: "D", default: "def.test" }],"""),
+            "p.js", http, prefs = store,
+        )
+        assertEquals("def.test", popularName(declared))
+        store.put("domain", "stored.test")
+        assertEquals("stored.test", popularName(declared))
+
+        val undeclared = JsPlugin.load(withExports(""), "p.js", http, prefs = MemoryPluginPrefStore())
+        assertEquals("fb", popularName(undeclared))
+
+        val noFallback = JsPlugin.load(
+            withExports("").replace("""String(prefs.get("domain", "fb"))""", """prefs.get("domain") === null ? "isnull" : "x""""),
+            "p.js", http,
+        )
+        assertEquals("isnull", popularName(noFallback))
+    }
+
+    @Test
+    fun `prefs get works at top level with stored value or fallback`() {
+        val top = """const BASE = prefs.get("domain", "https://fallback.test");"""
+        val extra = """base: BASE,"""
+        val store = MemoryPluginPrefStore()
+        assertEquals("https://fallback.test", JsPlugin.load(withExports(extra, top), "p.js", http, prefs = store).export("base"))
+        store.put("domain", "https://mirror.test")
+        assertEquals("https://mirror.test", JsPlugin.load(withExports(extra, top), "p.js", http, prefs = store).export("base"))
+    }
+
+    @Test
+    fun `prefs has no setter and returns booleans for switches`() {
+        val store = MemoryPluginPrefStore().apply { put("nsfw", true) }
+        val plugin = JsPlugin.load(
+            withExports(
+                """preferences: [{ key: "nsfw", type: "switch", title: "N", default: false }],
+                   hasSet: typeof prefs.set, on: prefs.get("nsfw"),""",
+            ),
+            "p.js", http, prefs = store,
+        )
+        assertEquals("undefined", plugin.export("hasSet"))
+        assertEquals(true, plugin.export("on"))
+    }
+
+    @Test
+    fun `a plugin needing a newer api is refused`() {
+        try {
+            JsPlugin.load(withExports("api: 99,"), "new.js", http)
+            fail("expected PluginException")
+        } catch (e: PluginException) {
+            assertTrue(e.message!!, e.message!!.contains("needs newer app"))
+        }
+        assertEquals(PLUGIN_API, JsPlugin.load(withExports("api: $PLUGIN_API,"), "ok.js", http).capabilities.api)
+        assertEquals(PLUGIN_API_DEFAULT, JsPlugin.load(withExports(""), "none.js", http).capabilities.api)
+    }
+
+    @Test
+    fun `a bundled plugin without the new exports still loads`() {
+        val file = listOf(File("src/main/assets/plugins/royalroad.js"), File("app/src/main/assets/plugins/royalroad.js"))
+            .first { it.exists() }
+        val plugin = JsPlugin.load(file.readText(), file.name, http)
+        assertEquals("royalroad", plugin.info.id)
+        assertEquals(PLUGIN_API_DEFAULT, plugin.capabilities.api)
+        assertTrue(plugin.capabilities.preferences.isEmpty())
+    }
+
     private fun minimal(popularBody: String) = """
         module.exports = {
           id: "t", name: "T", version: "1", site: "https://x.test",
