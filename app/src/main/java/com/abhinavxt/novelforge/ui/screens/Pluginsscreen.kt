@@ -117,7 +117,7 @@ fun PluginsScreen(
             text = {
                 Text(
                     buildString {
-                        append(p.name)
+                        append(dn(p.name, viewModel.siteOf(p.id)))
                         p.version?.let { append(" $it") }
                         append("\nFrom: ${p.origin}\nSHA-256: ${p.sha256}")
                         val from = { r: String? -> r ?: PluginTrustStore.FILE_ORIGIN }
@@ -183,7 +183,7 @@ fun PluginsScreen(
                             item { Hint("These plugins are not running.") }
                             items(untrusted, key = { "u:" + it.plugin.id }) { u ->
                                 PluginRow(
-                                    name = u.plugin.name,
+                                    name = dn(u.plugin.name, u.plugin.site),
                                     detail = if (u.canTrust) "Not approved · ${u.plugin.repo ?: "file"}" else "File changed since install",
                                     iconUrl = u.plugin.iconUrl,
                                     busy = u.plugin.id in busy,
@@ -255,7 +255,7 @@ fun PluginsScreen(
                             val old = installed.find { it.id == entry.id }
                             val switches = entry.id in status.replacesOtherOrigin
                             PluginRow(
-                                name = entry.name,
+                                name = dn(entry.name, entry.site),
                                 detail = (if (old != null) "v${old.version} -> v${entry.version}" else "v${entry.version}") +
                                     if (switches) " · switches repository" else "",
                                 iconUrl = entry.iconUrl,
@@ -273,7 +273,7 @@ fun PluginsScreen(
     confirmTrust?.let { plugin ->
         AlertDialog(
             onDismissRequest = { confirmTrust = null },
-            title = { Text("Run ${plugin.name}?") },
+            title = { Text("Run ${dn(plugin.name, plugin.site)}?") },
             text = {
                 Text("From: ${plugin.repo ?: "a file you installed"}\n\nThis plugin runs code from that source on your device. It can read what you browse through it and make network requests. Only continue if you trust the source.")
             },
@@ -290,7 +290,7 @@ fun PluginsScreen(
     confirmReplace?.let { entry ->
         AlertDialog(
             onDismissRequest = viewModel::dismissReplace,
-            title = { Text("Switch ${entry.name} to another repository?") },
+            title = { Text("Switch ${dn(entry.name, entry.site)} to another repository?") },
             text = { Text("The installed copy came from a different repository or a file. Updating replaces it with the version from ${entry.repo}.") },
             confirmButton = { TextButton(onClick = viewModel::confirmReplace) { Text("Update") } },
             dismissButton = { TextButton(onClick = viewModel::dismissReplace) { Text("Cancel") } },
