@@ -110,6 +110,12 @@ import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.manga.MangaPageRef
 import com.abhinavxt.novelforge.data.manga.MangaPreferences
+import com.abhinavxt.novelforge.data.manga.MangaOrientation
+import com.abhinavxt.novelforge.data.manga.MangaScale
+import com.abhinavxt.novelforge.data.manga.MangaViewSettings
+import com.abhinavxt.novelforge.data.manga.mangaBackgroundColor
+import com.abhinavxt.novelforge.data.manga.mangaOrientationFlag
+import androidx.compose.ui.graphics.luminance
 import com.abhinavxt.novelforge.data.manga.MangaReaderMode
 import com.abhinavxt.novelforge.data.manga.MangaTap
 import com.abhinavxt.novelforge.data.manga.SliceRange
@@ -153,7 +159,12 @@ fun MangaReaderScreen(
     val state by viewModel.state.collectAsState()
     val settings by viewModel.settings.collectAsState()
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    var view by remember { mutableStateOf(preferences.view) }
+    var orientation by remember(novelId) { mutableStateOf(preferences.orientationFor(novelId)) }
+    val eink = com.abhinavxt.novelforge.ui.theme.LocalEinkMode.current
+    val bg = mangaBackgroundColor(view.background, eink, MaterialTheme.colorScheme.background)
+    val fg = if (bg.luminance() > 0.5f) Color.Black else Color.White
+    Box(Modifier.fillMaxSize().background(bg)) {
         when (val s = state) {
             MangaReaderUiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             is MangaReaderUiState.Downloading -> Column(
@@ -168,14 +179,14 @@ fun MangaReaderScreen(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     if (s.total > 0) "Downloading page ${minOf(s.done + 1, s.total)} of ${s.total}" else "Downloading chapter…",
-                    color = Color.White
+                    color = fg
                 )
             }
             is MangaReaderUiState.Error -> Column(
                 Modifier.align(Alignment.Center).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(s.message, color = Color.White)
+                Text(s.message, color = fg)
                 if (s.canRetry) TextButton(onClick = viewModel::retry) { Text("Retry") }
                 TextButton(onClick = onBackClick) { Text("Go back") }
             }
@@ -193,6 +204,10 @@ fun MangaReaderScreen(
                 novelId = novelId,
                 state = s,
                 settings = settings,
+                vs = view,
+                orientation = orientation,
+                onView = { view = it; preferences.view = it },
+                onOrientation = { orientation = it; preferences.setOrientation(novelId, it) },
                 onPosition = viewModel::onPosition,
                 onSetMode = viewModel::setMode,
                 onSpreadOptions = viewModel::setSpreadOptions,
@@ -212,6 +227,10 @@ private fun MangaReaderContent(
     novelId: String,
     state: MangaReaderUiState.Ready,
     settings: ReaderSettings,
+    vs: MangaViewSettings,
+    orientation: MangaOrientation,
+    onView: (MangaViewSettings) -> Unit,
+    onOrientation: (MangaOrientation) -> Unit,
     onPosition: (index: Int, offset: Float, atEnd: Boolean) -> Unit,
     onSetMode: (MangaReaderMode, Boolean, Boolean) -> Unit,
     onSpreadOptions: (rtl: Boolean?, coverAlone: Boolean?, shift: Boolean?, spreadsFit: Boolean) -> Unit,
@@ -238,11 +257,11 @@ private fun MangaReaderContent(
     val view = LocalView.current
 
     // Bars stay hidden while reading and come back with the menu (same behaviour as the text reader).
-    DisposableEffect(chromeVisible) {
+    DisposableEffect(chromeVisible, vs.fullscreen) {
         val window = (view.context as? android.app.Activity)?.window
             ?: return@DisposableEffect onDispose {}
         val controller = WindowInsetsControllerCompat(window, view)
-        if (chromeVisible) {
+        if (chromeVisible || !vs.fullscreen) {
             controller.show(WindowInsetsCompat.Type.systemBars())
         } else {
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -260,6 +279,22 @@ private fun MangaReaderContent(
         onBackClick()
     }
     BackHandler(onBack = leave)
+
+    val activity = view.context as? android.app.Activity
+    DisposableEffect(orientation) {
+        val previous = activity?.requestedOrientation
+        activity?.requestedOrientation = mangaOrientationFlag(orientation)
+        onDispose { previous?.let { activity?.requestedOrientation = it } }
+    }
+    DisposableEffect(vs.drawUnderCutout) {
+        val window = activity?.window
+        if (android.os.Build.VERSION.SDK_INT < 28 || window == null) return@DisposableEffect onDispose {}
+        val old = window.attributes.layoutInDisplayCutoutMode
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = if (vs.drawUnderCutout) android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES else old
+        }
+        onDispose { window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = old } }
+    }
 
     DisposableEffect(settings.keepScreenOn) {
         view.keepScreenOn = settings.keepScreenOn
@@ -315,6 +350,7 @@ private fun MangaReaderContent(
                 rtl = mode == MangaReaderMode.PAGED_RTL || (mode.isSpread && state.spreadRtl),
                 startPage = start.first,
                 settings = settings,
+                fitWidth = vs.scale == MangaScale.FIT_WIDTH,
                 widthPx = widthPx,
                 heightPx = heightPx,
                 onPosition = { i, o, e -> reportPosition.value(i, o, e) },
@@ -348,9 +384,9 @@ private fun MangaReaderContent(
             onNext = { nextStart?.let(jump) ?: onNextChapter() },
             onReadingMode = { showModeSheet = true },
             onFullscreen = { chromeVisible = false; autoHidden = true; showHint = true },
-            onSettings = { showModeSheet = true } // M8 T5 swaps in the full settings sheet
+            onSettings = { showModeSheet = true }
         )
-        MangaPagePill(visible = !chromeVisible, text = "${currentIndex - range.first + 1} / ${range.count()}")
+        MangaPagePill(visible = !chromeVisible && vs.showPageNumber, text = "${currentIndex - range.first + 1} / ${range.count()}")
         MangaMenuHint(visible = showHint && !chromeVisible)
         if (showContents) {
             val entries = state.chapterEntries
@@ -373,11 +409,15 @@ private fun MangaReaderContent(
             ) { Text("Next chapter") }
         }
         if (showModeSheet) {
-            MangaModeSheet(
+            MangaSettingsSheet(
                 state = state,
+                view = vs,
+                orientation = orientation,
                 onDismiss = { showModeSheet = false },
                 onSetMode = { m, d -> onSetMode(m, d, fits) },
-                onSpreadOptions = { r, c, sh -> onSpreadOptions(r, c, sh, fits) }
+                onSpreadOptions = { r, c, sh -> onSpreadOptions(r, c, sh, fits) },
+                onOrientation = onOrientation,
+                onView = onView
             )
         }
         }
@@ -531,6 +571,7 @@ private fun PagedReader(
     rtl: Boolean,
     startPage: Int,
     settings: ReaderSettings,
+    fitWidth: Boolean,
     widthPx: Int,
     heightPx: Int,
     onPosition: (Int, Float, Boolean) -> Unit,
@@ -608,10 +649,11 @@ private fun PagedReader(
                     AsyncImage(
                         model = pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h),
                         contentDescription = null,
-                        contentScale = ContentScale.Fit,
+                        // shortcut: fit-width crops a tall single page to its top (pan to see the rest); pairs always fit.
+                        contentScale = if (fitWidth && sp.count == 1) ContentScale.FillWidth else ContentScale.Fit,
                         // In a pair the two pages meet at the gutter.
                         alignment = when {
-                            sp.count == 1 -> Alignment.Center
+                            sp.count == 1 -> if (fitWidth) Alignment.TopCenter else Alignment.Center
                             k == 0 -> Alignment.CenterEnd
                             else -> Alignment.CenterStart
                         },
@@ -695,63 +737,6 @@ private fun Modifier.mangaTaps(
         } else if (deferredTapActs(action)) {
             onTap(action)
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MangaModeSheet(
-    state: MangaReaderUiState.Ready,
-    onDismiss: () -> Unit,
-    onSetMode: (MangaReaderMode, Boolean) -> Unit,
-    onSpreadOptions: (rtl: Boolean?, coverAlone: Boolean?, shift: Boolean?) -> Unit
-) {
-    val options = listOf(
-        MangaReaderMode.WEBTOON to "Webtoon (vertical scroll)",
-        MangaReaderMode.PAGED_RTL to "Paged, right to left",
-        MangaReaderMode.PAGED_LTR to "Paged, left to right",
-        MangaReaderMode.SPREAD to "Two-page spread"
-    )
-    // Any spread variant selects the single "Two-page spread" row.
-    val selected = { m: MangaReaderMode -> if (m == MangaReaderMode.SPREAD) state.mode.isSpread else state.mode == m }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            Text("Reading mode", style = MaterialTheme.typography.titleMedium)
-            options.forEach { (mode, label) ->
-                Row(
-                    Modifier.fillMaxWidth()
-                        .selectable(selected = selected(mode), role = Role.RadioButton) { onSetMode(mode, false); onDismiss() }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = selected(mode), onClick = null)
-                    Spacer(Modifier.width(12.dp))
-                    Text(label)
-                }
-            }
-            if (state.mode.isSpread) {
-                Text(
-                    "Spreads are used when the screen is landscape or wide; otherwise pages show one at a time.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                SheetSwitch("Right-to-left spreads", state.spreadRtl) { onSpreadOptions(it, null, null) }
-                SheetSwitch("Show the cover alone", state.coverAlone) { onSpreadOptions(null, it, null) }
-                SheetSwitch("Shift pairing by one page", state.spreadShift) { onSpreadOptions(null, null, it) }
-            }
-            TextButton(onClick = { onSetMode(state.mode, true); onDismiss() }) { Text("Set as default for new comics") }
-        }
-    }
-}
-
-@Composable
-private fun SheetSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
