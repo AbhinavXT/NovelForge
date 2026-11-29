@@ -68,6 +68,20 @@ class PluginsViewModelEdgeTest {
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
+    /** Pumps the main looper until [cond] holds; fails after [timeoutMs] instead of guessing a sleep. */
+    private fun until(timeoutMs: Long = 10_000, what: String = "condition", cond: () -> Boolean) {
+        val end = System.nanoTime() + timeoutMs * 1_000_000
+        while (true) {
+            idle()
+            if (cond()) return
+            if (System.nanoTime() > end) throw AssertionError("Timed out waiting for $what")
+            Thread.sleep(5)
+        }
+    }
+
+    /** Waits for the tracked action [key] to finish (it is marked busy synchronously on the call). */
+    private fun PluginsViewModel.awaitDone(key: String) = until(what = "$key to finish") { key !in busy.value }
+
     private fun newVm(): PluginsViewModel = PluginsViewModel(app).also { idle() }
 
     @Before
@@ -159,7 +173,7 @@ class PluginsViewModelEdgeTest {
         val vm = newVm()
         val item = vm.untrustedItems.value.single { it.plugin.id == "t1" }
         assertFalse(item.canTrust)
-        vm.trust(item.plugin); Thread.sleep(300); idle()
+        vm.trust(item.plugin); vm.awaitDone(item.plugin.id)
         assertTrue(PluginManager.untrusted.value.any { it.id == "t1" })
         assertTrue(com.abhinavxt.novelforge.data.source.SourceManager.getSource("js-t1") == null)
     }
@@ -191,8 +205,8 @@ class PluginsViewModelEdgeTest {
     fun `update all with no updates is a no-op`() {
         val vm = newVm()
         assertTrue(vm.updates.value.isEmpty())
-        vm.updateAll(false); Thread.sleep(300); idle()
-        vm.updateAll(true); Thread.sleep(300); idle()
+        vm.updateAll(false); vm.awaitDone(PluginsViewModel.UPDATING_ALL)
+        vm.updateAll(true); vm.awaitDone(PluginsViewModel.UPDATING_ALL)
         assertTrue(PluginManager.installed.value.none { it.id.startsWith("t") })
         assertFalse(PluginsViewModel.UPDATING_ALL in vm.busy.value)
     }
@@ -209,7 +223,7 @@ class PluginsViewModelEdgeTest {
         val vm = newVm()
         assertEquals(setOf("x"), vm.updates.value.keys)
 
-        vm.updateAll(true); Thread.sleep(500); idle()
+        vm.updateAll(true); vm.awaitDone(PluginsViewModel.UPDATING_ALL)
         assertEquals("1.0.0", PluginManager.installed.value.single { it.id == "x" }.version)
         assertEquals("x", vm.pendingInstall.value?.id)
     }
@@ -225,10 +239,10 @@ class PluginsViewModelEdgeTest {
         val vm = newVm()
         assertEquals(setOf("x"), PluginManager.updateStatus.value.replacesOtherOrigin)
 
-        vm.updateAll(false); Thread.sleep(500); idle()
+        vm.updateAll(false); vm.awaitDone(PluginsViewModel.UPDATING_ALL)
         assertEquals("1.0.0", PluginManager.installed.value.single { it.id == "x" }.version)
 
-        vm.updateAll(true); Thread.sleep(800); idle()
+        vm.updateAll(true); vm.awaitDone(PluginsViewModel.UPDATING_ALL)
         assertEquals("2.0.0", PluginManager.installed.value.single { it.id == "x" }.version)
     }
 
@@ -256,7 +270,7 @@ class PluginsViewModelEdgeTest {
         installApproved(ok).getOrThrow()
         installApproved(bad) // may fail to load; must not matter to the list
         idle()
-        val vm = newVm(); Thread.sleep(500); idle()
+        val vm = newVm(); until(what = "ok listed") { vm.installed.value.any { it.id == "ok" } }
         assertTrue(PluginManager.installed.value.any { it.id == "ok" })
         assertFalse("js-bad" in vm.withSettings.value)
         assertTrue(vm.installed.value.any { it.id == "ok" })

@@ -62,6 +62,8 @@ internal fun ChapterListItem(
     exportState: com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState,
     isLocalNovel: Boolean,
     isComic: Boolean = false,
+    canDeleteDownload: Boolean = false,
+    onDeleteDownload: () -> Unit = {},
     onClick: () -> Unit,
     onLongPress: () -> Unit = {},
     onDownload: () -> Unit,
@@ -171,6 +173,17 @@ internal fun ChapterListItem(
                             modifier = Modifier.size(24.dp),
                             strokeWidth = 2.dp
                         )
+                    }
+                    chapter.isDownloaded && canDeleteDownload -> {
+                        // Remote comic: tap to free the page files.
+                        IconButton(onClick = onDeleteDownload, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.DownloadDone,
+                                contentDescription = "Delete download",
+                                modifier = Modifier.size(24.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                     chapter.isDownloaded -> {
                         // Downloaded indicator

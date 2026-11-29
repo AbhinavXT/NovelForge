@@ -282,6 +282,15 @@ class NovelDetailViewModel(
         }
     }
 
+    /**
+     * The page reader needs the book's rows (its chapter list and pages are read from them), so a
+     * source comic opened from Browse is added to the library first, as a download would do.
+     */
+    suspend fun prepareForRead() {
+        val state = _uiState.value as? NovelDetailUiState.Success ?: return
+        if (state.novel.contentType == com.abhinavxt.novelforge.data.database.ContentType.MANGA) prepareForDownload()
+    }
+
     /** Queues [chapters] to download in the background; they keep downloading if the screen is left. */
     fun enqueueDownload(chapters: List<Chapter>) {
         if (!AppConfig.ONLINE_SOURCES_ENABLED) return
@@ -301,6 +310,14 @@ class NovelDetailViewModel(
     fun downloadChapter(chapter: Chapter) {
         if (chapter.isDownloaded) return
         enqueueDownload(listOf(chapter))
+    }
+
+    /** Frees one downloaded remote comic chapter (pages, rows, flag). */
+    fun deleteChapterDownload(chapter: Chapter) {
+        if (!com.abhinavxt.novelforge.data.manga.isRemoteComic(novelId, (_uiState.value as? NovelDetailUiState.Success)?.novel?.contentType)) return
+        viewModelScope.launch {
+            com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(appContext).delete(novelId, chapter.id)
+        }
     }
 
     /** The next [count] undownloaded chapters after the reading position, or every one when [count] is null. */

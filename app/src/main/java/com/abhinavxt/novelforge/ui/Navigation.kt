@@ -745,7 +745,8 @@ fun NavigationHost(
                             targetPage = targetParagraph,
                             repository = repository,
                             statsTracker = readingStatsTracker,
-                            onBackClick = { navController.popBackStack() }
+                            onBackClick = { navController.popBackStack() },
+                            downloadManager = downloadManager
                         )
                         else -> ReaderScreen(
                             novelId = novelId,

@@ -19,6 +19,9 @@ import androidx.work.WorkerParameters
 import com.abhinavxt.novelforge.MainActivity
 import com.abhinavxt.novelforge.NovelReaderApplication
 import com.abhinavxt.novelforge.data.DownloadQueue
+import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.ContentType
+import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CancellationException
@@ -40,6 +43,8 @@ class ChapterDownloadWorker(
 
     private val manager = (context.applicationContext as NovelReaderApplication).downloadManager
     private val queue = manager.queue
+    private val database = AppDatabase.getDatabase(context)
+    private val downloader = RemoteChapterDownloader(context)
 
     override suspend fun doWork(): Result {
         if (manager.isPaused) return Result.success()
@@ -61,7 +66,15 @@ class ChapterDownloadWorker(
                     notify(PROGRESS_ID, notification)
                 }
 
-                when (val outcome = queue.attempt(row) { fetch(it) }) {
+                val isManga = com.abhinavxt.novelforge.data.manga.contentTypeFor(
+                    row.novelId, database.novelDao().getNovelById(row.novelId)?.contentType
+                ) == ContentType.MANGA
+                val result = if (isManga) {
+                    queue.attemptRemote(row) { downloader.download(it.novelId, it.chapterId, it.chapterUrl) }
+                } else {
+                    queue.attempt(row) { fetch(it) }
+                }
+                when (val outcome = result) {
                     DownloadQueue.Outcome.Done -> {
                         done++
                         manager.noteCompleted(row.novelId)

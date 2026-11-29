@@ -1290,10 +1290,6 @@ private fun LibraryNovelItem(
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
-                        if (novel.isComic) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            ComicBadge()
-                        }
                         if (isArchived) {
                             Spacer(modifier = Modifier.width(6.dp))
                             ArchivedBadge()
@@ -1304,6 +1300,10 @@ private fun LibraryNovelItem(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.outline
                         )
+                    }
+                    if (novel.isComic) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        ComicBadge()
                     }
                 }
 

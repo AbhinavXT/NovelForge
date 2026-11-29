@@ -21,6 +21,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ChapterEntity
+import com.abhinavxt.novelforge.data.database.ContentType
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Dispatchers
@@ -107,7 +108,10 @@ class UpdateCheckerWorker(
                         Logger.d(TAG, "${novel.title}: ${newChapters.size} new chapters")
 
                         // Auto-download if enabled
-                        if (autoDownload) {
+                        if (autoDownload && novel.contentType == ContentType.MANGA) {
+                            // Pages go through the download queue, which retries and reports like any other download.
+                            app.downloadManager.enqueue(novel.id, novel.title, newChapters)
+                        } else if (autoDownload) {
                             for (ch in newChapters) {
                                 try {
                                     kotlinx.coroutines.delay(2000) // Throttle downloads too
@@ -176,7 +180,7 @@ class UpdateCheckerWorker(
         }
 
         val body = if (autoDownloaded) {
-            updates.joinToString("\n") { "${it.first} — ${it.second} downloaded" }
+            updates.joinToString("\n") { "${it.first} — ${it.second} queued to download" }
         } else {
             updates.joinToString("\n") { "${it.first} — ${it.second} new" }
         }

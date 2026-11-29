@@ -314,7 +314,7 @@ class MangaImporter(
         val oldDir = File(File(mangaRoot, ".staging"), "old-${UUID.randomUUID()}")
         var movedOld = false
         val staging = File(File(mangaRoot, ".staging"), UUID.randomUUID().toString())
-        val finalDir = File(mangaRoot, novelId)
+        val finalDir = MangaPaths.dirFor(context.filesDir, novelId)
         val coverFile = File(File(context.filesDir, "covers"), "$novelId.jpg")
         var committed = false
         var placedNew = false
@@ -610,7 +610,8 @@ class MangaImporter(
 
         /** Deletes everything a comic book keeps on disk: its pages directory. */
         fun deleteBookFiles(context: Context, novelId: String) {
-            File(context.filesDir, "manga/$novelId").deleteRecursively()
+            // refuses (throws) rather than delete outside filesDir/manga
+            MangaPaths.dirFor(context.filesDir, novelId).deleteRecursively()
         }
     }
 }

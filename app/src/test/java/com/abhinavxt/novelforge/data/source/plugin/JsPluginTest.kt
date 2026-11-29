@@ -402,6 +402,27 @@ class JsPluginTest {
     }
 
     @Test
+    fun `contentType defaults to novel and manga loads with api 3`() {
+        assertEquals("novel", JsPlugin.load(withExports(""), "n.js", http).capabilities.contentType)
+        assertEquals("novel", JsPlugin.load(withExports("contentType: \"novel\","), "n.js", http).capabilities.contentType)
+        val manga = JsPlugin.load(withExports("api: 3, contentType: \"manga\","), "m.js", http)
+        assertEquals("manga", manga.capabilities.contentType)
+    }
+
+    @Test
+    fun `invalid contentType and manga without api 3 are refused`() {
+        for (extra in listOf("contentType: \"comic\",", "contentType: 5,", "api: 3, contentType: \"Manga\",",
+            "api: 2, contentType: \"manga\",", "contentType: \"manga\",")) {
+            try {
+                JsPlugin.load(withExports(extra), "bad.js", http)
+                fail("expected PluginException for $extra")
+            } catch (e: PluginException) {
+                assertTrue(e.message!!, e.message!!.contains("contentType") || e.message!!.contains("api: 3"))
+            }
+        }
+    }
+
+    @Test
     fun `a plugin needing a newer api is refused`() {
         try {
             JsPlugin.load(withExports("api: 99,"), "new.js", http)

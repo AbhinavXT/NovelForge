@@ -67,6 +67,9 @@ fun interface PluginHttp {
 }
 
 /** Thrown for anything a plugin did wrong: bad script, bad export, JS error, timeout. */
+const val CONTENT_TYPE_NOVEL = "novel"
+const val CONTENT_TYPE_MANGA = "manga"
+
 class PluginException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /** The metadata a plugin declares in its exports. */
@@ -92,6 +95,8 @@ data class PluginCapabilities(
     val stripCredits: Boolean,
     /** Host API level the plugin declared (`api`); [PLUGIN_API_DEFAULT] when it declares none. */
     val api: Int = PLUGIN_API_DEFAULT,
+    /** `contentType` export: "novel" (default) or "manga". */
+    val contentType: String = CONTENT_TYPE_NOVEL,
     /** Valid entries of the `preferences` export, in declaration order. */
     val preferences: List<PluginPreference> = emptyList(),
 )
@@ -200,6 +205,7 @@ class JsPlugin private constructor(
                 throw PluginException("$fileName: missing exported functions: ${missing.joinToString()}")
             }
             val api = parseApi(ScriptableObject.getProperty(exports, "api"), fileName, log)
+            val contentType = parseContentType(ScriptableObject.getProperty(exports, "contentType"), api, fileName)
             val preferences = parsePreferences(ScriptableObject.getProperty(exports, "preferences"), log)
             val capabilities = PluginCapabilities(
                 canBrowse = ScriptableObject.getProperty(exports, "browseNovels") is Function,
@@ -208,11 +214,22 @@ class JsPlugin private constructor(
                     .toLong().coerceIn(0L, 10_000L),
                 stripCredits = ScriptableObject.getProperty(exports, "stripCredits") != false,
                 api = api,
+                contentType = contentType,
                 preferences = preferences,
             )
             // From here on prefs.get also falls back to the declared defaults.
             bridge.declared = preferences.associateBy { it.key }
             JsPlugin(scope, exports, info, capabilities, callTimeoutMs)
+        }
+
+        private fun parseContentType(raw: Any?, api: Int, fileName: String): String {
+            if (raw == null || raw === org.mozilla.javascript.Scriptable.NOT_FOUND || Undefined.isUndefined(raw)) return CONTENT_TYPE_NOVEL
+            val type = toKotlin(raw) as? String
+            if (type != CONTENT_TYPE_NOVEL && type != CONTENT_TYPE_MANGA) {
+                throw PluginException("$fileName: invalid contentType (expected \"novel\" or \"manga\")")
+            }
+            if (type == CONTENT_TYPE_MANGA && api < 3) throw PluginException("$fileName: manga sources need api: 3")
+            return type
         }
 
         private fun parseApi(raw: Any?, fileName: String, log: (String) -> Unit): Int {

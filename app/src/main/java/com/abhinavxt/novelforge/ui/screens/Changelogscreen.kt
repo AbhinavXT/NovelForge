@@ -174,6 +174,19 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.15.0",
+        date = "Nov 2026",
+        changes = listOf(
+            "Read manga and manhwa from source plugins. MangaDex is available in Extensions: browse, search and add titles to your library",
+            "Chapters download as you read, with page-by-page progress, and Next / Previous chapter buttons in the reader",
+            "Download chapters ahead of time to read offline. Delete after reading and removing a title free the space",
+            "The Downloads screen counts comic storage",
+            "Updates find new manga chapters and can download them automatically",
+            "MangaDex settings: chapter language, data saver and an adult content opt-in",
+            "Plugin authors can write manga sources (plugin API 3)"
+        )
+    ),
+    VersionEntry(
         version = "v2.14.0",
         date = "Nov 2026",
         changes = listOf(

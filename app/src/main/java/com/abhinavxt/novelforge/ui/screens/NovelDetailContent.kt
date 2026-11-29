@@ -113,6 +113,7 @@ internal fun NovelDetailContent(
     onUpdateBookmarkNote: (Long, String?) -> Unit,
     onBookmarkClick: (BookmarkEntity) -> Unit,
     onShowModelDownload: () -> Unit,
+    onDeleteChapterDownload: (Chapter) -> Unit = {},
     currentReadingChapterId: String? = null,
     hasProgress: Boolean = false,
     estimatedTimeToFinish: String? = null,
@@ -607,7 +608,20 @@ internal fun NovelDetailContent(
                     }
                 }
 
-                if (filteredChapters.isEmpty() && searchQuery.isNotBlank()) {
+                if (novel.chapters.isEmpty() && isComic) {
+                    item {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "No chapters can be read here. This source only links to the publisher's site for this title.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                    }
+                } else if (filteredChapters.isEmpty() && searchQuery.isNotBlank()) {
                     item {
                         Box(
                             modifier = Modifier
@@ -635,8 +649,10 @@ internal fun NovelDetailContent(
                             exportState = exportState,
                             isLocalNovel = isLocalNovel,
                             isComic = isComic,
+                            canDeleteDownload = com.abhinavxt.novelforge.data.manga.isRemoteComic(novel.id, novel.contentType),
+                            onDeleteDownload = { onDeleteChapterDownload(chapter) },
                             onClick = {
-                                if (isComic && isArchived) onReimport() else onChapterClick(chapter.id, chapter.url)
+                                if (com.abhinavxt.novelforge.data.manga.needsComicReimport(isArchived, novel.contentType, isLocalNovel)) onReimport() else onChapterClick(chapter.id, chapter.url)
                             },
                             onLongPress = { startFromChapter = chapter },
                             onDownload = { onDownloadChapter(chapter) },

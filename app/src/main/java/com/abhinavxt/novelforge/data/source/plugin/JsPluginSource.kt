@@ -29,6 +29,8 @@ import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.source.BrowseFilters
 import com.abhinavxt.novelforge.data.source.BrowseSource
 import com.abhinavxt.novelforge.data.source.FilterOption
+import com.abhinavxt.novelforge.data.source.PageRequest
+import com.abhinavxt.novelforge.data.source.PageSource
 import com.abhinavxt.novelforge.util.Logger
 import com.abhinavxt.novelforge.util.ReaderText
 import kotlinx.coroutines.CancellationException
@@ -48,7 +50,7 @@ class JsPluginSource(
     private val http: PluginHttp,
     /** Where this source's settings live (see [sharedPreferencesStore]); null means no settings. */
     private val prefStore: PluginPrefStore? = null,
-) : BrowseSource {
+) : BrowseSource, PageSource {
 
     override val id: String = plugin.sourceId
     override val name: String =
@@ -132,6 +134,9 @@ class JsPluginSource(
     private fun capabilities(): PluginCapabilities? = runtimeOrNull()?.capabilities
 
     override val canBrowse: Boolean get() = capabilities()?.canBrowse == true
+
+    /** True for a plugin that declares `contentType: "manga"`. */
+    val isManga: Boolean get() = capabilities()?.contentType == CONTENT_TYPE_MANGA
 
     override val filters: BrowseFilters
         get() = cachedFilters ?: synchronized(this) { cachedFilters ?: buildFilters().also { cachedFilters = it } }
@@ -259,6 +264,7 @@ class JsPluginSource(
         // exactly with what search()/getPopular() produced.
         val novelId = explicitId(result)
             ?: if (requiresExplicitIds) throw PluginException("parseNovel must return an id for $id") else novelIdFromUrl(novelUrl)
+        val isManga = runtime().capabilities.contentType == CONTENT_TYPE_MANGA
         val chapters = (result["chapters"] as? List<*>).orEmpty()
             .filterIsInstance<Map<*, *>>()
             .mapNotNull { ch -> ch.link()?.let { url -> url to ch } }
@@ -266,8 +272,9 @@ class JsPluginSource(
             .mapIndexed { index, (url, ch) ->
                 Chapter(
                     id = explicitId(ch) ?: chapterIdFor(novelId, url),
-                    // Optional: a source's own numbering, when it isn't just the list position.
-                    number = (ch["number"] as? Double)?.toInt() ?: (index + 1),
+                    // Optional: a source's own numbering, when it isn't just the list position. Comics always
+                    // use the position: progress, "n / total" and the finished check treat number as an index.
+                    number = if (isManga) index + 1 else (ch["number"] as? Double)?.toInt() ?: (index + 1),
                     title = ch.str("name") ?: "Chapter ${index + 1}",
                     url = url,
                 )
@@ -281,8 +288,30 @@ class JsPluginSource(
             source = name,
             status = result.str("status") ?: "Unknown",
             chapters = chapters,
+            contentType = if (runtime().capabilities.contentType == CONTENT_TYPE_MANGA) com.abhinavxt.novelforge.data.database.ContentType.MANGA else com.abhinavxt.novelforge.data.database.ContentType.NOVEL,
         )
     }
+
+    /** Pages of a manga chapter; null when the plugin returned text (a novel) or nothing usable. */
+    override suspend fun getChapterPages(chapterUrl: String): List<PageRequest>? = guarded("parseChapter(pages)", null) {
+        val result = call("parseChapter", chapterUrl) as? Map<*, *> ?: return@guarded null
+        val shared = result.headerMap("headers")
+        (result["pages"] as? List<*>).orEmpty().mapNotNull { page ->
+            val (raw, own) = when (page) {
+                is String -> page to emptyMap()
+                is Map<*, *> -> page.str("url") to page.headerMap("headers")
+                else -> null to emptyMap()
+            }
+            // http(s) only: no file:, content: or data: URLs from a plugin.
+            val url = resolve(raw)?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            url?.let { PageRequest(it, shared + own) }
+        }.take(MAX_PAGES).ifEmpty { null }
+    }
+
+    private fun Map<*, *>.headerMap(key: String): Map<String, String> =
+        (this[key] as? Map<*, *>).orEmpty().entries
+            .mapNotNull { (k, v) -> if (k != null && v != null) k.toString() to (if (v is Double && v % 1.0 == 0.0) v.toLong().toString() else v.toString()) else null }
+            .toMap()
 
     override suspend fun getChapterContent(chapterUrl: String): String? = guarded("parseChapter", null) {
         val html = call("parseChapter", chapterUrl) as? String ?: return@guarded null
@@ -295,5 +324,6 @@ class JsPluginSource(
 
     private companion object {
         const val TAG = "JsPlugin"
+        const val MAX_PAGES = 1000
     }
 }

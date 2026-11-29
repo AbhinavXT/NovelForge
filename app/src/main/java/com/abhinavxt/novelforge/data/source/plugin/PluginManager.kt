@@ -260,7 +260,12 @@ object PluginManager {
     /** Shared transport for every plugin's fetch(). */
     val http: PluginHttp = PluginHttp { (httpForTests ?: realHttp).execute(it) }
 
-    private val realHttp: PluginHttp by lazy { OkHttpPluginHttp() }
+    private val realHttp: PluginHttp by lazy { OkHttpPluginHttp(imageClient) }
+
+    /** The client behind fetch(), also used for manga page images: same retries, timeouts and Cloudflare handling. */
+    internal val imageClient: okhttp3.OkHttpClient by lazy {
+        SourceHttp.client.newBuilder().addInterceptor(CloudflareInterceptor()).build()
+    }
 
     /** Tests only: replaces the transport behind every plugin's fetch(). */
     @androidx.annotation.VisibleForTesting
@@ -1222,11 +1227,7 @@ private fun readLimited(body: okhttp3.ResponseBody, limit: Long): String {
  * pooling) plus CloudflareInterceptor: when a response is a Cloudflare
  * challenge, a hidden WebView solves it and the request is replayed.
  */
-private class OkHttpPluginHttp : PluginHttp {
-
-    private val client by lazy {
-        SourceHttp.client.newBuilder().addInterceptor(CloudflareInterceptor()).build()
-    }
+private class OkHttpPluginHttp(private val client: okhttp3.OkHttpClient) : PluginHttp {
 
     override fun execute(request: PluginRequest): PluginResponse {
         val url = request.url.toHttpUrlOrNull() ?: throw IOException("invalid URL: ${request.url}")

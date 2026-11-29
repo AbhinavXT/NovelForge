@@ -86,6 +86,11 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         NovelRepository(
             database = database,
             formatting = bookFormatting,
+            mangaBytes = { id ->
+                com.abhinavxt.novelforge.data.manga.MangaPaths.sizeOf(
+                    com.abhinavxt.novelforge.data.manga.MangaPaths.dirFor(filesDir, id)
+                )
+            },
             restoreArchived = { novelId ->
                 bookArchive.restore(novelId) is
                         com.abhinavxt.novelforge.data.epub.LocalBookArchive.RestoreResult.Restored

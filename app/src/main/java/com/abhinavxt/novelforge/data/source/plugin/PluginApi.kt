@@ -12,8 +12,9 @@ package com.abhinavxt.novelforge.data.source.plugin
  * - 1: the original runtime (fetch, html, module.exports source object).
  * - 2: plugin settings (`preferences` export, read-only `prefs.get`), `api` export,
  *      index fields nsfw / api / sha256.
+ * - 3: manga sources (`contentType: "manga"`; requires `api: 3`).
  */
-const val PLUGIN_API = 2
+const val PLUGIN_API = 3
 
 /** API level assumed for a plugin or index entry that declares none. */
 const val PLUGIN_API_DEFAULT = 1

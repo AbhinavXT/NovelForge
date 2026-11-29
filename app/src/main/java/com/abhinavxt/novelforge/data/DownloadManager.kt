@@ -9,6 +9,9 @@ import androidx.work.WorkManager
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ChapterDao
 import com.abhinavxt.novelforge.data.database.ChapterEntity
+import com.abhinavxt.novelforge.data.database.ContentType
+import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
+import com.abhinavxt.novelforge.data.manga.isRemoteComic
 import com.abhinavxt.novelforge.data.database.DownloadQueueDao
 import com.abhinavxt.novelforge.data.database.DownloadQueueEntity
 import com.abhinavxt.novelforge.data.database.DownloadQueueStatus
@@ -143,6 +146,27 @@ class DownloadQueue(
         return Outcome.Done
     }
 
+    /**
+     * Like [attempt] for a plugin manga chapter: [download] stores the pages and flags the chapter itself,
+     * so a success only drops the row; a failure counts against the same retry budget.
+     */
+    suspend fun attemptRemote(
+        row: DownloadQueueEntity,
+        download: suspend (DownloadQueueEntity) -> RemoteChapterDownloader.Outcome
+    ): Outcome {
+        queueDao.markDownloading(row.chapterId)
+        val result = try {
+            download(row)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return recordFailure(row, e.message ?: e.javaClass.simpleName)
+        }
+        if (!result.ok) return recordFailure(row, result.error ?: "Download failed")
+        queueDao.delete(row.chapterId)
+        return Outcome.Done
+    }
+
     /** A chapter gets [MAX_ATTEMPTS] tries; after that it stays FAILED until retried by hand. */
     suspend fun recordFailure(row: DownloadQueueEntity, message: String): Outcome {
         val attempts = row.attempts + 1
@@ -182,7 +206,10 @@ fun shouldDeleteAfterReading(
     !hasHighlightOrBookmark && !isBeingRead
 
 /** Applies [shouldDeleteAfterReading] to a chapter in the database. */
-class ReadChapterCleanup(private val database: AppDatabase) {
+class ReadChapterCleanup(
+    private val database: AppDatabase,
+    private val remoteDownloader: RemoteChapterDownloader? = null
+) {
 
     /** Clears [chapterId]'s stored text if the rule allows; true when it did. */
     suspend fun clean(novelId: String, chapterId: String, readingChapterId: String, enabled: Boolean): Boolean {
@@ -198,7 +225,11 @@ class ReadChapterCleanup(private val database: AppDatabase) {
                 database.bookmarkDao().hasBookmarks(chapterId),
             isBeingRead = chapterId == readingChapterId
         )
-        if (delete) chapters.deleteDownload(chapterId)
+        if (delete) {
+            val manga = remoteDownloader != null && database.novelDao().getNovelById(novelId)?.contentType == ContentType.MANGA
+            // Remote manga chapters are page files plus rows, not text.
+            if (manga) remoteDownloader!!.delete(novelId, chapterId) else chapters.deleteDownload(chapterId)
+        }
         return delete
     }
 }
@@ -210,11 +241,13 @@ class ReadChapterCleanup(private val database: AppDatabase) {
 class DownloadManager(
     private val context: Context,
     database: AppDatabase,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val remote: RemoteChapterDownloader = RemoteChapterDownloader(context)
 ) {
 
     private val chapterDao = database.chapterDao()
-    private val cleanup = ReadChapterCleanup(database)
+    private val novelDao = database.novelDao()
+    private val cleanup = ReadChapterCleanup(database, remote)
     private val queueDao = database.downloadQueueDao()
     val queue = DownloadQueue(queueDao, chapterDao)
 
@@ -418,16 +451,23 @@ class DownloadManager(
     // Delete a single chapter download
     suspend fun deleteChapterDownload(chapterId: String) {
         withContext(Dispatchers.IO) {
-            chapterDao.deleteDownload(chapterId)
+            val novelId = chapterDao.getChapterById(chapterId)?.novelId
+            if (novelId != null && isRemoteBook(novelId)) remote.delete(novelId, chapterId)
+            else chapterDao.deleteDownload(chapterId)
         }
     }
 
     // Delete all downloads for a novel
     suspend fun deleteAllDownloads(novelId: String) {
         withContext(Dispatchers.IO) {
+            // A source comic's pages are rows and files: clear them chapter by chapter to free the space.
+            if (isRemoteBook(novelId)) chapterDao.getDownloadedChapterIds(novelId).forEach { remote.delete(novelId, it) }
             chapterDao.deleteAllDownloadsForNovel(novelId)
         }
     }
+
+    private suspend fun isRemoteBook(novelId: String) =
+        isRemoteComic(novelId, novelDao.getNovelById(novelId)?.contentType)
 
     companion object {
         const val PREFS_NAME = "chapter_downloads"

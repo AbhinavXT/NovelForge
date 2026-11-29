@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.data
 
 import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.ContentType
 import androidx.room.withTransaction
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.database.VocabularyEntity
@@ -28,6 +29,8 @@ import com.abhinavxt.novelforge.data.model.ReadingMode
 import com.abhinavxt.novelforge.data.model.PageTransition
 import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.SourceManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import com.abhinavxt.novelforge.ui.screens.NovelDownloadInfo
@@ -52,7 +55,9 @@ class NovelRepository(
      */
     private val restoreArchived: (suspend (novelId: String) -> Boolean)? = null,
     /** Imported books' formatting and contents. Null in tests. */
-    private val formatting: com.abhinavxt.novelforge.data.epub.BookFormattingStore? = null
+    private val formatting: com.abhinavxt.novelforge.data.epub.BookFormattingStore? = null,
+    /** Bytes of a comic's page files on disk. Null in tests. */
+    private val mangaBytes: ((novelId: String) -> Long)? = null
 ) {
 
     private val novelDao = database.novelDao()
@@ -105,12 +110,15 @@ class NovelRepository(
 
     suspend fun addToLibrary(novel: Novel) {
         database.withTransaction {
-            // REPLACE would reset what a domain Novel cannot carry; keep a
-            // comic's type and reader mode if the row already exists.
+            // REPLACE would reset what a domain Novel cannot carry. MANGA wins:
+            // a comic never downgrades, and a source may upgrade a row to MANGA.
             val existing = novelDao.getNovelById(novel.id)
             val novelEntity = novel.toEntity().let {
                 if (existing == null) it
-                else it.copy(contentType = existing.contentType, readerMode = existing.readerMode)
+                else it.copy(
+                    contentType = if (it.contentType == ContentType.MANGA) ContentType.MANGA else existing.contentType,
+                    readerMode = existing.readerMode
+                )
             }
             novelDao.insertNovel(novelEntity)
 
@@ -203,9 +211,9 @@ class NovelRepository(
         }
     }
 
-    /** "NOVEL" or "MANGA"; NOVEL when the book is unknown. */
+    /** "NOVEL" or "MANGA"; a book with no row takes its source's type. */
     suspend fun getContentType(novelId: String): String =
-        novelDao.getNovelById(novelId)?.contentType ?: com.abhinavxt.novelforge.data.database.ContentType.NOVEL
+        com.abhinavxt.novelforge.data.manga.contentTypeFor(novelId, novelDao.getNovelById(novelId)?.contentType)
 
     /** Title and own manga reader mode name (null = follow the app default) of a book. */
     suspend fun getMangaBookInfo(novelId: String): Pair<String, String?>? =
@@ -217,6 +225,10 @@ class NovelRepository(
     /** Every page of a manga book in reading order. */
     suspend fun getMangaPages(novelId: String): List<com.abhinavxt.novelforge.data.database.MangaPageEntity> =
         database.mangaPageDao().pagesForNovel(novelId)
+
+    /** Pages of one chapter in reading order (remote manga reads a chapter at a time). */
+    suspend fun getMangaChapterPages(chapterId: String): List<com.abhinavxt.novelforge.data.database.MangaPageEntity> =
+        database.mangaPageDao().pagesForChapter(chapterId)
 
     suspend fun getNovelById(novelId: String): Novel? {
         val entity = novelDao.getNovelById(novelId) ?: return null
@@ -959,7 +971,11 @@ class NovelRepository(
         return chapterDao.getDownloadedChapterCount(novelId)
     }
 
-    suspend fun getNovelsWithDownloads(): List<NovelDownloadInfo> {
+    suspend fun getNovelsWithDownloads(): List<NovelDownloadInfo> = withContext(Dispatchers.IO) {
+        loadNovelsWithDownloads()
+    }
+
+    private suspend fun loadNovelsWithDownloads(): List<NovelDownloadInfo> {
         // Sizes are computed by SQLite (SUM(LENGTH(content))) in one grouped
         // query — the old version loaded the full text of every downloaded
         // chapter into RAM just to call .length on it.
@@ -978,7 +994,7 @@ class NovelRepository(
                 totalChapters = agg.totalChapters,
                 // LENGTH() counts characters; ×2 approximates UTF-16 bytes,
                 // matching the old sizeBytes semantics.
-                sizeBytes = agg.sizeChars * 2
+                sizeBytes = agg.sizeChars * 2 + (mangaBytes?.invoke(novelEntity.id) ?: 0L)
             )
         }
     }
@@ -1010,6 +1026,9 @@ class NovelRepository(
     suspend fun insertNovelForRestore(novel: NovelEntity) {
         novelDao.insertNovel(novel)
     }
+
+    suspend fun markComicChaptersWithoutPagesNotDownloaded(novelId: String) =
+        chapterDao.markComicChaptersWithoutPagesNotDownloaded(novelId)
 
     suspend fun insertChapterForRestore(chapter: ChapterEntity) {
         novelDao.insertChapterReplace(chapter)
