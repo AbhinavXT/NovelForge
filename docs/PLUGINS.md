@@ -73,7 +73,11 @@ hides empty ones.
 The host API level the plugin needs (an integer; see `PLUGIN_API` in the app).
 A plugin that declares nothing counts as API 1. If `api` is higher than what
 the app supports, the plugin is listed as "Needs a newer NovelForge" and cannot
-be installed; the user has to update NovelForge first. Settings (`preferences`, `prefs.get`) need API 2.
+be installed; the user has to update NovelForge first. Settings (`preferences`, `prefs.get`) need API 2, and manga sources (`contentType: "manga"`, see
+[Manga sources](#manga-sources)) need API 3.
+
+API history: 1 the original runtime; 2 settings, the `api` export and index
+fields `nsfw`, `api`, `sha256`; 3 manga sources.
 
 ### Settings
 
@@ -117,6 +121,68 @@ function parseChapter(url) { return fetchHtml(host(url)).selectFirst("#content")
 
 > ⚠️ The `id` becomes part of every novel ID saved in users' libraries.
 > If you rename it, those novels lose their source.
+
+## Manga sources
+
+A plugin can serve manga or other image-based comics instead of text. Declare
+it and the app reads the chapter as pages, not HTML:
+
+```js
+  api: 3,
+  contentType: "manga",       // "novel" (default) or "manga"; manga needs api 3
+```
+
+`contentType` must be `"novel"` or `"manga"`; anything else, or `"manga"`
+with an `api` below 3, is rejected. Everything else (`popularNovels`,
+`searchNovels`, `parseNovel`, filters, settings) works as for novels. Covers
+and chapter lists come from the same shapes.
+
+`parseChapter` returns an object instead of HTML:
+
+```js
+  parseChapter: function (url) {
+    return {
+      headers: { "Referer": "https://my-site.com/" },   // optional, sent with every page
+      pages: [
+        "https://img.my-site.com/c1/001.jpg",           // a plain URL
+        { url: "/c1/002.jpg", headers: { "X-Token": "…" } }   // or an object; its headers win
+      ]
+    };
+  }
+```
+
+Pages are in reading order. Relative URLs resolve against `site`. Only
+`http` and `https` URLs are kept; `file:`, `content:` and `data:` entries
+are dropped, as is anything else that is not a URL. A chapter is capped at
+1000 pages. Return an object with no usable pages (or throw) and the chapter
+fails to load; returning a string from a manga plugin does the same.
+
+The plugin only names the images. The app downloads them itself, with the
+headers you gave plus a default User-Agent when you give none, three at a
+time, and checks each file: it must really be a JPEG, PNG, WebP, GIF or
+AVIF (the file's first bytes are checked, not the extension or
+`Content-Type`), at most 25 MB, and a chapter at most 500 MB. A page that
+fails the check fails the chapter, and nothing partial is kept.
+
+**Expiring URLs.** Many hosts sign image links for a few minutes. If a page
+answers 403, 404 or 410, the app calls `parseChapter` once more for fresh
+links and restarts that chapter's downloads; if the new links expire too, the
+chapter fails and can be retried. So `parseChapter` should be cheap to call
+twice and return the same number of pages each time.
+
+**Rate limiting.** `rateLimitMs` paces your plugin's own `fetch` calls
+(search, details, `parseChapter`), not the image downloads. Set it to what the
+site asks for. Image hosts are the app's concern, so a plugin that needs a
+slower image host should say so in its description.
+
+**User-Agent.** Be honest. If the site's terms ask for an identifying
+User-Agent (MangaDex does), send one that names the app, such as
+`"User-Agent": "NovelForge"`, on your `fetch` calls and in `headers`. Do not
+pretend to be a browser to get around a rule the site states. Respect any
+request limits and credit the site and scanlators where it asks.
+
+A complete example with a fictional site:
+[`plugins/example-manga-plugin.js`](plugins/example-manga-plugin.js).
 
 ## What a plugin can use
 
