@@ -12,6 +12,7 @@ import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.DownloadQueueDao
 import com.abhinavxt.novelforge.data.database.DownloadQueueEntity
 import com.abhinavxt.novelforge.data.database.DownloadQueueStatus
+import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.util.Logger
 import com.abhinavxt.novelforge.worker.ChapterDownloadWorker
@@ -139,6 +140,27 @@ class DownloadQueue(
             return recordFailure(row, e.message ?: e.javaClass.simpleName)
         } ?: return recordFailure(row, "The source returned no text")
         chapterDao.markChapterDownloaded(row.chapterId, content, System.currentTimeMillis())
+        queueDao.delete(row.chapterId)
+        return Outcome.Done
+    }
+
+    /**
+     * Like [attempt] for a plugin manga chapter: [download] stores the pages and flags the chapter itself,
+     * so a success only drops the row; a failure counts against the same retry budget.
+     */
+    suspend fun attemptRemote(
+        row: DownloadQueueEntity,
+        download: suspend (DownloadQueueEntity) -> RemoteChapterDownloader.Outcome
+    ): Outcome {
+        queueDao.markDownloading(row.chapterId)
+        val result = try {
+            download(row)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return recordFailure(row, e.message ?: e.javaClass.simpleName)
+        }
+        if (!result.ok) return recordFailure(row, result.error ?: "Download failed")
         queueDao.delete(row.chapterId)
         return Outcome.Done
     }

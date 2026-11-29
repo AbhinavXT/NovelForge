@@ -10,6 +10,7 @@ import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.DownloadQueueStatus
 import com.abhinavxt.novelforge.data.database.NovelEntity
+import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.ui.viewmodel.nextUnreadToDownload
 import kotlinx.coroutines.flow.first
@@ -106,6 +107,45 @@ class DownloadQueueTest {
         assertEquals(DownloadQueueStatus.QUEUED, retried.status)
         assertEquals(0, retried.attempts)
         assertNull(retried.error)
+    }
+
+    @Test
+    fun aMangaChapterIsDownloadedByTheDownloaderAndLeavesTheQueue() = runBlocking {
+        seedNovel(1)
+        queue.enqueue("n", "Book", chapters(1))
+        val seen = mutableListOf<String>()
+        val outcome = queue.attemptRemote(queue.next()!!) {
+            seen += "${it.novelId}|${it.chapterId}|${it.chapterUrl}"
+            RemoteChapterDownloader.Outcome(true)
+        }
+        assertEquals(DownloadQueue.Outcome.Done, outcome)
+        assertEquals(listOf("n|c1|url1"), seen)
+        assertEquals(0, queue.pendingCount())
+        // The downloader owns the chapter's flag and pages; the queue must not write text into it.
+        assertNull(db.chapterDao().getChapterById("c1")!!.content)
+    }
+
+    @Test
+    fun aFailingMangaChapterRetriesThenGivesUp() = runBlocking {
+        seedNovel(1)
+        queue.enqueue("n", "Book", chapters(1))
+        val fail = RemoteChapterDownloader.Outcome(false, "Page links expired")
+        assertEquals(DownloadQueue.Outcome.WillRetry, queue.attemptRemote(queue.next()!!) { fail })
+        assertEquals(DownloadQueue.Outcome.WillRetry, queue.attemptRemote(queue.next()!!) { throw java.io.IOException("x") })
+        assertEquals(DownloadQueue.Outcome.GaveUp("Page links expired"), queue.attemptRemote(queue.next()!!) { fail })
+        val row = db.downloadQueueDao().observeAll().first().single()
+        assertEquals(DownloadQueueStatus.FAILED, row.status)
+        assertEquals(3, row.attempts)
+        assertNull(queue.next())
+    }
+
+    /** What the update checker does for a MANGA book with auto-download on. */
+    @Test
+    fun newMangaChaptersAreQueuedForDownload() = runBlocking {
+        db.novelDao().insertNovel(NovelEntity("n", "Book", "", null, "", "src", "", 2, contentType = "MANGA"))
+        assertEquals(2, queue.enqueue("n", "Book", chapters(2)))
+        assertEquals(listOf("c1", "c2"), db.downloadQueueDao().observeAll().first().map { it.chapterId })
+        assertEquals("MANGA", db.novelDao().getNovelById("n")!!.contentType)
     }
 
     @Test
