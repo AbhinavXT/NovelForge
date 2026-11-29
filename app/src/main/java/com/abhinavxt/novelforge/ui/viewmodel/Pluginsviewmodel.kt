@@ -207,6 +207,10 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
     fun removeRepo(url: String) = PluginManager.removeRepo(url)
 
     fun install(entry: RepoPlugin) = track(entry.id) {
+        if (entry.incompatible) {
+            _messages.emit("${entry.name} needs a newer NovelForge")
+            return@track
+        }
         PluginManager.install(entry)
             .onSuccess { _messages.emit("Installed ${it.name} ${it.version}") }
             .onFailure {

@@ -73,4 +73,13 @@ class PluginsViewModelTest {
         assertEquals(RepoError("https://ex.com/a/index.json", "ex.com", "timeout: slow"), e[0])
         assertEquals("failed to load", e[1].reason)
     }
+
+    @Test
+    fun `incompatible entries stay listed but are flagged, compatible ones are not`() {
+        val future = repo("f").copy(api = 99)
+        val listed = filterAvailable(listOf(future, repo("ok")), emptySet(), "", null, false)
+        assertEquals(listOf("f", "ok"), listed.map { it.id })
+        assertTrue(listed[0].incompatible)
+        assertFalse(listed[1].incompatible)
+    }
 }

@@ -72,8 +72,8 @@ hides empty ones.
 
 The host API level the plugin needs (an integer; see `PLUGIN_API` in the app).
 A plugin that declares nothing counts as API 1. If `api` is higher than what
-the app supports, loading fails with "needs newer app" and the user is asked
-to update NovelForge. Settings (`preferences`, `prefs.get`) need API 2.
+the app supports, the plugin is listed as "Needs a newer NovelForge" and cannot
+be installed; the user has to update NovelForge first. Settings (`preferences`, `prefs.get`) need API 2.
 
 ### Settings
 
@@ -217,7 +217,10 @@ Besides the fields above, an entry may carry:
   repository checksum". With it, a download that does not match is rejected.
 - `nsfw`: `true` hides the plugin until the user turns on **Show NSFW**.
 - `api`: the host API level the plugin needs (an integer, as in the script).
-  Entries that need a newer level than the app supports are not offered.
+  An entry that needs a newer level than the app supports is still listed under
+  Available, but its button reads "Needs a newer NovelForge" and is disabled, so
+  it cannot be installed. A newer version of an installed plugin that needs a
+  newer level is not offered as an update and is not counted in the Updates badge.
 
 Other fields are ignored.
 

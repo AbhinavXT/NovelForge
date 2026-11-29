@@ -480,7 +480,9 @@ private fun LazyListScope.availableTab(
             iconUrl = entry.iconUrl,
             busy = entry.id in busy,
         ) {
-            OutlinedButton(onClick = { vm.install(entry) }) { Text("Install") }
+            if (entry.incompatible) {
+                OutlinedButton(onClick = {}, enabled = false) { Text("Needs a newer NovelForge") }
+            } else OutlinedButton(onClick = { vm.install(entry) }) { Text("Install") }
         }
     }
     item {
