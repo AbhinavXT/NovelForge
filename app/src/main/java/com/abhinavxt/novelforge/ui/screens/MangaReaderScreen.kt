@@ -23,6 +23,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.abhinavxt.novelforge.data.manga.Spread
+import com.abhinavxt.novelforge.ui.components.ContentsSheet
+import com.abhinavxt.novelforge.ui.viewmodel.ReaderContents
 import com.abhinavxt.novelforge.data.manga.buildSpreads
 import com.abhinavxt.novelforge.data.manga.effectiveMangaMode
 import com.abhinavxt.novelforge.data.manga.spreadIndexOf
@@ -196,7 +198,8 @@ fun MangaReaderScreen(
                 onSpreadOptions = viewModel::setSpreadOptions,
                 onBackClick = onBackClick,
                 onPreviousChapter = viewModel::previousChapter,
-                onNextChapter = viewModel::nextChapter
+                onNextChapter = viewModel::nextChapter,
+                onOpenChapter = viewModel::openChapterById
             )
                 }
             }
@@ -214,11 +217,19 @@ private fun MangaReaderContent(
     onSpreadOptions: (rtl: Boolean?, coverAlone: Boolean?, shift: Boolean?, spreadsFit: Boolean) -> Unit,
     onBackClick: () -> Unit,
     onPreviousChapter: () -> Unit,
-    onNextChapter: () -> Unit
+    onNextChapter: () -> Unit,
+    onOpenChapter: (String) -> Unit
 ) {
     var atEnd by remember { mutableStateOf(false) }
-    var chromeVisible by remember { mutableStateOf(false) }
+    // Bars show on open and hide on the first page turn (then the centre tap toggles them).
+    var chromeVisible by remember { mutableStateOf(true) }
+    var autoHidden by remember { mutableStateOf(false) }
+    var baseline by remember { mutableStateOf<Pair<Int, Float>?>(null) }
+    var seek by remember { mutableStateOf<MangaSeek?>(null) }
+    var showHint by remember { mutableStateOf(false) }
+    var showContents by remember { mutableStateOf(false) }
     var showModeSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(showHint) { if (showHint) { kotlinx.coroutines.delay(3000); showHint = false } }
     var currentIndex by remember { mutableIntStateOf(state.startIndex) }
     // Where a (re)built reader opens: follows the reader, but a mode change from the view model wins.
     var start by remember(state.startIndex, state.startOffset) {
@@ -257,6 +268,11 @@ private fun MangaReaderContent(
 
     val reportPosition = rememberUpdatedState { index: Int, offset: Float, atEndNow: Boolean ->
         currentIndex = index
+        if (chromeVisible && !autoHidden) {
+            val b = baseline
+            if (b == null) baseline = index to offset
+            else if (scrolledAway(b.first, b.second, index, offset)) { chromeVisible = false; autoHidden = true }
+        }
         atEnd = atEndNow
         start = index to offset
         onPosition(index, offset, atEndNow)
@@ -288,7 +304,8 @@ private fun MangaReaderContent(
                 heightPx = heightPx,
                 onPosition = { i, o, e -> reportPosition.value(i, o, e) },
                 onPageShown = { currentIndex = it },
-                onToggleChrome = onTapChrome
+                onToggleChrome = onTapChrome,
+                seek = seek
             )
         } else {
             PagedReader(
@@ -301,70 +318,53 @@ private fun MangaReaderContent(
                 widthPx = widthPx,
                 heightPx = heightPx,
                 onPosition = { i, o, e -> reportPosition.value(i, o, e) },
-                onToggleChrome = onTapChrome
+                onToggleChrome = onTapChrome,
+                seek = seek
             )
         }
         }
         }
 
         val page = state.pages.getOrNull(currentIndex)
-        val chapterPages = page?.let { p -> state.pages.count { it.chapterNumber == p.chapterNumber } } ?: 0
+        val range = page?.let { chapterPageRange(state.pages, it.chapterNumber) } ?: IntRange.EMPTY
+        val rtl = mode == MangaReaderMode.PAGED_RTL || (mode.isSpread && state.spreadRtl)
+        val jump = { index: Int -> baseline = null; seek = MangaSeek(index, (seek?.nonce ?: 0) + 1) }
+        val prevStart = adjacentChapterStart(state.pages, currentIndex, -1)
+        val nextStart = adjacentChapterStart(state.pages, currentIndex, 1)
         CompositionLocalProvider(LocalLayoutDirection provides chromeDirection) {
-        AnimatedVisibility(
+        MangaReaderChrome(
             visible = chromeVisible,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter)
-        ) {
-            Row(
-                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.78f))
-                    .statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = leave) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        state.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    if (page != null) {
-                        // Source titles already carry the chapter number ("Ch. 423 [group]"): show one label.
-                        val chapterTitle = state.chapterTitles[page.chapterNumber].orEmpty()
-                        Text(
-                            chapterTitle.ifBlank { "Ch. ${page.chapterNumber}" },
-                            color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-                IconButton(onClick = { showModeSheet = true }) {
-                    Icon(Icons.Default.Settings, contentDescription = "Reading mode", tint = Color.White)
-                }
-            }
-        }
-        AnimatedVisibility(
-            visible = chromeVisible && page != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter)
-        ) {
-            Box(
-                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.78f))
-                    .navigationBarsPadding().padding(12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()) {
-                    if (state.hasPrevious) TextButton(onClick = onPreviousChapter) { Text("Previous") } else Spacer(Modifier.width(1.dp))
-                    Text(
-                        "Page ${(page?.pageIndex ?: 0) + 1} / $chapterPages",
-                        color = Color.White, style = MaterialTheme.typography.labelLarge
-                    )
-                    if (state.hasNext) TextButton(onClick = onNextChapter) { Text("Next") } else Spacer(Modifier.width(1.dp))
-                }
-            }
+            title = state.title,
+            chapterLabel = page?.let { mangaChapterLabel(state.chapterTitles[it.chapterNumber], it.chapterNumber) },
+            pageCount = range.count(),
+            localPage = currentIndex - range.first,
+            rtl = rtl,
+            canPrevious = state.hasPrevious || prevStart != null,
+            canNext = state.hasNext || nextStart != null,
+            onBack = leave,
+            onChapters = { showContents = true },
+            onSeek = { jump(range.first + it) },
+            onPrevious = { prevStart?.let(jump) ?: onPreviousChapter() },
+            onNext = { nextStart?.let(jump) ?: onNextChapter() },
+            onReadingMode = { showModeSheet = true },
+            onFullscreen = { chromeVisible = false; autoHidden = true; showHint = true },
+            onSettings = { showModeSheet = true } // M8 T5 swaps in the full settings sheet
+        )
+        MangaPagePill(visible = !chromeVisible, text = "${currentIndex - range.first + 1} / ${range.count()}")
+        MangaMenuHint(visible = showHint && !chromeVisible)
+        if (showContents) {
+            val entries = state.chapterEntries
+            ContentsSheet(
+                contents = ReaderContents(entries, fromBook = false),
+                currentIndex = entries.indexOfFirst { it.chapterId == (page?.chapterId ?: state.chapterId) },
+                onSelect = { e ->
+                    showContents = false
+                    val first = state.pages.indexOfFirst { it.chapterId == e.chapterId }
+                    // Local comics hold every chapter in one strip; remote books load the chosen chapter.
+                    if (first >= 0) jump(first) else onOpenChapter(e.chapterId)
+                },
+                onDismiss = { showContents = false }
+            )
         }
         if (atEnd && state.hasNext && !chromeVisible) {
             Button(
@@ -398,7 +398,8 @@ private fun WebtoonReader(
     heightPx: Int,
     onPosition: (Int, Float, Boolean) -> Unit,
     onPageShown: (Int) -> Unit,
-    onToggleChrome: () -> Unit
+    onToggleChrome: () -> Unit,
+    seek: MangaSeek?
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -432,6 +433,12 @@ private fun WebtoonReader(
         initialFirstVisibleItemIndex = targetFor(start.first, start.second).first,
         initialFirstVisibleItemScrollOffset = targetFor(start.first, start.second).second
     )
+
+    LaunchedEffect(seek) {
+        if (seek != null && seek.index in firstItemOfPage.indices && firstItemOfPage[seek.index] >= 0) {
+            listState.scrollToItem(firstItemOfPage[seek.index])
+        }
+    }
 
     // Drives the "Page N / M" counter: recomputed per scroll frame but changes only when the page does.
     val shownPage by remember(listState, items) {
@@ -527,7 +534,8 @@ private fun PagedReader(
     widthPx: Int,
     heightPx: Int,
     onPosition: (Int, Float, Boolean) -> Unit,
-    onToggleChrome: () -> Unit
+    onToggleChrome: () -> Unit,
+    seek: MangaSeek?
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -556,6 +564,8 @@ private fun PagedReader(
             }
         }
     }
+
+    LaunchedEffect(seek) { if (seek != null) pagerState.scrollToPage(spreadIndexOf(spreads, seek.index)) }
 
     val turn: suspend (forward: Boolean) -> Unit = { forward ->
         val target = (pagerState.currentPage + if (forward) 1 else -1).coerceIn(0, spreads.size - 1)

@@ -55,7 +55,9 @@ sealed interface MangaReaderUiState {
         val spreadShift: Boolean = false,
         val chapterId: String = "",
         val hasPrevious: Boolean = false,
-        val hasNext: Boolean = false
+        val hasNext: Boolean = false,
+        /** Every chapter of the book, for the reader's chapter list. */
+        val chapterEntries: List<ReaderContentsEntry> = emptyList()
     ) : MangaReaderUiState
 }
 
@@ -149,7 +151,8 @@ class MangaReaderViewModel(
                 startOffset = start.offset,
                 chapterId = chapterId,
                 hasPrevious = remote && chapterIndex() > 0,
-                hasNext = remote && chapterIndex() in 0 until chapters.lastIndex
+                hasNext = remote && chapterIndex() in 0 until chapters.lastIndex,
+                chapterEntries = chapters.map { ReaderContentsEntry(it.title, 0, it.id, it.url, 0) }
             )
             targetPage = 0
             prefetchNext()
@@ -201,6 +204,9 @@ class MangaReaderViewModel(
     }
 
     fun nextChapter() = chapterList.getOrNull(chapterIndex() + 1)?.let { openChapter(it.id) }
+
+    /** Chapter list pick for remote books; a no-op for local comics (the screen seeks within the strip). */
+    fun openChapterById(id: String) = openChapter(id)
 
     fun previousChapter() = chapterList.getOrNull(chapterIndex() - 1)?.let { openChapter(it.id) }
 
