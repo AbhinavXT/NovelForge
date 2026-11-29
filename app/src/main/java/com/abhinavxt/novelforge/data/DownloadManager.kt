@@ -11,6 +11,7 @@ import com.abhinavxt.novelforge.data.database.ChapterDao
 import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.ContentType
 import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
+import com.abhinavxt.novelforge.data.manga.isRemoteComic
 import com.abhinavxt.novelforge.data.database.DownloadQueueDao
 import com.abhinavxt.novelforge.data.database.DownloadQueueEntity
 import com.abhinavxt.novelforge.data.database.DownloadQueueStatus
@@ -240,11 +241,13 @@ class ReadChapterCleanup(
 class DownloadManager(
     private val context: Context,
     database: AppDatabase,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val remote: RemoteChapterDownloader = RemoteChapterDownloader(context)
 ) {
 
     private val chapterDao = database.chapterDao()
-    private val cleanup = ReadChapterCleanup(database, RemoteChapterDownloader(context))
+    private val novelDao = database.novelDao()
+    private val cleanup = ReadChapterCleanup(database, remote)
     private val queueDao = database.downloadQueueDao()
     val queue = DownloadQueue(queueDao, chapterDao)
 
@@ -448,16 +451,23 @@ class DownloadManager(
     // Delete a single chapter download
     suspend fun deleteChapterDownload(chapterId: String) {
         withContext(Dispatchers.IO) {
-            chapterDao.deleteDownload(chapterId)
+            val novelId = chapterDao.getChapterById(chapterId)?.novelId
+            if (novelId != null && isRemoteBook(novelId)) remote.delete(novelId, chapterId)
+            else chapterDao.deleteDownload(chapterId)
         }
     }
 
     // Delete all downloads for a novel
     suspend fun deleteAllDownloads(novelId: String) {
         withContext(Dispatchers.IO) {
+            // A source comic's pages are rows and files: clear them chapter by chapter to free the space.
+            if (isRemoteBook(novelId)) chapterDao.getDownloadedChapterIds(novelId).forEach { remote.delete(novelId, it) }
             chapterDao.deleteAllDownloadsForNovel(novelId)
         }
     }
+
+    private suspend fun isRemoteBook(novelId: String) =
+        isRemoteComic(novelId, novelDao.getNovelById(novelId)?.contentType)
 
     companion object {
         const val PREFS_NAME = "chapter_downloads"

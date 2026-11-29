@@ -149,6 +149,20 @@ class MangaReaderRemoteTest {
     }
 
     @Test
+    fun deleteAllDownloadsFreesRemotePagesAndFiles() = runBlocking {
+        assertTrue(downloader.download("p_1", "c1", "ch1").ok)
+        assertTrue(downloader.download("p_1", "c2", "ch2").ok)
+        val manager = com.abhinavxt.novelforge.data.DownloadManager(
+            context, db, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()), downloader
+        )
+        manager.deleteAllDownloads("p_1")
+        assertTrue(db.mangaPageDao().pagesForChapter("c1").isEmpty())
+        assertTrue(db.mangaPageDao().pagesForChapter("c2").isEmpty())
+        assertFalse(File(filesDir, "manga/p_1/r/${RemoteChapterDownloader.chapterKey("c2")}").exists())
+        assertFalse(db.chapterDao().isDownloaded("c1") == true)
+    }
+
+    @Test
     fun cleanupDeletesRemoteMangaChapterThroughTheDownloader() = runBlocking {
         assertTrue(downloader.download("p_1", "c1", "ch1").ok)
         assertEquals(3, db.mangaPageDao().pagesForChapter("c1").size)
