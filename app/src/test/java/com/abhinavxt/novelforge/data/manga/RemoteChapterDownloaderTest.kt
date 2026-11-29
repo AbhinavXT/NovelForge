@@ -122,6 +122,16 @@ class RemoteChapterDownloaderTest {
     }
 
     @Test
+    fun reportsPagesDoneOutOfTotal() = runBlocking {
+        val reports = CopyOnWriteArrayList<Pair<Int, Int>>()
+        val d = downloader(FakeSource { pages(4) }, http = okHttp { jpeg })
+        assertTrue(d.download("n", "c1", "ch/1") { done, total -> reports += done to total }.ok)
+        assertEquals(0 to 4, reports.first())
+        assertEquals(listOf(0, 1, 2, 3, 4), reports.map { it.first }.sorted())
+        assertTrue(reports.all { it.second == 4 })
+    }
+
+    @Test
     fun badMagicBytesRejectChapter() = runBlocking {
         val d = downloader(FakeSource { pages(2) }, http = okHttp { if (it.url.endsWith("2.jpg")) "<html>nope nope</html>".toByteArray() else jpeg })
         val out = d.download("n", "c1", "ch/1")

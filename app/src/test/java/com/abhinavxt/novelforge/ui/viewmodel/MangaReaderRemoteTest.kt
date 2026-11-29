@@ -100,7 +100,7 @@ class MangaReaderRemoteTest {
     fun downloadingThenReadyWithOnlyThisChaptersPages() {
         gate[0] = CountDownLatch(1)
         val vm = vm()
-        await("Downloading") { vm.state.value == MangaReaderUiState.Downloading }
+        await("Downloading") { vm.state.value is MangaReaderUiState.Downloading }
         gate[0].countDown()
         await("Ready") { vm.state.value is MangaReaderUiState.Ready }
         val ready = vm.state.value as MangaReaderUiState.Ready

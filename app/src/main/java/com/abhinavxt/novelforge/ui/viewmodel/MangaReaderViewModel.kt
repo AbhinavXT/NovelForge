@@ -35,12 +35,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface MangaReaderUiState {
     data object Loading : MangaReaderUiState
-    /** A remote chapter is being fetched to disk (the downloader reports no per-page progress). */
-    data object Downloading : MangaReaderUiState
+    /** A remote chapter is being fetched to disk; [total] is 0 until the page list is known. */
+    data class Downloading(val done: Int = 0, val total: Int = 0) : MangaReaderUiState
     data class Error(val message: String, val canRetry: Boolean = false) : MangaReaderUiState
     data class Ready(
         val title: String,
@@ -174,8 +175,11 @@ class MangaReaderViewModel(
         }
         var pages = repository.getMangaChapterPages(chapterId)
         if (pages.isEmpty()) {
-            _state.value = MangaReaderUiState.Downloading
-            val outcome = downloader!!.download(novelId, chapterId, chapter.url)
+            _state.value = MangaReaderUiState.Downloading()
+            val outcome = downloader!!.download(novelId, chapterId, chapter.url) { done, total ->
+                // A late report from a cancelled download must not overwrite another state.
+                _state.update { if (it is MangaReaderUiState.Downloading) MangaReaderUiState.Downloading(done, total) else it }
+            }
             if (!outcome.ok) {
                 _state.value = MangaReaderUiState.Error(outcome.error ?: "Download failed", canRetry = true)
                 return null

@@ -52,6 +52,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.key
 import androidx.compose.material3.Icon
@@ -153,13 +154,20 @@ fun MangaReaderScreen(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (val s = state) {
             MangaReaderUiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            MangaReaderUiState.Downloading -> Column(
+            is MangaReaderUiState.Downloading -> Column(
                 Modifier.align(Alignment.Center).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CircularProgressIndicator()
+                if (s.total > 0) {
+                    LinearProgressIndicator(progress = { s.done / s.total.toFloat() }, modifier = Modifier.width(200.dp))
+                } else {
+                    CircularProgressIndicator()
+                }
                 Spacer(Modifier.height(12.dp))
-                Text("Downloading chapter…", color = Color.White)
+                Text(
+                    if (s.total > 0) "Downloading page ${minOf(s.done + 1, s.total)} of ${s.total}" else "Downloading chapter…",
+                    color = Color.White
+                )
             }
             is MangaReaderUiState.Error -> Column(
                 Modifier.align(Alignment.Center).padding(24.dp),
@@ -322,9 +330,10 @@ private fun MangaReaderContent(
                         style = MaterialTheme.typography.titleMedium
                     )
                     if (page != null) {
+                        // Source titles already carry the chapter number ("Ch. 423 [group]"): show one label.
                         val chapterTitle = state.chapterTitles[page.chapterNumber].orEmpty()
                         Text(
-                            "Ch. ${page.chapterNumber}" + if (chapterTitle.isNotBlank()) " · $chapterTitle" else "",
+                            chapterTitle.ifBlank { "Ch. ${page.chapterNumber}" },
                             color = Color.White.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall
                         )

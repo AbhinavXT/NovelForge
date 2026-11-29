@@ -122,7 +122,12 @@ class RemoteChapterDownloader(
      * Downloads the chapter unless it is already complete. Concurrent calls for the same chapter
      * run one after the other, so the second finds it done. Never throws except for cancellation.
      */
-    suspend fun download(novelId: String, chapterId: String, chapterUrl: String): Outcome =
+    suspend fun download(
+        novelId: String,
+        chapterId: String,
+        chapterUrl: String,
+        onProgress: ((done: Int, total: Int) -> Unit)? = null
+    ): Outcome =
         withChapterLock(chapterId) {
             withContext(Dispatchers.IO) {
                 if (chapterDao.isDownloaded(chapterId) == true && pageDao.pagesForChapter(chapterId).isNotEmpty()) {
@@ -130,7 +135,7 @@ class RemoteChapterDownloader(
                 }
                 enter(filesDir)
                 try {
-                    fetchChapter(novelId, chapterId, chapterUrl)
+                    fetchChapter(novelId, chapterId, chapterUrl, onProgress)
                     Outcome(true)
                 } catch (e: CancellationException) {
                     throw e
@@ -159,7 +164,12 @@ class RemoteChapterDownloader(
     private fun chapterDir(novelId: String, chapterId: String) =
         File(File(MangaPaths.dirFor(filesDir, novelId), "r"), chapterKey(chapterId))
 
-    private suspend fun fetchChapter(novelId: String, chapterId: String, chapterUrl: String) {
+    private suspend fun fetchChapter(
+        novelId: String,
+        chapterId: String,
+        chapterUrl: String,
+        onProgress: ((Int, Int) -> Unit)?
+    ) {
         val source = sourceFor(novelId) as? PageSource ?: throw PageFailure("This source does not provide comic pages")
         var requests = source.getChapterPages(chapterUrl) ?: throw PageFailure("No pages found for this chapter")
         if (requests.isEmpty()) throw PageFailure("No pages found for this chapter")
@@ -173,6 +183,8 @@ class RemoteChapterDownloader(
             val sizes = arrayOfNulls<Pair<Int, Int>>(requests.size)
             var reResolved = false
             val total = AtomicLong()
+            val done = java.util.concurrent.atomic.AtomicInteger()
+            onProgress?.invoke(0, requests.size)
             while (true) {
                 val expired = AtomicBoolean(false)
                 val gate = Semaphore(PARALLEL)
@@ -187,6 +199,7 @@ class RemoteChapterDownloader(
                                     val (name, size) = fetchPage(requests[i], i, staging, total)
                                     sizes[i] = size
                                     files[i] = name
+                                    onProgress?.invoke(done.incrementAndGet(), requests.size)
                                 } catch (e: Expired) {
                                     expired.set(true)
                                 }
