@@ -107,9 +107,8 @@ class ChapterSessionTest {
         s.focus(8) // 0-based: page 9
         gate.complete(Unit)
         s.await()
-        // Focus is page 9: 9, 10 (ahead) and 8 (behind, double distance) start first, then 11, 12, then 7 and back.
-        assertEquals(setOf(9, 10, 8), order.toList().drop(3).take(3).toSet())
-        assertEquals(listOf(11, 12, 7, 6, 5, 4), order.toList().drop(6))
+        // M8_READER_DESIGN.md: forward-biased, so the tie between 11 and 8 (both distance 2) goes forward.
+        assertEquals(listOf(9, 10, 11, 8, 12, 7, 6, 5, 4), order.toList().drop(3))
         s.release()
     }
 

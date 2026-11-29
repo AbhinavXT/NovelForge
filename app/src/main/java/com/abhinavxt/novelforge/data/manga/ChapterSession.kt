@@ -232,7 +232,7 @@ open class ChapterSession internal constructor(
         for (i in states.indices) {
             if (states[i] != PageLoad.Queued) continue
             val dist = if (i >= focus) i - focus else 2 * (focus - i)
-            if (dist < bestD) { bestD = dist; best = i }
+            if (dist < bestD || (dist == bestD && i >= focus)) { bestD = dist; best = i }
         }
         return best
     }
