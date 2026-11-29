@@ -206,8 +206,8 @@ fun PluginsScreen(
                         items(running, key = { "i:" + it.id }) { plugin ->
                             PluginRow(
                                 name = dn(plugin.name, plugin.site),
-                                detail = "v${plugin.version} · ${plugin.lang} · ${plugin.site}" +
-                                    (PluginsViewModel.originLabel(plugin)?.let { "\n$it" } ?: ""),
+                                detail = "v${plugin.version} · ${plugin.lang} · ${PluginsViewModel.hostOf(plugin.site)}",
+                                caution = PluginsViewModel.originLabel(plugin),
                                 iconUrl = plugin.iconUrl,
                                 busy = plugin.id in busy,
                             ) {
@@ -393,6 +393,7 @@ private fun PluginRow(
     detail: String,
     iconUrl: String?,
     busy: Boolean,
+    caution: String? = null,
     actions: @Composable () -> Unit,
 ) {
     ListItem(
@@ -408,7 +409,19 @@ private fun PluginRow(
             }
         },
         headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = { Text(detail, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            Column {
+                Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (caution != null) {
+                    Text(
+                        caution,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
         trailingContent = {
             if (busy) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -480,7 +493,7 @@ private fun LazyListScope.availableTab(
     items(available, key = { "a:" + it.id }) { entry ->
         PluginRow(
             name = dn(entry.name, entry.site),
-            detail = "v${entry.version} · ${entry.lang} · ${entry.site}" + if (entry.nsfw) " · NSFW" else "",
+            detail = "v${entry.version} · ${entry.lang} · ${PluginsViewModel.hostOf(entry.site)}" + if (entry.nsfw) " · NSFW" else "",
             iconUrl = entry.iconUrl,
             busy = entry.id in busy,
         ) {
