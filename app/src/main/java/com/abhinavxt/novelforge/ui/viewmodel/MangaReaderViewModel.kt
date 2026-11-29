@@ -215,7 +215,8 @@ class MangaReaderViewModel(
         lastSaved = null
         current = null
         openingPosition = null
-        moved = false
+        // Choosing a chapter is itself a move: Continue Reading must resume here, not at the previous chapter.
+        moved = !force
         finishedMarked = false
         chapterId = id
         _state.value = MangaReaderUiState.Loading

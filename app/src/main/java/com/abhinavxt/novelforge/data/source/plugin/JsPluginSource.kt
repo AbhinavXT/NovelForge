@@ -264,6 +264,7 @@ class JsPluginSource(
         // exactly with what search()/getPopular() produced.
         val novelId = explicitId(result)
             ?: if (requiresExplicitIds) throw PluginException("parseNovel must return an id for $id") else novelIdFromUrl(novelUrl)
+        val isManga = runtime().capabilities.contentType == CONTENT_TYPE_MANGA
         val chapters = (result["chapters"] as? List<*>).orEmpty()
             .filterIsInstance<Map<*, *>>()
             .mapNotNull { ch -> ch.link()?.let { url -> url to ch } }
@@ -271,8 +272,9 @@ class JsPluginSource(
             .mapIndexed { index, (url, ch) ->
                 Chapter(
                     id = explicitId(ch) ?: chapterIdFor(novelId, url),
-                    // Optional: a source's own numbering, when it isn't just the list position.
-                    number = (ch["number"] as? Double)?.toInt() ?: (index + 1),
+                    // Optional: a source's own numbering, when it isn't just the list position. Comics always
+                    // use the position: progress, "n / total" and the finished check treat number as an index.
+                    number = if (isManga) index + 1 else (ch["number"] as? Double)?.toInt() ?: (index + 1),
                     title = ch.str("name") ?: "Chapter ${index + 1}",
                     url = url,
                 )

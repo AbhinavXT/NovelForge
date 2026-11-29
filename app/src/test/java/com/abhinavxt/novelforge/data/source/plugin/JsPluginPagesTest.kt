@@ -14,14 +14,14 @@ import java.io.File
 @Config(sdk = [34], application = Application::class)
 class JsPluginPagesTest {
 
-    private fun source(type: String?, parseChapter: String): JsPluginSource {
+    private fun source(type: String?, parseChapter: String, chapters: String = "[]"): JsPluginSource {
         val script = """
             module.exports = {
               id: "m", name: "M", version: "1", site: "https://x.test", api: 3,
               ${if (type != null) "contentType: \"$type\"," else ""}
               popularNovels: function () { return []; },
               searchNovels: function () { return []; },
-              parseNovel: function () { return { name: "T", chapters: [] }; },
+              parseNovel: function () { return { name: "T", chapters: $chapters }; },
               parseChapter: function (url) { $parseChapter }
             };
         """.trimIndent()
@@ -37,6 +37,14 @@ class JsPluginPagesTest {
         assertEquals("MANGA", runBlocking { source("manga", "return '';").getNovelDetails("u") }!!.contentType)
         assertEquals("NOVEL", runBlocking { source("novel", "return '';").getNovelDetails("u") }!!.contentType)
         assertEquals("NOVEL", runBlocking { source(null, "return '';").getNovelDetails("u") }!!.contentType)
+    }
+
+    @Test
+    fun `comic chapters are numbered by position, novel chapters keep the source number`() {
+        val chapters = "[{ name: 'a', url: 'https://x.test/a', number: 423 }, { name: 'b', url: 'https://x.test/b', number: 552 }]"
+        fun numbers(type: String) = runBlocking { source(type, "return '';", chapters).getNovelDetails("u") }!!.chapters.map { it.number }
+        assertEquals(listOf(1, 2), numbers("manga"))
+        assertEquals(listOf(423, 552), numbers("novel"))
     }
 
     @Test
