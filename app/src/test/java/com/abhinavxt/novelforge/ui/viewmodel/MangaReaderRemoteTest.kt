@@ -89,6 +89,9 @@ class MangaReaderRemoteTest {
 
     @After
     fun tearDown() {
+        // Sessions parked on the gate ignore coroutine cancellation; release them or the next setUp's reset waits on them.
+        gate[0].countDown()
+        RemoteChapterDownloader.resetLocksForTests()
         db.close()
         filesDir.deleteRecursively()
     }
