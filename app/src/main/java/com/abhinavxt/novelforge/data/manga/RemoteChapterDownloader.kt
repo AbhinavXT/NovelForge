@@ -18,6 +18,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -39,6 +40,11 @@ import java.util.concurrent.atomic.AtomicLong
 /** Result of one image request. The body is in the destination file when [status] is 2xx. */
 class ImageResult(val status: Int, val retryAfterSeconds: Long? = null)
 
+/** Coroutine-context element an [ImageHttp] may use to report `(bytesSoFar, contentLength or null)`. */
+class PageProgress(val report: (Long, Long?) -> Unit) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<PageProgress>
+}
+
 /** Transport for page images; the app backs it with the plugin OkHttp client, tests with a stub. */
 fun interface ImageHttp {
     /** Writes the body to [dest] (at most [maxBytes], else throws IOException) and returns the status. */
@@ -59,14 +65,15 @@ class OkHttpImageHttp(private val client: () -> OkHttpClient) : ImageHttp {
         return coroutineScope {
             val watcher = launch { try { awaitCancellation() } finally { call.cancel() } }
             try {
-                call.execute().use { response -> readResponse(response, dest, maxBytes) }
+                val progress = currentCoroutineContext()[PageProgress]
+                call.execute().use { response -> readResponse(response, dest, maxBytes, progress) }
             } finally {
                 watcher.cancel()
             }
         }
     }
 
-    private fun readResponse(response: okhttp3.Response, dest: File, maxBytes: Long): ImageResult {
+    private fun readResponse(response: okhttp3.Response, dest: File, maxBytes: Long, progress: PageProgress?): ImageResult {
         val body = response.body
         if (!response.isSuccessful || body == null) {
             return ImageResult(response.code, response.header("Retry-After")?.trim()?.toLongOrNull())
@@ -82,6 +89,7 @@ class OkHttpImageHttp(private val client: () -> OkHttpClient) : ImageHttp {
                     total += n
                     if (total > maxBytes) throw IOException("page larger than ${maxBytes / 1024 / 1024} MB")
                     out.write(buf, 0, n)
+                    progress?.report(total, body.contentLength().takeIf { it > 0 })
                 }
             }
         }
