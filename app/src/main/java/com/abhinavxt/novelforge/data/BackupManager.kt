@@ -428,7 +428,7 @@ class BackupManager(
     private suspend fun comicPagesGone(n: NovelBackup): Boolean {
         if (n.contentType != ContentType.MANGA || isRemoteComic(n.id, n.contentType)) return false
         val pages = repository.getMangaPages(n.id)
-        val dir = java.io.File(context.filesDir, "manga/${n.id}")
+        val dir = com.abhinavxt.novelforge.data.manga.MangaPaths.dirFor(context.filesDir, n.id)
         return restoredComicNeedsReimport(
             null,
             pages.size,

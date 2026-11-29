@@ -157,7 +157,7 @@ class RemoteChapterDownloader(
     }
 
     private fun chapterDir(novelId: String, chapterId: String) =
-        File(File(filesDir, "manga/$novelId/r"), chapterKey(chapterId))
+        File(File(MangaPaths.dirFor(filesDir, novelId), "r"), chapterKey(chapterId))
 
     private suspend fun fetchChapter(novelId: String, chapterId: String, chapterUrl: String) {
         val source = sourceFor(novelId) as? PageSource ?: throw PageFailure("This source does not provide comic pages")

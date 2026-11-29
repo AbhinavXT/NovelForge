@@ -58,7 +58,7 @@ fun pickSpreadMode(requested: MangaReaderMode, previous: MangaReaderMode, defaul
  * the chapter folder (e.g. "3/0001.jpg"), so no chapter segment is added here.
  */
 fun mangaPageFile(filesDir: java.io.File, novelId: String, fileName: String): java.io.File =
-    java.io.File(filesDir, "manga/$novelId/$fileName")
+    java.io.File(com.abhinavxt.novelforge.data.manga.MangaPaths.dirFor(filesDir, novelId), fileName)
 
 /** One page in the flat, whole-book page list. */
 data class MangaPageRef(
