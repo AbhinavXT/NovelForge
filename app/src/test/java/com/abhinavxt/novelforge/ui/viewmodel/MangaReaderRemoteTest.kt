@@ -93,8 +93,8 @@ class MangaReaderRemoteTest {
         filesDir.deleteRecursively()
     }
 
-    private fun vm(chapterId: String = "c1") =
-        MangaReaderViewModel("p_1", chapterId, -1, repo, null, MangaPreferences(context), downloader, null)
+    private fun vm(chapterId: String = "c1", unmetered: () -> Boolean = { true }) =
+        MangaReaderViewModel("p_1", chapterId, -1, repo, null, MangaPreferences(context), downloader, null, unmetered)
 
     private fun await(what: String, cond: () -> Boolean) {
         repeat(300) {
@@ -214,6 +214,29 @@ class MangaReaderRemoteTest {
         Thread.sleep(300)
         assertTrue(requested.none { it.contains("ch2") })
         gate[0].countDown()
+        await("c2 fetched") { requested.any { it.contains("ch2") } }
+    }
+
+    @Test
+    fun loadAheadOnlyOnWifiHoldsPrefetchUntilUnmetered() {
+        val prefs = MangaPreferences(context)
+        prefs.view = prefs.view.copy(loadAheadWifiOnly = true)
+        var unmetered = false
+        val vm = vm(unmetered = { unmetered })
+        await("c1 complete") { (vm.state.value as? MangaReaderUiState.Ready)?.pageLoads?.all { it is PageLoad.Ready } == true }
+        vm.onPosition(2, 0f)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(requested.none { it.contains("ch2") })
+        unmetered = true
+        vm.onPosition(2, 0.1f)
+        await("c2 fetched once unmetered") { requested.any { it.contains("ch2") } }
+    }
+
+    @Test
+    fun loadAheadIgnoresMeteredNetworkWhenWifiOnlyIsOff() {
+        val vm = vm(unmetered = { false })
+        await("c1 complete") { (vm.state.value as? MangaReaderUiState.Ready)?.pageLoads?.all { it is PageLoad.Ready } == true }
+        vm.onPosition(2, 0f)
         await("c2 fetched") { requested.any { it.contains("ch2") } }
     }
 

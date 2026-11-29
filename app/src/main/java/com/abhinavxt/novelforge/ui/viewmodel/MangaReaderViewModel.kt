@@ -92,7 +92,9 @@ class MangaReaderViewModel(
     private val preferences: MangaPreferences,
     /** Non-null for source-backed books: chapters are downloaded on demand and read one at a time. */
     private val downloader: RemoteChapterDownloader? = null,
-    private val downloadManager: DownloadManager? = null
+    private val downloadManager: DownloadManager? = null,
+    /** True on an unmetered network; gates the next-chapter prefetch when "Load ahead only on Wi-Fi" is on. */
+    private val isUnmetered: () -> Boolean = { true }
 ) : ViewModel() {
 
     private var chapterId = initialChapterId
@@ -261,6 +263,8 @@ class MangaReaderViewModel(
         if (s.status.value != SessionStatus.COMPLETE || prefetchedFor == chapterId) return
         if (index < ready.pages.size - PREFETCH_LAST_PAGES) return
         val next = chapterList.getOrNull(chapterIndex() + 1) ?: return
+        // Not marked as prefetched, so the next position update retries once the network qualifies.
+        if (preferences.view.loadAheadWifiOnly && !isUnmetered()) return
         prefetchedFor = chapterId
         viewModelScope.launch { runCatching { downloader!!.download(novelId, next.id, next.url) } }
     }
@@ -441,11 +445,12 @@ class MangaReaderViewModel(
             statsTracker: ReadingStatsTracker?,
             preferences: MangaPreferences,
             downloader: RemoteChapterDownloader? = null,
-            downloadManager: DownloadManager? = null
+            downloadManager: DownloadManager? = null,
+            isUnmetered: () -> Boolean = { true }
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                MangaReaderViewModel(novelId, chapterId, targetPage, repository, statsTracker, preferences, downloader, downloadManager) as T
+                MangaReaderViewModel(novelId, chapterId, targetPage, repository, statsTracker, preferences, downloader, downloadManager, isUnmetered) as T
         }
     }
 }
