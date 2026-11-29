@@ -307,6 +307,23 @@ class ChapterSessionTest {
     }
 
     @Test
+    fun scanDiskKeepsValidFileAndDeletesStaleOnes() = runBlocking {
+        val dl = d(ok)
+        assertTrue(dl.download("n", "c1", "ch/1").ok) // runs the one-time orphan sweep first
+        db.mangaPageDao().deleteForChapter("c1"); db.chapterDao().deleteDownload("c1")
+        val dir = dl.chapterDir("n", "c1")
+        File(dir, "0001.jpg").delete()
+        File(dir, "0001.png").writeBytes(byteArrayOf(1, 2, 3)) // stale, not an image
+        File(dir, "0001.jpg").writeBytes(jpeg)
+        val s = dl.open("n", "c1", "ch/1")
+        until("list") { s.pages.value.size == 12 }
+        assertTrue((s.pages.value[0] as? PageLoad.Ready)?.fileName?.endsWith("0001.jpg") == true)
+        assertEquals(SessionStatus.COMPLETE, s.await())
+        assertFalse(File(dir, "0001.png").exists())
+        s.release()
+    }
+
+    @Test
     fun workerAttachingToIncompleteReaderSessionRetries() = runBlocking {
         var broken = true
         val dl = d { req, dest, _ ->

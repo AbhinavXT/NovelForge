@@ -199,14 +199,19 @@ open class ChapterSession internal constructor(
     private fun scanDisk(count: Int): List<PageLoad> {
         val dir = finalDir
         dir.listFiles { f -> f.name.endsWith(".part") }?.forEach { it.delete() }
+        val byIndex = (dir.listFiles { x -> x.isFile } ?: emptyArray()).groupBy { it.name.substringBefore('.') }
         return (0 until count).map { i ->
-            val prefix = "%04d.".format(i + 1)
-            val f = dir.listFiles { x -> x.isFile && x.name.startsWith(prefix) }?.firstOrNull()
-            val size = f?.let { if (RemoteChapterDownloader.sniffExtension(it) != null) d.imageSize(it) else null }
-                ?.takeIf { it.first > 0 && it.second > 0 }
-            if (f != null && size != null) {
-                total.addAndGet(f.length())
-                PageLoad.Ready("r/$key/${f.name}", size.first, size.second)
+            val files = byIndex["%04d".format(i + 1)].orEmpty()
+            var good: File? = null
+            var size: Pair<Int, Int>? = null
+            for (f in files) {
+                val sz = (if (RemoteChapterDownloader.sniffExtension(f) != null) d.imageSize(f) else null)
+                    ?.takeIf { it.first > 0 && it.second > 0 }
+                if (good == null && sz != null) { good = f; size = sz } else f.delete() // stale or duplicate
+            }
+            if (good != null && size != null) {
+                total.addAndGet(good.length())
+                PageLoad.Ready("r/$key/${good.name}", size.first, size.second)
             } else PageLoad.Queued
         }
     }
