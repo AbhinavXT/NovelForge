@@ -662,12 +662,13 @@ Features that work on text are hidden: translation, the story so far, the codex,
 
 A source plugin can serve manga (the official repository has MangaDex; see [PLUGINS.md](PLUGINS.md#manga-sources) for writing one). Install it under Settings → Extensions → Available and it shows up in Search and Browse like any other source, with covers, filters and its own settings (for MangaDex: chapter language, data saver, and whether to show adult ratings, all off by default).
 
-- **Add to library.** Open a title and tap Add to Library. It sits on the shelf with the Comic badge.
-- **Read online.** Tap a chapter and it opens at once: pages are downloaded as you read, then it behaves like any imported comic. Next chapter carries on the same way.
-- **Download chapters.** The download button and the download queue work for manga chapters too, including automatic downloads of new chapters. Downloaded chapters read offline.
+- **Add to library.** Open a title and tap Add to Library. It sits on the shelf with the Comic badge. Reading a title also adds it to the library.
+- **Read online.** Tap a chapter and it opens at once: pages are downloaded as you read, with page-by-page progress, then it behaves like any imported comic. The reader has Previous and Next chapter buttons, and the chapter title is shown once.
+- **Download chapters.** The download button and the download queue work for manga chapters too, including automatic downloads of new chapters. Downloaded chapters read offline. The Downloads screen counts the space comic pages use.
 - **Updates.** The update check looks for new chapters of manga in your library and shows the usual "N new" badge.
 - **Delete after reading.** The Delete chapters after reading setting frees a manga chapter's pages the same way it does for books. Reading it again downloads it again.
 - **Removal.** Removing a title from the library, or deleting a chapter's download, deletes its page files from the phone.
+- **No readable chapters.** Some licensed titles have no chapters MangaDex can serve. The title's page explains this instead of showing an empty list. MangaDex chapters link to the scanlation groups that made them.
 
 If a page can't be fetched (the link expired, the site is down, or the file isn't an image), the chapter shows an error with a retry. Pages are checked on the way in and nothing half-downloaded is kept.
 
