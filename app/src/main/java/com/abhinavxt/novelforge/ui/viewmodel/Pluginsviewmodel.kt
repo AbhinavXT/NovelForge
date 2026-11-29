@@ -310,7 +310,25 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
         fun parseRepoErrors(errors: List<String>): List<RepoError> = errors.map {
             val i = it.indexOf(": ")
             val url = if (i < 0) it else it.substring(0, i)
-            RepoError(url, url.substringAfter("://").substringBefore('/'), if (i < 0) "failed to load" else it.substring(i + 2))
+            RepoError(url, hostOf(url), friendlyReason(if (i < 0) "" else it.substring(i + 2)))
+        }
+
+        /** Host without scheme, userinfo, port or path. shortcut: IPv6 literals lose their tail, rare in plugin sites. */
+        fun hostOf(url: String): String =
+            url.substringAfter("://").substringBefore('/').substringAfterLast('@').substringBefore(':')
+
+        /** A short reason a person can read, in place of the raw exception text. */
+        fun friendlyReason(raw: String): String {
+            val r = raw.lowercase()
+            return when {
+                r.startsWith("http 404") -> "Not found (404)"
+                r.startsWith("http ") -> "Server error (${raw.substring(5).takeWhile { it.isDigit() }})"
+                "resolve host" in r || "unknownhost" in r || "failed to connect" in r || "timeout" in r || "timed out" in r -> "No connection"
+                "ssl" in r || "certificate" in r -> "Secure connection failed"
+                "larger than" in r -> "Index too large"
+                "expected" in r || "json" in r || "malformed" in r || "empty" in r -> "Not a valid plugin index"
+                else -> "Couldn't load"
+            }
         }
 
         fun withoutRepo(errors: List<RepoError>, url: String): List<RepoError> = errors.filter { it.url != url }
@@ -321,7 +339,7 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
         /** Appends the site host to names shared by several plugins so the rows can be told apart. */
         fun displayName(name: String, site: String, allNames: List<String>): String {
             if (allNames.count { it == name } < 2) return name
-            val host = site.substringAfter("://").substringBefore('/').removePrefix("www.")
+            val host = hostOf(site).removePrefix("www.")
             return if (host.isBlank()) name else "$name ($host)"
         }
 

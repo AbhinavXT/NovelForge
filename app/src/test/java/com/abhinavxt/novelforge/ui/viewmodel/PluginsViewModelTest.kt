@@ -70,8 +70,8 @@ class PluginsViewModelTest {
     @Test
     fun `repo errors split into url, host and reason`() {
         val e = PluginsViewModel.parseRepoErrors(listOf("https://ex.com/a/index.json: timeout: slow", "weird"))
-        assertEquals(RepoError("https://ex.com/a/index.json", "ex.com", "timeout: slow"), e[0])
-        assertEquals("failed to load", e[1].reason)
+        assertEquals(RepoError("https://ex.com/a/index.json", "ex.com", "No connection"), e[0])
+        assertEquals("Couldn't load", e[1].reason)
     }
 
     @Test
@@ -95,5 +95,15 @@ class PluginsViewModelTest {
         val names = PluginsViewModel.knownNames(listOf(inst("a").copy(name = "NovelFull")), all)
         assertEquals(2, names.count { it == "NovelFull" })
         assertEquals(1, PluginsViewModel.knownNames(listOf(inst("c").copy(name = "Other")), all).count { it == "Other" })
+    }
+
+    @Test
+    fun `friendly reasons and host without port or userinfo`() {
+        assertEquals("Not found (404)", PluginsViewModel.friendlyReason("HTTP 404"))
+        assertEquals("Server error (503)", PluginsViewModel.friendlyReason("HTTP 503"))
+        assertEquals("No connection", PluginsViewModel.friendlyReason("Unable to resolve host \"x\""))
+        assertEquals("Not a valid plugin index", PluginsViewModel.friendlyReason("Expected BEGIN_ARRAY but was STRING"))
+        val names = listOf("A", "A")
+        assertEquals("A (h.io)", PluginsViewModel.displayName("A", "http://u@www.h.io:81/", names))
     }
 }

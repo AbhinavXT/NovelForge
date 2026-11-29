@@ -238,11 +238,14 @@ Plugins run code, so NovelForge decides per origin whether to run one.
   reinstalled. A hand-installed file that changed cannot be re-trusted, only
   reinstalled or removed.
 - **Third-party updates are never automatic.** The background check only
-  notifies; the user taps **Update**, and an update that needs approval asks again.
+  notifies; the user taps **Update**. A same-origin, https, hash-verified update of a plugin
+  the user already approved needs no new approval; any other update asks.
 - **Switching origin asks first.** An update or reinstall that would replace a
   plugin with the same `id` from a different repository (or from a file) needs
   an explicit confirmation. Third-party repositories cannot take the `id` of a
-  bundled or official plugin.
+  bundled plugin or of an official one, except that a plugin whose id is only
+  in the official index keeps updating from the third-party repository it is
+  already installed from.
 
 As an author, publish `sha256` for every entry and bump `version` whenever the
 script changes, so users see a verified install and a normal update.
