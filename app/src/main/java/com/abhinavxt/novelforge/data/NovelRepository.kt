@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.data
 
 import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.ContentType
 import androidx.room.withTransaction
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.database.VocabularyEntity
@@ -105,12 +106,15 @@ class NovelRepository(
 
     suspend fun addToLibrary(novel: Novel) {
         database.withTransaction {
-            // REPLACE would reset what a domain Novel cannot carry; keep a
-            // comic's type and reader mode if the row already exists.
+            // REPLACE would reset what a domain Novel cannot carry. MANGA wins:
+            // a comic never downgrades, and a source may upgrade a row to MANGA.
             val existing = novelDao.getNovelById(novel.id)
             val novelEntity = novel.toEntity().let {
                 if (existing == null) it
-                else it.copy(contentType = existing.contentType, readerMode = existing.readerMode)
+                else it.copy(
+                    contentType = if (it.contentType == ContentType.MANGA) ContentType.MANGA else existing.contentType,
+                    readerMode = existing.readerMode
+                )
             }
             novelDao.insertNovel(novelEntity)
 
