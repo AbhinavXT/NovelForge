@@ -38,6 +38,8 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import com.abhinavxt.novelforge.data.source.plugin.RepoPlugin
+import com.abhinavxt.novelforge.data.source.plugin.PluginTrustStore
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -92,7 +94,7 @@ fun PluginsScreen(
     val background by viewModel.backgroundCheck.collectAsState()
     val withSettings by viewModel.withSettings.collectAsState()
     val confirmReplace by viewModel.confirmReplace.collectAsState()
-    var tab by remember { mutableStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf(0) }
     var confirmTrust by remember { mutableStateOf<InstalledPlugin?>(null) }
     var confirmUpdateAll by remember { mutableStateOf(false) }
 
@@ -115,8 +117,11 @@ fun PluginsScreen(
                         append(p.name)
                         p.version?.let { append(" $it") }
                         append("\nFrom: ${p.origin}\nSHA-256: ${p.sha256}")
-                        installed.find { it.id == p.id && it.repo != null && it.repo != p.origin }?.let {
-                            append("\n\nReplaces the installed ${it.name}, which came from ${it.repo}. Its source will switch to this one.")
+                        val from = { r: String? -> r ?: PluginTrustStore.FILE_ORIGIN }
+                        if (p.id == null) {
+                            append("\n\nIf an installed plugin has the same id, this replaces it and its source switches to this file.")
+                        } else installed.find { it.id == p.id && from(it.repo) != p.origin }?.let {
+                            append("\n\nReplaces the installed ${it.name}, which came from ${if (it.repo == null) "a file" else it.repo}. Its source will switch to this one.")
                         }
                         if (p.nsfw) append("\nMarked adult content")
                         if (p.unverified) append("\nNot verified against a repository checksum")

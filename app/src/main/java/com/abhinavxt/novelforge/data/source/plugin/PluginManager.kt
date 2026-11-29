@@ -701,10 +701,14 @@ object PluginManager {
      * Approves an installed plugin that was left unregistered (see [untrusted]) for its current
      * origin and script hash, and registers it.
      */
-    suspend fun trust(pluginId: String): Result<InstalledPlugin> = mutex.withLock {
+    suspend fun trust(pluginId: String, expectedOrigin: String? = null): Result<InstalledPlugin> = mutex.withLock {
         runCatchingIo {
             val plugin = _installed.value.find { it.id == pluginId }
                 ?: throw PluginException("'$pluginId' is not installed")
+            // The user approved a specific origin (repo URL or FILE_ORIGIN); don't trust a different one.
+            if (expectedOrigin != null && expectedOrigin != originOf(plugin)) {
+                throw PluginException("'${plugin.name}' now comes from a different origin than the one you reviewed")
+            }
             val actual = sha256Hex(scriptFile(plugin).readBytes())
             if (plugin.sha256 != null && plugin.sha256 != actual) {
                 throw PluginException("'${plugin.name}' has changed on disk since it was installed")

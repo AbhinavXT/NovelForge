@@ -14,6 +14,7 @@ import com.abhinavxt.novelforge.data.source.plugin.PendingInstall
 import com.abhinavxt.novelforge.data.source.plugin.UpdateStatus
 import com.abhinavxt.novelforge.worker.ExtensionUpdateWorker
 import com.abhinavxt.novelforge.data.source.plugin.PluginManager
+import com.abhinavxt.novelforge.data.source.plugin.PluginTrustStore
 import com.abhinavxt.novelforge.data.source.plugin.RepoPlugin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -24,7 +25,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -102,13 +107,19 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
         if (!fromRepos && PluginManager.repos.value.isNotEmpty()) refresh()
         // Reading a plugin's declared preferences runs its script, so do it off the main thread.
         viewModelScope.launch {
-            PluginManager.installed.collect { list ->
-                _withSettings.value = withContext(Dispatchers.IO) {
-                    list.filter { p ->
-                        runCatching {
-                            (SourceManager.getSource(p.sourceId) as? JsPluginSource)?.preferences()?.declared?.isNotEmpty() == true
-                        }.getOrDefault(false)
-                    }.map { it.sourceId }.toSet()
+            PluginManager.installed.collectLatest { list ->
+                _withSettings.value = emptySet()
+                // Concurrent, each with a timeout (it can't stop a looping script, but a hung plugin no
+                // longer hides the others' gears); results are published as they arrive.
+                coroutineScope {
+                    for (p in list) launch(Dispatchers.IO) {
+                        val has = withTimeoutOrNull(GEAR_TIMEOUT_MS) {
+                            runCatching {
+                                (SourceManager.getSource(p.sourceId) as? JsPluginSource)?.preferences()?.declared?.isNotEmpty() == true
+                            }.getOrDefault(false)
+                        } ?: false
+                        if (has) _withSettings.update { it + p.sourceId }
+                    }
                 }
             }
         }
@@ -168,7 +179,9 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Re-downloads a plugin whose file changed on disk (only offered when a repository lists it). */
     fun reinstall(plugin: InstalledPlugin) {
-        PluginManager.available.value.find { it.id == plugin.id }?.let(::install)
+        val entry = reinstallEntry(plugin, PluginManager.available.value) ?: return
+        // Same-origin reinstall is safe; a different origin goes through the "switches repository" confirm.
+        if (entry.repo != plugin.repo) _confirmReplace.value = entry else install(entry)
     }
 
     fun setQuery(q: String) {
@@ -214,7 +227,7 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Approves an installed plugin that is not running yet. */
     fun trust(plugin: InstalledPlugin) = track(plugin.id) {
-        PluginManager.trust(plugin.id)
+        PluginManager.trust(plugin.id, plugin.repo ?: PluginTrustStore.FILE_ORIGIN)
             .onSuccess { _messages.emit("Trusted ${plugin.name}") }
             .onFailure { _messages.emit("Couldn't trust ${plugin.name}: ${it.message}") }
     }
@@ -260,6 +273,7 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
         const val REFRESHING = "\u0000refresh"
         const val FROM_FILE = "\u0000file"
         const val UPDATING_ALL = "\u0000updateall"
+        private const val GEAR_TIMEOUT_MS = 3000L
         private const val PREF_LANG = "ext_filter_lang"
         private const val PREF_SHOW_NSFW = "ext_show_nsfw"
 
@@ -274,6 +288,10 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
         fun updateAllTargets(
             updates: Map<String, RepoPlugin>, replacing: Set<String>, includeReplacing: Boolean,
         ): List<RepoPlugin> = updates.filterKeys { includeReplacing || it !in replacing }.values.toList()
+
+        /** The entry to reinstall [plugin] from: its own origin if listed, else any entry with its id. */
+        fun reinstallEntry(plugin: InstalledPlugin, avail: List<RepoPlugin>): RepoPlugin? =
+            avail.find { it.id == plugin.id && it.repo == plugin.repo } ?: avail.find { it.id == plugin.id }
 
         fun untrustedItems(
             plugins: List<InstalledPlugin>, reasons: Map<String, String>, listedIds: Set<String>,

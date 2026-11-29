@@ -248,6 +248,18 @@ class PluginTrustTest {
     }
 
     @Test
+    fun `trust refuses an origin other than the one reviewed`() = runBlocking {
+        installApproved(entry("tp")).getOrThrow()
+        trustFile.delete()
+        PluginManager.resetForTests()
+        PluginManager.init(context)
+        assertTrue(PluginManager.trust("tp", "https://other.test/index.json").isFailure)
+        assertNull(SourceManager.getSource("js-tp"))
+        assertTrue(PluginManager.trust("tp", repo).isSuccess)
+        assertTrue(SourceManager.getSource("js-tp") is JsPluginSource)
+    }
+
+    @Test
     fun `trust refuses a script changed on disk`() = runBlocking {
         installApproved(entry("tp")).getOrThrow()
         trustFile.delete()

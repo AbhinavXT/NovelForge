@@ -44,4 +44,19 @@ class PluginsViewModelTest {
         assertEquals(listOf("a"), updateAllTargets(ups, setOf("b"), false).map { it.id })
         assertEquals(listOf("a", "b"), updateAllTargets(ups, setOf("b"), true).map { it.id })
     }
+
+    private fun repoAt(id: String, from: String) = RepoPlugin(id, id, "1", "site", "en", "u", null, from)
+
+    @Test
+    fun `reinstall prefers the plugin's own origin and flags a different one`() {
+        val own = repoAt("a", "https://x/index.json")
+        val official = repoAt("a", PluginManager.OFFICIAL_REPO)
+        val p = InstalledPlugin("a", "a", "1", "site", "en", null, null, repo = "https://x/index.json")
+        assertEquals(own, PluginsViewModel.reinstallEntry(p, listOf(official, own)))
+        // Only the official entry exists: it is returned, but its repo differs, so the VM asks first.
+        val picked = PluginsViewModel.reinstallEntry(p, listOf(official))!!
+        assertTrue(picked.repo != p.repo)
+        // A file install (repo == null) never matches a repository entry silently.
+        assertTrue(PluginsViewModel.reinstallEntry(p.copy(repo = null), listOf(own))!!.repo != null)
+    }
 }
