@@ -61,6 +61,7 @@ internal fun ChapterListItem(
     isAudioExported: Boolean,
     exportState: com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState,
     isLocalNovel: Boolean,
+    isComic: Boolean = false,
     onClick: () -> Unit,
     onLongPress: () -> Unit = {},
     onDownload: () -> Unit,
@@ -147,7 +148,7 @@ internal fun ChapterListItem(
                     modifier = Modifier.size(24.dp),
                     tint = MaterialTheme.colorScheme.tertiary
                 )
-            } else {
+            } else if (!isComic) {
                 IconButton(
                     onClick = onExportAudio,
                     modifier = Modifier.size(32.dp)

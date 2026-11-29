@@ -59,6 +59,9 @@ interface NovelDao {
     suspend fun insertSettingsReplace(settings: ReaderSettingsEntity)
 
     // ── NEW: Mark novel as "seen" to clear update badge ─────────
+    @Query("UPDATE novels SET readerMode = :mode WHERE id = :novelId")
+    suspend fun setReaderMode(novelId: String, mode: String?)
+
     @Query("UPDATE novels SET previousTotalChapters = totalChapters WHERE id = :novelId")
     suspend fun markUpdateSeen(novelId: String)
 
@@ -149,12 +152,19 @@ interface NovelDao {
         uri: String?
     )
 
+    /** A comic's pages are back (re-extracted): clear the archive mark and refresh count and cover. */
+    @Query(
+        "UPDATE novels SET archivedAt = NULL, totalChapters = :totalChapters, " +
+                "coverUrl = COALESCE(:coverUrl, coverUrl) WHERE id = :novelId"
+    )
+    suspend fun markComicReimported(novelId: String, totalChapters: Int, coverUrl: String?)
+
     @Query("SELECT id FROM novels WHERE archivedAt IS NOT NULL")
     fun getArchivedNovelIds(): Flow<List<String>>
 
     /** Imported books still holding their text, in the order a bulk archive works through them. */
     @Query(
-        "SELECT id FROM novels WHERE source = 'local' AND archivedAt IS NULL " +
+        "SELECT id FROM novels WHERE source = 'local' AND archivedAt IS NULL AND contentType != 'MANGA' " +
                 "ORDER BY title COLLATE NOCASE"
     )
     suspend fun getUnarchivedLocalNovelIds(): List<String>
@@ -325,6 +335,31 @@ interface ChapterDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChapters(chapters: List<ChapterEntity>)
+
+    @Query("UPDATE chapters SET isDownloaded = 1, downloadedAt = :now WHERE novelId = :novelId")
+    suspend fun markAllDownloaded(novelId: String, now: Long)
+
+    @Query("UPDATE chapters SET title = :title WHERE id = :chapterId")
+    suspend fun updateChapterTitle(chapterId: String, title: String)
+
+    /**
+     * After a comic is rebuilt with fewer chapters: drops chapter rows that have no pages
+     * and no bookmark or reading position pointing at them.
+     */
+    @Query("""
+        DELETE FROM chapters WHERE novelId = :novelId
+        AND id NOT IN (SELECT chapterId FROM manga_pages WHERE novelId = :novelId)
+        AND id NOT IN (SELECT chapterId FROM bookmarks WHERE novelId = :novelId)
+        AND id NOT IN (SELECT currentChapterId FROM reading_progress WHERE novelId = :novelId)
+    """)
+    suspend fun deleteComicChaptersWithoutPages(novelId: String)
+
+    /** Chapters of a comic that still have no pages (kept for their bookmarks or progress) are not downloaded. */
+    @Query("""
+        UPDATE chapters SET isDownloaded = 0, downloadedAt = NULL WHERE novelId = :novelId
+        AND id NOT IN (SELECT chapterId FROM manga_pages WHERE novelId = :novelId)
+    """)
+    suspend fun markComicChaptersWithoutPagesNotDownloaded(novelId: String)
 
     /** Adds only the chapters that have no row yet; existing rows keep their downloaded text. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -675,6 +710,20 @@ interface ReadingStatDao {
     // Total reading time all time (ms)
     @Query("SELECT COALESCE(SUM(readingTimeMs), 0) FROM reading_stats")
     suspend fun getTotalReadingTimeMs(): Long
+
+    /** Reading time over text books only: comic sessions carry no words and would drag WPM down. */
+    @Query(
+        "SELECT COALESCE(SUM(readingTimeMs), 0) FROM reading_stats " +
+                "WHERE novelId NOT IN (SELECT id FROM novels WHERE contentType = 'MANGA')"
+    )
+    suspend fun getTextReadingTimeMs(): Long
+
+    /** Words over text books only (see [getTextReadingTimeMs]). */
+    @Query(
+        "SELECT COALESCE(SUM(wordsRead), 0) FROM reading_stats " +
+                "WHERE novelId NOT IN (SELECT id FROM novels WHERE contentType = 'MANGA')"
+    )
+    suspend fun getTextWordsRead(): Int
 
     // Total chapters completed
     @Query("SELECT COUNT(*) FROM reading_stats")
@@ -1113,4 +1162,23 @@ interface DownloadQueueDao {
 
     @Query("DELETE FROM download_queue")
     suspend fun deleteAll()
+}
+
+@Dao
+interface MangaPageDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(pages: List<MangaPageEntity>)
+
+    /** Every page of the book in reading order. */
+    @Query("""
+        SELECT p.* FROM manga_pages p JOIN chapters c ON c.id = p.chapterId
+        WHERE p.novelId = :novelId ORDER BY c.number, p.chapterId, p.pageIndex
+    """)
+    suspend fun pagesForNovel(novelId: String): List<MangaPageEntity>
+
+    @Query("SELECT * FROM manga_pages WHERE chapterId = :chapterId ORDER BY pageIndex")
+    suspend fun pagesForChapter(chapterId: String): List<MangaPageEntity>
+
+    @Query("DELETE FROM manga_pages WHERE novelId = :novelId")
+    suspend fun deleteForNovel(novelId: String)
 }

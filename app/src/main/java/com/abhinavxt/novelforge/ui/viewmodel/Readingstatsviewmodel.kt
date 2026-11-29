@@ -19,7 +19,8 @@ data class ReadingSession(
     val wordsRead: Int,
     val readingTimeMs: Long,
     val completedAt: Long,
-    val wpm: Int                    // Session-specific WPM
+    val wpm: Int,                   // Session-specific WPM
+    val isComic: Boolean = false    // Comic sessions show time only, no words or WPM
 )
 
 // ── Achievement badge ───────────────────────────────────────────
@@ -170,13 +171,12 @@ class ReadingStatsViewModel(
             // online sources whose ids embed URL slugs — local EPUB ids
             // are "local_<uuid8>" and rendered as gibberish like
             // "F22fecf1". Removed novels fall back to the slug heuristic.
-            val titleById = recent
+            val novelsById = recent
                 .map { it.novelId }
                 .distinct()
-                .mapNotNull { id ->
-                    repository.getNovelById(id)?.let { novel -> id to novel.title }
-                }
+                .mapNotNull { id -> repository.getNovelById(id)?.let { novel -> id to novel } }
                 .toMap()
+            val titleById = novelsById.mapValues { it.value.title }
 
             // Build sessions with per-session WPM
             val sessions = recent.map { event ->
@@ -192,7 +192,9 @@ class ReadingStatsViewModel(
                     wordsRead = event.wordsRead,
                     readingTimeMs = event.readingTimeMs,
                     completedAt = event.completedAt,
-                    wpm = sessionWpm
+                    wpm = sessionWpm,
+                    isComic = novelsById[event.novelId]?.contentType ==
+                        com.abhinavxt.novelforge.data.database.ContentType.MANGA
                 )
             }
 

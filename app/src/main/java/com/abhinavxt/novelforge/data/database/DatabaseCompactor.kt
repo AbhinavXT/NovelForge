@@ -33,7 +33,12 @@ class DatabaseCompactor(
      * @param reclaimableBytes free pages a VACUUM would drop. A lower bound:
      *   stale search-index entries only become free pages once merged.
      */
-    data class Usage(val fileBytes: Long, val reclaimableBytes: Long)
+    data class Usage(
+        val fileBytes: Long,
+        val reclaimableBytes: Long,
+        /** Page images of imported comics, under filesDir/manga; outside the database. */
+        val comicBytes: Long = 0L
+    )
 
     sealed interface Result {
         /**
@@ -59,7 +64,9 @@ class DatabaseCompactor(
         val pageSize = pragma("page_size")
         Usage(
             fileBytes = fileBytes() ?: (pages * pageSize),
-            reclaimableBytes = free * pageSize
+            reclaimableBytes = free * pageSize,
+            comicBytes = File(context.filesDir, "manga").walkTopDown()
+                .filter { it.isFile }.sumOf { it.length() }
         )
     }
 

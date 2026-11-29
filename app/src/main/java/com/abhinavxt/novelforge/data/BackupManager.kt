@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
+import com.abhinavxt.novelforge.data.database.ContentType
 import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.data.database.PronunciationEntry
 import com.abhinavxt.novelforge.data.database.TextReplacementEntity
@@ -41,6 +42,19 @@ data class BackupData(
         const val BACKUP_VERSION = 2
     }
 }
+
+/**
+ * Pages are not in the backup, but replacing the novel row leaves its page rows and files alone
+ * (no foreign keys), so a comic restored on the same device stays readable. A comic is archived
+ * only when the backup says so, or when its pages are really gone: no page rows, or no pages
+ * directory, or the first page file missing.
+ */
+internal fun restoredComicNeedsReimport(
+    backupArchivedAt: Long?,
+    pageRowCount: Int,
+    dirExists: Boolean,
+    firstPageFileExists: Boolean
+): Boolean = backupArchivedAt != null || pageRowCount == 0 || !dirExists || !firstPageFileExists
 
 data class NovelBackup(
     val id: String,
@@ -91,7 +105,10 @@ data class NovelBackup(
     // v25 book language; null in older backups.
     val language: String? = null,
     // v26 translate switch; null in older backups.
-    val translate: Boolean? = null
+    val translate: Boolean? = null,
+    // v32 comics; null in older backups, which restore as NOVEL / null. Page images are not backed up.
+    val contentType: String? = null,
+    val readerMode: String? = null
 )
 
 data class ChapterBackup(
@@ -111,7 +128,9 @@ data class ReadingProgressBackup(
     val currentChapterNumber: Int,
     val paragraphIndex: Int,
     val chaptersRead: Int,
-    val lastReadAt: Long
+    val lastReadAt: Long,
+    /** Webtoon scroll fraction; null in older backups. */
+    val pageOffset: Float? = null
 )
 
 data class ReaderSettingsBackup(
@@ -262,7 +281,9 @@ class BackupManager(
                     readingStatus = novel.readingStatus,
                     readerSettingsJson = novel.readerSettingsJson,
                     language = novel.language,
-                    translate = novel.translate
+                    translate = novel.translate,
+                    contentType = novel.contentType,
+                    readerMode = novel.readerMode
                 )
             }
 
@@ -286,7 +307,8 @@ class BackupManager(
                     currentChapterNumber = prog.currentChapterNumber,
                     paragraphIndex = prog.paragraphIndex,
                     chaptersRead = prog.chaptersRead,
-                    lastReadAt = prog.lastReadAt
+                    lastReadAt = prog.lastReadAt,
+                    pageOffset = prog.pageOffset
                 )
             }
 
@@ -401,6 +423,19 @@ class BackupManager(
     /**
      * Restore from a backup file
      */
+    /** True for a backed-up comic whose pages are not on this device any more. */
+    private suspend fun comicPagesGone(n: NovelBackup): Boolean {
+        if (n.contentType != ContentType.MANGA) return false
+        val pages = repository.getMangaPages(n.id)
+        val dir = java.io.File(context.filesDir, "manga/${n.id}")
+        return restoredComicNeedsReimport(
+            null,
+            pages.size,
+            dir.isDirectory,
+            pages.firstOrNull()?.let { java.io.File(dir, it.fileName).exists() } ?: false
+        )
+    }
+
     suspend fun restoreBackup(uri: Uri, includeDownloads: Boolean = true): BackupResult = withContext(Dispatchers.IO) {
         // The whole restore holds the sync gate: no sync can publish half-restored rows, and a sync
         // that was running finishes first. Every exit (return, exception) releases it.
@@ -452,14 +487,18 @@ class BackupManager(
                     // archived book in all but name; marking it so lets the
                     // library offer to bring the text back from the file.
                     archivedAt = novelBackup.archivedAt
-                        ?: if (!includeDownloads && novelBackup.source == "local") {
+                        ?: if (comicPagesGone(novelBackup)
+                            || (!includeDownloads && novelBackup.source == "local")
+                        ) {
                             System.currentTimeMillis()
                         } else null,
                     textFingerprint = novelBackup.textFingerprint,
                     readingStatus = novelBackup.readingStatus,
                     readerSettingsJson = novelBackup.readerSettingsJson,
                     language = novelBackup.language,
-                    translate = novelBackup.translate == true
+                    translate = novelBackup.translate == true,
+                    contentType = novelBackup.contentType ?: ContentType.NOVEL,
+                    readerMode = novelBackup.readerMode
                 )
                 repository.insertNovelForRestore(novelEntity)
                 novelsRestored++
@@ -492,7 +531,8 @@ class BackupManager(
                     currentChapterNumber = progressBackup.currentChapterNumber,
                     paragraphIndex = progressBackup.paragraphIndex,
                     chaptersRead = progressBackup.chaptersRead,
-                    lastReadAt = progressBackup.lastReadAt
+                    lastReadAt = progressBackup.lastReadAt,
+                    pageOffset = progressBackup.pageOffset ?: 0f
                 )
                 repository.insertProgressForRestore(progressEntity)
             }

@@ -11,7 +11,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -707,21 +711,36 @@ fun NavigationHost(
                     )
                     val targetParagraph = backStackEntry.arguments?.getInt("targetParagraph") ?: -1
 
-                    ReaderScreen(
-                        novelId = novelId,
-                        chapterId = chapterId,
-                        chapterUrl = chapterUrl,
-                        novelUrl = novelUrl,
-                        targetParagraph = targetParagraph,
-                        repository = repository,
-                        ttsManager = ttsManager,
-                        pronunciationManager = pronunciationManager,
-                        themePreferences = themePreferences,
-                        statsTracker = readingStatsTracker,
-                        chapterPrefetcher = chapterPrefetcher,
-                        onBackClick = { navController.popBackStack() },
-                        onOpenCodex = { name -> navController.navigate(Screen.Codex.createRoute(novelId, name)) }
-                    )
+                    // Manga books open the page reader; everything else the text reader.
+                    val contentType by produceState<String?>(initialValue = null, novelId) {
+                        value = runCatching { repository.getContentType(novelId) }.getOrDefault("NOVEL")
+                    }
+                    when (contentType) {
+                        null -> Box(Modifier.fillMaxSize())
+                        "MANGA" -> com.abhinavxt.novelforge.ui.screens.MangaReaderScreen(
+                            novelId = novelId,
+                            chapterId = chapterId,
+                            targetPage = targetParagraph,
+                            repository = repository,
+                            statsTracker = readingStatsTracker,
+                            onBackClick = { navController.popBackStack() }
+                        )
+                        else -> ReaderScreen(
+                            novelId = novelId,
+                            chapterId = chapterId,
+                            chapterUrl = chapterUrl,
+                            novelUrl = novelUrl,
+                            targetParagraph = targetParagraph,
+                            repository = repository,
+                            ttsManager = ttsManager,
+                            pronunciationManager = pronunciationManager,
+                            themePreferences = themePreferences,
+                            statsTracker = readingStatsTracker,
+                            chapterPrefetcher = chapterPrefetcher,
+                            onBackClick = { navController.popBackStack() },
+                            onOpenCodex = { name -> navController.navigate(Screen.Codex.createRoute(novelId, name)) }
+                        )
+                    }
                 }
 
                 // ── Audio screens ────────────────────────────────────────

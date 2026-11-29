@@ -1,0 +1,403 @@
+package com.abhinavxt.novelforge.data.manga
+
+import com.abhinavxt.novelforge.data.database.MangaPageEntity
+import com.abhinavxt.novelforge.data.model.TapZoneLayout
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** How the manga reader lays pages out. Stored by name in NovelEntity.readerMode / MangaPreferences. */
+enum class MangaReaderMode {
+    WEBTOON, PAGED_LTR, PAGED_RTL,
+
+    /** Two-page spread; plain SPREAD is the legacy name and takes its direction from the app default. */
+    SPREAD, SPREAD_RTL, SPREAD_LTR;
+
+    val isSpread: Boolean get() = this == SPREAD || this == SPREAD_RTL || this == SPREAD_LTR
+
+    companion object {
+        fun parse(name: String?): MangaReaderMode? =
+            name?.let { n -> entries.firstOrNull { it.name == n } }
+
+        /** Book setting, then the app-wide default, then WEBTOON. Unknown names are ignored. */
+        fun resolve(book: String?, global: String?): MangaReaderMode =
+            parse(book) ?: parse(global) ?: WEBTOON
+    }
+}
+
+/**
+ * Direction of spreads in [mode]: SPREAD_RTL / SPREAD_LTR carry their own; plain SPREAD (old data)
+ * follows [defaultRtl], the app-wide fallback (null = never chosen = left to right).
+ */
+fun spreadRtlFor(mode: MangaReaderMode, defaultRtl: Boolean?): Boolean = when (mode) {
+    MangaReaderMode.SPREAD_RTL -> true
+    MangaReaderMode.SPREAD_LTR -> false
+    MangaReaderMode.SPREAD -> defaultRtl == true
+    else -> false
+}
+
+/**
+ * The mode to store when the user asks for [requested]. Asking for a spread without a direction keeps
+ * the direction of [previous] (a paged or spread mode); a webtoon [previous] falls back to [defaultRtl].
+ * Any other request is returned unchanged.
+ */
+fun pickSpreadMode(requested: MangaReaderMode, previous: MangaReaderMode, defaultRtl: Boolean?): MangaReaderMode {
+    if (requested == MangaReaderMode.SPREAD_RTL || requested == MangaReaderMode.SPREAD_LTR) return requested
+    if (requested != MangaReaderMode.SPREAD) return requested
+    val rtl = when (previous) {
+        MangaReaderMode.PAGED_RTL, MangaReaderMode.SPREAD_RTL -> true
+        MangaReaderMode.PAGED_LTR, MangaReaderMode.SPREAD_LTR -> false
+        else -> defaultRtl == true
+    }
+    return if (rtl) MangaReaderMode.SPREAD_RTL else MangaReaderMode.SPREAD_LTR
+}
+
+/**
+ * Page file on disk. MangaPageEntity.fileName is relative to the book directory and already includes
+ * the chapter folder (e.g. "3/0001.jpg"), so no chapter segment is added here.
+ */
+fun mangaPageFile(filesDir: java.io.File, novelId: String, fileName: String): java.io.File =
+    java.io.File(filesDir, "manga/$novelId/$fileName")
+
+/** One page in the flat, whole-book page list. */
+data class MangaPageRef(
+    val chapterId: String,
+    val chapterNumber: Int,
+    val pageIndex: Int,
+    val fileName: String,
+    val width: Int,
+    val height: Int
+)
+
+/** Orders pages by (chapter number, page index); pages of unknown chapters are dropped. */
+fun buildPageRefs(
+    pages: List<MangaPageEntity>,
+    chapterNumbers: Map<String, Int>
+): List<MangaPageRef> = pages.mapNotNull { p ->
+    val n = chapterNumbers[p.chapterId] ?: return@mapNotNull null
+    MangaPageRef(p.chapterId, n, p.pageIndex, p.fileName, max(1, p.width), max(1, p.height))
+}.sortedWith(compareBy({ it.chapterNumber }, { it.pageIndex }))
+
+/**
+ * Flat index of (chapterNumber, pageIndex). A page index past the chapter's end clamps to its last
+ * page; an unknown chapter yields 0 (or -1 when [refs] is empty).
+ */
+fun flatIndexOf(refs: List<MangaPageRef>, chapterNumber: Int, pageIndex: Int): Int {
+    if (refs.isEmpty()) return -1
+    val first = refs.indexOfFirst { it.chapterNumber == chapterNumber }
+    if (first < 0) return 0
+    val last = refs.indexOfLast { it.chapterNumber == chapterNumber }
+    var i = first
+    while (i < last && refs[i].pageIndex < pageIndex) i++
+    return i
+}
+
+/** Where the reader opens: a flat page index and the fraction of that page already scrolled past. */
+data class MangaStart(val index: Int, val offset: Float)
+
+/**
+ * Opening position. A deep-link [targetPage] wins; otherwise the saved position is used only when it
+ * belongs to the chapter being opened; otherwise the chapter's first page.
+ */
+fun resolveStart(
+    refs: List<MangaPageRef>,
+    chapterNumber: Int,
+    targetPage: Int,
+    savedChapterNumber: Int?,
+    savedPage: Int,
+    savedOffset: Float
+): MangaStart {
+    if (refs.isEmpty()) return MangaStart(0, 0f)
+    if (targetPage >= 0) return MangaStart(flatIndexOf(refs, chapterNumber, targetPage), 0f)
+    if (savedChapterNumber != null && savedChapterNumber == chapterNumber) {
+        return MangaStart(flatIndexOf(refs, savedChapterNumber, savedPage), savedOffset.coerceIn(0f, 1f))
+    }
+    return MangaStart(flatIndexOf(refs, chapterNumber, 0), 0f)
+}
+
+/**
+ * Chapter the detail page's Read / Continue button opens: the saved chapter when it still exists in
+ * [chapterIds], otherwise the first chapter (null for an empty book).
+ */
+fun readButtonChapterId(chapterIds: List<String>, savedChapterId: String?): String? =
+    if (savedChapterId != null && savedChapterId in chapterIds) savedChapterId else chapterIds.firstOrNull()
+
+/** True when a reported reader position is just the position the reader opened at (no user movement yet). */
+fun isOpeningPosition(startIndex: Int, startOffset: Float, index: Int, offset: Float): Boolean =
+    index == startIndex && kotlin.math.abs(offset - startOffset) < 0.02f
+
+/** A horizontal band [top, bottom) of a page, in source pixels. */
+data class SliceRange(val top: Int, val bottom: Int) {
+    val height: Int get() = bottom - top
+}
+
+/** Pages taller than this multiple of their width are cut into slices (long webtoon strips). */
+const val SLICE_RATIO_THRESHOLD = 3f
+
+/** Target slice height in screen heights. */
+const val SLICE_SCREENS = 1.5f
+
+/**
+ * Splits a page into slices of about [SLICE_SCREENS] screen heights when height/width exceeds
+ * [SLICE_RATIO_THRESHOLD]; otherwise one slice. Slices are equal-sized (no sliver at the end) and
+ * cover [0, height) exactly.
+ */
+fun computeSlices(width: Int, height: Int, screenWidthPx: Int, screenHeightPx: Int): List<SliceRange> {
+    if (width <= 0 || height <= 0 || screenWidthPx <= 0 || screenHeightPx <= 0) {
+        return listOf(SliceRange(0, max(height, 1)))
+    }
+    if (height.toFloat() / width <= SLICE_RATIO_THRESHOLD) return listOf(SliceRange(0, height))
+    // Source pixels that fill SLICE_SCREENS screens once scaled to the screen width.
+    // Also keep each slice at most MAX_DECODE_SIDE tall once decoded (after width-based sampling).
+    val sample = widthSampleSize(width, screenWidthPx)
+    val target = min(
+        max(1f, SLICE_SCREENS * screenHeightPx * width / screenWidthPx),
+        (MAX_DECODE_SIDE * sample).toFloat()
+    )
+    val count = max(2, ceil(height / target).toInt())
+    return List(count) { i ->
+        SliceRange((height.toLong() * i / count).toInt(), (height.toLong() * (i + 1) / count).toInt())
+    }
+}
+
+/** Displayed pixel height of a slice at [screenWidthPx] wide. */
+fun sliceDisplayHeight(width: Int, slice: SliceRange, screenWidthPx: Int): Float =
+    screenWidthPx.toFloat() * slice.height / max(1, width)
+
+/**
+ * Webtoon scroll target for a saved position. [sliceHeights] are the displayed heights of the slices
+ * of ONE page; [offset] is the fraction of the page's total height already scrolled past. Returns the
+ * slice index within the page and the pixel offset into that slice.
+ */
+fun sliceForOffset(sliceHeights: List<Float>, offset: Float): Pair<Int, Int> {
+    if (sliceHeights.isEmpty()) return 0 to 0
+    val total = sliceHeights.sum()
+    var remaining = offset.coerceIn(0f, 1f) * total
+    for (i in sliceHeights.indices) {
+        if (remaining < sliceHeights[i] || i == sliceHeights.lastIndex) {
+            return i to min(remaining, max(0f, sliceHeights[i] - 1f)).roundToInt()
+        }
+        remaining -= sliceHeights[i]
+    }
+    return 0 to 0
+}
+
+/** Inverse of [sliceForOffset]: fraction of the page scrolled past, given the top visible slice. */
+fun offsetForSlice(sliceHeights: List<Float>, sliceIndex: Int, scrollOffsetPx: Int): Float {
+    val total = sliceHeights.sum()
+    if (total <= 0f) return 0f
+    val before = sliceHeights.take(sliceIndex.coerceIn(0, sliceHeights.size)).sum()
+    return ((before + scrollOffsetPx) / total).coerceIn(0f, 1f)
+}
+
+/** What a tap does, independent of reading direction. */
+enum class MangaTap { PREVIOUS, NEXT, MENU }
+
+/**
+ * Tap zones in thirds. Paged: left/right thirds turn the page (reversed for RTL), webtoon: top/bottom
+ * thirds scroll. The middle third toggles the menu. The user's "Off" tap-zone layout turns every tap
+ * into a menu toggle.
+ */
+fun mangaTapAction(
+    xFrac: Float,
+    yFrac: Float,
+    mode: MangaReaderMode,
+    layout: TapZoneLayout
+): MangaTap {
+    if (layout == TapZoneLayout.DISABLED) return MangaTap.MENU
+    return if (mode == MangaReaderMode.WEBTOON) {
+        when {
+            yFrac < 1f / 3f -> MangaTap.PREVIOUS
+            yFrac > 2f / 3f -> MangaTap.NEXT
+            else -> MangaTap.MENU
+        }
+    } else {
+        val rtl = mode == MangaReaderMode.PAGED_RTL || mode == MangaReaderMode.SPREAD_RTL
+        when {
+            xFrac < 1f / 3f -> if (rtl) MangaTap.NEXT else MangaTap.PREVIOUS
+            xFrac > 2f / 3f -> if (rtl) MangaTap.PREVIOUS else MangaTap.NEXT
+            else -> MangaTap.MENU
+        }
+    }
+}
+
+/** True when a first tap acts at once on release: only page turns / scrolls, and only at 1x. */
+fun tapActsImmediately(action: MangaTap, zoomed: Boolean): Boolean = !zoomed && action != MangaTap.MENU
+
+/** True when a single tap that waited out the double-tap timeout should act (zoomed, only the menu zone). */
+fun deferredTapActs(action: MangaTap): Boolean = action == MangaTap.MENU
+
+/**
+ * Whether a double tap does anything: zoomed, anywhere resets the zoom; at 1x, only the centre (menu)
+ * zone zooms in, so the side zones never delay or swallow a page turn.
+ */
+fun doubleTapActs(action: MangaTap, zoomed: Boolean): Boolean = zoomed || action == MangaTap.MENU
+
+// ───────────── Decode size limits ─────────────
+
+/** No decoded bitmap is wider or taller than this, whatever the screen. */
+const val MAX_DECODE_SIDE = 4096
+
+/** A decoded bitmap holds at most this many screens' worth of pixels. */
+const val MAX_DECODE_SCREENS = 3f
+
+/** Largest power of two that keeps the decoded width at or above [targetWidth]. */
+fun widthSampleSize(sourceWidth: Int, targetWidth: Int): Int {
+    var s = 1
+    val target = max(1, targetWidth)
+    while (sourceWidth / (s * 2) >= target) s *= 2
+    return s
+}
+
+/**
+ * Smallest power-of-two inSampleSize for decoding a [srcWidth] x [srcHeight] region so the result has
+ * at most [MAX_DECODE_SCREENS] screens of pixels and neither side exceeds [MAX_DECODE_SIDE].
+ */
+fun decodeSampleSizeCap(srcWidth: Int, srcHeight: Int, screenWidthPx: Int, screenHeightPx: Int): Int {
+    val w = max(1, srcWidth).toLong()
+    val h = max(1, srcHeight).toLong()
+    val maxPixels = max(1L, (MAX_DECODE_SCREENS * max(1, screenWidthPx) * max(1, screenHeightPx)).toLong())
+    var s = 1
+    while (s < 1 shl 16) {
+        val dw = (w + s - 1) / s
+        val dh = (h + s - 1) / s
+        if (dw <= MAX_DECODE_SIDE && dh <= MAX_DECODE_SIDE && dw * dh <= maxPixels) break
+        s *= 2
+    }
+    return s
+}
+
+/** The sample size the fetcher uses: width-based, raised as needed to respect the decode cap. */
+fun decodeSampleSize(
+    srcWidth: Int,
+    srcHeight: Int,
+    targetWidth: Int,
+    screenWidthPx: Int,
+    screenHeightPx: Int
+): Int = max(
+    widthSampleSize(srcWidth, targetWidth),
+    decodeSampleSizeCap(srcWidth, srcHeight, screenWidthPx, screenHeightPx)
+)
+
+// ───────────── Webtoon position mapping ─────────────
+
+/**
+ * List item index and pixel offset for a logical position: [sliceHeights] are the displayed slice
+ * heights of the page, [firstItem] the index of that page's first slice item, [offset] the fraction of
+ * the page scrolled past. Used on first open and again whenever the viewport size changes.
+ */
+fun webtoonScrollTarget(firstItem: Int, sliceHeights: List<Float>, offset: Float): Pair<Int, Int> {
+    if (firstItem < 0) return 0 to 0
+    val (slice, px) = sliceForOffset(sliceHeights, offset)
+    return (firstItem + slice) to px
+}
+
+// ───────────── Two-page spreads ─────────────
+
+/** Pages [first, first + count) shown together; count is 1 (alone) or 2 (a pair). */
+data class Spread(val first: Int, val count: Int) {
+    val last: Int get() = first + count - 1
+}
+
+/** A page wider than tall is already a double-page image and always stands alone. */
+fun isWidePage(p: MangaPageRef): Boolean = p.width > p.height
+
+/**
+ * Groups the flat page list into spreads, in page order. Wide pages stand alone, pairs never cross a
+ * chapter, an optional [coverAlone] keeps page 0 on its own, and [shift] pushes the pairing by one page
+ * (one extra leading single) to repair a misaligned book.
+ */
+fun buildSpreads(pages: List<MangaPageRef>, coverAlone: Boolean, shift: Boolean): List<Spread> {
+    val out = ArrayList<Spread>()
+    var singles = (if (coverAlone) 1 else 0) + (if (shift) 1 else 0)
+    var i = 0
+    while (i < pages.size) {
+        val p = pages[i]
+        val next = pages.getOrNull(i + 1)
+        val pair = singles <= 0 && !isWidePage(p) && next != null && !isWidePage(next) &&
+            next.chapterNumber == p.chapterNumber
+        if (singles > 0) singles--
+        if (pair) { out.add(Spread(i, 2)); i += 2 } else { out.add(Spread(i, 1)); i++ }
+    }
+    return out
+}
+
+/** Index of the spread that contains [page] (clamped into range; 0 for no spreads). */
+fun spreadIndexOf(spreads: List<Spread>, page: Int): Int {
+    if (spreads.isEmpty()) return 0
+    val i = spreads.indexOfFirst { page <= it.last }
+    return if (i < 0) spreads.lastIndex else i
+}
+
+/**
+ * Page progress is reported against for spread [spreadIndex]: its last page, the furthest page shown.
+ * Reporting the first page lost the end of the book (a final pair saved as the page before it) and
+ * made every rotation step the saved position back, because the spread containing the saved page
+ * resolves to the same pair again.
+ */
+fun spreadProgressPage(spreads: List<Spread>, spreadIndex: Int): Int =
+    spreads.getOrNull(spreadIndex)?.last ?: 0
+
+/** First page of spread [spreadIndex]; this is where a spread layout is entered from another mode. */
+fun spreadFirstPage(spreads: List<Spread>, spreadIndex: Int): Int =
+    spreads.getOrNull(spreadIndex)?.first ?: 0
+
+/**
+ * Position after switching to [to]: the same page, except a spread resolves to its first page. Only
+ * webtoon-to-webtoon keeps the in-page offset; everything else starts the page at 0.
+ */
+fun positionForMode(
+    index: Int,
+    offset: Float,
+    from: MangaReaderMode,
+    to: MangaReaderMode,
+    spreads: List<Spread>,
+    spreadsActive: Boolean = true
+): Pair<Int, Float> = when {
+    to.isSpread && spreadsActive -> spreadFirstPage(spreads, spreadIndexOf(spreads, index)) to 0f
+    from == MangaReaderMode.WEBTOON && to == MangaReaderMode.WEBTOON -> index to offset
+    else -> index to 0f
+}
+
+/** Spreads need room: landscape or at least 600dp wide. */
+fun spreadFits(widthDp: Float, heightDp: Float): Boolean = widthDp > heightDp || widthDp >= 600f
+
+/** Without room for spreads, single paging in the same direction ([spreadRtl] = direction of the spread mode). */
+fun effectiveMangaMode(mode: MangaReaderMode, widthDp: Float, heightDp: Float, spreadRtl: Boolean): MangaReaderMode =
+    if (mode.isSpread && !spreadFits(widthDp, heightDp)) {
+        if (spreadRtl) MangaReaderMode.PAGED_RTL else MangaReaderMode.PAGED_LTR
+    } else mode
+
+// ───────────── Zoom math ─────────────
+
+const val MAX_ZOOM = 4f
+
+/** Next scale for a double tap: back to 1x when zoomed, otherwise 2x. */
+fun doubleTapScale(scale: Float): Float = if (scale > 1.01f) 1f else 2f
+
+/**
+ * Translation along one axis that keeps the point at [focal] (relative to the box centre) fixed while
+ * scaling about the centre from [oldScale] to [newScale], given the current translation [t].
+ */
+fun zoomTranslation(t: Float, oldScale: Float, newScale: Float, focal: Float): Float =
+    focal - newScale * (focal - t) / oldScale
+
+/** Clamps a translation so the scaled content ([contentLen] at 1x) never leaves a gap inside the box. */
+fun clampPan(t: Float, scale: Float, boxLen: Float, contentLen: Float): Float {
+    val m = max(0f, (contentLen * scale - boxLen) / 2f)
+    return t.coerceIn(-m, m)
+}
+
+/** Size of content with [aspect] (w/h) fitted inside a box. */
+fun fitSize(boxW: Float, boxH: Float, aspect: Float): Pair<Float, Float> {
+    val a = if (aspect > 0f) aspect else boxW / max(1f, boxH)
+    return if (boxW / a <= boxH) boxW to boxW / a else boxH * a to boxH
+}
+
+/**
+ * Whether the webtoon zoom layer takes a zoomed one-finger move (initial pass) from the list: a pinch always,
+ * otherwise only a clearly horizontal pan, so a vertical or slightly diagonal drag still scrolls the list.
+ */
+fun webtoonZoomConsumes(pressedPointers: Int, panX: Float, panY: Float): Boolean =
+    pressedPointers >= 2 || kotlin.math.abs(panX) > 2f * kotlin.math.abs(panY)

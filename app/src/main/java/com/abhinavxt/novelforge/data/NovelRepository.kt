@@ -105,7 +105,13 @@ class NovelRepository(
 
     suspend fun addToLibrary(novel: Novel) {
         database.withTransaction {
-            val novelEntity = novel.toEntity()
+            // REPLACE would reset what a domain Novel cannot carry; keep a
+            // comic's type and reader mode if the row already exists.
+            val existing = novelDao.getNovelById(novel.id)
+            val novelEntity = novel.toEntity().let {
+                if (existing == null) it
+                else it.copy(contentType = existing.contentType, readerMode = existing.readerMode)
+            }
             novelDao.insertNovel(novelEntity)
 
             val chapterEntities = novel.chapters.map { chapter ->
@@ -180,6 +186,7 @@ class NovelRepository(
             updateDao.deleteForNovel(novelId)               // Phase 6: updates feed rows
             database.translationDao().deleteOriginals(novelId)
             database.translationDao().deleteGlossary(novelId)
+            database.mangaPageDao().deleteForNovel(novelId) // no FK on manga_pages
         }
     }
 
@@ -195,6 +202,21 @@ class NovelRepository(
             Logger.e("NovelRepository", "widget hook (remove) failed", e)
         }
     }
+
+    /** "NOVEL" or "MANGA"; NOVEL when the book is unknown. */
+    suspend fun getContentType(novelId: String): String =
+        novelDao.getNovelById(novelId)?.contentType ?: com.abhinavxt.novelforge.data.database.ContentType.NOVEL
+
+    /** Title and own manga reader mode name (null = follow the app default) of a book. */
+    suspend fun getMangaBookInfo(novelId: String): Pair<String, String?>? =
+        novelDao.getNovelById(novelId)?.let { it.title to it.readerMode }
+
+    /** Saves a book's own manga reader mode (a MangaReaderMode name; null = follow the app default). */
+    suspend fun setMangaReaderMode(novelId: String, mode: String?) = novelDao.setReaderMode(novelId, mode)
+
+    /** Every page of a manga book in reading order. */
+    suspend fun getMangaPages(novelId: String): List<com.abhinavxt.novelforge.data.database.MangaPageEntity> =
+        database.mangaPageDao().pagesForNovel(novelId)
 
     suspend fun getNovelById(novelId: String): Novel? {
         val entity = novelDao.getNovelById(novelId) ?: return null
@@ -274,7 +296,8 @@ class NovelRepository(
         novelId: String,
         chapterId: String,
         chapterNumber: Int,
-        paragraphIndex: Int = 0
+        paragraphIndex: Int = 0,
+        pageOffset: Float = 0f
     ) {
         val existing = progressDao.getProgress(novelId)
 
@@ -295,7 +318,8 @@ class NovelRepository(
                 currentChapterNumber = chapterNumber,
                 paragraphIndex = paragraphIndex,
                 chaptersRead = chaptersRead,
-                lastReadAt = System.currentTimeMillis()
+                lastReadAt = System.currentTimeMillis(),
+                pageOffset = pageOffset
             )
         )
         novelDao.markReading(novelId)
@@ -740,7 +764,9 @@ class NovelRepository(
                     previousTotalChapters = target.chapters.size,
                     readingStatus = old.readingStatus,
                     readerSettingsJson = old.readerSettingsJson,
-                    language = old.language
+                    language = old.language,
+                    contentType = old.contentType,
+                    readerMode = old.readerMode
                 )
             )
             chapterDao.insertChapters(target.chapters.map {
@@ -784,6 +810,7 @@ class NovelRepository(
             codexDao.clearScanInfo(oldId)
             updateDao.deleteForNovel(oldId)
             chapterDao.deleteChaptersForNovel(oldId)
+            database.mangaPageDao().deleteForNovel(oldId)
             novelDao.deleteNovelById(oldId)
         }
         try {
@@ -805,7 +832,8 @@ class NovelRepository(
             description = this.description,
             source = this.source,
             status = this.status,
-            chapters = emptyList()
+            chapters = emptyList(),
+            contentType = this.contentType
         )
     }
 
@@ -819,6 +847,7 @@ class NovelRepository(
             source = this.source,
             status = this.status,
             totalChapters = this.chapters.size,
+            contentType = this.contentType,
             // A book just added has nothing new in it yet; without this the
             // detail screen announces every chapter as a new one.
             previousTotalChapters = this.chapters.size
