@@ -23,4 +23,7 @@ object MangaPaths {
         require(dir.parentFile == root) { "Comic directory escapes the manga folder" }
         return dir
     }
+
+    /** Total bytes of every file under [dir]; 0 when it does not exist. Blocking: call off the main thread. */
+    fun sizeOf(dir: File): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 }

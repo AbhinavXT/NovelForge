@@ -29,6 +29,8 @@ import com.abhinavxt.novelforge.data.model.ReadingMode
 import com.abhinavxt.novelforge.data.model.PageTransition
 import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.SourceManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import com.abhinavxt.novelforge.ui.screens.NovelDownloadInfo
@@ -53,7 +55,9 @@ class NovelRepository(
      */
     private val restoreArchived: (suspend (novelId: String) -> Boolean)? = null,
     /** Imported books' formatting and contents. Null in tests. */
-    private val formatting: com.abhinavxt.novelforge.data.epub.BookFormattingStore? = null
+    private val formatting: com.abhinavxt.novelforge.data.epub.BookFormattingStore? = null,
+    /** Bytes of a comic's page files on disk. Null in tests. */
+    private val mangaBytes: ((novelId: String) -> Long)? = null
 ) {
 
     private val novelDao = database.novelDao()
@@ -967,7 +971,11 @@ class NovelRepository(
         return chapterDao.getDownloadedChapterCount(novelId)
     }
 
-    suspend fun getNovelsWithDownloads(): List<NovelDownloadInfo> {
+    suspend fun getNovelsWithDownloads(): List<NovelDownloadInfo> = withContext(Dispatchers.IO) {
+        loadNovelsWithDownloads()
+    }
+
+    private suspend fun loadNovelsWithDownloads(): List<NovelDownloadInfo> {
         // Sizes are computed by SQLite (SUM(LENGTH(content))) in one grouped
         // query — the old version loaded the full text of every downloaded
         // chapter into RAM just to call .length on it.
@@ -986,7 +994,7 @@ class NovelRepository(
                 totalChapters = agg.totalChapters,
                 // LENGTH() counts characters; ×2 approximates UTF-16 bytes,
                 // matching the old sizeBytes semantics.
-                sizeBytes = agg.sizeChars * 2
+                sizeBytes = agg.sizeChars * 2 + (mangaBytes?.invoke(novelEntity.id) ?: 0L)
             )
         }
     }

@@ -49,4 +49,14 @@ class MangaPathsTest {
         MangaImporter.deleteBookFiles(ctx, "../victim")
         assertTrue(!own.exists())
     }
+
+    @Test
+    fun `sizeOf sums nested files and is zero for a missing dir`() {
+        val dir = MangaPaths.dirFor(tmp.root, "js-x")
+        File(dir, "r/c1").mkdirs()
+        File(dir, "a.jpg").writeBytes(ByteArray(10))
+        File(dir, "r/c1/b.jpg").writeBytes(ByteArray(5))
+        assertEquals(15L, MangaPaths.sizeOf(dir))
+        assertEquals(0L, MangaPaths.sizeOf(File(tmp.root, "nope")))
+    }
 }
