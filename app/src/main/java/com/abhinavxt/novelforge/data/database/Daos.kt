@@ -1179,6 +1179,9 @@ interface MangaPageDao {
     @Query("SELECT * FROM manga_pages WHERE chapterId = :chapterId ORDER BY pageIndex")
     suspend fun pagesForChapter(chapterId: String): List<MangaPageEntity>
 
+    @Query("SELECT DISTINCT chapterId FROM manga_pages")
+    suspend fun chapterIdsWithPages(): List<String>
+
     @Query("DELETE FROM manga_pages WHERE chapterId = :chapterId")
     suspend fun deleteForChapter(chapterId: String)
 
