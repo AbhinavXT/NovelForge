@@ -155,23 +155,36 @@ class MangaReaderRemoteTest {
     @Test
     fun sessionIsReleasedOnceOnSwitchAndOnClear() {
         gate[0] = CountDownLatch(1)
-        val probe = runBlocking { downloader.open("p_1", "c1", "ch1") }
         val vm = vm()
         await("Ready") { vm.state.value is MangaReaderUiState.Ready }
-        assertEquals(2, probe.holders)
+        val probe = runBlocking { downloader.open("p_1", "c1", "ch1") }
+        assertEquals(2, RemoteChapterDownloader.holdersForTests("c1"))
         vm.nextChapter()
         await("c2") { (vm.state.value as? MangaReaderUiState.Ready)?.chapterId == "c2" }
-        await("released") { probe.holders == 1 }
-        Thread.sleep(200)
-        assertEquals(1, probe.holders)
+        await("vm released c1") { RemoteChapterDownloader.holdersForTests("c1") == 1 }
+        probe.release(); probe.release() // idempotent: the second call must not take anyone else's hold
+        await("c1 stopped") { RemoteChapterDownloader.holdersForTests("c1") == 0 }
         val probe2 = runBlocking { downloader.open("p_1", "c2", "ch2") }
-        assertEquals(2, probe2.holders)
+        assertEquals(2, RemoteChapterDownloader.holdersForTests("c2"))
         vm.javaClass.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(vm)
-        await("released on clear") { probe2.holders == 1 }
-        Thread.sleep(200)
-        assertEquals(1, probe2.holders)
-        probe.release(); probe2.release()
+        await("released on clear") { RemoteChapterDownloader.holdersForTests("c2") == 1 }
+        probe2.release()
+        await("c2 stopped") { RemoteChapterDownloader.holdersForTests("c2") == 0 }
         gate[0].countDown()
+    }
+
+    @Test
+    fun sessionOutlivesTheLastReaderWhileTheWorkerHoldsIt() {
+        gate[0] = CountDownLatch(1)
+        val worker = Thread { runBlocking { downloader.download("p_1", "c1", "ch1") } }.also { it.start() }
+        await("worker holds") { RemoteChapterDownloader.holdersForTests("c1") == 1 }
+        val reader = runBlocking { downloader.open("p_1", "c1", "ch1") }
+        assertEquals(2, RemoteChapterDownloader.holdersForTests("c1"))
+        reader.release(); reader.release()
+        await("reader left") { RemoteChapterDownloader.holdersForTests("c1") == 1 }
+        gate[0].countDown()
+        worker.join(10_000)
+        await("worker done") { RemoteChapterDownloader.holdersForTests("c1") == 0 }
     }
 
     @Test

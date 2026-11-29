@@ -248,6 +248,9 @@ class RemoteChapterDownloader(
             swept = false
         }
 
+        /** Readers and workers currently holding the chapter's session; 0 when none is open. */
+        internal fun holdersForTests(chapterId: String): Int = synchronized(sessions) { sessions[chapterId]?.holders ?: 0 }
+
         private suspend fun acquire(
             d: RemoteChapterDownloader, filesDir: File, novelId: String, chapterId: String, chapterUrl: String, reader: Boolean
         ): ChapterSession {
