@@ -244,7 +244,8 @@ module.exports = {
   },
 
   searchNovels: function (query, page) {
-    return list(page, { title: query, "order[relevance]": "desc" });
+    // Live check: order[relevance] ranks doujinshi above the main series; followers put the real one first.
+    return list(page, { title: query, "order[followedCount]": "desc" });
   },
 
   parseNovel: function (url) {
@@ -278,9 +279,12 @@ module.exports = {
         if (g && g.attributes && g.attributes.name) name += " [" + g.attributes.name + "]";
         var ch = { name: name, url: SITE + "/chapter/" + c.id };
         if (!isNaN(n)) ch.number = n;
-        chapters.push(ch);
+        chapters.push({ ch: ch, n: isNaN(n) ? -1 : n, g: g && g.attributes && g.attributes.name || "", i: chapters.length });
       });
     }
+    // Several groups can share a number: keep all, ordered by number then group, stable.
+    chapters.sort(function (a, b) { return a.n - b.n || (a.g < b.g ? -1 : a.g > b.g ? 1 : 0) || a.i - b.i; });
+    chapters = chapters.map(function (x) { return x.ch; });
 
     return {
       name: title(a),
