@@ -350,6 +350,7 @@ fun NovelDetailScreen(
                         onToggleLibrary = { viewModel.toggleLibrary() },
                         onChapterClick = onChapterClick,
                         onDownloadChapter = { chapter -> viewModel.downloadChapter(chapter) },
+                        onDeleteChapterDownload = { chapter -> viewModel.deleteChapterDownload(chapter) },
                         onExportChapterAudio = { chapter -> viewModel.exportChapterAudio(chapter) },
                         onExportAllAudio = { viewModel.exportAllChaptersAudio() },
                         onExportRangeAudio = { from, to ->

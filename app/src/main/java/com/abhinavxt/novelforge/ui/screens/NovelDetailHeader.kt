@@ -329,7 +329,7 @@ internal fun NovelHeader(
                 }
 
                 // A comic without its page files (restored or synced) cannot be read until re-imported.
-                val needsReimport = isArchived && novel.contentType == "MANGA"
+                val needsReimport = com.abhinavxt.novelforge.data.manga.needsComicReimport(isArchived, novel.contentType, isLocalNovel)
                 Button(
                     onClick = if (needsReimport) onReimport else onStartReading,
                     enabled = if (needsReimport) !reimporting else novel.chapters.isNotEmpty(),

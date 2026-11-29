@@ -5,6 +5,7 @@ import android.net.Uri
 import com.abhinavxt.novelforge.data.epub.BookFileAccess
 import com.abhinavxt.novelforge.data.epub.EpubImporter
 import com.abhinavxt.novelforge.data.epub.LibraryFolder
+import com.abhinavxt.novelforge.data.manga.MangaImporter
 
 /**
  * The one way a book leaves the library, shared by the Library screen and by sync.
@@ -29,6 +30,10 @@ class LibraryRemover(
     private val deleteLocalFiles: (suspend (novelId: String) -> Unit)? =
         context?.let { c -> { id -> EpubImporter(c).deleteLocalNovel(id) } },
 ) {
+    /** Page files of a remote comic (`manga/<novelId>`); local comics are handled by [deleteLocalFiles]. */
+    internal var deleteRemoteComicFiles: (novelId: String) -> Unit =
+        { id -> context?.let { MangaImporter.deleteBookFiles(it, id) } }
+
     /** Test seams for the two file steps; the defaults do the real thing. */
     internal var ignoreFolderUri: (uri: String) -> Unit =
         { uri -> context?.let { LibraryFolder.ignoreUri(it, uri) } }
@@ -68,6 +73,7 @@ class LibraryRemover(
 
         /** What the old `remove` did after it deleted the rows. */
         suspend fun afterRows() {
+            if (!novelId.startsWith("local_")) try { deleteRemoteComicFiles(novelId) } catch (_: Exception) {}
             try {
                 repository.cleanupAfterRemoval(novelId)
             } finally {

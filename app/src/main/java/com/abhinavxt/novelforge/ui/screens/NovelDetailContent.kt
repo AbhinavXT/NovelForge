@@ -113,6 +113,7 @@ internal fun NovelDetailContent(
     onUpdateBookmarkNote: (Long, String?) -> Unit,
     onBookmarkClick: (BookmarkEntity) -> Unit,
     onShowModelDownload: () -> Unit,
+    onDeleteChapterDownload: (Chapter) -> Unit = {},
     currentReadingChapterId: String? = null,
     hasProgress: Boolean = false,
     estimatedTimeToFinish: String? = null,
@@ -635,8 +636,10 @@ internal fun NovelDetailContent(
                             exportState = exportState,
                             isLocalNovel = isLocalNovel,
                             isComic = isComic,
+                            canDeleteDownload = com.abhinavxt.novelforge.data.manga.isRemoteComic(novel.id, novel.contentType),
+                            onDeleteDownload = { onDeleteChapterDownload(chapter) },
                             onClick = {
-                                if (isComic && isArchived) onReimport() else onChapterClick(chapter.id, chapter.url)
+                                if (com.abhinavxt.novelforge.data.manga.needsComicReimport(isArchived, novel.contentType, isLocalNovel)) onReimport() else onChapterClick(chapter.id, chapter.url)
                             },
                             onLongPress = { startFromChapter = chapter },
                             onDownload = { onDownloadChapter(chapter) },

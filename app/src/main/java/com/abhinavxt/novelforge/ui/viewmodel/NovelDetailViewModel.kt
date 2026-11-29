@@ -303,6 +303,14 @@ class NovelDetailViewModel(
         enqueueDownload(listOf(chapter))
     }
 
+    /** Frees one downloaded remote comic chapter (pages, rows, flag). */
+    fun deleteChapterDownload(chapter: Chapter) {
+        if (!com.abhinavxt.novelforge.data.manga.isRemoteComic(novelId, (_uiState.value as? NovelDetailUiState.Success)?.novel?.contentType)) return
+        viewModelScope.launch {
+            com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(appContext).delete(novelId, chapter.id)
+        }
+    }
+
     /** The next [count] undownloaded chapters after the reading position, or every one when [count] is null. */
     fun downloadNextUnread(count: Int?) {
         val state = _uiState.value as? NovelDetailUiState.Success ?: return
