@@ -157,6 +157,9 @@ class RemoteChapterDownloader(
                     chapterDao.deleteDownload(chapterId)
                 }
                 chapterDir(novelId, chapterId).deleteRecursively()
+                // Succeeds only when empty: drop the "r" folder and the book folder once the last chapter is gone.
+                File(MangaPaths.dirFor(filesDir, novelId), "r").delete()
+                MangaPaths.dirFor(filesDir, novelId).delete()
             }
         }
     }
