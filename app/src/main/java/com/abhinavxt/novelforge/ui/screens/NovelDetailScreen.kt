@@ -348,7 +348,7 @@ fun NovelDetailScreen(
                         onDeleteHighlight = { id -> viewModel.deleteHighlight(id) },
                         onUpdateHighlightNote = { id, note -> viewModel.updateHighlightNote(id, note) },
                         onToggleLibrary = { viewModel.toggleLibrary() },
-                        onChapterClick = onChapterClick,
+                        onChapterClick = { id, url -> scope.launch { viewModel.prepareForRead(); onChapterClick(id, url) } },
                         onDownloadChapter = { chapter -> viewModel.downloadChapter(chapter) },
                         onDeleteChapterDownload = { chapter -> viewModel.deleteChapterDownload(chapter) },
                         onExportChapterAudio = { chapter -> viewModel.exportChapterAudio(chapter) },

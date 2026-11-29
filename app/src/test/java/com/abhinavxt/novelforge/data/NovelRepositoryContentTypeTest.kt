@@ -65,4 +65,32 @@ class NovelRepositoryContentTypeTest {
         repo.addToLibrary(novel("n_1", "NOVEL"))
         assertEquals("NOVEL", stored("n_1"))
     }
+
+    @Test
+    fun unknownBookWithNoMangaSourceIsNovel() = runBlocking {
+        assertEquals("NOVEL", repo.getContentType("nosuchsource_1"))
+    }
+
+    @Test
+    fun storedTypeBeatsSource() = runBlocking {
+        repo.addToLibrary(novel("p_1", "MANGA"))
+        assertEquals("MANGA", repo.getContentType("p_1"))
+    }
+
+    @Test
+    fun sourceTypeDecidesWhenThereIsNoRow() {
+        assertEquals("MANGA", com.abhinavxt.novelforge.data.manga.resolveContentType(null, true))
+        assertEquals("NOVEL", com.abhinavxt.novelforge.data.manga.resolveContentType(null, false))
+        assertEquals("NOVEL", com.abhinavxt.novelforge.data.manga.resolveContentType("NOVEL", true))
+    }
+
+    @Test
+    fun preparingAMangaBookGivesTheReaderItsRows() = runBlocking {
+        val m = novel("p_2", "MANGA").copy(
+            chapters = listOf(com.abhinavxt.novelforge.data.model.Chapter("c1", 1, "One", "u1"))
+        )
+        assertEquals(true, repo.prepareForDownload(m))
+        assertEquals("MANGA", repo.getContentType("p_2"))
+        assertEquals(1, repo.getChaptersOnce("p_2").size)
+    }
 }

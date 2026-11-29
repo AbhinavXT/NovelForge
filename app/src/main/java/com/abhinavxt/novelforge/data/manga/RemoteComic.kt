@@ -12,3 +12,17 @@ fun isRemoteComic(novelId: String, contentType: String?): Boolean =
 /** Only a local comic can be rebuilt from its file; a remote one re-downloads its chapters instead. */
 fun needsComicReimport(isArchived: Boolean, contentType: String?, isLocalNovel: Boolean): Boolean =
     isArchived && contentType == ContentType.MANGA && isLocalNovel
+
+/** The stored type wins; a book with no row yet (opened from Browse) takes its source's type. */
+fun resolveContentType(rowType: String?, sourceIsManga: Boolean): String =
+    rowType ?: if (sourceIsManga) ContentType.MANGA else ContentType.NOVEL
+
+/** Row type, else the source's: may compile the plugin script, so it runs off the main thread. */
+suspend fun contentTypeFor(novelId: String, rowType: String?): String =
+    if (rowType != null) rowType else resolveContentType(
+        null,
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            (com.abhinavxt.novelforge.data.source.SourceManager.getSourceFromNovelId(novelId)
+                as? com.abhinavxt.novelforge.data.source.plugin.JsPluginSource)?.isManga == true
+        }
+    )

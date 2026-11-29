@@ -135,6 +135,9 @@ class JsPluginSource(
 
     override val canBrowse: Boolean get() = capabilities()?.canBrowse == true
 
+    /** True for a plugin that declares `contentType: "manga"`. */
+    val isManga: Boolean get() = capabilities()?.contentType == CONTENT_TYPE_MANGA
+
     override val filters: BrowseFilters
         get() = cachedFilters ?: synchronized(this) { cachedFilters ?: buildFilters().also { cachedFilters = it } }
 

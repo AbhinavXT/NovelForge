@@ -207,9 +207,9 @@ class NovelRepository(
         }
     }
 
-    /** "NOVEL" or "MANGA"; NOVEL when the book is unknown. */
+    /** "NOVEL" or "MANGA"; a book with no row takes its source's type. */
     suspend fun getContentType(novelId: String): String =
-        novelDao.getNovelById(novelId)?.contentType ?: com.abhinavxt.novelforge.data.database.ContentType.NOVEL
+        com.abhinavxt.novelforge.data.manga.contentTypeFor(novelId, novelDao.getNovelById(novelId)?.contentType)
 
     /** Title and own manga reader mode name (null = follow the app default) of a book. */
     suspend fun getMangaBookInfo(novelId: String): Pair<String, String?>? =

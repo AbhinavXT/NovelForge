@@ -66,7 +66,9 @@ class ChapterDownloadWorker(
                     notify(PROGRESS_ID, notification)
                 }
 
-                val isManga = database.novelDao().getNovelById(row.novelId)?.contentType == ContentType.MANGA
+                val isManga = com.abhinavxt.novelforge.data.manga.contentTypeFor(
+                    row.novelId, database.novelDao().getNovelById(row.novelId)?.contentType
+                ) == ContentType.MANGA
                 val result = if (isManga) {
                     queue.attemptRemote(row) { downloader.download(it.novelId, it.chapterId, it.chapterUrl) }
                 } else {
