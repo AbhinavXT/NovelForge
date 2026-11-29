@@ -539,7 +539,7 @@ private fun ActivityItem(session: ReadingSession) {
         Column(horizontalAlignment = Alignment.End) {
             Text(formatTime(session.readingTimeMs),
                 style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-            Text("${formatNumber(session.wordsRead)}w · ${session.wpm} wpm",
+            Text(if (session.isComic) "Comic" else "${formatNumber(session.wordsRead)}w · ${session.wpm} wpm",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline, fontSize = 10.sp)
         }

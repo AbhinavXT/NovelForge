@@ -75,6 +75,9 @@ internal fun NovelHeader(
     estimatedTimeToFinish: String? = null,
     onToggleLibrary: () -> Unit,
     onStartReading: () -> Unit,
+    onReimport: () -> Unit = {},
+    reimporting: Boolean = false,
+    hasProgress: Boolean = false,
     onDownloadAll: () -> Unit,
     onDownloadNext: (count: Int?) -> Unit
 ) {
@@ -225,6 +228,20 @@ internal fun NovelHeader(
                             }
                         }
 
+                        if (novel.contentType == "MANGA") {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "Comic",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+
                         // Opening still works; the text comes back from the
                         // file first, which is why the first open is slower.
                         if (isArchived) {
@@ -311,13 +328,22 @@ internal fun NovelHeader(
                     }
                 }
 
+                // A comic without its page files (restored or synced) cannot be read until re-imported.
+                val needsReimport = isArchived && novel.contentType == "MANGA"
                 Button(
-                    onClick = onStartReading,
-                    enabled = novel.chapters.isNotEmpty(),
+                    onClick = if (needsReimport) onReimport else onStartReading,
+                    enabled = if (needsReimport) !reimporting else novel.chapters.isNotEmpty(),
                     modifier = if (isLocalNovel || !AppConfig.ONLINE_SOURCES_ENABLED)
                         Modifier.fillMaxWidth() else Modifier.weight(1f)
                 ) {
-                    Text("Read")
+                    Text(
+                        when {
+                            needsReimport && reimporting -> "Re-importing..."
+                            needsReimport -> "Re-import file"
+                            hasProgress -> "Continue"
+                            else -> "Read"
+                        }
+                    )
                 }
             }
 

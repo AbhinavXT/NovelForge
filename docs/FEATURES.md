@@ -611,6 +611,49 @@ Any novel can leave the same way it came in. Library → long-press a novel → 
 
 Only downloaded chapters are exported (the export works fully offline). Chapters stream into the file one at a time, so exporting a 2,000-chapter novel doesn't strain memory. And it round-trips: an exported EPUB re-imports into NovelForge with the same chapters, text, and cover - useful for archiving before pruning downloads, or for moving a book to a dedicated e-reader.
 
+### Comics in the library
+
+Comics sit in the same library as books, with a "Comic" badge on the cover and in the list. A type filter above the status chips (All, Books, Comics) narrows the shelf and combines with the status chips, search and categories. Everything is read from files on your phone. There are no web comic sources.
+
+#### Importing
+
+Library -> + -> "Import books or comics" takes these files along with EPUBs:
+
+- **CBZ and ZIP.**
+- **CBR** (RAR and RAR5) and **CB7**.
+- **Image-only EPUBs**, and fixed-layout EPUBs. A fixed-layout EPUB becomes a comic only when at least half its pages are just an image. An illustrated light novel stays a text book.
+
+Library -> + -> "Import comic folder" turns a folder of page images into one comic. Pages are put in natural order (page 2 before page 10), and subfolders become chapters. Page images can be JPEG, PNG, WebP, GIF or BMP. Other files, including AVIF images, are skipped. Password-protected archives aren't supported.
+
+If the file has a ComicInfo.xml, NovelForge uses it for the book's title (the series name, else the title), the author (writer), the description (summary), the cover (the page marked as front cover), and a right-to-left setting (manga) to open the comic in right-to-left paging.
+
+Pages are copied into the app's storage, so the original file can be kept or deleted afterwards. Storage settings list the space comic pages use.
+
+#### Reading
+
+The reader has four layouts. Tap the settings button in the reader to switch; each book remembers its own.
+
+- **Webtoon scroll.** One long vertical strip. This is the default.
+- **Paged, right to left** (manga).
+- **Paged, left to right.**
+- **Two-page spread.** Shows two pages side by side, with its own direction (right to left or left to right). Options: show the cover alone, and shift the pairing by one page when pairs come out misaligned. A double-page image always stands alone, and pairs never cross a chapter. Spreads are used in landscape or on a screen at least 600 dp wide; otherwise pages show one at a time in the same direction.
+
+"Set as default for new comics" in the same sheet makes the current layout the default for comics you import later. A ComicInfo.xml right-to-left setting overrides it for that comic.
+
+Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and double-tap again to zoom out. In paged layouts the left and right thirds of the screen turn the page (swapped for right to left); in webtoon scroll the top and bottom thirds scroll. The middle third shows or hides the controls. With tap zones set to Off, every tap toggles the controls. If volume-key navigation is on in settings, volume up goes back and volume down goes forward. The status and navigation bars are hidden while you read and come back with the controls.
+
+Your place is saved by chapter and page, with the scroll position in webtoon mode. The book's page shows Continue Reading and opens there.
+
+#### What is hidden for comics
+
+Features that work on text are hidden: translation, the story so far, the codex, audio export and voices, highlights export, EPUB export, and archiving.
+
+#### Backup, sync and stats
+
+- **Backup.** The backup keeps each comic's entry, progress and reader settings, but not its pages. Restoring on the same phone keeps pages that are still there. A comic whose pages are gone shows **Re-import file** on its page. Pick the original file, or for a comic made from a folder, the same folder, and it is rebuilt with your progress intact.
+- **Sync.** Progress and reading position sync like a book's, between devices that have each imported the same file. Pages don't sync, and a comic is never added to another device by sync.
+- **Stats.** Time spent reading a comic counts in your reading time and chapters. It is left out of the words-per-minute figure, which comes from text books only.
+
 ---
 
 ## Translation

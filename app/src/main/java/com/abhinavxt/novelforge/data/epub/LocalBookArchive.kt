@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.room.withTransaction
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ChapterEntity
+import com.abhinavxt.novelforge.data.database.ContentType
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -54,6 +55,9 @@ class LocalBookArchive(
         /** Online books re-download instead; there is no file to come back from. */
         data object NotLocal : ArchiveResult
 
+        /** Comics hold page images, not text; there is nothing to archive. */
+        data object NotText : ArchiveResult
+
         /** The book never recorded where its file is, so archiving it would lose it. */
         data object NoFile : ArchiveResult
 
@@ -76,6 +80,9 @@ class LocalBookArchive(
         data object NothingToRestore : RestoreResult
         data object NotLocal : RestoreResult
 
+        /** Comics hold page images, not text; there is nothing to restore. */
+        data object NotText : RestoreResult
+
         /** No file is recorded for this book; ask the user to locate it. */
         data object NeedsFile : RestoreResult
 
@@ -93,6 +100,7 @@ class LocalBookArchive(
     suspend fun archive(novelId: String): ArchiveResult = withContext(Dispatchers.IO) {
         lock.withLock {
             val novel = novelDao.getNovelById(novelId) ?: return@withLock ArchiveResult.NotFound
+            if (novel.contentType == ContentType.MANGA) return@withLock ArchiveResult.NotText
             if (novel.source != LOCAL_SOURCE) return@withLock ArchiveResult.NotLocal
             if (novel.archivedAt != null) return@withLock ArchiveResult.AlreadyArchived
             val uri = novel.sourceUri?.let(Uri::parse) ?: return@withLock ArchiveResult.NoFile
@@ -158,6 +166,7 @@ class LocalBookArchive(
     ): RestoreResult = withContext(Dispatchers.IO) {
         lock.withLock {
             val novel = novelDao.getNovelById(novelId) ?: return@withLock RestoreResult.NotFound
+            if (novel.contentType == ContentType.MANGA) return@withLock RestoreResult.NotText
             if (novel.source != LOCAL_SOURCE) return@withLock RestoreResult.NotLocal
 
             val rows = chapterDao.getChaptersForNovelOnce(novelId)
@@ -359,7 +368,8 @@ class LocalBookArchive(
                 // Archived, removed or changed source since the list was read.
                 ArchiveResult.AlreadyArchived,
                 ArchiveResult.NotFound,
-                ArchiveResult.NotLocal -> summary
+                ArchiveResult.NotLocal,
+                ArchiveResult.NotText -> summary
             }
         }
         onProgress(ids.size, ids.size)

@@ -17,6 +17,12 @@ import android.provider.OpenableColumns
 enum class DocumentFormat {
     EPUB,
     TEXT,
+
+    /** A comic book archive (.cbz, or a .zip of page images); imported as a manga book. */
+    CBZ,
+
+    /** A RAR comic archive (.cbr, RAR4 or RAR5) or 7z comic archive (.cb7); read with libarchive. */
+    COMIC_ARCHIVE,
     MARKDOWN,
 
     /**
@@ -43,6 +49,15 @@ enum class DocumentFormat {
             "application/epub+zip",
             "text/plain",
             "text/markdown",
+            "application/vnd.comicbook+zip",
+            "application/x-cbz",
+            "application/zip",
+            "application/vnd.comicbook-rar",
+            "application/x-cbr",
+            "application/x-rar-compressed",
+            "application/vnd.rar",
+            "application/x-7z-compressed",
+            "application/x-cb7",
             // Providers that cannot classify a file fall back to this. Without
             // it, .epub files on Google Drive are greyed out and unpickable.
             "application/octet-stream"
@@ -67,6 +82,8 @@ enum class DocumentFormat {
                 in MARKDOWN_EXTENSIONS -> MARKDOWN
                 in TEXT_EXTENSIONS -> TEXT
                 "pdf" -> PDF
+                "cbz", "zip" -> CBZ
+                "cbr", "rar", "cb7", "7z" -> COMIC_ARCHIVE
                 else -> UNSUPPORTED
             }
 
@@ -79,6 +96,10 @@ enum class DocumentFormat {
                 "application/epub+zip", "application/x-epub" -> EPUB
                 "text/markdown", "text/x-markdown" -> MARKDOWN
                 "application/pdf" -> PDF
+                "application/vnd.comicbook+zip", "application/x-cbz", "application/zip",
+                "application/x-zip-compressed" -> CBZ
+                "application/vnd.comicbook-rar", "application/x-cbr", "application/x-rar-compressed",
+                "application/vnd.rar", "application/x-7z-compressed", "application/x-cb7" -> COMIC_ARCHIVE
                 null -> UNSUPPORTED
                 else -> if (mime.startsWith("text/")) TEXT else UNSUPPORTED
             }

@@ -5,10 +5,12 @@ import android.net.Uri
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.NovelEntity
+import com.abhinavxt.novelforge.data.manga.MangaImporter
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
 
@@ -25,6 +27,12 @@ class EpubImporter(
     private val parser = EpubParser(context)
     private val oldParser = EpubParser(context, blockquoteBreaks = false)
     private val formatting = BookFormattingStore(context, database)
+
+    companion object {
+        /** Only a finished comic import ends the import; a comic-path Error falls back to text. */
+        internal fun shortCircuits(result: ImportResult?): Boolean =
+            result is ImportResult.Success || result is ImportResult.Duplicate
+    }
 
     /**
      * Import result sealed class
@@ -80,6 +88,14 @@ class EpubImporter(
         val sourceUri = if (rememberSource) uri.toString() else null
         val format = DocumentFormat.detect(context, uri)
 
+        // Comics have their own pipeline (it hashes while copying the file).
+        if (format == DocumentFormat.CBZ) {
+            return@withContext MangaImporter(context, database).importCbz(uri, sourceUri)
+        }
+        if (format == DocumentFormat.COMIC_ARCHIVE) {
+            return@withContext MangaImporter(context, database).importArchive(uri, sourceUri)
+        }
+
         // Hash only what we would actually import — hashing a PDF we are
         // about to reject reads the whole file to learn nothing.
         val contentHash = when (format) {
@@ -105,19 +121,47 @@ class EpubImporter(
             }
         }
 
+        // An EPUB is copied once; the same copy feeds the comic probe and, if the
+        // book is not a comic, the text parse.
+        var tempEpub: File? = null
+        try {
+            if (format == DocumentFormat.EPUB) {
+                tempEpub = copyToTemp(uri)
+                val comic = tempEpub?.let { importAsComic(it, uri, sourceUri, contentHash) }
+                if (comic != null) {
+                    if (shortCircuits(comic)) return@withContext comic
+                    Logger.e("EpubImporter", "Comic import failed, importing as text: $comic")
+                }
+            }
+            importText(uri, format, tempEpub, sourceUri, contentHash, archived)
+        } finally {
+            tempEpub?.delete()
+        }
+    }
+
+    private suspend fun importText(
+        uri: Uri,
+        format: DocumentFormat,
+        tempEpub: File?,
+        sourceUri: String?,
+        contentHash: String?,
+        archived: Boolean
+    ): ImportResult {
         when (format) {
-            DocumentFormat.PDF -> return@withContext ImportResult.Error(
+            DocumentFormat.PDF -> return ImportResult.Error(
                 "PDF isn't supported. PDFs store page layout rather than text, " +
                         "so the result reads poorly. Converting to EPUB first " +
                         "(Calibre does this well) gives a much better import."
             )
-            DocumentFormat.UNSUPPORTED -> return@withContext ImportResult.Error(
+            DocumentFormat.UNSUPPORTED -> return ImportResult.Error(
                 "Unsupported file type. Supported: .epub, .txt, .md"
             )
             else -> Unit
         }
 
-        when (val parsed = parseDocument(uri, format)) {
+        val parseResult = if (tempEpub != null) parseEpub(parser) { FileInputStream(tempEpub) }
+        else parseDocument(uri, format)
+        return when (val parsed = parseResult) {
             is ParseResult.Failed -> ImportResult.Error(parsed.message)
             is ParseResult.Parsed -> try {
                 persist(parsed.book, sourceUri, contentHash, archived = archived && sourceUri != null)
@@ -129,6 +173,44 @@ class EpubImporter(
             }
         }
     }
+
+    private fun copyToTemp(uri: Uri): File? {
+        val temp = File(context.cacheDir, "epub_probe_${UUID.randomUUID()}.epub")
+        return try {
+            val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(temp).use { out -> input.copyTo(out) }
+                true
+            } ?: false
+            if (copied) temp else { temp.delete(); null }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            temp.delete(); throw e
+        } catch (e: Exception) {
+            temp.delete(); null
+        }
+    }
+
+    /**
+     * Probes the copied EPUB (container, OPF and spine only) and imports it as a comic when
+     * it is one. Null means "not a comic": the caller carries on with the text import.
+     */
+    private suspend fun importAsComic(temp: File, uri: Uri, sourceUri: String?, contentHash: String?): ImportResult? {
+        return try {
+            val probe = java.util.zip.ZipFile(temp).use {
+                com.abhinavxt.novelforge.data.manga.MangaEpubProbe.probe(it)
+            } ?: return null
+            val fallback = DocumentFormat.displayName(context, uri).substringBeforeLast('.').ifBlank { "Comic" }
+            MangaImporter(context, database).importEpubComic(temp, probe, contentHash, sourceUri, fallback)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.e("EpubImporter", "Comic probe failed, importing as text", e)
+            null
+        }
+    }
+
+    /** Import a folder of comic images picked with the folder picker (a tree URI). */
+    suspend fun importComicFolder(treeUri: Uri): ImportResult =
+        MangaImporter(context, database).importFolder(treeUri)
 
     /** Outcome of turning a file into an [EpubBook] without saving anything. */
     sealed interface ParseResult {
@@ -156,13 +238,25 @@ class EpubImporter(
             DocumentFormat.TEXT -> parseTextLike(uri, markdown = false)
             DocumentFormat.MARKDOWN -> parseTextLike(uri, markdown = true)
             DocumentFormat.PDF,
+            DocumentFormat.CBZ,
+            DocumentFormat.COMIC_ARCHIVE,
             DocumentFormat.UNSUPPORTED ->
                 ParseResult.Failed("Unsupported file type. Supported: .epub, .txt, .md")
         }
     }
 
-    private fun parseEpub(uri: Uri, parser: EpubParser): ParseResult = try {
-        val epub = parser.parse(uri)
+    private fun parseEpub(uri: Uri, parser: EpubParser): ParseResult =
+        parseEpub(parser) { context.contentResolver.openInputStream(uri) }
+
+    private fun parseEpub(parser: EpubParser, open: () -> java.io.InputStream?): ParseResult = try {
+        val epub = try {
+            open()?.use { parser.parseEpub(it) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.e("EpubImporter", "Error parsing EPUB", e)
+            null
+        }
         when {
             epub == null -> ParseResult.Failed(
                 "Failed to parse EPUB file. The file may be corrupted or in an unsupported format."
@@ -289,6 +383,7 @@ class EpubImporter(
             source = "local", // Mark as local source
             status = "Completed", // Imported documents are complete by definition
             totalChapters = epub.chapters.size,
+            previousTotalChapters = epub.chapters.size,
             addedToLibraryAt = System.currentTimeMillis(),
             lastUpdatedAt = System.currentTimeMillis(),
             sourceUri = sourceUri,
@@ -364,6 +459,9 @@ class EpubImporter(
         if (coverFile.exists()) {
             coverFile.delete()
         }
+
+        // Comic pages (no-op for text books).
+        MangaImporter.deleteBookFiles(context, novelId)
 
         // Database cleanup is handled by NovelRepository.removeFromLibrary()
     }

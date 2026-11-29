@@ -70,6 +70,13 @@ fun LibraryStorageSection(storage: LibraryStorage) {
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium
             )
+            usage?.takeIf { it.comicBytes > 0 }?.let {
+                Text(
+                    text = "Comic pages: ${formatSize(it.comicBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             usage?.takeIf { it.reclaimableBytes >= MIN_WORTH_MENTIONING }?.let {
                 Text(
                     text = "At least ${formatSize(it.reclaimableBytes)} can be " +

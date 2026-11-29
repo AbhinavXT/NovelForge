@@ -40,7 +40,8 @@ data class Novel(
     val description: String,
     val source: String,
     val status: String,       // "Ongoing", "Completed", "Hiatus"
-    val chapters: List<Chapter>
+    val chapters: List<Chapter>,
+    val contentType: String = "NOVEL"   // "NOVEL" or "MANGA"
 )
 
 // We call it NovelPreview because this is the summary shown in search results.

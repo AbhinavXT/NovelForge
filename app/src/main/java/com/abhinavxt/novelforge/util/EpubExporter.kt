@@ -58,6 +58,8 @@ object EpubExporter {
             val downloaded = repository.getChaptersOnce(novelId)
                 .filter { it.isDownloaded }
                 .sortedBy { it.number }
+            // A comic has page images, not text: nothing to put in an EPUB.
+            if (novel.contentType == "MANGA") return@withContext ExportResult.Empty
             if (downloaded.isEmpty()) return@withContext ExportResult.Empty
 
             // Cover: only local files (EPUB-imported or cached covers).

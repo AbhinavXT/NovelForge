@@ -1,6 +1,6 @@
 // ── Version ──────────────────────────────────────────────────────────────
 // Single source of truth. Edit this line only.
-val appVersionName = "2.12.0"
+val appVersionName = "2.13.0"
 
 /**
  * major.minor.patch -> major*10000 + minor*100 + patch
@@ -169,6 +169,7 @@ dependencies {
     // okhttp comes in through :source-api, which declares it as `api`.
     // Don't redeclare it here — one declaration, catalog-owned.
     implementation(libs.jsoup)
+    implementation(libs.libarchive)
     implementation(libs.coil.compose)
     implementation(libs.gson)
     // Translation: Claude through the official SDK, and Google's offline translator.

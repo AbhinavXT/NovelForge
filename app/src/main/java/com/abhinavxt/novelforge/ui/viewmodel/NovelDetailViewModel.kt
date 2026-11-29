@@ -59,6 +59,50 @@ class NovelDetailViewModel(
         .map { novelId in it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    /** True while a comic is being rebuilt from its file. */
+    private val _reimporting = MutableStateFlow(false)
+    val reimporting: StateFlow<Boolean> = _reimporting.asStateFlow()
+
+    /** One-shot result text for a toast after "Re-import file". */
+    private val _reimportMessages = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val reimportMessages: kotlinx.coroutines.flow.SharedFlow<String> = _reimportMessages
+
+    /** Re-import failures, shown in a dialog so they are not missed. */
+    private val _reimportErrors = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val reimportErrors: kotlinx.coroutines.flow.SharedFlow<String> = _reimportErrors
+
+    /**
+     * Rebuilds an archived comic's pages (restored from a backup or synced from another device)
+     * from [uri], or from the stored source file when [uri] is null.
+     */
+    suspend fun reimportKind(): com.abhinavxt.novelforge.data.manga.MangaImporter.Companion.ReimportKind =
+        com.abhinavxt.novelforge.data.manga.MangaImporter(appContext).reimportKind(novelId)
+
+    /** [isFolder] true rebuilds a folder-imported comic from the picked folder tree. */
+    fun reimportComic(uri: android.net.Uri?, isFolder: Boolean = false) {
+        if (_reimporting.value) return
+        _reimporting.value = true
+        viewModelScope.launch {
+            val result = try {
+                val importer = com.abhinavxt.novelforge.data.manga.MangaImporter(appContext)
+                if (isFolder && uri != null) importer.reextractFolder(novelId, uri) else importer.reextract(novelId, uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                com.abhinavxt.novelforge.data.epub.EpubImporter.ImportResult.Error("Re-import failed: ${e.message ?: "unknown error"}")
+            }
+            _reimporting.value = false
+            when (result) {
+                is com.abhinavxt.novelforge.data.epub.EpubImporter.ImportResult.Success -> {
+                    _reimportMessages.tryEmit("Comic restored")
+                    loadNovel()
+                }
+                is com.abhinavxt.novelforge.data.epub.EpubImporter.ImportResult.Error -> _reimportErrors.tryEmit(result.message)
+                else -> _reimportErrors.tryEmit("Could not re-import this file")
+            }
+        }
+    }
+
     private val _uiState = MutableStateFlow<NovelDetailUiState>(NovelDetailUiState.Loading)
     val uiState: StateFlow<NovelDetailUiState> = _uiState.asStateFlow()
 
@@ -126,6 +170,10 @@ class NovelDetailViewModel(
      */
     private val _newChapterCount = MutableStateFlow(0)
     val newChapterCount: StateFlow<Int> = _newChapterCount.asStateFlow()
+
+    /** True once the book has saved reading progress; the Read button then says Continue. */
+    private val _hasProgress = MutableStateFlow(false)
+    val hasProgress: StateFlow<Boolean> = _hasProgress.asStateFlow()
 
     init {
         loadNovel()
@@ -318,12 +366,13 @@ class NovelDetailViewModel(
     /**
      * Load reading progress so the chapter list can auto-scroll to where the user left off.
      */
-    private fun loadReadingProgress() {
+    fun loadReadingProgress() {
         viewModelScope.launch {
             try {
                 val progress = repository.getReadingProgress(novelId)
                 if (progress != null) {
                     _currentReadingChapterId.value = progress.currentChapterId
+                    _hasProgress.value = true
                     Logger.d("NovelDetailVM", "Reading progress: chapter=${progress.currentChapterId}")
                 }
             } catch (e: Exception) {
@@ -340,6 +389,8 @@ class NovelDetailViewModel(
      * totalChapters and previousTotalChapters in NovelEntity.
      */
     private fun loadNewChapterCount() {
+        // Local imports never gain chapters; books imported before this fix carry a stale 0 baseline.
+        if (isLocalNovel) return
         viewModelScope.launch {
             try {
                 _newChapterCount.value = repository.getNewChapterCount(novelId)

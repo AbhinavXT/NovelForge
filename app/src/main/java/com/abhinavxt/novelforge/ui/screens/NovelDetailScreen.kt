@@ -26,6 +26,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +77,58 @@ fun NovelDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val isArchived by viewModel.isArchived.collectAsState()
+    val reimporting by viewModel.reimporting.collectAsState()
+    val screenContext = androidx.compose.ui.platform.LocalContext.current
+    // Re-import of a comic whose pages are missing: pick the original file.
+    val reimportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) viewModel.reimportComic(uri) }
+    // Comics imported from a folder are rebuilt from the same folder.
+    val reimportFolderLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri -> if (uri != null) viewModel.reimportComic(uri, isFolder = true) }
+    var showReimportChoice by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val reimportScope = androidx.compose.runtime.rememberCoroutineScope()
+    if (showReimportChoice) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showReimportChoice = false },
+            title = { androidx.compose.material3.Text("Re-import comic") },
+            text = { androidx.compose.material3.Text("Was this comic imported from a file or from a folder?") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showReimportChoice = false
+                    reimportLauncher.launch(arrayOf("*/*"))
+                }) { androidx.compose.material3.Text("File") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showReimportChoice = false
+                    reimportFolderLauncher.launch(null)
+                }) { androidx.compose.material3.Text("Folder") }
+            }
+        )
+    }
+    var reimportError by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    reimportError?.let { msg ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { reimportError = null },
+            title = { androidx.compose.material3.Text("Could not re-import") },
+            text = { androidx.compose.material3.Text(msg) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { reimportError = null }) {
+                    androidx.compose.material3.Text("OK")
+                }
+            }
+        )
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.reimportErrors.collect { reimportError = it }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.reimportMessages.collect {
+            android.widget.Toast.makeText(screenContext, it, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
 
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication
     var showTranslation by remember { mutableStateOf(false) }
@@ -126,6 +179,16 @@ fun NovelDetailScreen(
     val availableVoices by ttsManager.availableVoices.collectAsState()
     val currentVoice by ttsManager.currentVoice.collectAsState()
     val currentReadingChapterId by viewModel.currentReadingChapterId.collectAsState()
+    val hasProgress by viewModel.hasProgress.collectAsState()
+    // Progress changes in the reader; pick it up when returning to this page.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) viewModel.loadReadingProgress()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showModelDownloadDialog by remember { mutableStateOf(false) }
@@ -180,8 +243,11 @@ fun NovelDetailScreen(
                     )
                 }
 
+                // Translate, story recap and codex read chapter text; a comic has none.
+                val isComic = (uiState as? NovelDetailUiState.Success)?.novel?.contentType == "MANGA"
+
                 // Translation — only for a library book, whose row holds the switch
-                if ((uiState as? NovelDetailUiState.Success)?.isInLibrary == true) {
+                if (!isComic && (uiState as? NovelDetailUiState.Success)?.isInLibrary == true) {
                     IconButton(onClick = { showTranslation = true }) {
                         Icon(
                             imageVector = Icons.Default.Translate,
@@ -190,7 +256,7 @@ fun NovelDetailScreen(
                     }
                 }
 
-                if (storyAvailable && (uiState as? NovelDetailUiState.Success)?.isInLibrary == true) {
+                if (!isComic && storyAvailable && (uiState as? NovelDetailUiState.Success)?.isInLibrary == true) {
                     IconButton(onClick = { showStory = true }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Notes,
@@ -200,11 +266,13 @@ fun NovelDetailScreen(
                 }
 
                 // Character Codex — who's who, spoiler-safe
-                IconButton(onClick = onCodexClick) {
-                    Icon(
-                        imageVector = Icons.Default.Groups,
-                        contentDescription = "Character codex"
-                    )
+                if (!isComic) {
+                    IconButton(onClick = onCodexClick) {
+                        Icon(
+                            imageVector = Icons.Default.Groups,
+                            contentDescription = "Character codex"
+                        )
+                    }
                 }
             }
         }
@@ -256,6 +324,16 @@ fun NovelDetailScreen(
                         },
                         isLocalNovel = state.isLocalNovel,
                         isArchived = isArchived,
+                        reimporting = reimporting,
+                        onReimport = {
+                            reimportScope.launch {
+                                when (viewModel.reimportKind()) {
+                                    com.abhinavxt.novelforge.data.manga.MangaImporter.Companion.ReimportKind.FILE ->
+                                        reimportLauncher.launch(arrayOf("*/*"))
+                                    else -> showReimportChoice = true
+                                }
+                            }
+                        },
                         downloadState = downloadState,
                         downloadingChapters = allDownloadingChapters,
                         exportingChapters = exportingChapters,
@@ -296,6 +374,7 @@ fun NovelDetailScreen(
                         },
                         onShowModelDownload = { showModelDownloadDialog = true },
                         currentReadingChapterId = currentReadingChapterId,
+                        hasProgress = hasProgress,
                         estimatedTimeToFinish = estimatedTimeToFinish,
                         m4bBuildState = m4bBuildState,
                         onGenerateM4B = { viewModel.generateM4BAudiobook() },
