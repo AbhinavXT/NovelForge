@@ -337,7 +337,8 @@ object PluginManager {
             when {
                 p.sha256 == null -> settle(p, true)?.let { sources += it }
                 cached != null -> settle(p, cached == p.sha256)?.let { sources += it }
-                offMain -> settle(p, hashOnDisk(scriptFile(p)) == p.sha256)?.let { sources += it }
+                // Bundled scripts are small and ship in the APK: never leave Browse/Search with zero sources.
+                offMain || p.repo == BUNDLED -> settle(p, hashOnDisk(scriptFile(p)) == p.sha256)?.let { sources += it }
                 else -> deferred += p
             }
         }

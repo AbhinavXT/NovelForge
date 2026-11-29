@@ -300,4 +300,12 @@ class PluginTrustRound2Test {
             PluginManager.deferHashingFromMain = true
         }
     }
+
+    @Test
+    fun `empty hash cache still registers bundled plugins immediately`() {
+        File(pluginDir, "script_hashes.json").delete()
+        reinit()
+        // No awaitInitForTests: a Browse/Search opened right now must find a source.
+        assertTrue(SourceManager.getDefaultSource() is JsPluginSource)
+    }
 }
