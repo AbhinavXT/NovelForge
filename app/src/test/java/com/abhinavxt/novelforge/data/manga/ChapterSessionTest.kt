@@ -1,0 +1,228 @@
+package com.abhinavxt.novelforge.data.manga
+
+import android.app.Application
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.ChapterEntity
+import com.abhinavxt.novelforge.data.database.NovelEntity
+import com.abhinavxt.novelforge.data.model.Novel
+import com.abhinavxt.novelforge.data.model.NovelPreview
+import com.abhinavxt.novelforge.data.source.PageRequest
+import com.abhinavxt.novelforge.data.source.PageSource
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class ChapterSessionTest {
+    private val context = ApplicationProvider.getApplicationContext<Application>()
+    private lateinit var db: AppDatabase
+    private lateinit var filesDir: File
+    private val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 1, 2)
+    private val resolves = AtomicInteger()
+    private var pageCount = 12
+
+    private val source = object : PageSource {
+        override val id = "fake"
+        override val name = "Fake"
+        override val baseUrl = "https://x"
+        override suspend fun search(query: String) = emptyList<NovelPreview>()
+        override suspend fun getPopular(page: Int) = emptyList<NovelPreview>()
+        override suspend fun getNovelDetails(novelUrl: String): Novel? = null
+        override suspend fun getChapterContent(chapterUrl: String): String? = null
+        override suspend fun getChapterPages(chapterUrl: String): List<PageRequest>? {
+            val g = resolves.incrementAndGet()
+            return (1..pageCount).map { PageRequest("https://img/g$g/$it.jpg") }
+        }
+    }
+
+    @Before
+    fun setUp() {
+        RemoteChapterDownloader.resetLocksForTests()
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        filesDir = java.nio.file.Files.createTempDirectory("cs").toFile()
+        runBlocking {
+            db.novelDao().insertNovel(NovelEntity("n", "Book", "", null, "", "fake", "", 1))
+            db.chapterDao().insertChapters(listOf(ChapterEntity("c1", "n", 1, "One", "ch/1")))
+        }
+    }
+
+    @After
+    fun tearDown() {
+        RemoteChapterDownloader.resetLocksForTests()
+        db.close()
+        filesDir.deleteRecursively()
+    }
+
+    private fun d(http: ImageHttp) = RemoteChapterDownloader(filesDir, db, { source }, http, { 1 to 1 }, 1024)
+
+    private fun pageNo(r: PageRequest) = r.url.substringAfterLast('/').removeSuffix(".jpg").toInt()
+
+    private suspend fun until(what: String, cond: () -> Boolean) = withTimeout(10_000) { while (!cond()) delay(5) }
+
+    private val ok = ImageHttp { _, dest, _ -> dest.writeBytes(jpeg); ImageResult(200) }
+
+    @Test
+    fun pageListIsExposedBeforeAnyImage() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val s = d { _, dest, _ -> gate.await(); dest.writeBytes(jpeg); ImageResult(200) }.open("n", "c1", "ch/1")
+        until("list") { s.pages.value.size == 12 }
+        assertTrue(s.pages.value.none { it is PageLoad.Ready })
+        assertEquals(SessionStatus.LOADING, s.status.value)
+        gate.complete(Unit)
+        assertEquals(SessionStatus.COMPLETE, s.await())
+        assertTrue(s.pages.value.all { it is PageLoad.Ready })
+        s.release()
+    }
+
+    @Test
+    fun fetchOrderFollowsFocusForwardFirst() = runBlocking {
+        val order = CopyOnWriteArrayList<Int>()
+        val gate = CompletableDeferred<Unit>()
+        val s = d { req, dest, _ ->
+            order += pageNo(req)
+            if (order.size <= 3) gate.await()
+            dest.writeBytes(jpeg); ImageResult(200)
+        }.open("n", "c1", "ch/1")
+        until("first three") { order.size == 3 }
+        assertEquals(setOf(1, 2, 3), order.toSet())
+        s.focus(8) // 0-based: page 9
+        gate.complete(Unit)
+        s.await()
+        // Focus is page 9: 9, 10 (ahead) and 8 (behind, double distance) start first, then 11, 12, then 7 and back.
+        assertEquals(setOf(9, 10, 8), order.toList().drop(3).take(3).toSet())
+        assertEquals(listOf(11, 12, 7, 6, 5, 4), order.toList().drop(6))
+        s.release()
+    }
+
+    @Test
+    fun failedPageDoesNotFailOthersAndRetryCompletes() = runBlocking {
+        var broken = true
+        val s = d { req, dest, _ ->
+            if (pageNo(req) == 2 && broken) ImageResult(500) else { dest.writeBytes(jpeg); ImageResult(200) }
+        }.open("n", "c1", "ch/1")
+        assertEquals(SessionStatus.INCOMPLETE, s.await())
+        assertEquals(11, s.pages.value.count { it is PageLoad.Ready })
+        assertTrue(s.pages.value[1] is PageLoad.Failed)
+        assertTrue(db.mangaPageDao().pagesForChapter("c1").isEmpty())
+        broken = false
+        s.retry(1)
+        until("complete") { s.status.value == SessionStatus.COMPLETE }
+        assertEquals(12, db.mangaPageDao().pagesForChapter("c1").size)
+        assertTrue(db.chapterDao().isDownloaded("c1")!!)
+        s.release()
+    }
+
+    @Test
+    fun readerAndWorkerShareOneSessionAndFetchOnce() = runBlocking {
+        val calls = AtomicInteger()
+        val gate = CompletableDeferred<Unit>()
+        val dl = d { _, dest, _ -> calls.incrementAndGet(); gate.await(); dest.writeBytes(jpeg); ImageResult(200) }
+        val s = dl.open("n", "c1", "ch/1")
+        val worker = async { dl.download("n", "c1", "ch/1") }
+        until("loading") { calls.get() == 3 }
+        gate.complete(Unit)
+        assertTrue(worker.await().ok)
+        assertEquals(12, calls.get())
+        assertEquals(1, resolves.get())
+        assertEquals(12, db.mangaPageDao().pagesForChapter("c1").size)
+        s.release()
+    }
+
+    @Test
+    fun lastReaderLeavingStopsFetching() = runBlocking {
+        val calls = AtomicInteger()
+        val gate = CompletableDeferred<Unit>()
+        val dl = d { _, dest, _ -> calls.incrementAndGet(); gate.await(); dest.writeBytes(jpeg); ImageResult(200) }
+        val s = dl.open("n", "c1", "ch/1")
+        until("started") { calls.get() == 3 }
+        s.release()
+        delay(200)
+        gate.complete(Unit)
+        delay(200)
+        assertEquals(3, calls.get())
+        assertTrue(db.mangaPageDao().pagesForChapter("c1").isEmpty())
+        assertFalse(db.chapterDao().isDownloaded("c1")!!)
+    }
+
+    @Test
+    fun workerHeldSessionSurvivesReaderLeaving() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val dl = d { _, dest, _ -> calls.incrementAndGet(); gate.await(); dest.writeBytes(jpeg); ImageResult(200) }
+        val s = dl.open("n", "c1", "ch/1")
+        val worker = async { dl.download("n", "c1", "ch/1") }
+        until("started") { calls.get() == 3 }
+        s.release()
+        delay(100)
+        gate.complete(Unit)
+        assertTrue(worker.await().ok)
+        assertEquals(12, db.mangaPageDao().pagesForChapter("c1").size)
+    }
+
+    @Test
+    fun reopenReusesPagesOnDisk() = runBlocking {
+        val calls = AtomicInteger()
+        val stopAfter = CompletableDeferred<Unit>()
+        val dl = d { _, dest, _ ->
+            if (calls.incrementAndGet() > 3) stopAfter.await()
+            dest.writeBytes(jpeg); ImageResult(200)
+        }
+        val s = dl.open("n", "c1", "ch/1")
+        until("three ready") { s.pages.value.count { it is PageLoad.Ready } == 3 }
+        s.release()
+        delay(200)
+        val s2 = d(ok).open("n", "c1", "ch/1")
+        until("resumed") { s2.pages.value.size == 12 }
+        assertEquals(SessionStatus.COMPLETE, s2.await())
+        s2.release()
+    }
+
+    @Test
+    fun deleteDuringLoadLeavesNothing() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val dl = d { _, dest, _ -> calls.incrementAndGet(); gate.await(); dest.writeBytes(jpeg); ImageResult(200) }
+        val s = dl.open("n", "c1", "ch/1")
+        until("started") { calls.get() == 3 }
+        dl.delete("n", "c1")
+        gate.complete(Unit)
+        delay(100)
+        assertEquals(3, calls.get())
+        assertEquals(SessionStatus.FAILED, s.status.value)
+        assertTrue(db.mangaPageDao().pagesForChapter("c1").isEmpty())
+        assertFalse(File(filesDir, "manga/n").exists())
+        s.release()
+    }
+
+    @Test
+    fun userRetryReArmsOneMoreReResolve() = runBlocking {
+        // Page 3 expires in generations 1 and 2 (two expiries -> Failed), then works in generation 3.
+        val s = d { req, dest, _ ->
+            val gen = req.url.substringAfter("/g").substringBefore('/').toInt()
+            if (pageNo(req) == 3 && gen < 3) ImageResult(403) else { dest.writeBytes(jpeg); ImageResult(200) }
+        }.open("n", "c1", "ch/1")
+        assertEquals(SessionStatus.INCOMPLETE, s.await())
+        assertEquals(2, resolves.get())
+        s.retry(null)
+        until("complete") { s.status.value == SessionStatus.COMPLETE }
+        assertEquals(3, resolves.get())
+        s.release()
+    }
+}
