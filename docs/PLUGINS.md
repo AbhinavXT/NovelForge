@@ -208,6 +208,42 @@ repo served through `raw.githubusercontent.com` or GitHub Pages works as-is.
 The `id` in the index must match the `id` the script exports. When the
 index's `version` is higher than the installed one, the app offers an update.
 
+### Index fields the app reads
+
+Besides the fields above, an entry may carry:
+
+- `sha256`: lowercase hex SHA-256 of the script. Without it (or when the index is
+  served over plain `http`) the install is shown as "not verified against a
+  repository checksum". With it, a download that does not match is rejected.
+- `nsfw`: `true` hides the plugin until the user turns on **Show NSFW**.
+- `api`: the host API level the plugin needs (an integer, as in the script).
+  Entries that need a newer level than the app supports are not offered.
+
+Other fields are ignored.
+
+## Trust and approval
+
+Plugins run code, so NovelForge decides per origin whether to run one.
+
+- **Trusted without asking:** plugins bundled with the app and plugins from the
+  official repository.
+- **Needs the user's approval:** anything from another repository, and any `.js`
+  file installed by hand. Before it is installed, a dialog shows where it comes
+  from and its SHA-256. Nothing of the script runs until the user accepts.
+- **A changed file stops running.** The approved SHA-256 is remembered; if the
+  file on disk no longer matches, the plugin is disabled until it is
+  reinstalled. A hand-installed file that changed cannot be re-trusted, only
+  reinstalled or removed.
+- **Third-party updates are never automatic.** The background check only
+  notifies; the user taps **Update**, and an update that needs approval asks again.
+- **Switching origin asks first.** An update or reinstall that would replace a
+  plugin with the same `id` from a different repository (or from a file) needs
+  an explicit confirmation. Third-party repositories cannot take the `id` of a
+  bundled or official plugin.
+
+As an author, publish `sha256` for every entry and bump `version` whenever the
+script changes, so users see a verified install and a normal update.
+
 ## Bundled plugins
 
 The app's own sources ship as plugins in `app/src/main/assets/plugins/`,
