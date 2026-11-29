@@ -300,33 +300,36 @@ internal fun NovelDetailContent(
                     }
                 )
 
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text("Bookmarks") },
-                    icon = {
-                        // Show a badge with count when there are bookmarks
-                        if (bookmarkCount > 0) {
-                            BadgedBox(
-                                badge = {
-                                    Badge { Text("$bookmarkCount") }
+                // Comics have no bookmarks; the reader just remembers the page.
+                if (!isComic) {
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        text = { Text("Bookmarks") },
+                        icon = {
+                            // Show a badge with count when there are bookmarks
+                            if (bookmarkCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge { Text("$bookmarkCount") }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Bookmark,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                            ) {
+                            } else {
                                 Icon(
-                                    imageVector = Icons.Default.Bookmark,
+                                    imageVector = Icons.Default.BookmarkBorder,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.BookmarkBorder,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
                         }
-                    }
-                )
+                    )
+                }
             }
         }
 
