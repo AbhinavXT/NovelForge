@@ -1015,6 +1015,9 @@ class NovelRepository(
         novelDao.insertNovel(novel)
     }
 
+    suspend fun markComicChaptersWithoutPagesNotDownloaded(novelId: String) =
+        chapterDao.markComicChaptersWithoutPagesNotDownloaded(novelId)
+
     suspend fun insertChapterForRestore(chapter: ChapterEntity) {
         novelDao.insertChapterReplace(chapter)
     }

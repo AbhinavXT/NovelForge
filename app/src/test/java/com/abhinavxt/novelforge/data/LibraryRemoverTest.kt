@@ -91,4 +91,16 @@ class LibraryRemoverTest {
         }
         assertEquals(listOf(pickedUri), released)
     }
+
+    @Test
+    fun remoteComic_removalDeletesPageFilesAndRows() = runBlocking {
+        val dir = java.io.File(app.filesDir, "manga/mdx_1/r/abc").apply { mkdirs() }
+        java.io.File(dir, "0001.jpg").writeText("x")
+        db.novelDao().insertNovel(novel("mdx_1", null).copy(source = "MangaDex", contentType = "MANGA"))
+        db.mangaPageDao().insertAll(listOf(com.abhinavxt.novelforge.data.database.MangaPageEntity("c1", 0, "mdx_1", "r/abc/0001.jpg", 1, 1)))
+        remover.remove("mdx_1")
+        assertFalse(java.io.File(app.filesDir, "manga/mdx_1").exists())
+        assertTrue(db.mangaPageDao().pagesForNovel("mdx_1").isEmpty())
+        assertTrue(db.novelDao().getAllNovelsOnce().isEmpty())
+    }
 }

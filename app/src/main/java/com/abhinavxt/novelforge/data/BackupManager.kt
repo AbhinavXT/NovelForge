@@ -5,6 +5,7 @@ import android.net.Uri
 import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.database.ContentType
+import com.abhinavxt.novelforge.data.manga.isRemoteComic
 import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.data.database.PronunciationEntry
 import com.abhinavxt.novelforge.data.database.TextReplacementEntity
@@ -425,7 +426,7 @@ class BackupManager(
      */
     /** True for a backed-up comic whose pages are not on this device any more. */
     private suspend fun comicPagesGone(n: NovelBackup): Boolean {
-        if (n.contentType != ContentType.MANGA) return false
+        if (n.contentType != ContentType.MANGA || isRemoteComic(n.id, n.contentType)) return false
         val pages = repository.getMangaPages(n.id)
         val dir = java.io.File(context.filesDir, "manga/${n.id}")
         return restoredComicNeedsReimport(
@@ -522,6 +523,10 @@ class BackupManager(
                     downloadedRestored++
                 }
             }
+
+            // Page files are not backed up: a remote comic's chapters are re-downloadable, not downloaded.
+            backup.novels.filter { isRemoteComic(it.id, it.contentType) }
+                .forEach { repository.markComicChaptersWithoutPagesNotDownloaded(it.id) }
 
             // Restore reading progress
             for (progressBackup in backup.readingProgress) {
