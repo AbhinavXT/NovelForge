@@ -82,4 +82,10 @@ class PluginsViewModelTest {
         assertTrue(listed[0].incompatible)
         assertFalse(listed[1].incompatible)
     }
+
+    @Test
+    fun `removing a repo drops only its error`() {
+        val e = listOf(RepoError("a", "a", "x"), RepoError("b", "b", "y"))
+        assertEquals(listOf(e[1]), PluginsViewModel.withoutRepo(e, "a"))
+    }
 }

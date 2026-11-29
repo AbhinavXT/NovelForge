@@ -204,7 +204,10 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
             .onFailure { _messages.tryEmit(it.message ?: "Invalid URL") }
     }
 
-    fun removeRepo(url: String) = PluginManager.removeRepo(url)
+    fun removeRepo(url: String) {
+        _repoErrors.value = withoutRepo(_repoErrors.value, url)
+        PluginManager.removeRepo(url)
+    }
 
     fun install(entry: RepoPlugin) = track(entry.id) {
         if (entry.incompatible) {
@@ -300,6 +303,8 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
             val url = if (i < 0) it else it.substring(0, i)
             RepoError(url, url.substringAfter("://").substringBefore('/'), if (i < 0) "failed to load" else it.substring(i + 2))
         }
+
+        fun withoutRepo(errors: List<RepoError>, url: String): List<RepoError> = errors.filter { it.url != url }
 
         /** Appends the site host to names shared by several plugins so the rows can be told apart. */
         fun displayName(name: String, site: String, allNames: List<String>): String {
