@@ -88,4 +88,12 @@ class PluginsViewModelTest {
         val e = listOf(RepoError("a", "a", "x"), RepoError("b", "b", "y"))
         assertEquals(listOf(e[1]), PluginsViewModel.withoutRepo(e, "a"))
     }
+
+    @Test
+    fun `names are counted over installed plus all entries, once per id`() {
+        val all = listOf(repo("a").copy(name = "NovelFull"), repo("b").copy(name = "NovelFull"), repo("c").copy(name = "Other"))
+        val names = PluginsViewModel.knownNames(listOf(inst("a").copy(name = "NovelFull")), all)
+        assertEquals(2, names.count { it == "NovelFull" })
+        assertEquals(1, PluginsViewModel.knownNames(listOf(inst("c").copy(name = "Other")), all).count { it == "Other" })
+    }
 }

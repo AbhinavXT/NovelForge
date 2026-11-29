@@ -79,6 +79,15 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
             .combine(PluginManager.installed) { all, _ -> all.map { it.lang }.filter { it.isNotBlank() }.distinct().sorted() }
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** Names of every installed plugin and repository entry (one per id), for telling same-named plugins apart. */
+    val allNames: StateFlow<List<String>> =
+        combine(PluginManager.available, PluginManager.installed) { all, inst -> knownNames(inst, all) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Site of the repository entry or installed plugin with [id], or "" (the pending-install dialog has no site of its own). */
+    fun siteOf(id: String?): String =
+        PluginManager.available.value.find { it.id == id }?.site ?: PluginManager.installed.value.find { it.id == id }?.site ?: ""
+
     /** Untrusted plugins with the action the UI may offer for each. */
     val untrustedItems: StateFlow<List<UntrustedItem>> =
         combine(PluginManager.untrusted, PluginManager.untrustedReasons, PluginManager.available) { plugins, reasons, avail ->
@@ -305,6 +314,9 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         fun withoutRepo(errors: List<RepoError>, url: String): List<RepoError> = errors.filter { it.url != url }
+
+        fun knownNames(installed: List<InstalledPlugin>, all: List<RepoPlugin>): List<String> =
+            (all.associate { it.id to it.name } + installed.associate { it.id to it.name }).values.toList()
 
         /** Appends the site host to names shared by several plugins so the rows can be told apart. */
         fun displayName(name: String, site: String, allNames: List<String>): String {

@@ -83,6 +83,8 @@ fun PluginsScreen(
     val repos by viewModel.repos.collectAsState()
     val installed by viewModel.installed.collectAsState()
     val available by viewModel.available.collectAsState()
+    val allNames by viewModel.allNames.collectAsState()
+    val dn = { name: String, site: String -> PluginsViewModel.displayName(name, site, allNames) }
     val repoErrors by viewModel.repoErrors.collectAsState()
     val updates by viewModel.updates.collectAsState()
     val busy by viewModel.busy.collectAsState()
@@ -203,7 +205,7 @@ fun PluginsScreen(
                         }
                         items(running, key = { "i:" + it.id }) { plugin ->
                             PluginRow(
-                                name = PluginsViewModel.displayName(plugin.name, plugin.site, installed.map { it.name }),
+                                name = dn(plugin.name, plugin.site),
                                 detail = "v${plugin.version} · ${plugin.lang} · ${plugin.site}",
                                 iconUrl = plugin.iconUrl,
                                 busy = plugin.id in busy,
@@ -225,7 +227,7 @@ fun PluginsScreen(
                         }
                     }
                     1 -> availableTab(
-                        repos, available, query, lang, languages, showNsfw, busy, viewModel, repoErrors,
+                        repos, available, query, lang, languages, showNsfw, busy, viewModel, dn, repoErrors,
                         onAddRepo = { showAddRepo = true },
                     )
                     else -> {
@@ -448,6 +450,7 @@ private fun LazyListScope.availableTab(
     showNsfw: Boolean,
     busy: Set<String>,
     vm: PluginsViewModel,
+    dn: (String, String) -> String,
     repoErrors: List<com.abhinavxt.novelforge.ui.viewmodel.RepoError>,
     onAddRepo: () -> Unit,
 ) {
@@ -475,7 +478,7 @@ private fun LazyListScope.availableTab(
     }
     items(available, key = { "a:" + it.id }) { entry ->
         PluginRow(
-            name = PluginsViewModel.displayName(entry.name, entry.site, available.map { it.name }),
+            name = dn(entry.name, entry.site),
             detail = "v${entry.version} · ${entry.lang} · ${entry.site}" + if (entry.nsfw) " · NSFW" else "",
             iconUrl = entry.iconUrl,
             busy = entry.id in busy,
