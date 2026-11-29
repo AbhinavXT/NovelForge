@@ -190,7 +190,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
 
     object Plugins : Screen(
         route = "plugins",
-        title = "Source plugins",
+        title = "Extensions",
         icon = Icons.Default.MenuBook
     )
 
@@ -588,7 +588,8 @@ fun NavigationHost(
 
                 composable(Screen.Plugins.route) {
                     PluginsScreen(
-                        onBackClick = { navController.popBackStack() }
+                        onBackClick = { navController.popBackStack() },
+                        onOpenSourceSettings = { navController.navigate(Screen.SourceSettings.createRoute(it)) },
                     )
                 }
 

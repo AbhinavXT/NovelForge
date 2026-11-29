@@ -7,7 +7,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.abhinavxt.novelforge.data.source.plugin.ApprovalRequiredException
 import com.abhinavxt.novelforge.data.source.plugin.InstalledPlugin
+import android.content.Context
+import com.abhinavxt.novelforge.data.source.SourceManager
+import com.abhinavxt.novelforge.data.source.plugin.JsPluginSource
 import com.abhinavxt.novelforge.data.source.plugin.PendingInstall
+import com.abhinavxt.novelforge.data.source.plugin.UpdateStatus
+import com.abhinavxt.novelforge.worker.ExtensionUpdateWorker
 import com.abhinavxt.novelforge.data.source.plugin.PluginManager
 import com.abhinavxt.novelforge.data.source.plugin.RepoPlugin
 import kotlinx.coroutines.Dispatchers
@@ -35,21 +40,53 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
     /** A third-party install waiting for the user's approval; nothing of it has run. */
     val pendingInstall: StateFlow<PendingInstall?> = _pending.asStateFlow()
 
+    private val prefs = app.getSharedPreferences(ExtensionUpdateWorker.PREFS, Context.MODE_PRIVATE)
+
+    val updateStatus: StateFlow<UpdateStatus> = PluginManager.updateStatus
+
     /** Plugin id -> newer repository entry. */
     val updates: StateFlow<Map<String, RepoPlugin>> =
-        combine(PluginManager.installed, PluginManager.available) { _, _ -> PluginManager.updatesAvailable() }
+        combine(PluginManager.installed, PluginManager.updateStatus) { _, st -> st.updates }
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
-    /** Repository plugins that are not installed yet, filtered by the search box. */
+    private val _lang = MutableStateFlow(prefs.getString(PREF_LANG, null))
+    /** Language filter on Available; null = all languages. */
+    val lang: StateFlow<String?> = _lang.asStateFlow()
+
+    private val _showNsfw = MutableStateFlow(prefs.getBoolean(PREF_SHOW_NSFW, false))
+    val showNsfw: StateFlow<Boolean> = _showNsfw.asStateFlow()
+
+    private val _backgroundCheck = MutableStateFlow(ExtensionUpdateWorker.isEnabled(app))
+    val backgroundCheck: StateFlow<Boolean> = _backgroundCheck.asStateFlow()
+
+    /** Repository plugins that are not installed yet, filtered by the search box, language and NSFW toggle. */
     val available: StateFlow<List<RepoPlugin>> =
-        combine(PluginManager.available, PluginManager.installed, _query) { all, inst, q ->
-            val installedIds = inst.map { it.id }.toSet()
-            all.filter { it.id !in installedIds }
-                .filter { q.isBlank() || it.name.contains(q, true) || it.lang.contains(q, true) }
+        combine(PluginManager.available, PluginManager.installed, _query, _lang, _showNsfw) { all, inst, q, l, nsfw ->
+            filterAvailable(all, inst.map { it.id }.toSet(), q, l, nsfw)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Languages offered by the repositories, for the filter menu. */
+    val languages: StateFlow<List<String>> =
+        PluginManager.available
+            .combine(PluginManager.installed) { all, _ -> all.map { it.lang }.filter { it.isNotBlank() }.distinct().sorted() }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Untrusted plugins with the action the UI may offer for each. */
+    val untrustedItems: StateFlow<List<UntrustedItem>> =
+        combine(PluginManager.untrusted, PluginManager.untrustedReasons, PluginManager.available) { plugins, reasons, avail ->
+            untrustedItems(plugins, reasons, avail.map { it.id }.toSet())
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _withSettings = MutableStateFlow<Set<String>>(emptySet())
+    /** Source ids of installed plugins that declare preferences. */
+    val withSettings: StateFlow<Set<String>> = _withSettings.asStateFlow()
+
+    private val _confirmReplace = MutableStateFlow<RepoPlugin?>(null)
+    /** An update that switches the plugin's origin, waiting for confirmation. */
+    val confirmReplace: StateFlow<RepoPlugin?> = _confirmReplace.asStateFlow()
 
     private val _busy = MutableStateFlow<Set<String>>(emptySet())
     /** Plugin ids with an install/update/uninstall in flight, plus REFRESHING. */
@@ -63,6 +100,75 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
         // nothing from the repositories yet.
         val fromRepos = PluginManager.available.value.any { it.repo != PluginManager.BUNDLED }
         if (!fromRepos && PluginManager.repos.value.isNotEmpty()) refresh()
+        // Reading a plugin's declared preferences runs its script, so do it off the main thread.
+        viewModelScope.launch {
+            PluginManager.installed.collect { list ->
+                _withSettings.value = withContext(Dispatchers.IO) {
+                    list.filter { p ->
+                        runCatching {
+                            (SourceManager.getSource(p.sourceId) as? JsPluginSource)?.preferences()?.declared?.isNotEmpty() == true
+                        }.getOrDefault(false)
+                    }.map { it.sourceId }.toSet()
+                }
+            }
+        }
+    }
+
+    fun setLang(l: String?) {
+        _lang.value = l
+        prefs.edit().apply { if (l == null) remove(PREF_LANG) else putString(PREF_LANG, l) }.apply()
+    }
+
+    fun setShowNsfw(on: Boolean) {
+        _showNsfw.value = on
+        prefs.edit().putBoolean(PREF_SHOW_NSFW, on).apply()
+    }
+
+    fun setBackgroundCheck(on: Boolean) {
+        ExtensionUpdateWorker.setEnabled(getApplication(), on)
+        _backgroundCheck.value = on
+    }
+
+    /** Single update; one that switches the plugin's origin asks first. */
+    fun update(entry: RepoPlugin) {
+        if (entry.id in PluginManager.updateStatus.value.replacesOtherOrigin) _confirmReplace.value = entry
+        else install(entry)
+    }
+
+    fun confirmReplace() {
+        val entry = _confirmReplace.value ?: return
+        _confirmReplace.value = null
+        install(entry)
+    }
+
+    fun dismissReplace() {
+        _confirmReplace.value = null
+    }
+
+    /**
+     * Installs the pending updates one after another. Origin-switching updates are only included
+     * when [includeReplacing] (the user confirmed). One that needs approval is left to the install dialog.
+     */
+    fun updateAll(includeReplacing: Boolean) = track(UPDATING_ALL) {
+        val st = PluginManager.updateStatus.value
+        var done = 0
+        var needApproval = 0
+        for (entry in updateAllTargets(st.updates, st.replacesOtherOrigin, includeReplacing)) {
+            PluginManager.install(entry)
+                .onSuccess { done++ }
+                .onFailure {
+                    if (it is ApprovalRequiredException) {
+                        needApproval++
+                        if (_pending.value == null) _pending.value = it.pending
+                    } else _messages.emit("Couldn't update ${entry.name}: ${it.message}")
+                }
+        }
+        _messages.emit("Updated $done" + if (needApproval > 0) ", $needApproval need approval" else "")
+    }
+
+    /** Re-downloads a plugin whose file changed on disk (only offered when a repository lists it). */
+    fun reinstall(plugin: InstalledPlugin) {
+        PluginManager.available.value.find { it.id == plugin.id }?.let(::install)
     }
 
     fun setQuery(q: String) {
@@ -153,5 +259,30 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         const val REFRESHING = "\u0000refresh"
         const val FROM_FILE = "\u0000file"
+        const val UPDATING_ALL = "\u0000updateall"
+        private const val PREF_LANG = "ext_filter_lang"
+        private const val PREF_SHOW_NSFW = "ext_show_nsfw"
+
+        fun filterAvailable(
+            all: List<RepoPlugin>, installedIds: Set<String>, query: String, lang: String?, showNsfw: Boolean,
+        ): List<RepoPlugin> = all
+            .filter { it.id !in installedIds }
+            .filter { showNsfw || !it.nsfw }
+            .filter { lang == null || it.lang.equals(lang, true) }
+            .filter { query.isBlank() || it.name.contains(query, true) || it.lang.contains(query, true) }
+
+        fun updateAllTargets(
+            updates: Map<String, RepoPlugin>, replacing: Set<String>, includeReplacing: Boolean,
+        ): List<RepoPlugin> = updates.filterKeys { includeReplacing || it !in replacing }.values.toList()
+
+        fun untrustedItems(
+            plugins: List<InstalledPlugin>, reasons: Map<String, String>, listedIds: Set<String>,
+        ): List<UntrustedItem> = plugins.map { p ->
+            val changed = reasons[p.id] == PluginManager.REASON_FILE_CHANGED
+            UntrustedItem(p, canTrust = !changed, canReinstall = changed && p.id in listedIds)
+        }
     }
 }
+
+/** An installed plugin that is not running. A changed file can never be trusted, only reinstalled or removed. */
+data class UntrustedItem(val plugin: InstalledPlugin, val canTrust: Boolean, val canReinstall: Boolean)
