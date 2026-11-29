@@ -180,7 +180,7 @@ class UpdateCheckerWorker(
         }
 
         val body = if (autoDownloaded) {
-            updates.joinToString("\n") { "${it.first} — ${it.second} downloaded" }
+            updates.joinToString("\n") { "${it.first} — ${it.second} queued to download" }
         } else {
             updates.joinToString("\n") { "${it.first} — ${it.second} new" }
         }

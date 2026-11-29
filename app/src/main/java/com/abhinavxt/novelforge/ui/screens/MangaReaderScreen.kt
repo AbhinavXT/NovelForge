@@ -144,7 +144,7 @@ fun MangaReaderScreen(
     val viewModel: MangaReaderViewModel = viewModel(
         factory = MangaReaderViewModel.provideFactory(
             novelId, chapterId, targetPage, repository, statsTracker, preferences,
-            com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(context), downloadManager
+            androidx.compose.runtime.remember(context) { com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(context) }, downloadManager
         )
     )
     val state by viewModel.state.collectAsState()

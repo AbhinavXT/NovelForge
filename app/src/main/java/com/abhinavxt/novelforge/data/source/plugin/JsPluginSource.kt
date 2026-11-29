@@ -286,7 +286,7 @@ class JsPluginSource(
             source = name,
             status = result.str("status") ?: "Unknown",
             chapters = chapters,
-            contentType = if (runtime().capabilities.contentType == CONTENT_TYPE_MANGA) "MANGA" else "NOVEL",
+            contentType = if (runtime().capabilities.contentType == CONTENT_TYPE_MANGA) com.abhinavxt.novelforge.data.database.ContentType.MANGA else com.abhinavxt.novelforge.data.database.ContentType.NOVEL,
         )
     }
 
