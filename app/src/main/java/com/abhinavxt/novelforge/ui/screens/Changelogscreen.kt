@@ -174,6 +174,18 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.13.0",
+        date = "Nov 2026",
+        changes = listOf(
+            "Read comics and manhwa: import CBZ, CBR, CB7 and ZIP files, folders of page images, and image-only or fixed-layout EPUBs. Everything stays on your phone",
+            "Comics share your library, with a Comic badge on the cover and a Books / Comics filter",
+            "A comic reader with webtoon scroll, paged right-to-left, paged left-to-right and two-page spreads, plus pinch zoom. Pick the layout per comic and set a default for new ones; a ComicInfo.xml manga flag is respected",
+            "Continue Reading picks up at your exact page, or scroll position in webtoon mode",
+            "Backups keep your comics' progress and settings; if the pages are gone, Re-import file rebuilds the comic with your progress intact",
+            "Text-only actions like TTS and translation are hidden for comics"
+        )
+    ),
+    VersionEntry(
         version = "v2.12.0",
         date = "Nov 2026",
         changes = listOf(
