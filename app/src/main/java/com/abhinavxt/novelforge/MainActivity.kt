@@ -178,7 +178,8 @@ class MainActivity : ComponentActivity() {
 
         super.onCreate(savedInstanceState)
 
-        requestNotificationPermission()
+        // Only on a fresh launch: onCreate runs again on rotation and would re-ask after "Don't allow".
+        if (savedInstanceState == null) requestNotificationPermission()
 
         val app = application as NovelReaderApplication
         val repository = app.repository
