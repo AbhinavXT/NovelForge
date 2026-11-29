@@ -11,6 +11,8 @@ import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.source.PageRequest
 import com.abhinavxt.novelforge.data.source.PageSource
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -223,6 +225,98 @@ class ChapterSessionTest {
         s.retry(null)
         until("complete") { s.status.value == SessionStatus.COMPLETE }
         assertEquals(3, resolves.get())
+        s.release()
+    }
+
+    @Test
+    fun openRacingDeleteNeverLeavesFlagWithoutFiles() = runBlocking {
+        val dl = d(ok)
+        repeat(15) {
+            assertTrue(dl.download("n", "c1", "ch/1").ok)
+            val del = async(Dispatchers.Default) { dl.delete("n", "c1") }
+            val opened = async(Dispatchers.Default) { dl.open("n", "c1", "ch/1") }
+            del.await()
+            val s = opened.await()
+            s.await()
+            s.release()
+            delay(30)
+            val dir = dl.chapterDir("n", "c1")
+            if (db.chapterDao().isDownloaded("c1") == true) {
+                db.mangaPageDao().pagesForChapter("c1").forEach { assertTrue(File(File(filesDir, "manga/n"), it.fileName).exists()) }
+            }
+            dl.delete("n", "c1")
+            assertFalse(dir.exists())
+        }
+    }
+
+    @Test
+    fun retryWhileStillLoadingEndsComplete() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        var broken = true
+        val s = d { req, dest, _ ->
+            if (pageNo(req) == 12) gate.await()
+            if (pageNo(req) == 2 && broken) ImageResult(500) else { dest.writeBytes(jpeg); ImageResult(200) }
+        }.open("n", "c1", "ch/1")
+        until("page 2 failed") { s.pages.value.getOrNull(1) is PageLoad.Failed }
+        broken = false
+        s.retry(1)
+        gate.complete(Unit)
+        until("complete") { s.status.value == SessionStatus.COMPLETE }
+        assertEquals(12, db.mangaPageDao().pagesForChapter("c1").size)
+        s.release()
+    }
+
+    @Test
+    fun cancelledOpenGivesItsHoldBack() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val dl = d { _, dest, _ -> gate.await(); dest.writeBytes(jpeg); ImageResult(200) }
+        repeat(30) {
+            val j = async(Dispatchers.Default) { dl.open("n", "c1", "ch/1") }
+            yield()
+            j.cancel()
+            runCatching { j.await() }.getOrNull()?.release()
+        }
+        delay(300)
+        gate.complete(Unit)
+        delay(300)
+        assertFalse(db.chapterDao().isDownloaded("c1")!!)
+    }
+
+    @Test
+    fun doubleReleaseDoesNotDropAnotherHolder() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val dl = d { _, dest, _ -> calls.incrementAndGet(); gate.await(); dest.writeBytes(jpeg); ImageResult(200) }
+        val a = dl.open("n", "c1", "ch/1")
+        val worker = async { dl.download("n", "c1", "ch/1") }
+        until("started") { calls.get() == 3 }
+        a.release(); a.release(); a.release()
+        delay(100)
+        gate.complete(Unit)
+        assertTrue(withTimeout(10_000) { worker.await() }.ok)
+        assertEquals(12, db.mangaPageDao().pagesForChapter("c1").size)
+    }
+
+    @Test
+    fun stoppedSessionReachesFinalStatus() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val s = d { _, dest, _ -> gate.await(); dest.writeBytes(jpeg); ImageResult(200) }.open("n", "c1", "ch/1")
+        until("list") { s.pages.value.size == 12 }
+        s.release()
+        assertEquals(SessionStatus.FAILED, withTimeout(10_000) { s.await() })
+    }
+
+    @Test
+    fun workerAttachingToIncompleteReaderSessionRetries() = runBlocking {
+        var broken = true
+        val dl = d { req, dest, _ ->
+            if (pageNo(req) == 2 && broken) ImageResult(500) else { dest.writeBytes(jpeg); ImageResult(200) }
+        }
+        val s = dl.open("n", "c1", "ch/1")
+        assertEquals(SessionStatus.INCOMPLETE, s.await())
+        broken = false
+        assertTrue(withTimeout(10_000) { dl.download("n", "c1", "ch/1") }.ok)
+        assertEquals(12, db.mangaPageDao().pagesForChapter("c1").size)
         s.release()
     }
 }

@@ -130,14 +130,23 @@ class RemoteChapterDownloader(
      * as it resolves. The caller must call [ChapterSession.release] once; when the last holder
      * leaves mid-chapter, fetching stops. A chapter already downloaded gets a finished session.
      */
-    suspend fun open(novelId: String, chapterId: String, chapterUrl: String): ChapterSession =
-        withContext(Dispatchers.IO) {
-            if (chapterDao.isDownloaded(chapterId) == true) {
-                val rows = pageDao.pagesForChapter(chapterId)
-                if (rows.isNotEmpty()) return@withContext ChapterSession.completed(this@RemoteChapterDownloader, novelId, chapterId, rows)
+    suspend fun open(novelId: String, chapterId: String, chapterUrl: String): ChapterSession {
+        var handle: ChapterSession? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                if (chapterDao.isDownloaded(chapterId) == true) {
+                    val rows = pageDao.pagesForChapter(chapterId)
+                    if (rows.isNotEmpty()) return@withContext ChapterSession.completed(this@RemoteChapterDownloader, novelId, chapterId, rows)
+                }
+                acquire(this@RemoteChapterDownloader, filesDir, novelId, chapterId, chapterUrl, reader = true)
+                    .newHandle().also { handle = it }
             }
-            acquire(this@RemoteChapterDownloader, filesDir, novelId, chapterId, chapterUrl, reader = true)
+        } catch (e: CancellationException) {
+            // Cancelled as withContext returned: the caller never gets the session, so give the hold back.
+            handle?.release()
+            throw e
         }
+    }
 
     /**
      * Downloads the chapter unless it is already complete, attaching to a running session (a reader's)
@@ -157,6 +166,7 @@ class RemoteChapterDownloader(
             val listener: ((Int, Int) -> Unit)? = onProgress?.let { cb -> { done: Int, total: Int -> cb(done, total) } }
             try {
                 session = acquire(this@RemoteChapterDownloader, filesDir, novelId, chapterId, chapterUrl, reader = false)
+                if (session.status.value == SessionStatus.INCOMPLETE || session.status.value == SessionStatus.FAILED) session.retry()
                 listener?.let { session.addListener(it) }
                 val status = session.await()
                 if (status == SessionStatus.COMPLETE) Outcome(true) else Outcome(false, session.error ?: "Download failed")
@@ -176,19 +186,32 @@ class RemoteChapterDownloader(
     /** Cancels and joins any live session, then removes rows, files and the downloaded flag of one chapter. */
     suspend fun delete(novelId: String, chapterId: String) {
         withContext(Dispatchers.IO + NonCancellable) {
-            val live = synchronized(sessions) { sessions[chapterId]?.also { it.closing = true } }
-            if (live != null) {
-                live.stop(removeFiles = true)
-                live.markDeleted()
-                synchronized(sessions) { sessions.remove(chapterId, live) }
-                live.closed.complete(Unit)
+            // Claim the slot (a closing placeholder when no session exists) so an open() waits until the files are gone.
+            var claimed: ChapterSession
+            while (true) {
+                var wait: ChapterSession? = null
+                claimed = synchronized(sessions) {
+                    val ex = sessions[chapterId]
+                    if (ex != null && ex.closing) { wait = ex; ex }
+                    else (ex ?: ChapterSession(this@RemoteChapterDownloader, novelId, chapterId, "").also { sessions[chapterId] = it })
+                        .also { it.closing = true }
+                }
+                val w = wait ?: break
+                w.closed.await()
             }
-            database.withTransaction {
-                pageDao.deleteForChapter(chapterId)
-                chapterDao.deleteDownload(chapterId)
+            try {
+                claimed.stop(removeFiles = true)
+                claimed.markDeleted()
+                database.withTransaction {
+                    pageDao.deleteForChapter(chapterId)
+                    chapterDao.deleteDownload(chapterId)
+                }
+                chapterDir(novelId, chapterId).deleteRecursively()
+                pruneBookDirs(novelId)
+            } finally {
+                synchronized(sessions) { sessions.remove(chapterId, claimed) }
+                claimed.closed.complete(Unit)
             }
-            chapterDir(novelId, chapterId).deleteRecursively()
-            pruneBookDirs(novelId)
         }
     }
 

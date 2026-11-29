@@ -7,6 +7,7 @@ import com.abhinavxt.novelforge.data.source.PageSource
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -22,6 +23,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /** Load state of one page of a chapter session. */
@@ -49,7 +51,7 @@ enum class SessionStatus {
  * chapter directory; rows and the downloaded flag are written once, when every page is on disk.
  * Holders (reader, worker) are ref-counted by the registry; when the last one leaves, fetching stops.
  */
-class ChapterSession internal constructor(
+open class ChapterSession internal constructor(
     private val d: RemoteChapterDownloader,
     val novelId: String,
     val chapterId: String,
@@ -61,15 +63,15 @@ class ChapterSession internal constructor(
     private class Fatal(message: String) : Exception(message)
 
     private val _pages = MutableStateFlow<List<PageLoad>>(emptyList())
-    val pages: StateFlow<List<PageLoad>> = _pages
+    open val pages: StateFlow<List<PageLoad>> get() = _pages
     private val _status = MutableStateFlow(SessionStatus.RESOLVING)
-    val status: StateFlow<SessionStatus> = _status
+    open val status: StateFlow<SessionStatus> get() = _status
     /** Short user-facing reason once [status] is INCOMPLETE or FAILED. */
-    @Volatile var error: String? = null
-        private set
+    open val error: String? get() = errorText
+    @Volatile private var errorText: String? = null
 
     private val job = SupervisorJob()
-    private val scope = CoroutineScope(job + Dispatchers.IO)
+    private val scope = CoroutineScope(job + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Logger.e(TAG, "Session task failed", e) })
     private val lock = Any()
 
     // Guarded by the registry lock in RemoteChapterDownloader.
@@ -108,14 +110,14 @@ class ChapterSession internal constructor(
     internal fun removeListener(l: (Int, Int) -> Unit) { listeners -= l }
 
     /** Suspends until the session reaches a final state (COMPLETE, INCOMPLETE or FAILED). */
-    suspend fun await(): SessionStatus =
+    open suspend fun await(): SessionStatus =
         _status.first { it == SessionStatus.COMPLETE || it == SessionStatus.INCOMPLETE || it == SessionStatus.FAILED }
 
     /** The reader reports the page on screen; the next page to start is the nearest one (forward first). */
-    fun focus(index: Int) = synchronized(lock) { focus = index }
+    open fun focus(index: Int) = synchronized(lock) { focus = index }
 
     /** Re-queues one failed page, or every failed page when [index] is null, and re-arms one more link re-resolve. */
-    fun retry(index: Int? = null) {
+    open fun retry(index: Int? = null) {
         var restart = false
         var recommit = false
         synchronized(lock) {
@@ -132,7 +134,7 @@ class ChapterSession internal constructor(
                         reResolved = false
                         publish()
                     }
-                    if (!recommit && targets.isNotEmpty()) _status.value = SessionStatus.LOADING
+                    if (recommit || targets.isNotEmpty()) _status.value = SessionStatus.LOADING
                 }
                 else -> return
             }
@@ -150,6 +152,13 @@ class ChapterSession internal constructor(
     internal suspend fun stop(removeFiles: Boolean) {
         synchronized(lock) { stopped = true }
         job.cancelAndJoin()
+        // A final status, so anyone awaiting this session is released.
+        synchronized(lock) {
+            if (_status.value != SessionStatus.COMPLETE && _status.value != SessionStatus.INCOMPLETE && _status.value != SessionStatus.FAILED) {
+                errorText = if (removeFiles) "Chapter was deleted" else "Stopped"
+                _status.value = SessionStatus.FAILED
+            }
+        }
         withContext(NonCancellable) {
             if (removeFiles || (!committed && !readerSeen)) {
                 finalDir.deleteRecursively()
@@ -163,6 +172,7 @@ class ChapterSession internal constructor(
             val source = d.sourceFor(novelId) as? PageSource ?: return fail("This source does not provide comic pages")
             val list = source.getChapterPages(chapterUrl)
             if (list.isNullOrEmpty()) return fail("No pages found for this chapter")
+            total.set(0)
             val onDisk = withContext(Dispatchers.IO) { scanDisk(list.size) }
             synchronized(lock) {
                 requests = list
@@ -174,13 +184,14 @@ class ChapterSession internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             Logger.e(TAG, "Could not resolve pages", e)
             fail(e.message ?: "Could not load the chapter")
         }
     }
 
     private fun fail(message: String) {
-        error = message
+        errorText = message
         _status.value = SessionStatus.FAILED
     }
 
@@ -263,6 +274,7 @@ class ChapterSession internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             null
         }
         synchronized(lock) {
@@ -272,8 +284,8 @@ class ChapterSession internal constructor(
             when {
                 fresh == null -> failQueued("Page links expired")
                 fresh.size != requests.size -> {
-                    error = "Chapter changed on the source, reopen it"
-                    states.indices.forEach { if (states[it] !is PageLoad.Ready) states[it] = PageLoad.Failed(error!!, false) }
+                    errorText = "Chapter changed on the source, reopen it"
+                    states.indices.forEach { if (states[it] !is PageLoad.Ready) states[it] = PageLoad.Failed(errorText!!, false) }
                     publish()
                     _status.value = SessionStatus.FAILED
                     return
@@ -334,14 +346,15 @@ class ChapterSession internal constructor(
             var last = -1f
             val progress = PageProgress { done, len ->
                 val f = len?.let { (done.toFloat() / it).coerceIn(0f, 1f) }
-                if (f == null || f - last >= 0.02f) {
-                    last = f ?: last
+                if (f != null && f - last >= 0.02f) {
+                    last = f
                     synchronized(lock) { if (!stopped && states[index] is PageLoad.Loading) { states[index] = PageLoad.Loading(f); _pages.value = states.toList() } }
                 }
             }
             var result = withContext(progress) { d.http.fetch(request, part, d.maxPageBytes) }
             if (result.status == 429) {
                 // Shared back-off: no new pages start while one waits.
+                last = -1f
                 synchronized(lock) { paused++ }
                 try { d.pause((result.retryAfterSeconds ?: 5).coerceIn(1, 30) * 1000) } finally { synchronized(lock) { paused-- } }
                 result = withContext(progress) { d.http.fetch(request, part, d.maxPageBytes) }
@@ -374,15 +387,18 @@ class ChapterSession internal constructor(
 
     /** All pages tried: commit rows and flag once if everything is on disk, else report INCOMPLETE. */
     private suspend fun finish() {
-        val snapshot = synchronized(lock) { if (stopped || committed) return; states.toList() }
-        if (snapshot.any { it !is PageLoad.Ready }) {
-            error = fatal ?: snapshot.filterIsInstance<PageLoad.Failed>().firstOrNull()?.message ?: "Some pages failed"
-            _status.value = SessionStatus.INCOMPLETE
-            return
-        }
-        val rows = snapshot.mapIndexed { i, p ->
-            val r = p as PageLoad.Ready
-            MangaPageEntity(chapterId, i, novelId, r.fileName, r.width, r.height)
+        // Decided under the lock from current state: a retry that re-queued a page wins, and its own pump finishes later.
+        val rows = synchronized(lock) {
+            if (stopped || committed || states.any { it is PageLoad.Queued || it is PageLoad.Loading }) return
+            if (states.any { it !is PageLoad.Ready }) {
+                errorText = fatal ?: states.filterIsInstance<PageLoad.Failed>().firstOrNull()?.message ?: "Some pages failed"
+                _status.value = SessionStatus.INCOMPLETE
+                return
+            }
+            states.mapIndexed { i, p ->
+                val r = p as PageLoad.Ready
+                MangaPageEntity(chapterId, i, novelId, r.fileName, r.width, r.height)
+            }
         }
         try {
             // Commit and flag together: a cancellation after commit must not delete the files.
@@ -399,20 +415,33 @@ class ChapterSession internal constructor(
             throw e
         } catch (e: Exception) {
             Logger.e(TAG, "Could not commit chapter", e)
-            error = "Could not store the chapter"
-            _status.value = SessionStatus.INCOMPLETE
+            synchronized(lock) { errorText = "Could not store the chapter"; _status.value = SessionStatus.INCOMPLETE }
         }
     }
 
     internal fun markDeleted() {
-        error = "Chapter was deleted"
+        errorText = "Chapter was deleted"
         _status.value = SessionStatus.FAILED
     }
 
-    /** Stop reading from this session (reader). Call once per [RemoteChapterDownloader.open]. */
-    fun release() {
+    /** Stop reading from this session (reader). Call once per [RemoteChapterDownloader.open]; extra calls on the same object are ignored. */
+    open fun release() {
         if (!local) RemoteChapterDownloader.releaseAsync(this)
     }
+
+    /** What [RemoteChapterDownloader.open] hands each reader: shares the session, but its own release counts once. */
+    private class Handle(private val core: ChapterSession) : ChapterSession(core.d, core.novelId, core.chapterId, "") {
+        private val released = AtomicBoolean()
+        override val pages get() = core.pages
+        override val status get() = core.status
+        override val error get() = core.error
+        override suspend fun await() = core.await()
+        override fun focus(index: Int) = core.focus(index)
+        override fun retry(index: Int?) = core.retry(index)
+        override fun release() { if (released.compareAndSet(false, true)) core.release() }
+    }
+
+    internal fun newHandle(): ChapterSession = Handle(this)
 
     companion object {
         private const val TAG = "ChapterSession"
