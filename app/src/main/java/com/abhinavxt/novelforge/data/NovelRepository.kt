@@ -222,6 +222,10 @@ class NovelRepository(
     suspend fun getMangaPages(novelId: String): List<com.abhinavxt.novelforge.data.database.MangaPageEntity> =
         database.mangaPageDao().pagesForNovel(novelId)
 
+    /** Pages of one chapter in reading order (remote manga reads a chapter at a time). */
+    suspend fun getMangaChapterPages(chapterId: String): List<com.abhinavxt.novelforge.data.database.MangaPageEntity> =
+        database.mangaPageDao().pagesForChapter(chapterId)
+
     suspend fun getNovelById(novelId: String): Novel? {
         val entity = novelDao.getNovelById(novelId) ?: return null
         return entity.toDomainModel()

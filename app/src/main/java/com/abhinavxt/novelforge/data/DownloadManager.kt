@@ -9,6 +9,8 @@ import androidx.work.WorkManager
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ChapterDao
 import com.abhinavxt.novelforge.data.database.ChapterEntity
+import com.abhinavxt.novelforge.data.database.ContentType
+import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
 import com.abhinavxt.novelforge.data.database.DownloadQueueDao
 import com.abhinavxt.novelforge.data.database.DownloadQueueEntity
 import com.abhinavxt.novelforge.data.database.DownloadQueueStatus
@@ -204,7 +206,10 @@ fun shouldDeleteAfterReading(
     !hasHighlightOrBookmark && !isBeingRead
 
 /** Applies [shouldDeleteAfterReading] to a chapter in the database. */
-class ReadChapterCleanup(private val database: AppDatabase) {
+class ReadChapterCleanup(
+    private val database: AppDatabase,
+    private val remoteDownloader: RemoteChapterDownloader? = null
+) {
 
     /** Clears [chapterId]'s stored text if the rule allows; true when it did. */
     suspend fun clean(novelId: String, chapterId: String, readingChapterId: String, enabled: Boolean): Boolean {
@@ -220,7 +225,11 @@ class ReadChapterCleanup(private val database: AppDatabase) {
                 database.bookmarkDao().hasBookmarks(chapterId),
             isBeingRead = chapterId == readingChapterId
         )
-        if (delete) chapters.deleteDownload(chapterId)
+        if (delete) {
+            val manga = remoteDownloader != null && database.novelDao().getNovelById(novelId)?.contentType == ContentType.MANGA
+            // Remote manga chapters are page files plus rows, not text.
+            if (manga) remoteDownloader!!.delete(novelId, chapterId) else chapters.deleteDownload(chapterId)
+        }
         return delete
     }
 }
@@ -236,7 +245,7 @@ class DownloadManager(
 ) {
 
     private val chapterDao = database.chapterDao()
-    private val cleanup = ReadChapterCleanup(database)
+    private val cleanup = ReadChapterCleanup(database, RemoteChapterDownloader(context))
     private val queueDao = database.downloadQueueDao()
     val queue = DownloadQueue(queueDao, chapterDao)
 

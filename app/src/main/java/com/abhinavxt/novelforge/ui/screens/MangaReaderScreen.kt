@@ -50,7 +50,10 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.key
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -133,13 +136,15 @@ fun MangaReaderScreen(
     targetPage: Int,
     repository: NovelRepository,
     statsTracker: ReadingStatsTracker?,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    downloadManager: com.abhinavxt.novelforge.data.DownloadManager? = null
 ) {
     val context = LocalContext.current
     val preferences = remember { MangaPreferences(context) }
     val viewModel: MangaReaderViewModel = viewModel(
         factory = MangaReaderViewModel.provideFactory(
-            novelId, chapterId, targetPage, repository, statsTracker, preferences
+            novelId, chapterId, targetPage, repository, statsTracker, preferences,
+            com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(context), downloadManager
         )
     )
     val state by viewModel.state.collectAsState()
@@ -148,11 +153,20 @@ fun MangaReaderScreen(
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (val s = state) {
             MangaReaderUiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            MangaReaderUiState.Downloading -> Column(
+                Modifier.align(Alignment.Center).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CircularProgressIndicator()
+                Spacer(Modifier.height(12.dp))
+                Text("Downloading chapter…", color = Color.White)
+            }
             is MangaReaderUiState.Error -> Column(
                 Modifier.align(Alignment.Center).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(s.message, color = Color.White)
+                if (s.canRetry) TextButton(onClick = viewModel::retry) { Text("Retry") }
                 TextButton(onClick = onBackClick) { Text("Go back") }
             }
             is MangaReaderUiState.Ready -> {
@@ -164,6 +178,7 @@ fun MangaReaderScreen(
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                 }
+                key(s.chapterId) {
                 MangaReaderContent(
                 novelId = novelId,
                 state = s,
@@ -171,8 +186,11 @@ fun MangaReaderScreen(
                 onPosition = viewModel::onPosition,
                 onSetMode = viewModel::setMode,
                 onSpreadOptions = viewModel::setSpreadOptions,
-                onBackClick = onBackClick
+                onBackClick = onBackClick,
+                onPreviousChapter = viewModel::previousChapter,
+                onNextChapter = viewModel::nextChapter
             )
+                }
             }
         }
     }
@@ -186,8 +204,11 @@ private fun MangaReaderContent(
     onPosition: (index: Int, offset: Float, atEnd: Boolean) -> Unit,
     onSetMode: (MangaReaderMode, Boolean, Boolean) -> Unit,
     onSpreadOptions: (rtl: Boolean?, coverAlone: Boolean?, shift: Boolean?, spreadsFit: Boolean) -> Unit,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    onPreviousChapter: () -> Unit,
+    onNextChapter: () -> Unit
 ) {
+    var atEnd by remember { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(false) }
     var showModeSheet by remember { mutableStateOf(false) }
     var currentIndex by remember { mutableIntStateOf(state.startIndex) }
@@ -226,10 +247,11 @@ private fun MangaReaderContent(
         onDispose { view.keepScreenOn = false }
     }
 
-    val reportPosition = rememberUpdatedState { index: Int, offset: Float, atEnd: Boolean ->
+    val reportPosition = rememberUpdatedState { index: Int, offset: Float, atEndNow: Boolean ->
         currentIndex = index
+        atEnd = atEndNow
         start = index to offset
-        onPosition(index, offset, atEnd)
+        onPosition(index, offset, atEndNow)
     }
     val chromeDirection = LocalLayoutDirection.current
     val onTapChrome = { chromeVisible = !chromeVisible }
@@ -324,11 +346,22 @@ private fun MangaReaderContent(
                     .navigationBarsPadding().padding(12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    "Page ${(page?.pageIndex ?: 0) + 1} / $chapterPages",
-                    color = Color.White, style = MaterialTheme.typography.labelLarge
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()) {
+                    if (state.hasPrevious) TextButton(onClick = onPreviousChapter) { Text("Previous") } else Spacer(Modifier.width(1.dp))
+                    Text(
+                        "Page ${(page?.pageIndex ?: 0) + 1} / $chapterPages",
+                        color = Color.White, style = MaterialTheme.typography.labelLarge
+                    )
+                    if (state.hasNext) TextButton(onClick = onNextChapter) { Text("Next") } else Spacer(Modifier.width(1.dp))
+                }
             }
+        }
+        if (atEnd && state.hasNext && !chromeVisible) {
+            Button(
+                onClick = onNextChapter,
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp)
+            ) { Text("Next chapter") }
         }
         if (showModeSheet) {
             MangaModeSheet(

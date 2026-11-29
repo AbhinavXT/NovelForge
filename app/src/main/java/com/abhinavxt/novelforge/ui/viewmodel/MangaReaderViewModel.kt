@@ -3,7 +3,10 @@ package com.abhinavxt.novelforge.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.abhinavxt.novelforge.data.DownloadManager
 import com.abhinavxt.novelforge.data.NovelRepository
+import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
+import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.manga.MangaPageRef
 import com.abhinavxt.novelforge.data.manga.MangaPreferences
@@ -34,7 +37,9 @@ import kotlinx.coroutines.launch
 
 sealed interface MangaReaderUiState {
     data object Loading : MangaReaderUiState
-    data class Error(val message: String) : MangaReaderUiState
+    /** A remote chapter is being fetched to disk (the downloader reports no per-page progress). */
+    data object Downloading : MangaReaderUiState
+    data class Error(val message: String, val canRetry: Boolean = false) : MangaReaderUiState
     data class Ready(
         val title: String,
         val mode: MangaReaderMode,
@@ -44,7 +49,10 @@ sealed interface MangaReaderUiState {
         val startOffset: Float,
         val spreadRtl: Boolean = false,
         val coverAlone: Boolean = true,
-        val spreadShift: Boolean = false
+        val spreadShift: Boolean = false,
+        val chapterId: String = "",
+        val hasPrevious: Boolean = false,
+        val hasNext: Boolean = false
     ) : MangaReaderUiState
 }
 
@@ -54,12 +62,19 @@ data class MangaPosition(val index: Int, val offset: Float)
 @OptIn(FlowPreview::class)
 class MangaReaderViewModel(
     private val novelId: String,
-    private val chapterId: String,
-    private val targetPage: Int,
+    initialChapterId: String,
+    private var targetPage: Int,
     private val repository: NovelRepository,
     private val statsTracker: ReadingStatsTracker?,
-    private val preferences: MangaPreferences
+    private val preferences: MangaPreferences,
+    /** Non-null for source-backed books: chapters are downloaded on demand and read one at a time. */
+    private val downloader: RemoteChapterDownloader? = null,
+    private val downloadManager: DownloadManager? = null
 ) : ViewModel() {
+
+    private var chapterId = initialChapterId
+    private var chapterList: List<Chapter> = emptyList()
+    private val remote get() = downloader != null && !novelId.startsWith("local_")
 
     private val _state = MutableStateFlow<MangaReaderUiState>(MangaReaderUiState.Loading)
     val state: StateFlow<MangaReaderUiState> = _state
@@ -95,9 +110,14 @@ class MangaReaderViewModel(
                 _state.value = MangaReaderUiState.Error("This book is no longer in your library.")
                 return
             }
-            val chapters = repository.getChapters(novelId).first()
+            val chapters = repository.getChapters(novelId).first().sortedBy { it.number }
+            chapterList = chapters
             val numbers = chapters.associate { it.id to it.number }
-            val refs = buildPageRefs(repository.getMangaPages(novelId), numbers)
+            val refs = if (remote) {
+                loadRemoteRefs(chapters, numbers) ?: return
+            } else {
+                buildPageRefs(repository.getMangaPages(novelId), numbers)
+            }
             if (refs.isEmpty()) {
                 _state.value = MangaReaderUiState.Error("This book has no pages.")
                 return
@@ -122,14 +142,78 @@ class MangaReaderViewModel(
                 pages = refs,
                 chapterTitles = chapters.associate { it.number to it.title },
                 startIndex = start.index,
-                startOffset = start.offset
+                startOffset = start.offset,
+                chapterId = chapterId,
+                hasPrevious = remote && chapterIndex() > 0,
+                hasNext = remote && chapterIndex() in 0 until chapters.lastIndex
             )
+            targetPage = 0
+            prefetchNext()
             // Do not save the opening position: only real movement may overwrite saved progress.
             openingPosition = start.index to start.offset
             onPosition(start.index, start.offset)
         } catch (e: Exception) {
             Logger.e("MangaReaderViewModel", "load failed", e)
             _state.value = MangaReaderUiState.Error("Could not open this book.")
+        }
+    }
+
+    private fun chapterIndex() = chapterList.indexOfFirst { it.id == chapterId }
+
+    /** Pages of the current chapter only, downloading it first when it is not on disk. Null after publishing an error. */
+    private suspend fun loadRemoteRefs(chapters: List<Chapter>, numbers: Map<String, Int>): List<MangaPageRef>? {
+        val chapter = chapters.firstOrNull { it.id == chapterId }
+        if (chapter == null) {
+            _state.value = MangaReaderUiState.Error("This chapter is no longer in the book.")
+            return null
+        }
+        var pages = repository.getMangaChapterPages(chapterId)
+        if (pages.isEmpty()) {
+            _state.value = MangaReaderUiState.Downloading
+            val outcome = downloader!!.download(novelId, chapterId, chapter.url)
+            if (!outcome.ok) {
+                _state.value = MangaReaderUiState.Error(outcome.error ?: "Download failed", canRetry = true)
+                return null
+            }
+            pages = repository.getMangaChapterPages(chapterId)
+        }
+        return buildPageRefs(pages, numbers)
+    }
+
+    /** Fetches the next chapter in the background so "Next" is instant; failures are ignored. */
+    private fun prefetchNext() {
+        val next = chapterList.getOrNull(chapterIndex() + 1) ?: return
+        if (!remote) return
+        viewModelScope.launch { runCatching { downloader!!.download(novelId, next.id, next.url) } }
+    }
+
+    fun retry() {
+        if (_state.value is MangaReaderUiState.Error) openChapter(chapterId)
+    }
+
+    fun nextChapter() = chapterList.getOrNull(chapterIndex() + 1)?.let { openChapter(it.id) }
+
+    fun previousChapter() = chapterList.getOrNull(chapterIndex() - 1)?.let { openChapter(it.id) }
+
+    /** Remote books only: swaps the reader to [id], downloading it if needed. */
+    private fun openChapter(id: String) {
+        if (!remote) return
+        viewModelScope.launch {
+            position.value?.let { save(it) }
+            val from = chapterIndex()
+            val to = chapterList.indexOfFirst { it.id == id }
+            // Same rule as the text reader: moving on to the next chapter frees the one before the finished one.
+            if (from >= 1 && to == from + 1) {
+                downloadManager?.onChapterFinished(novelId, chapterList[from - 1].id, readingChapterId = id)
+            }
+            position.value = null
+            lastSaved = null
+            current = null
+            openingPosition = null
+            moved = false
+            finishedMarked = false
+            chapterId = id
+            load()
         }
     }
 
@@ -151,7 +235,7 @@ class MangaReaderViewModel(
             // A manga session counts time only: there are no words to credit.
             viewModelScope.launch { statsTracker?.startSession(novelId, page.chapterId, "") }
         }
-        if (!finishedMarked && atEnd && index == ready.pages.lastIndex) {
+        if (!finishedMarked && atEnd && index == ready.pages.lastIndex && !ready.hasNext) {
             finishedMarked = true
             viewModelScope.launch { runCatching { repository.markFinished(novelId) } }
         }
@@ -249,11 +333,13 @@ class MangaReaderViewModel(
             targetPage: Int,
             repository: NovelRepository,
             statsTracker: ReadingStatsTracker?,
-            preferences: MangaPreferences
+            preferences: MangaPreferences,
+            downloader: RemoteChapterDownloader? = null,
+            downloadManager: DownloadManager? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                MangaReaderViewModel(novelId, chapterId, targetPage, repository, statsTracker, preferences) as T
+                MangaReaderViewModel(novelId, chapterId, targetPage, repository, statsTracker, preferences, downloader, downloadManager) as T
         }
     }
 }
