@@ -1,0 +1,269 @@
+package com.abhinavxt.novelforge.data.manga
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import androidx.room.withTransaction
+import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.MangaPageEntity
+import com.abhinavxt.novelforge.data.source.PageRequest
+import com.abhinavxt.novelforge.data.source.PageSource
+import com.abhinavxt.novelforge.data.source.Source
+import com.abhinavxt.novelforge.data.source.SourceManager
+import com.abhinavxt.novelforge.data.source.plugin.DEFAULT_USER_AGENT
+import com.abhinavxt.novelforge.data.source.plugin.PluginManager
+import com.abhinavxt.novelforge.util.Logger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Result of one image request. The body is in the destination file when [status] is 2xx. */
+class ImageResult(val status: Int, val retryAfterSeconds: Long? = null)
+
+/** Transport for page images; the app backs it with the plugin OkHttp client, tests with a stub. */
+fun interface ImageHttp {
+    /** Writes the body to [dest] (at most [maxBytes], else throws IOException) and returns the status. */
+    @Throws(IOException::class)
+    fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult
+}
+
+class OkHttpImageHttp(private val client: () -> OkHttpClient) : ImageHttp {
+    override fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult {
+        val builder = Request.Builder().url(request.url)
+        request.headers.forEach { (k, v) -> builder.header(k, v) }
+        if (request.headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+            builder.header("User-Agent", DEFAULT_USER_AGENT)
+        }
+        client().newCall(builder.build()).execute().use { response ->
+            val body = response.body
+            if (!response.isSuccessful || body == null) {
+                return ImageResult(response.code, response.header("Retry-After")?.trim()?.toLongOrNull())
+            }
+            if (body.contentLength() > maxBytes) throw IOException("page larger than ${maxBytes / 1024 / 1024} MB")
+            dest.outputStream().use { out ->
+                body.byteStream().use { input ->
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > maxBytes) throw IOException("page larger than ${maxBytes / 1024 / 1024} MB")
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            return ImageResult(response.code)
+        }
+    }
+}
+
+/**
+ * Downloads a plugin manga chapter into the local comic layout so the reader treats it like
+ * an imported one: `filesDir/manga/<novelId>/r/<chapterKey>/<0001>.<ext>`, one [MangaPageEntity]
+ * per page (fileName relative to the book dir), chapter flagged downloaded with `content = null`.
+ * Everything lands in `manga/.staging/<uuid>` first; rows and flag are written only once every
+ * page is on disk, so a chapter is either complete or absent.
+ */
+class RemoteChapterDownloader(
+    private val filesDir: File,
+    private val database: AppDatabase,
+    private val sourceFor: (novelId: String) -> Source? = SourceManager::getSourceFromNovelId,
+    private val http: ImageHttp = OkHttpImageHttp { PluginManager.imageClient },
+    private val imageSize: (File) -> Pair<Int, Int>? = ::decodeBounds,
+    private val maxPageBytes: Long = MAX_PAGE_BYTES,
+) {
+    constructor(context: Context) : this(context.filesDir, AppDatabase.getDatabase(context))
+
+    /** [error] is a short user-facing reason when [ok] is false. */
+    class Outcome(val ok: Boolean, val error: String? = null)
+
+    private val pageDao = database.mangaPageDao()
+    private val chapterDao = database.chapterDao()
+
+    // shortcut: one Mutex per chapter id kept for the process lifetime, a few bytes each; prune if it ever matters.
+    private val locks = ConcurrentHashMap<String, Mutex>()
+
+    private class Expired : Exception()
+    private class PageFailure(message: String) : Exception(message)
+
+    /**
+     * Downloads the chapter unless it is already complete. Concurrent calls for the same chapter
+     * run one after the other, so the second finds it done. Never throws except for cancellation.
+     */
+    suspend fun download(novelId: String, chapterId: String, chapterUrl: String): Outcome =
+        locks.getOrPut(chapterId) { Mutex() }.withLock {
+            withContext(Dispatchers.IO) {
+                if (chapterDao.isDownloaded(chapterId) == true && pageDao.pagesForChapter(chapterId).isNotEmpty()) {
+                    return@withContext Outcome(true)
+                }
+                try {
+                    fetchChapter(novelId, chapterId, chapterUrl)
+                    Outcome(true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logger.e(TAG, "Chapter download failed", e)
+                    Outcome(false, e.message ?: "Download failed")
+                }
+            }
+        }
+
+    /** Removes rows, files and the downloaded flag of one chapter. */
+    suspend fun delete(novelId: String, chapterId: String) {
+        locks.getOrPut(chapterId) { Mutex() }.withLock {
+            withContext(Dispatchers.IO + NonCancellable) {
+                database.withTransaction {
+                    pageDao.deleteForChapter(chapterId)
+                    chapterDao.deleteDownload(chapterId)
+                }
+                chapterDir(novelId, chapterId).deleteRecursively()
+            }
+        }
+    }
+
+    private fun chapterDir(novelId: String, chapterId: String) =
+        File(File(filesDir, "manga/$novelId/r"), chapterKey(chapterId))
+
+    private suspend fun fetchChapter(novelId: String, chapterId: String, chapterUrl: String) {
+        val source = sourceFor(novelId) as? PageSource ?: throw PageFailure("This source does not provide comic pages")
+        var requests = source.getChapterPages(chapterUrl) ?: throw PageFailure("No pages found for this chapter")
+        val staging = File(File(filesDir, "manga/.staging"), UUID.randomUUID().toString())
+        val finalDir = chapterDir(novelId, chapterId)
+        var committed = false
+        var placed = false
+        try {
+            staging.mkdirs()
+            val files = arrayOfNulls<String>(requests.size) // file name inside staging, set once a page is done
+            val sizes = arrayOfNulls<Pair<Int, Int>>(requests.size)
+            var reResolved = false
+            while (true) {
+                val expired = AtomicBoolean(false)
+                val gate = Semaphore(PARALLEL)
+                val pending = files.indices.filter { files[it] == null }
+                // A non-expiry failure throws out of the scope and cancels the sibling downloads.
+                coroutineScope {
+                    pending.map { i ->
+                        async {
+                            gate.withPermit {
+                                if (expired.get()) return@withPermit
+                                try {
+                                    val (name, size) = fetchPage(requests[i], i, staging)
+                                    sizes[i] = size
+                                    files[i] = name
+                                } catch (e: Expired) {
+                                    expired.set(true)
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+                if (!expired.get()) break
+                if (reResolved) throw PageFailure("Page links expired again")
+                reResolved = true
+                // Image links are short-lived: ask the plugin for fresh ones and carry on from the failed pages.
+                val fresh = source.getChapterPages(chapterUrl)
+                if (fresh == null || fresh.size != requests.size) throw PageFailure("Page links expired")
+                requests = fresh
+            }
+
+            finalDir.deleteRecursively()
+            finalDir.parentFile!!.mkdirs()
+            if (!staging.renameTo(finalDir)) throw IOException("Could not store the chapter")
+            placed = true
+            val rel = "r/${chapterKey(chapterId)}"
+            val rows = files.indices.map { i ->
+                MangaPageEntity(chapterId, i, novelId, "$rel/${files[i]}", sizes[i]!!.first, sizes[i]!!.second)
+            }
+            // Commit and flag together: a cancellation after commit must not delete the files.
+            withContext(NonCancellable) {
+                database.withTransaction {
+                    pageDao.deleteForChapter(chapterId)
+                    pageDao.insertAll(rows)
+                    chapterDao.updateDownloadStatus(chapterId, true, null, System.currentTimeMillis())
+                }
+                committed = true
+            }
+        } finally {
+            if (!committed) {
+                withContext(NonCancellable) {
+                    staging.deleteRecursively()
+                    if (placed) finalDir.deleteRecursively()
+                }
+            }
+            File(filesDir, "manga/.staging").delete() // only succeeds when no other import is in flight
+        }
+    }
+
+    /** Downloads one page into [staging]; returns its final file name and pixel size. */
+    private suspend fun fetchPage(request: PageRequest, index: Int, staging: File): Pair<String, Pair<Int, Int>> {
+        val part = File(staging, "%04d.part".format(index + 1))
+        var result = runInterruptible { http.fetch(request, part, maxPageBytes) }
+        if (result.status == 429) {
+            delay((result.retryAfterSeconds ?: 5).coerceIn(1, 30) * 1000)
+            result = runInterruptible { http.fetch(request, part, maxPageBytes) }
+        }
+        when (result.status) {
+            in 200..299 -> Unit
+            403, 404, 410 -> throw Expired()
+            else -> throw PageFailure("Page ${index + 1} failed (HTTP ${result.status})")
+        }
+        if (part.length() > maxPageBytes) throw PageFailure("Page ${index + 1} is too large")
+        val ext = sniffExtension(part) ?: throw PageFailure("Page ${index + 1} is not a supported image")
+        val size = imageSize(part)?.takeIf { it.first > 0 && it.second > 0 }
+            ?: throw PageFailure("Page ${index + 1} could not be read as an image")
+        val name = "%04d.%s".format(index + 1, ext)
+        if (!part.renameTo(File(staging, name))) throw IOException("Could not store page ${index + 1}")
+        return name to size
+    }
+
+    companion object {
+        private const val TAG = "RemoteChapterDownloader"
+        private const val PARALLEL = 3
+        const val MAX_PAGE_BYTES = 25L * 1024 * 1024
+
+        /** First 12 hex of sha1(chapterId): ids with odd characters never become paths. */
+        fun chapterKey(chapterId: String): String =
+            MessageDigest.getInstance("SHA-1").digest(chapterId.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }.take(12)
+
+        /** Extension from the file's magic bytes, or null when it is not a supported image. */
+        internal fun sniffExtension(file: File): String? {
+            val h = ByteArray(12)
+            val n = file.inputStream().use { it.read(h) }
+            if (n < 12) return null
+            fun at(off: Int, s: String) = s.indices.all { h[off + it] == s[it].code.toByte() }
+            return when {
+                h[0] == 0xFF.toByte() && h[1] == 0xD8.toByte() && h[2] == 0xFF.toByte() -> "jpg"
+                h[0] == 0x89.toByte() && at(1, "PNG") -> "png"
+                at(0, "GIF8") -> "gif"
+                at(0, "RIFF") && at(8, "WEBP") -> "webp"
+                at(4, "ftyp") && (at(8, "avif") || at(8, "avis")) -> "avif"
+                else -> null
+            }
+        }
+
+        private fun decodeBounds(file: File): Pair<Int, Int>? {
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, o)
+            return if (o.outWidth > 0 && o.outHeight > 0) o.outWidth to o.outHeight else null
+        }
+    }
+}
