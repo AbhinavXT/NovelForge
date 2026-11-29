@@ -19,7 +19,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -31,8 +32,9 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /** Result of one image request. The body is in the destination file when [status] is 2xx. */
 class ImageResult(val status: Int, val retryAfterSeconds: Long? = null)
@@ -41,37 +43,49 @@ class ImageResult(val status: Int, val retryAfterSeconds: Long? = null)
 fun interface ImageHttp {
     /** Writes the body to [dest] (at most [maxBytes], else throws IOException) and returns the status. */
     @Throws(IOException::class)
-    fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult
+    suspend fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult
 }
 
 class OkHttpImageHttp(private val client: () -> OkHttpClient) : ImageHttp {
-    override fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult {
+    override suspend fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult {
         val builder = Request.Builder().url(request.url)
         request.headers.forEach { (k, v) -> builder.header(k, v) }
         if (request.headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
             builder.header("User-Agent", DEFAULT_USER_AGENT)
         }
-        client().newCall(builder.build()).execute().use { response ->
-            val body = response.body
-            if (!response.isSuccessful || body == null) {
-                return ImageResult(response.code, response.header("Retry-After")?.trim()?.toLongOrNull())
+        // callTimeout bounds the whole request, so a server trickling bytes cannot hold the worker.
+        val call = client().newBuilder().callTimeout(RemoteChapterDownloader.CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS).build().newCall(builder.build())
+        // A blocked socket read ignores thread interrupts; cancelling the call is what unblocks it.
+        return coroutineScope {
+            val watcher = launch { try { awaitCancellation() } finally { call.cancel() } }
+            try {
+                call.execute().use { response -> readResponse(response, dest, maxBytes) }
+            } finally {
+                watcher.cancel()
             }
-            if (body.contentLength() > maxBytes) throw IOException("page larger than ${maxBytes / 1024 / 1024} MB")
-            dest.outputStream().use { out ->
-                body.byteStream().use { input ->
-                    val buf = ByteArray(16 * 1024)
-                    var total = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        total += n
-                        if (total > maxBytes) throw IOException("page larger than ${maxBytes / 1024 / 1024} MB")
-                        out.write(buf, 0, n)
-                    }
+        }
+    }
+
+    private fun readResponse(response: okhttp3.Response, dest: File, maxBytes: Long): ImageResult {
+        val body = response.body
+        if (!response.isSuccessful || body == null) {
+            return ImageResult(response.code, response.header("Retry-After")?.trim()?.toLongOrNull())
+        }
+        if (body.contentLength() > maxBytes) throw IOException("page larger than ${maxBytes / 1024 / 1024} MB")
+        dest.outputStream().use { out ->
+            body.byteStream().use { input ->
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > maxBytes) throw IOException("page larger than ${maxBytes / 1024 / 1024} MB")
+                    out.write(buf, 0, n)
                 }
             }
-            return ImageResult(response.code)
         }
+        return ImageResult(response.code)
     }
 }
 
@@ -89,6 +103,9 @@ class RemoteChapterDownloader(
     private val http: ImageHttp = OkHttpImageHttp { PluginManager.imageClient },
     private val imageSize: (File) -> Pair<Int, Int>? = ::decodeBounds,
     private val maxPageBytes: Long = MAX_PAGE_BYTES,
+    private val maxChapterBytes: Long = MAX_CHAPTER_BYTES,
+    private val freeSpace: () -> Long = { filesDir.usableSpace },
+    private val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
     constructor(context: Context) : this(context.filesDir, AppDatabase.getDatabase(context))
 
@@ -98,9 +115,6 @@ class RemoteChapterDownloader(
     private val pageDao = database.mangaPageDao()
     private val chapterDao = database.chapterDao()
 
-    // shortcut: one Mutex per chapter id kept for the process lifetime, a few bytes each; prune if it ever matters.
-    private val locks = ConcurrentHashMap<String, Mutex>()
-
     private class Expired : Exception()
     private class PageFailure(message: String) : Exception(message)
 
@@ -109,11 +123,12 @@ class RemoteChapterDownloader(
      * run one after the other, so the second finds it done. Never throws except for cancellation.
      */
     suspend fun download(novelId: String, chapterId: String, chapterUrl: String): Outcome =
-        locks.getOrPut(chapterId) { Mutex() }.withLock {
+        withChapterLock(chapterId) {
             withContext(Dispatchers.IO) {
                 if (chapterDao.isDownloaded(chapterId) == true && pageDao.pagesForChapter(chapterId).isNotEmpty()) {
                     return@withContext Outcome(true)
                 }
+                enter(filesDir)
                 try {
                     fetchChapter(novelId, chapterId, chapterUrl)
                     Outcome(true)
@@ -122,13 +137,15 @@ class RemoteChapterDownloader(
                 } catch (e: Exception) {
                     Logger.e(TAG, "Chapter download failed", e)
                     Outcome(false, e.message ?: "Download failed")
+                } finally {
+                    leave()
                 }
             }
         }
 
     /** Removes rows, files and the downloaded flag of one chapter. */
     suspend fun delete(novelId: String, chapterId: String) {
-        locks.getOrPut(chapterId) { Mutex() }.withLock {
+        withChapterLock(chapterId) {
             withContext(Dispatchers.IO + NonCancellable) {
                 database.withTransaction {
                     pageDao.deleteForChapter(chapterId)
@@ -145,6 +162,7 @@ class RemoteChapterDownloader(
     private suspend fun fetchChapter(novelId: String, chapterId: String, chapterUrl: String) {
         val source = sourceFor(novelId) as? PageSource ?: throw PageFailure("This source does not provide comic pages")
         var requests = source.getChapterPages(chapterUrl) ?: throw PageFailure("No pages found for this chapter")
+        if (requests.isEmpty()) throw PageFailure("No pages found for this chapter")
         val staging = File(File(filesDir, "manga/.staging"), UUID.randomUUID().toString())
         val finalDir = chapterDir(novelId, chapterId)
         var committed = false
@@ -154,6 +172,7 @@ class RemoteChapterDownloader(
             val files = arrayOfNulls<String>(requests.size) // file name inside staging, set once a page is done
             val sizes = arrayOfNulls<Pair<Int, Int>>(requests.size)
             var reResolved = false
+            val total = AtomicLong()
             while (true) {
                 val expired = AtomicBoolean(false)
                 val gate = Semaphore(PARALLEL)
@@ -165,7 +184,7 @@ class RemoteChapterDownloader(
                             gate.withPermit {
                                 if (expired.get()) return@withPermit
                                 try {
-                                    val (name, size) = fetchPage(requests[i], i, staging)
+                                    val (name, size) = fetchPage(requests[i], i, staging, total)
                                     sizes[i] = size
                                     files[i] = name
                                 } catch (e: Expired) {
@@ -213,18 +232,20 @@ class RemoteChapterDownloader(
     }
 
     /** Downloads one page into [staging]; returns its final file name and pixel size. */
-    private suspend fun fetchPage(request: PageRequest, index: Int, staging: File): Pair<String, Pair<Int, Int>> {
+    private suspend fun fetchPage(request: PageRequest, index: Int, staging: File, total: AtomicLong): Pair<String, Pair<Int, Int>> {
         val part = File(staging, "%04d.part".format(index + 1))
-        var result = runInterruptible { http.fetch(request, part, maxPageBytes) }
+        if (freeSpace() < STORAGE_RESERVE_BYTES + maxPageBytes) throw PageFailure("Not enough free storage")
+        var result = http.fetch(request, part, maxPageBytes)
         if (result.status == 429) {
-            delay((result.retryAfterSeconds ?: 5).coerceIn(1, 30) * 1000)
-            result = runInterruptible { http.fetch(request, part, maxPageBytes) }
+            pause((result.retryAfterSeconds ?: 5).coerceIn(1, 30) * 1000)
+            result = http.fetch(request, part, maxPageBytes)
         }
         when (result.status) {
             in 200..299 -> Unit
             403, 404, 410 -> throw Expired()
             else -> throw PageFailure("Page ${index + 1} failed (HTTP ${result.status})")
         }
+        if (total.addAndGet(part.length()) > maxChapterBytes) throw PageFailure("Chapter is too large")
         if (part.length() > maxPageBytes) throw PageFailure("Page ${index + 1} is too large")
         val ext = sniffExtension(part) ?: throw PageFailure("Page ${index + 1} is not a supported image")
         val size = imageSize(part)?.takeIf { it.first > 0 && it.second > 0 }
@@ -238,6 +259,44 @@ class RemoteChapterDownloader(
         private const val TAG = "RemoteChapterDownloader"
         private const val PARALLEL = 3
         const val MAX_PAGE_BYTES = 25L * 1024 * 1024
+        const val MAX_CHAPTER_BYTES = 500L * 1024 * 1024
+        /** Free space that must remain after a page, so the device is never filled to the brim. */
+        const val STORAGE_RESERVE_BYTES = 100L * 1024 * 1024
+        const val CALL_TIMEOUT_SECONDS = 120L
+
+        // Process-wide, so the reader, the worker and delete() never touch one chapter at once
+        // whichever instance they use. Entries are removed when no caller holds or awaits them.
+        private class LockEntry { val mutex = Mutex(); var refs = 0 }
+        private val locks = HashMap<String, LockEntry>()
+
+        private suspend fun <T> withChapterLock(chapterId: String, block: suspend () -> T): T {
+            val entry = synchronized(locks) { locks.getOrPut(chapterId) { LockEntry() }.also { it.refs++ } }
+            try {
+                return entry.mutex.withLock { block() }
+            } finally {
+                synchronized(locks) { if (--entry.refs == 0) locks.remove(chapterId) }
+            }
+        }
+
+        // Leftover staging from a killed process is swept once, before the first download of this process.
+        private val stagingLock = Any()
+        private var swept = false
+        private var active = 0
+
+        private fun enter(filesDir: File) = synchronized(stagingLock) {
+            if (!swept && active == 0) {
+                swept = true
+                sweepStaging(filesDir)
+            }
+            active++
+        }
+
+        private fun leave() = synchronized(stagingLock) { active-- }
+
+        internal fun sweepStaging(filesDir: File) {
+            MangaImporter.cleanStaleStaging(File(filesDir, "manga/.staging"), System.currentTimeMillis(), -1)
+            File(filesDir, "manga/.staging").delete()
+        }
 
         /** First 12 hex of sha1(chapterId): ids with odd characters never become paths. */
         fun chapterKey(chapterId: String): String =
