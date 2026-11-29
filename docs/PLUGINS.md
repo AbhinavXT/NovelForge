@@ -5,7 +5,7 @@ LNReader. You can add a source without an app release: write a `.js` file,
 host it in a repository (or install it straight from a file), and it shows
 up in Search and Browse next to the built-in sources.
 
-- Manage plugins in **Settings → Source plugins**.
+- Manage plugins in **Settings → Extensions**.
 - A complete, tested example: [`plugins/example-plugin.js`](plugins/example-plugin.js).
 - A sample repository index: [`plugins/index.json`](plugins/index.json).
 
@@ -248,7 +248,7 @@ built-in plugin, give your copy a different id.)
 
 1. Copy `plugins/example-plugin.js` and adapt the selectors.
 2. Push it to your phone and install it with the file button in
-   **Settings → Source plugins**. Reinstalling the same `id` replaces it.
+   **Settings → Extensions**. Reinstalling the same `id` replaces it.
 3. Check logcat for `JsPlugin` lines: script errors are logged with the
    file name and line number.
 

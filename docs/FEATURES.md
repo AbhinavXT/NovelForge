@@ -46,6 +46,7 @@ If you just want a quick summary, see the [README](../README.md).
   - [Loading screens](#loading-screens)
   - [Sources and downloads](#sources-and-downloads)
     - [Currently supported sources](#currently-supported-sources)
+    - [Extensions](#extensions)
     - [Downloading chapters for offline](#downloading-chapters-for-offline)
     - [Update checking](#update-checking)
   - [Importing and exporting books](#epub-import-and-export)
@@ -475,9 +476,23 @@ Every source is a plugin: a small JavaScript file that NovelForge runs in a sand
 - WTR-Lab
 - WuxiaClick
 
-The rest install from the same repository in **Settings → Source plugins → Available**: ReadNovelFull, FreeWebNovel, LibRead, NovelFull (novelfull.net and novelfull.com), PawRead, FanMTL, HiraethTranslation, Light Novel Translations, Inori (lnori.com), MtlNovel, NoBadNovel, Novel Light, Ranobes, ReadFrom.Net, ReadHive, SonicMTL, Wattpad and WuxiaBox. Novels already in your library from one of them open again once it's installed.
+The rest install from the same repository in **Settings → Extensions → Available**: ReadNovelFull, FreeWebNovel, LibRead, NovelFull (novelfull.net and novelfull.com), PawRead, FanMTL, HiraethTranslation, Light Novel Translations, Inori (lnori.com), MtlNovel, NoBadNovel, Novel Light, Ranobes, ReadFrom.Net, ReadHive, SonicMTL, Wattpad and WuxiaBox. Novels already in your library from one of them open again once it's installed.
 
-**Settings → Source plugins** lists what's installed and lets you remove sources, add other plugin repositories, or install a plugin from a `.js` file. Writing a plugin is documented in [PLUGINS.md](PLUGINS.md).
+Writing a plugin is documented in [PLUGINS.md](PLUGINS.md).
+
+### Extensions
+
+**Settings → Extensions** manages your sources. A badge on the entry shows how many updates are waiting. It has three tabs:
+
+- **Installed** lists your sources. Each row has **Update** when there is one, a gear for the source's own settings (only when it has any), and an uninstall button. Uninstalled sources leave their novels in your library; they just can't be refreshed or read online until you install the source again.
+- **Available** lists what the repositories offer, with **Install**. **Filter by name or language** narrows the list, a language menu defaults to **All languages**, and **Show NSFW** (off by default) reveals adult sources.
+- **Updates** lists newer versions. **Update all** installs them in one go; **Refresh repositories** checks now.
+
+Add other repositories with the repository button (paste an `index.json` address), or install a single plugin with **Install from file** and a `.js` file. The official NovelForge-plugins repository and the four bundled sources are trusted. Anything else asks first: a dialog says the plugin runs code from that source on your device, and nothing from it runs until you tap **Install and trust** (or **Trust and run**). Until then it sits under **Needs your approval**. If a plugin's file changes after you approved it, it stops running and shows **File changed since install**; **Reinstall** to trust the new copy, or uninstall it.
+
+Updates from a repository other than the one a plugin came from ask for confirmation before switching, and **Update all** lists those and lets you include or skip them. Updates to third-party plugins are never automatic. **Check in background** (on the Updates tab) looks for plugin updates about twice a day and sends a notification; it never installs anything by itself.
+
+A source's gear opens its settings page (mirror domain, adult content, and so on, as the plugin defines them), with **Reset to defaults** in the menu.
 
 ### Downloading chapters for offline
 
