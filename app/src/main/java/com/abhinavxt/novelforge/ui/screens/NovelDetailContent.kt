@@ -608,7 +608,20 @@ internal fun NovelDetailContent(
                     }
                 }
 
-                if (filteredChapters.isEmpty() && searchQuery.isNotBlank()) {
+                if (novel.chapters.isEmpty() && isComic) {
+                    item {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "No chapters can be read here. This source only links to the publisher's site for this title.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                    }
+                } else if (filteredChapters.isEmpty() && searchQuery.isNotBlank()) {
                     item {
                         Box(
                             modifier = Modifier
