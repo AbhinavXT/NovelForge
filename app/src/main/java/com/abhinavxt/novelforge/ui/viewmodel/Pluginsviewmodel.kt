@@ -285,6 +285,13 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
             .filter { lang == null || it.lang.equals(lang, true) }
             .filter { query.isBlank() || it.name.contains(query, true) || it.lang.contains(query, true) }
 
+        /** Appends the site host to names shared by several plugins so the rows can be told apart. */
+        fun displayName(name: String, site: String, allNames: List<String>): String {
+            if (allNames.count { it == name } < 2) return name
+            val host = site.substringAfter("://").substringBefore('/').removePrefix("www.")
+            return if (host.isBlank()) name else "$name ($host)"
+        }
+
         fun updateAllTargets(
             updates: Map<String, RepoPlugin>, replacing: Set<String>, includeReplacing: Boolean,
         ): List<RepoPlugin> = updates.filterKeys { includeReplacing || it !in replacing }.values.toList()
@@ -304,3 +311,4 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
 
 /** An installed plugin that is not running. A changed file can never be trusted, only reinstalled or removed. */
 data class UntrustedItem(val plugin: InstalledPlugin, val canTrust: Boolean, val canReinstall: Boolean)
+

@@ -202,7 +202,7 @@ fun PluginsScreen(
                         }
                         items(running, key = { "i:" + it.id }) { plugin ->
                             PluginRow(
-                                name = plugin.name,
+                                name = PluginsViewModel.displayName(plugin.name, plugin.site, installed.map { it.name }),
                                 detail = "v${plugin.version} · ${plugin.lang} · ${plugin.site}",
                                 iconUrl = plugin.iconUrl,
                                 busy = plugin.id in busy,
@@ -464,7 +464,7 @@ private fun LazyListScope.availableTab(
     }
     items(available, key = { "a:" + it.id }) { entry ->
         PluginRow(
-            name = entry.name,
+            name = PluginsViewModel.displayName(entry.name, entry.site, available.map { it.name }),
             detail = "v${entry.version} · ${entry.lang} · ${entry.site}" + if (entry.nsfw) " · NSFW" else "",
             iconUrl = entry.iconUrl,
             busy = entry.id in busy,

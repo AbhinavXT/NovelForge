@@ -59,4 +59,11 @@ class PluginsViewModelTest {
         // A file install (repo == null) never matches a repository entry silently.
         assertTrue(PluginsViewModel.reinstallEntry(p.copy(repo = null), listOf(own))!!.repo != null)
     }
+
+    @Test
+    fun `duplicate names get the site host, unique names are untouched`() {
+        val names = listOf("NovelFull", "NovelFull", "Royal Road")
+        assertEquals("NovelFull (novelfull.net)", PluginsViewModel.displayName("NovelFull", "https://www.novelfull.net/x", names))
+        assertEquals("Royal Road", PluginsViewModel.displayName("Royal Road", "https://royalroad.com", names))
+    }
 }
