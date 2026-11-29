@@ -83,6 +83,7 @@ fun PluginsScreen(
     val repos by viewModel.repos.collectAsState()
     val installed by viewModel.installed.collectAsState()
     val available by viewModel.available.collectAsState()
+    val repoErrors by viewModel.repoErrors.collectAsState()
     val updates by viewModel.updates.collectAsState()
     val busy by viewModel.busy.collectAsState()
     val query by viewModel.query.collectAsState()
@@ -224,7 +225,7 @@ fun PluginsScreen(
                         }
                     }
                     1 -> availableTab(
-                        repos, available, query, lang, languages, showNsfw, busy, viewModel,
+                        repos, available, query, lang, languages, showNsfw, busy, viewModel, repoErrors,
                         onAddRepo = { showAddRepo = true },
                     )
                     else -> {
@@ -447,6 +448,7 @@ private fun LazyListScope.availableTab(
     showNsfw: Boolean,
     busy: Set<String>,
     vm: PluginsViewModel,
+    repoErrors: List<com.abhinavxt.novelforge.ui.viewmodel.RepoError>,
     onAddRepo: () -> Unit,
 ) {
     item {
@@ -459,7 +461,16 @@ private fun LazyListScope.availableTab(
         )
     }
     item { AvailableFilters(lang, languages, showNsfw, vm) }
-    if (available.isEmpty() && PluginsViewModel.REFRESHING !in busy) {
+    repoErrors.forEach { e ->
+        item(key = "e:" + e.url) {
+            ListItem(
+                headlineContent = { Text("Couldn't load ${e.name}") },
+                supportingContent = { Text(e.reason, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                trailingContent = { TextButton(onClick = vm::refresh) { Text("Retry") } },
+            )
+        }
+    }
+    if (available.isEmpty() && repoErrors.isEmpty() && PluginsViewModel.REFRESHING !in busy) {
         item { Hint(if (query.isBlank() && lang == null) "Nothing new to install." else "No plugins match.") }
     }
     items(available, key = { "a:" + it.id }) { entry ->

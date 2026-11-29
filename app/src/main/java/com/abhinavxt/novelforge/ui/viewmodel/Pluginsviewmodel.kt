@@ -188,8 +188,13 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
         _query.value = q
     }
 
+    private val _repoErrors = MutableStateFlow<List<RepoError>>(emptyList())
+    /** Repositories that failed on the last refresh; empty when all loaded. */
+    val repoErrors: StateFlow<List<RepoError>> = _repoErrors.asStateFlow()
+
     fun refresh() = track(REFRESHING) {
         val errors = PluginManager.refreshRepos()
+        _repoErrors.value = parseRepoErrors(errors)
         if (errors.isNotEmpty()) _messages.emit("Some repositories failed: ${errors.joinToString("; ")}")
     }
 
@@ -285,6 +290,13 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
             .filter { lang == null || it.lang.equals(lang, true) }
             .filter { query.isBlank() || it.name.contains(query, true) || it.lang.contains(query, true) }
 
+        /** Splits PluginManager's "<repo url>: <reason>" messages (the URL contains "://", never ": "). */
+        fun parseRepoErrors(errors: List<String>): List<RepoError> = errors.map {
+            val i = it.indexOf(": ")
+            val url = if (i < 0) it else it.substring(0, i)
+            RepoError(url, url.substringAfter("://").substringBefore('/'), if (i < 0) "failed to load" else it.substring(i + 2))
+        }
+
         /** Appends the site host to names shared by several plugins so the rows can be told apart. */
         fun displayName(name: String, site: String, allNames: List<String>): String {
             if (allNames.count { it == name } < 2) return name
@@ -312,3 +324,5 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
 /** An installed plugin that is not running. A changed file can never be trusted, only reinstalled or removed. */
 data class UntrustedItem(val plugin: InstalledPlugin, val canTrust: Boolean, val canReinstall: Boolean)
 
+/** A repository that failed to load: its URL, a short name (host) and the reason. */
+data class RepoError(val url: String, val name: String, val reason: String)

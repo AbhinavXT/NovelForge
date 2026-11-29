@@ -66,4 +66,11 @@ class PluginsViewModelTest {
         assertEquals("NovelFull (novelfull.net)", PluginsViewModel.displayName("NovelFull", "https://www.novelfull.net/x", names))
         assertEquals("Royal Road", PluginsViewModel.displayName("Royal Road", "https://royalroad.com", names))
     }
+
+    @Test
+    fun `repo errors split into url, host and reason`() {
+        val e = PluginsViewModel.parseRepoErrors(listOf("https://ex.com/a/index.json: timeout: slow", "weird"))
+        assertEquals(RepoError("https://ex.com/a/index.json", "ex.com", "timeout: slow"), e[0])
+        assertEquals("failed to load", e[1].reason)
+    }
 }
