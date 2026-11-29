@@ -331,6 +331,16 @@ class PluginsViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
+        /** "Third-party · host" / "From file" for plugins that are neither official nor bundled; null otherwise. */
+        fun originLabel(plugin: InstalledPlugin): String? = when {
+            plugin.repo == PluginManager.OFFICIAL_REPO || plugin.repo == PluginManager.BUNDLED -> null
+            plugin.repo == null -> if (plugin.scriptUrl == null) "From file" else null // old records without a repo but a script URL
+            else -> "Third-party \u00b7 " + hostOf(plugin.repo).ifBlank { plugin.repo }
+        }
+
+        /** Repository title: the index carries no name (it is a bare plugin list), so the host. */
+        fun repoTitle(url: String): String = hostOf(url).removePrefix("www.").ifBlank { url }
+
         fun withoutRepo(errors: List<RepoError>, url: String): List<RepoError> = errors.filter { it.url != url }
 
         fun knownNames(installed: List<InstalledPlugin>, all: List<RepoPlugin>): List<String> =

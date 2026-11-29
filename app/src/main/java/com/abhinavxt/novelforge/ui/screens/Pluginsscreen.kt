@@ -206,7 +206,8 @@ fun PluginsScreen(
                         items(running, key = { "i:" + it.id }) { plugin ->
                             PluginRow(
                                 name = dn(plugin.name, plugin.site),
-                                detail = "v${plugin.version} · ${plugin.lang} · ${plugin.site}",
+                                detail = "v${plugin.version} · ${plugin.lang} · ${plugin.site}" +
+                                    (PluginsViewModel.originLabel(plugin)?.let { "\n$it" } ?: ""),
                                 iconUrl = plugin.iconUrl,
                                 busy = plugin.id in busy,
                             ) {
@@ -407,7 +408,7 @@ private fun PluginRow(
             }
         },
         headlineContent = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = { Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = { Text(detail, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         trailingContent = {
             if (busy) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -504,7 +505,8 @@ private fun LazyListScope.availableTab(
     if (repos.isEmpty()) item { Hint("A repository is a URL to an index.json listing plugins.") }
     items(repos, key = { "r:$it" }) { repo ->
         ListItem(
-            headlineContent = { Text(repo, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            headlineContent = { Text(PluginsViewModel.repoTitle(repo), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            supportingContent = { Text(repo, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             trailingContent = {
                 IconButton(onClick = { vm.removeRepo(repo) }) {
                     Icon(Icons.Default.Delete, contentDescription = "Remove repository")
