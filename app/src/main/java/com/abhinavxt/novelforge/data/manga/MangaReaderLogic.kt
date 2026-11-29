@@ -79,6 +79,13 @@ fun buildPageRefs(
     MangaPageRef(p.chapterId, n, p.pageIndex, p.fileName, max(1, p.width), max(1, p.height))
 }.sortedWith(compareBy({ it.chapterNumber }, { it.pageIndex }))
 
+/** Refs for one remote chapter: pages not Ready yet get a portrait placeholder (no file) so the list is usable at once. */
+fun refsFromLoads(chapterId: String, chapterNumber: Int, loads: List<PageLoad>): List<MangaPageRef> =
+    loads.mapIndexed { i, l ->
+        if (l is PageLoad.Ready) MangaPageRef(chapterId, chapterNumber, i, l.fileName, max(1, l.width), max(1, l.height))
+        else MangaPageRef(chapterId, chapterNumber, i, "", 2, 3)
+    }
+
 /**
  * Flat index of (chapterNumber, pageIndex). A page index past the chapter's end clamps to its last
  * page; an unknown chapter yields 0 (or -1 when [refs] is empty).
