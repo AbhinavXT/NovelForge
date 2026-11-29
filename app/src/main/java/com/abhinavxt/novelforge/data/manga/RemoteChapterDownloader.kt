@@ -269,12 +269,15 @@ class RemoteChapterDownloader(
         private class LockEntry { val mutex = Mutex(); var refs = 0 }
         private val locks = HashMap<String, LockEntry>()
 
+        /** Tests share this static map; a download left running by one test must not block the next. */
+        internal fun resetLocksForTests() = synchronized(locks) { locks.clear() }
+
         private suspend fun <T> withChapterLock(chapterId: String, block: suspend () -> T): T {
             val entry = synchronized(locks) { locks.getOrPut(chapterId) { LockEntry() }.also { it.refs++ } }
             try {
                 return entry.mutex.withLock { block() }
             } finally {
-                synchronized(locks) { if (--entry.refs == 0) locks.remove(chapterId) }
+                synchronized(locks) { if (--entry.refs == 0) locks.remove(chapterId, entry) }
             }
         }
 

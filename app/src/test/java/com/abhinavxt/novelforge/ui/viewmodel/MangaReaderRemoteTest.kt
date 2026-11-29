@@ -63,6 +63,7 @@ class MangaReaderRemoteTest {
 
     @Before
     fun setUp() {
+        RemoteChapterDownloader.resetLocksForTests()
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
         repo = NovelRepository(db)
         filesDir = java.nio.file.Files.createTempDirectory("mrr").toFile()

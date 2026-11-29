@@ -14,7 +14,6 @@ import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
 import com.abhinavxt.novelforge.data.database.DownloadQueueDao
 import com.abhinavxt.novelforge.data.database.DownloadQueueEntity
 import com.abhinavxt.novelforge.data.database.DownloadQueueStatus
-import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.util.Logger
 import com.abhinavxt.novelforge.worker.ChapterDownloadWorker
