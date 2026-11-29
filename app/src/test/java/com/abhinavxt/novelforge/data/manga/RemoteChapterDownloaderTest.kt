@@ -218,10 +218,17 @@ class RemoteChapterDownloaderTest {
 
     @Test
     fun sweepRemovesLeftoverStaging() {
-        val leftover = File(filesDir, "manga/.staging/old/0001.part").apply { parentFile!!.mkdirs(); writeBytes(jpeg) }
+        val leftover = File(filesDir, "manga/.staging/remote/old/0001.part").apply { parentFile!!.mkdirs(); writeBytes(jpeg) }
         RemoteChapterDownloader.sweepStaging(filesDir)
         assertFalse(leftover.exists())
         noStaging()
+    }
+
+    @Test
+    fun sweepKeepsAnImportersStagingDir() {
+        val importing = File(filesDir, "manga/.staging/raw-1/page.jpg").apply { parentFile!!.mkdirs(); writeBytes(jpeg) }
+        RemoteChapterDownloader.sweepStaging(filesDir)
+        assertTrue(importing.isFile)
     }
 
     @Test

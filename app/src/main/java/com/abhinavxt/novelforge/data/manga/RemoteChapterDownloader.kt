@@ -163,7 +163,7 @@ class RemoteChapterDownloader(
         val source = sourceFor(novelId) as? PageSource ?: throw PageFailure("This source does not provide comic pages")
         var requests = source.getChapterPages(chapterUrl) ?: throw PageFailure("No pages found for this chapter")
         if (requests.isEmpty()) throw PageFailure("No pages found for this chapter")
-        val staging = File(File(filesDir, "manga/.staging"), UUID.randomUUID().toString())
+        val staging = File(remoteStagingRoot(filesDir), UUID.randomUUID().toString())
         val finalDir = chapterDir(novelId, chapterId)
         var committed = false
         var placed = false
@@ -227,7 +227,9 @@ class RemoteChapterDownloader(
                     if (placed) finalDir.deleteRecursively()
                 }
             }
-            File(filesDir, "manga/.staging").delete() // only succeeds when no other import is in flight
+            // Only succeed when empty, so another download or an import in flight keeps its folder.
+            remoteStagingRoot(filesDir).delete()
+            File(filesDir, "manga/.staging").delete()
         }
     }
 
@@ -296,8 +298,12 @@ class RemoteChapterDownloader(
 
         private fun leave() = synchronized(stagingLock) { active-- }
 
+        internal fun remoteStagingRoot(filesDir: File) = File(filesDir, "manga/.staging/remote")
+
         internal fun sweepStaging(filesDir: File) {
-            MangaImporter.cleanStaleStaging(File(filesDir, "manga/.staging"), System.currentTimeMillis(), -1)
+            // Only this downloader's own subfolder: MangaImporter keeps its working dirs beside it.
+            MangaImporter.cleanStaleStaging(remoteStagingRoot(filesDir), System.currentTimeMillis(), -1)
+            remoteStagingRoot(filesDir).delete()
             File(filesDir, "manga/.staging").delete()
         }
 
