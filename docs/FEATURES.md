@@ -490,6 +490,8 @@ Writing a plugin is documented in [PLUGINS.md](PLUGINS.md).
 
 Add other repositories with the repository button (paste an `index.json` address), or install a single plugin with **Install from file** and a `.js` file. The official NovelForge-plugins repository and the four bundled sources are trusted. Anything else asks first: a dialog says the plugin runs code from that source on your device, and nothing from it runs until you tap **Install and trust** (or **Trust and run**). Until then it sits under **Needs your approval**. If a plugin's file changes after you approved it, it stops running and shows **File changed since install**; **Reinstall** to trust the new copy, or uninstall it.
 
+Third-party plugins are labelled **Third-party** with the host they came from (or **From file**). A repository that fails to load shows its error with **Retry**, and same-named plugins are told apart by host. A plugin that needs a newer app than yours is listed in Available with a disabled **Needs a newer NovelForge** button.
+
 Updates from a repository other than the one a plugin came from ask for confirmation before switching, and **Update all** lists those and lets you include or skip them. Updates to third-party plugins are never automatic. **Check in background** (on the Updates tab) looks for plugin updates about twice a day and sends a notification; it never installs anything by itself.
 
 A source's gear opens its settings page (mirror domain, adult content, and so on, as the plugin defines them), with **Reset to defaults** in the menu.
