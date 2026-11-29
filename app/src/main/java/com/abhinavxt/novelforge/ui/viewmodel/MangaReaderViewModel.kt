@@ -178,7 +178,7 @@ class MangaReaderViewModel(
             _state.value = MangaReaderUiState.Downloading()
             val outcome = downloader!!.download(novelId, chapterId, chapter.url) { done, total ->
                 // A late report from a cancelled download must not overwrite another state.
-                _state.update { if (it is MangaReaderUiState.Downloading) MangaReaderUiState.Downloading(done, total) else it }
+                _state.update { if (it is MangaReaderUiState.Downloading) MangaReaderUiState.Downloading(maxOf(done, it.done), total) else it }
             }
             if (!outcome.ok) {
                 _state.value = MangaReaderUiState.Error(outcome.error ?: "Download failed", canRetry = true)
