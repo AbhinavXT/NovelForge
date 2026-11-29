@@ -5,7 +5,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.abhinavxt.novelforge.data.DownloadManager
 import com.abhinavxt.novelforge.data.NovelRepository
+import com.abhinavxt.novelforge.data.manga.ChapterSession
+import com.abhinavxt.novelforge.data.manga.PageLoad
 import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
+import com.abhinavxt.novelforge.data.manga.SessionStatus
+import com.abhinavxt.novelforge.data.manga.refsFromLoads
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.manga.MangaPageRef
@@ -22,12 +26,18 @@ import com.abhinavxt.novelforge.data.model.ReaderSettings
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.debounce
@@ -40,7 +50,7 @@ import kotlinx.coroutines.launch
 
 sealed interface MangaReaderUiState {
     data object Loading : MangaReaderUiState
-    /** A remote chapter is being fetched to disk; [total] is 0 until the page list is known. */
+    /** A remote chapter's page list is being resolved; [total] stays 0 (the reader opens as soon as the list is known). */
     data class Downloading(val done: Int = 0, val total: Int = 0) : MangaReaderUiState
     data class Error(val message: String, val canRetry: Boolean = false) : MangaReaderUiState
     data class Ready(
@@ -57,8 +67,16 @@ sealed interface MangaReaderUiState {
         val hasPrevious: Boolean = false,
         val hasNext: Boolean = false,
         /** Every chapter of the book, for the reader's chapter list. */
-        val chapterEntries: List<ReaderContentsEntry> = emptyList()
-    ) : MangaReaderUiState
+        val chapterEntries: List<ReaderContentsEntry> = emptyList(),
+        /**
+         * Remote chapters: per-page load state, parallel to [pages]. A page that is not [PageLoad.Ready] has a
+         * placeholder ref (no file, portrait size). Empty for local comics and whole-book strips.
+         */
+        val pageLoads: List<PageLoad> = emptyList()
+    ) : MangaReaderUiState {
+        /** True while page [index] of a remote chapter has no image on disk yet. */
+        fun isPlaceholder(index: Int) = pageLoads.getOrNull(index).let { it != null && it !is PageLoad.Ready }
+    }
 }
 
 /** A reading position: flat page index plus the scrolled-past fraction of that page (webtoon). */
@@ -97,11 +115,19 @@ class MangaReaderViewModel(
     private var current: MangaPosition? = null
     private var loadJob: Job? = null
 
+    /** The open remote chapter; released exactly once by [releaseSession]. */
+    private var session: ChapterSession? = null
+    private var sessionJob: Job? = null
+    private var pendingLoads: List<PageLoad> = emptyList()
+    private var prefetchedFor: String? = null
+    private val focusIndex = MutableSharedFlow<Int>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
     /** Survives viewModelScope cancellation so the last position is written on the way out. */
     private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
         loadJob = viewModelScope.launch { load() }
+        viewModelScope.launch { focusIndex.debounce(FOCUS_DEBOUNCE_MS).collect { session?.focus(it) } }
         viewModelScope.launch {
             // Debounce saves when the reader settles; sample saves during continuous scrolling.
             merge(position.debounce(SAVE_DEBOUNCE_MS), position.sample(SAVE_INTERVAL_MS))
@@ -152,10 +178,14 @@ class MangaReaderViewModel(
                 chapterId = chapterId,
                 hasPrevious = remote && chapterIndex() > 0,
                 hasNext = remote && chapterIndex() in 0 until chapters.lastIndex,
-                chapterEntries = chapters.map { ReaderContentsEntry(it.title, 0, it.id, it.url, 0) }
+                chapterEntries = chapters.map { ReaderContentsEntry(it.title, 0, it.id, it.url, 0) },
+                pageLoads = if (remote) pendingLoads else emptyList()
             )
             targetPage = 0
-            prefetchNext()
+            session?.let { s ->
+                s.focus(start.index)
+                observeSession(s)
+            }
             // Do not save the opening position: only real movement may overwrite saved progress.
             openingPosition = start.index to start.offset
             onPosition(start.index, start.offset)
@@ -169,35 +199,76 @@ class MangaReaderViewModel(
 
     private fun chapterIndex() = chapterList.indexOfFirst { it.id == chapterId }
 
-    /** Pages of the current chapter only, downloading it first when it is not on disk. Null after publishing an error. */
+    /**
+     * Opens the chapter's session and returns its refs as soon as the page list is known (placeholders for pages
+     * not on disk yet). Null after publishing an error.
+     */
     private suspend fun loadRemoteRefs(chapters: List<Chapter>, numbers: Map<String, Int>): List<MangaPageRef>? {
         val chapter = chapters.firstOrNull { it.id == chapterId }
         if (chapter == null) {
             _state.value = MangaReaderUiState.Error("This chapter is no longer in the book.")
             return null
         }
-        var pages = repository.getMangaChapterPages(chapterId)
-        if (pages.isEmpty()) {
-            _state.value = MangaReaderUiState.Downloading()
-            val outcome = downloader!!.download(novelId, chapterId, chapter.url) { done, total ->
-                // A late report from a cancelled download must not overwrite another state.
-                _state.update { if (it is MangaReaderUiState.Downloading) MangaReaderUiState.Downloading(maxOf(done, it.done), total) else it }
-            }
-            if (!outcome.ok) {
-                _state.value = MangaReaderUiState.Error(outcome.error ?: "Download failed", canRetry = true)
-                return null
-            }
-            pages = repository.getMangaChapterPages(chapterId)
+        _state.value = MangaReaderUiState.Downloading()
+        // Not cancellable: a holder acquired here must reach release() even if this load is superseded.
+        val s = withContext(NonCancellable) { downloader!!.open(novelId, chapterId, chapter.url) }
+        if (!currentCoroutineContext().isActive) {
+            s.release()
+            throw CancellationException()
         }
-        return buildPageRefs(pages, numbers)
+        releaseSession()
+        session = s
+        val loads = combine(s.pages, s.status) { p, st -> p to st }
+            .first { (p, st) -> p.isNotEmpty() || st != SessionStatus.RESOLVING }.first
+        if (loads.isEmpty()) {
+            _state.value = MangaReaderUiState.Error(s.error ?: "Could not load this chapter", canRetry = true)
+            releaseSession()
+            return null
+        }
+        pendingLoads = loads
+        return refsFromLoads(chapterId, numbers.getValue(chapterId), loads)
     }
 
-    /** Fetches the next chapter in the background so "Next" is instant; failures are ignored. */
-    private fun prefetchNext() {
+    /** Mirrors the session's per-page state into [state] and starts the next-chapter prefetch once it applies. */
+    private fun observeSession(s: ChapterSession) {
+        val id = chapterId
+        sessionJob = viewModelScope.launch {
+            launch {
+                s.pages.collect { loads ->
+                    _state.update {
+                        if (it is MangaReaderUiState.Ready && it.chapterId == id && it.pageLoads != loads) {
+                            it.copy(pages = refsFromLoads(id, it.pages.firstOrNull()?.chapterNumber ?: 0, loads), pageLoads = loads)
+                        } else it
+                    }
+                }
+            }
+            launch { s.status.collect { maybePrefetch() } }
+        }
+    }
+
+    private fun releaseSession() {
+        sessionJob?.cancel()
+        sessionJob = null
+        session?.release()
+        session = null
+    }
+
+    /** Next chapter loads only once this one is complete and the reader is near its end. */
+    private fun maybePrefetch() {
+        val s = session ?: return
+        val ready = _state.value as? MangaReaderUiState.Ready ?: return
+        val index = current?.index ?: return
+        if (s.status.value != SessionStatus.COMPLETE || prefetchedFor == chapterId) return
+        if (index < ready.pages.size - PREFETCH_LAST_PAGES) return
         val next = chapterList.getOrNull(chapterIndex() + 1) ?: return
-        if (!remote) return
+        prefetchedFor = chapterId
         viewModelScope.launch { runCatching { downloader!!.download(novelId, next.id, next.url) } }
     }
+
+    /** Re-queues one failed page (index within this chapter). */
+    fun retryPage(index: Int) { session?.retry(index) }
+
+    fun retryFailedPages() { session?.retry(null) }
 
     fun retry() {
         if (_state.value is MangaReaderUiState.Error) openChapter(chapterId, force = true)
@@ -221,6 +292,7 @@ class MangaReaderViewModel(
         val pending = position.value
         val from = chapterIndex()
         val to = chapterList.indexOfFirst { it.id == id }
+        releaseSession()
         position.value = null
         lastSaved = null
         current = null
@@ -255,6 +327,12 @@ class MangaReaderViewModel(
             if (open == null || !isOpeningPosition(open.first, open.second, index, offset)) moved = true
         }
         if (moved) position.value = MangaPosition(index, offset)
+        if (remote) {
+            focusIndex.tryEmit(page.pageIndex)
+            maybePrefetch()
+            // Reaching the chapter's last page is saved at once so "read" is never lost to the debounce.
+            if (moved && index == ready.pages.lastIndex) viewModelScope.launch { save(MangaPosition(index, offset)) }
+        }
         if (sessionChapterId != page.chapterId) {
             sessionChapterId = page.chapterId
             // A manga session counts time only: there are no words to credit.
@@ -343,6 +421,7 @@ class MangaReaderViewModel(
     }
 
     override fun onCleared() {
+        releaseSession()
         flush()
         statsTracker?.endSessionDetached()
         super.onCleared()
@@ -351,6 +430,8 @@ class MangaReaderViewModel(
     companion object {
         private const val SAVE_DEBOUNCE_MS = 700L
         private const val SAVE_INTERVAL_MS = 2000L
+        private const val FOCUS_DEBOUNCE_MS = 150L
+        private const val PREFETCH_LAST_PAGES = 5
 
         fun provideFactory(
             novelId: String,

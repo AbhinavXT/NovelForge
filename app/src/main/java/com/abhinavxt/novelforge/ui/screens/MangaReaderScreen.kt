@@ -109,6 +109,7 @@ import com.abhinavxt.novelforge.VolumeKeyEvent
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.manga.MangaPageRef
+import com.abhinavxt.novelforge.data.manga.PageLoad
 import com.abhinavxt.novelforge.data.manga.MangaPreferences
 import com.abhinavxt.novelforge.data.manga.MangaOrientation
 import com.abhinavxt.novelforge.data.manga.MangaScale
@@ -178,7 +179,7 @@ fun MangaReaderScreen(
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    if (s.total > 0) "Downloading page ${minOf(s.done + 1, s.total)} of ${s.total}" else "Downloading chapter…",
+                    if (s.total > 0) "Downloading page ${minOf(s.done + 1, s.total)} of ${s.total}" else "Opening chapter…",
                     color = fg
                 )
             }
@@ -214,7 +215,8 @@ fun MangaReaderScreen(
                 onBackClick = onBackClick,
                 onPreviousChapter = viewModel::previousChapter,
                 onNextChapter = viewModel::nextChapter,
-                onOpenChapter = viewModel::openChapterById
+                onOpenChapter = viewModel::openChapterById,
+                onRetryPage = viewModel::retryPage
             )
                 }
             }
@@ -237,7 +239,8 @@ private fun MangaReaderContent(
     onBackClick: () -> Unit,
     onPreviousChapter: () -> Unit,
     onNextChapter: () -> Unit,
-    onOpenChapter: (String) -> Unit
+    onOpenChapter: (String) -> Unit,
+    onRetryPage: (Int) -> Unit
 ) {
     var atEnd by remember { mutableStateOf(false) }
     // Bars show on open and hide on the first page turn (then the centre tap toggles them).
@@ -340,6 +343,7 @@ private fun MangaReaderContent(
                 onPosition = { i, o, e -> reportPosition.value(i, o, e) },
                 onPageShown = { currentIndex = it },
                 onToggleChrome = onTapChrome,
+                onRetryPage = onRetryPage,
                 seek = seek
             )
         } else {
@@ -355,6 +359,7 @@ private fun MangaReaderContent(
                 heightPx = heightPx,
                 onPosition = { i, o, e -> reportPosition.value(i, o, e) },
                 onToggleChrome = onTapChrome,
+                onRetryPage = onRetryPage,
                 seek = seek
             )
         }
@@ -439,6 +444,7 @@ private fun WebtoonReader(
     onPosition: (Int, Float, Boolean) -> Unit,
     onPageShown: (Int) -> Unit,
     onToggleChrome: () -> Unit,
+    onRetryPage: (Int) -> Unit,
     seek: MangaSeek?
 ) {
     val context = LocalContext.current
@@ -447,7 +453,9 @@ private fun WebtoonReader(
 
     // One list item per slice; a page of normal proportions is a single slice.
     val items = remember(state.pages, widthPx, heightPx) {
-        state.pages.flatMapIndexed { pi, ref ->
+        state.pages.flatMapIndexed { pi, page ->
+            // A page still loading is one viewport tall until its real size is known.
+            val ref = if (state.isPlaceholder(pi)) page.copy(width = widthPx, height = heightPx) else page
             computeSlices(ref.width, ref.height, widthPx, heightPx)
                 .mapIndexed { si, s -> WebtoonItem(pi, si, s, ref) }
         }
@@ -516,7 +524,7 @@ private fun WebtoonReader(
             val candidates = ((first - WEBTOON_PRELOAD) until first) + ((last + 1)..(last + WEBTOON_PRELOAD))
             for (i in candidates) {
                 val item = items.getOrNull(i) ?: continue
-                if (!queued.add(i)) continue
+                if (state.isPlaceholder(item.pageIndex) || !queued.add(i)) continue
                 loader.enqueue(pageRequest(context, novelId, item.ref, item.slice, widthPx, webtoonHeight(item, widthPx)))
             }
         }
@@ -546,6 +554,14 @@ private fun WebtoonReader(
         }
     ) {
         itemsIndexed(items, key = { _, it -> "${it.ref.chapterId}:${it.ref.pageIndex}:${it.sliceIndex}" }) { _, item ->
+            if (state.isPlaceholder(item.pageIndex)) {
+                PagePlaceholder(
+                    state.pageLoads[item.pageIndex],
+                    { onRetryPage(item.pageIndex) },
+                    Modifier.fillMaxWidth().aspectRatio(widthPx.toFloat() / heightPx)
+                )
+                return@itemsIndexed
+            }
             AsyncImage(
                 model = pageRequest(context, novelId, item.ref, item.slice, widthPx, webtoonHeight(item, widthPx)),
                 contentDescription = null,
@@ -576,6 +592,7 @@ private fun PagedReader(
     heightPx: Int,
     onPosition: (Int, Float, Boolean) -> Unit,
     onToggleChrome: () -> Unit,
+    onRetryPage: (Int) -> Unit,
     seek: MangaSeek?
 ) {
     val context = LocalContext.current
@@ -598,7 +615,7 @@ private fun PagedReader(
                 n ?: continue
                 for (i in n.first..n.last) {
                     val ref = state.pages[i]
-                    if (!queued.add(i)) continue
+                    if (state.isPlaceholder(i) || !queued.add(i)) continue
                     val (w, h) = pagedDecodeSize(ref, widthPx / n.count, heightPx)
                     loader.enqueue(pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h))
                 }
@@ -645,6 +662,10 @@ private fun PagedReader(
             Row(Modifier.fillMaxSize()) {
                 indices.forEachIndexed { k, pi ->
                     val ref = state.pages[pi]
+                    if (state.isPlaceholder(pi)) {
+                        PagePlaceholder(state.pageLoads[pi], { onRetryPage(pi) }, Modifier.weight(1f).fillMaxHeight())
+                        return@forEachIndexed
+                    }
                     val (w, h) = pagedDecodeSize(ref, widthPx / sp.count, heightPx)
                     AsyncImage(
                         model = pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h),
@@ -661,6 +682,21 @@ private fun PagedReader(
                     )
                 }
             }
+        }
+    }
+}
+
+/** Page still loading (or failed): spinner or ring with progress, or the reason and a Retry button. */
+@Composable
+private fun PagePlaceholder(load: PageLoad, onRetry: () -> Unit, modifier: Modifier) {
+    Box(modifier.background(Color(0xFF101010)), contentAlignment = Alignment.Center) {
+        when (load) {
+            is PageLoad.Failed -> Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(load.message, color = Color.White)
+                if (load.retryable) TextButton(onClick = onRetry) { Text("Retry") }
+            }
+            is PageLoad.Loading -> load.progress?.let { CircularProgressIndicator(progress = { it }) } ?: CircularProgressIndicator()
+            else -> CircularProgressIndicator()
         }
     }
 }
