@@ -5,7 +5,7 @@ LNReader. You can add a source without an app release: write a `.js` file,
 host it in a repository (or install it straight from a file), and it shows
 up in Search and Browse next to the built-in sources.
 
-- Manage plugins in **Settings → Source plugins**.
+- Manage plugins in **Settings → Extensions**.
 - A complete, tested example: [`plugins/example-plugin.js`](plugins/example-plugin.js).
 - A sample repository index: [`plugins/index.json`](plugins/index.json).
 
@@ -64,6 +64,57 @@ newlines are not preserved.
 Any of the three filter lists may be empty or missing; the Browse screen
 hides empty ones.
 
+### Host API level
+
+```js
+  api: 2,
+```
+
+The host API level the plugin needs (an integer; see `PLUGIN_API` in the app).
+A plugin that declares nothing counts as API 1. If `api` is higher than what
+the app supports, the plugin is listed as "Needs a newer NovelForge" and cannot
+be installed; the user has to update NovelForge first. Settings (`preferences`, `prefs.get`) need API 2.
+
+### Settings
+
+A plugin can declare settings the user edits on the source's settings page:
+
+```js
+  preferences: [
+    { key: "domain", type: "text", title: "Mirror domain",
+      summary: "Use another host if the main one is blocked", default: "https://example.com" },
+    { key: "adult", type: "switch", title: "Show adult novels", default: false },
+    { key: "quality", type: "select", title: "Cover quality", default: "hi",
+      options: [{ label: "Low", value: "lo" }, { label: "High", value: "hi" }] }
+  ],
+```
+
+`type` is `text`, `switch` (boolean) or `select` (`options` required; `default`
+must be one of its values, otherwise the first option is used). Invalid
+entries (missing `key`/`type`, unknown type, select without options,
+duplicate `key`) are skipped and logged; they never stop the plugin loading.
+
+Read a value with `prefs.get(key, fallback?)`. It returns the stored value,
+else the declared default, else `fallback`, else `null`. It is read-only:
+plugins cannot change settings. Text and select values are strings, switches
+booleans. A stored value is returned only if it is a string or a boolean (and, for a declared
+preference, matches the declared type); anything else is ignored.
+
+**Top-level caveat:** the declared defaults are only known after the script
+has run, so `prefs.get` at the top level (e.g. `const BASE = prefs.get("domain", SITE)`)
+sees only a stored value or your `fallback`. The script is re-run after the
+user changes a setting, so top-level reads do pick up new values. Reading
+inside `popularNovels`, `parseNovel` etc. always sees the defaults too.
+
+**Mirror pattern:** keep `site` (and the URLs you return) canonical so novel
+IDs in users' libraries don't change when they switch mirror. Swap the host
+only inside your fetch calls:
+
+```js
+function host(url) { return url.replace(SITE, prefs.get("domain", SITE)); }
+function parseChapter(url) { return fetchHtml(host(url)).selectFirst("#content").html(); }
+```
+
 > ⚠️ The `id` becomes part of every novel ID saved in users' libraries.
 > If you rename it, those novels lose their source.
 
@@ -85,6 +136,7 @@ modules do not.
 | `escapeHtml(s)` | Escapes `& < > "`. |
 | `paragraphsToHtml(list)` | `["a", "b"]` → `<p>a</p><p>b</p>` (escaped): return this from `parseChapter` when you build the text yourself. |
 | `aesGcmDecrypt(key, iv, tag, data)` | AES-GCM decryption for sites that ship encrypted chapters. `key` is a UTF-8 string (16, 24 or 32 bytes), the rest base64. Returns the UTF-8 plaintext; throws on a bad key or tag. |
+| `prefs.get(key, fallback?)` | Read-only access to the plugin's settings (see Settings above). |
 | `console.log/info/warn/error` | Shows up in logcat (tag `JsPlugin`) in debug builds. |
 
 **Node** methods (backed by jsoup, CSS selectors):
@@ -156,6 +208,48 @@ repo served through `raw.githubusercontent.com` or GitHub Pages works as-is.
 The `id` in the index must match the `id` the script exports. When the
 index's `version` is higher than the installed one, the app offers an update.
 
+### Index fields the app reads
+
+Besides the fields above, an entry may carry:
+
+- `sha256`: lowercase hex SHA-256 of the script. Without it (or when the index is
+  served over plain `http`) the install is shown as "not verified against a
+  repository checksum". With it, a download that does not match is rejected.
+- `nsfw`: `true` hides the plugin until the user turns on **Show NSFW**.
+- `api`: the host API level the plugin needs (an integer, as in the script).
+  An entry that needs a newer level than the app supports is still listed under
+  Available, but its button reads "Needs a newer NovelForge" and is disabled, so
+  it cannot be installed. A newer version of an installed plugin that needs a
+  newer level is not offered as an update and is not counted in the Updates badge.
+
+Other fields are ignored.
+
+## Trust and approval
+
+Plugins run code, so NovelForge decides per origin whether to run one.
+
+- **Trusted without asking:** plugins bundled with the app and plugins from the
+  official repository.
+- **Needs the user's approval:** anything from another repository, and any `.js`
+  file installed by hand. Before it is installed, a dialog shows where it comes
+  from and its SHA-256. Nothing of the script runs until the user accepts.
+- **A changed file stops running.** The approved SHA-256 is remembered; if the
+  file on disk no longer matches, the plugin is disabled until it is
+  reinstalled. A hand-installed file that changed cannot be re-trusted, only
+  reinstalled or removed.
+- **Third-party updates are never automatic.** The background check only
+  notifies; the user taps **Update**. A same-origin, https, hash-verified update of a plugin
+  the user already approved needs no new approval; any other update asks.
+- **Switching origin asks first.** An update or reinstall that would replace a
+  plugin with the same `id` from a different repository (or from a file) needs
+  an explicit confirmation. Third-party repositories cannot take the `id` of a
+  bundled plugin or of an official one, except that a plugin whose id is only
+  in the official index keeps updating from the third-party repository it is
+  already installed from.
+
+As an author, publish `sha256` for every entry and bump `version` whenever the
+script changes, so users see a verified install and a normal update.
+
 ## Bundled plugins
 
 The app's own sources ship as plugins in `app/src/main/assets/plugins/`,
@@ -196,7 +290,7 @@ built-in plugin, give your copy a different id.)
 
 1. Copy `plugins/example-plugin.js` and adapt the selectors.
 2. Push it to your phone and install it with the file button in
-   **Settings → Source plugins**. Reinstalling the same `id` replaces it.
+   **Settings → Extensions**. Reinstalling the same `id` replaces it.
 3. Check logcat for `JsPlugin` lines: script errors are logged with the
    file name and line number.
 

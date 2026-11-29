@@ -174,6 +174,19 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.14.0",
+        date = "Nov 2026",
+        changes = listOf(
+            "New Extensions screen (Settings > Extensions) with Installed, Available and Updates tabs and a badge when updates are waiting. Install from the official repository, repositories you add, or a .js file",
+            "Third-party plugins are marked \"Third-party\" and need your approval before they run. A plugin whose file changes stops running until you reinstall it",
+            "Update all installs every update at once, and asks first when an update would switch where a plugin comes from",
+            "Optional background update checks send a notification, with an on/off switch. Nothing installs by itself",
+            "Language and NSFW filters on Available, and a gear for per-source settings on plugins that offer them",
+            "Plugins that need a newer NovelForge are shown but can't be installed",
+            "Clearer repository errors with a Retry button, and permission prompts no longer repeat after rotating the screen"
+        )
+    ),
+    VersionEntry(
         version = "v2.13.0",
         date = "Nov 2026",
         changes = listOf(

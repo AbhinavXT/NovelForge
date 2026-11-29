@@ -16,8 +16,10 @@ there) are left as they are.
 
 Review the result with `git diff` in the repository, then commit and push.
 """
+import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -57,6 +59,13 @@ def main():
                     problems.append(f"{entry['id']}: script changed but version is still {entry['version']}")
         published = {k: v for k, v in entry.items() if k != "sourceId"}
         published["url"] = dest_rel
+        data = open(src, "rb").read()
+        published["sha256"] = hashlib.sha256(data).hexdigest()
+        m = re.search(r"^\s*api\s*:\s*(\d+)\s*,?\s*(?://.*)?$", data.decode("utf-8", errors="replace"), re.M)
+        if m:
+            published["api"] = int(m.group(1))
+        else:
+            published.pop("api", None)
         out.append((src, dest, published, old))
 
     if problems:

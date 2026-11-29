@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui
 
+import android.net.Uri
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -193,9 +194,18 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
 
     object Plugins : Screen(
         route = "plugins",
-        title = "Source plugins",
+        title = "Extensions",
         icon = Icons.Default.MenuBook
     )
+
+    object SourceSettings : Screen(
+        route = "source_settings/{sourceId}",
+        title = "Source settings",
+        icon = Icons.Default.Settings
+    ) {
+        fun createRoute(sourceId: String): String =
+            "source_settings/${Uri.encode(sourceId)}"
+    }
 
     object AnnasArchive : Screen(
         route = "annas_archive?q={q}",
@@ -582,6 +592,18 @@ fun NavigationHost(
 
                 composable(Screen.Plugins.route) {
                     PluginsScreen(
+                        onBackClick = { navController.popBackStack() },
+                        onOpenSourceSettings = { navController.navigate(Screen.SourceSettings.createRoute(it)) },
+                    )
+                }
+
+                composable(
+                    route = Screen.SourceSettings.route,
+                    arguments = listOf(navArgument("sourceId") { type = NavType.StringType })
+                ) { backStackEntry ->
+                    SourceSettingsScreen(
+                        // Navigation already percent-decodes path arguments (matching Uri.encode above).
+                        sourceId = backStackEntry.arguments?.getString("sourceId").orEmpty(),
                         onBackClick = { navController.popBackStack() }
                     )
                 }

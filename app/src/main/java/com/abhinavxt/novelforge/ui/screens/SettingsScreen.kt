@@ -1187,15 +1187,20 @@ fun SettingsScreen(
                             .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Default.Extension,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                        val updateCount by com.abhinavxt.novelforge.data.source.plugin.PluginManager.updateCount.collectAsState()
+                        androidx.compose.material3.BadgedBox(badge = {
+                            if (updateCount > 0) androidx.compose.material3.Badge { Text(updateCount.toString()) }
+                        }) {
+                            Icon(
+                                Icons.Default.Extension,
+                                contentDescription = if (updateCount > 0) "$updateCount extension updates" else null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Source plugins",
+                                text = "Extensions",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium
                             )

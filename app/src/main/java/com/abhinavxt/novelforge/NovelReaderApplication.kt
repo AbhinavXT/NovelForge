@@ -226,6 +226,10 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
             UpdateCheckerWorker.schedule(this, true, interval)
         }
 
+        com.abhinavxt.novelforge.worker.ExtensionUpdateWorker.schedule(
+            this, com.abhinavxt.novelforge.worker.ExtensionUpdateWorker.isEnabled(this)
+        )
+
         // Restore auto-backup schedule if it was enabled (Phase 7)
         AutoBackupWorker.schedule(this, AutoBackupWorker.isEnabled(this))
 

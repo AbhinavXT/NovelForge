@@ -48,7 +48,7 @@ class PluginManagerTest {
         for ((id, sourceId) in PluginManager.OFFICIAL_ONLY) {
             assertTrue("$id: $sourceId must be a legacy source", sourceId in PluginManager.LEGACY_SOURCES)
         }
-        val takeover = PluginManager.installFromScript(script("fanmtl"))
+        val takeover = installFileApproved(script("fanmtl"))
         assertTrue(takeover.exceptionOrNull()!!.message!!, takeover.exceptionOrNull()!!.message!!.contains("built-in"))
     }
 
@@ -66,14 +66,14 @@ class PluginManagerTest {
         val original = royalRoadFile.readText()
 
         // A script from a file can't use a built-in id.
-        val takeover = PluginManager.installFromScript(script("royalroad"))
+        val takeover = installFileApproved(script("royalroad"))
         assertTrue(takeover.isFailure)
         assertTrue(takeover.exceptionOrNull()!!.message!!, takeover.exceptionOrNull()!!.message!!.contains("built-in"))
         assertEquals(original, royalRoadFile.readText())
         assertEquals("royalroad", (SourceManager.getSource("royalroad") as JsPluginSource).plugin.id)
 
         // A look-alike id gets its own source and its own file.
-        val lookAlike = PluginManager.installFromScript(script("RoyalRoad")).getOrThrow()
+        val lookAlike = installFileApproved(script("RoyalRoad")).getOrThrow()
         assertEquals("js-royalroad", lookAlike.sourceId)
         assertNull(lookAlike.legacySourceId)
         assertTrue(File(dir, "js-royalroad.js").isFile)
