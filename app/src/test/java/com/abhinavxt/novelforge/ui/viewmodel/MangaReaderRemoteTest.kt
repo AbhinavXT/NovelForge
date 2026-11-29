@@ -135,6 +135,20 @@ class MangaReaderRemoteTest {
     }
 
     @Test
+    fun twoQuickNextsOpenOnlyTheNextChapter() {
+        val vm = vm()
+        await("Ready c1") { vm.state.value is MangaReaderUiState.Ready }
+        vm.nextChapter()
+        vm.nextChapter()
+        await("Ready c2") { (vm.state.value as? MangaReaderUiState.Ready)?.chapterId == "c2" }
+        shadowOf(Looper.getMainLooper()).idle()
+        val ready = vm.state.value as MangaReaderUiState.Ready
+        assertEquals("c2", ready.chapterId)
+        assertTrue(ready.pages.all { it.chapterId == "c2" })
+        assertTrue(ready.hasNext)
+    }
+
+    @Test
     fun cleanupDeletesRemoteMangaChapterThroughTheDownloader() = runBlocking {
         assertTrue(downloader.download("p_1", "c1", "ch1").ok)
         assertEquals(3, db.mangaPageDao().pagesForChapter("c1").size)

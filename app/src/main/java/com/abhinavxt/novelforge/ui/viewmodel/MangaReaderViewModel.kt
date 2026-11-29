@@ -22,7 +22,9 @@ import com.abhinavxt.novelforge.data.model.ReaderSettings
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,12 +92,13 @@ class MangaReaderViewModel(
     private var openingPosition: Pair<Int, Float>? = null
     private var moved = false
     private var current: MangaPosition? = null
+    private var loadJob: Job? = null
 
     /** Survives viewModelScope cancellation so the last position is written on the way out. */
     private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
-        viewModelScope.launch { load() }
+        loadJob = viewModelScope.launch { load() }
         viewModelScope.launch {
             // Debounce saves when the reader settles; sample saves during continuous scrolling.
             merge(position.debounce(SAVE_DEBOUNCE_MS), position.sample(SAVE_INTERVAL_MS))
@@ -152,6 +155,8 @@ class MangaReaderViewModel(
             // Do not save the opening position: only real movement may overwrite saved progress.
             openingPosition = start.index to start.offset
             onPosition(start.index, start.offset)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Logger.e("MangaReaderViewModel", "load failed", e)
             _state.value = MangaReaderUiState.Error("Could not open this book.")
@@ -188,31 +193,40 @@ class MangaReaderViewModel(
     }
 
     fun retry() {
-        if (_state.value is MangaReaderUiState.Error) openChapter(chapterId)
+        if (_state.value is MangaReaderUiState.Error) openChapter(chapterId, force = true)
     }
 
     fun nextChapter() = chapterList.getOrNull(chapterIndex() + 1)?.let { openChapter(it.id) }
 
     fun previousChapter() = chapterList.getOrNull(chapterIndex() - 1)?.let { openChapter(it.id) }
 
-    /** Remote books only: swaps the reader to [id], downloading it if needed. */
-    private fun openChapter(id: String) {
+    /**
+     * Remote books only: swaps the reader to [id], downloading it if needed. Ignored unless a chapter is
+     * on screen ([force] lets a retry start from the error state), so a double tap cannot skip a chapter.
+     */
+    private fun openChapter(id: String, force: Boolean = false) {
         if (!remote) return
-        viewModelScope.launch {
-            position.value?.let { save(it) }
-            val from = chapterIndex()
-            val to = chapterList.indexOfFirst { it.id == id }
+        val shown = _state.value as? MangaReaderUiState.Ready
+        if (shown == null && !force) return
+        val pending = position.value
+        val from = chapterIndex()
+        val to = chapterList.indexOfFirst { it.id == id }
+        position.value = null
+        lastSaved = null
+        current = null
+        openingPosition = null
+        moved = false
+        finishedMarked = false
+        chapterId = id
+        _state.value = MangaReaderUiState.Loading
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            // Saved against the chapter that was on screen, not the one being opened.
+            if (shown != null) pending?.let { save(it, shown) }
             // Same rule as the text reader: moving on to the next chapter frees the one before the finished one.
             if (from >= 1 && to == from + 1) {
                 downloadManager?.onChapterFinished(novelId, chapterList[from - 1].id, readingChapterId = id)
             }
-            position.value = null
-            lastSaved = null
-            current = null
-            openingPosition = null
-            moved = false
-            finishedMarked = false
-            chapterId = id
             load()
         }
     }
@@ -293,8 +307,8 @@ class MangaReaderViewModel(
         onPosition(index, offset)
     }
 
-    private suspend fun save(p: MangaPosition) {
-        val page = (_state.value as? MangaReaderUiState.Ready)?.pages?.getOrNull(p.index) ?: return
+    private suspend fun save(p: MangaPosition, shown: MangaReaderUiState.Ready? = _state.value as? MangaReaderUiState.Ready) {
+        val page = shown?.pages?.getOrNull(p.index) ?: return
         if (p == lastSaved) return
         try {
             // saveReadingProgress also counts a chapter as read when the chapter changes.
