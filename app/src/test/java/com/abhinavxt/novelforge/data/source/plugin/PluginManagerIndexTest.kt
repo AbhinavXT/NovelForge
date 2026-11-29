@@ -48,6 +48,9 @@ class PluginManagerIndexTest {
         context.getSharedPreferences("source_plugins", Context.MODE_PRIVATE).edit()
             .putString("repos", "[]").apply()
         PluginManager.init(context)
+        // init's background job (verify, warm-up, auto-update) must finish before the test adds the
+        // official repo, or it can run checkUpdates concurrently with the test's own calls.
+        runBlocking { PluginManager.awaitInitForTests() }
         PluginManager.fetcher = { url, _ -> files[url] ?: throw java.io.IOException("404 $url") }
         PluginManager.addRepo(repo)
     }
