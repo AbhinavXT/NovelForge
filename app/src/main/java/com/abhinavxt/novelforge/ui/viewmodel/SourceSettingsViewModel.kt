@@ -130,8 +130,11 @@ class SourceSettingsViewModel(
         edit: (PluginPreferences) -> Boolean,
     ) {
         pending.incrementAndGet()
-        scope.launch {
-            try {
+        // UNDISPATCHED: each edit queues on the (FIFO) write lock in the order it was made.
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            // Leaving the screen cancels the scope; an edit already started still finishes and
+            // announces itself, or Browse/Search would keep showing the old list.
+            withContext(kotlinx.coroutines.NonCancellable) { try {
                 val outcome = writeLock.withLock { withContext(io) { apply(unchanged, edit) } }
                 if (outcome.changed) dirty.set(true)
                 if (outcome.error != null) _message.value = outcome.error
@@ -144,7 +147,7 @@ class SourceSettingsViewModel(
                 }
             } finally {
                 pending.decrementAndGet()
-            }
+            } }
         }
     }
 

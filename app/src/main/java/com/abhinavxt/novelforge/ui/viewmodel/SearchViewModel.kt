@@ -198,6 +198,8 @@ class SearchViewModel(
         searchJob?.cancel()
 
         if (query.isBlank()) {
+            // Invalidate any search still running outside searchJob (e.g. a settings reload).
+            searchGeneration++
             _uiState.value = SearchUiState.Initial
             return
         }
