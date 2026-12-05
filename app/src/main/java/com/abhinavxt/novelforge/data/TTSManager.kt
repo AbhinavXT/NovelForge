@@ -579,15 +579,23 @@ class TTSManager(private val context: Context) {
             pendingSpeak?.cancel()
             pendingSpeak = managerScope.launch {
                 loading.join()
+                val self = coroutineContext[kotlinx.coroutines.Job]
                 handler.post {
+                    // A stop() or a newer speakText() since the post supersedes this request.
+                    if (pendingSpeak !== self) return@post
+                    pendingSpeak = null
                     speakText(text, startFromParagraph, novelTitle, chapterTitle, coverUrl,
                         novelId, chapterId, chapterUrl, chapterNumber, onComplete)
                 }
             }
             return
         }
+        // A direct request replaces any parked one.
+        pendingSpeak?.cancel()
+        pendingSpeak = null
         if (!activeEngine.isReady) {
             Logger.e("TTSManager", "Active engine not ready")
+            if (_state.value == TTSState.LOADING) _state.value = TTSState.IDLE
             return
         }
 
