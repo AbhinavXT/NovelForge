@@ -179,7 +179,10 @@ private fun SettingRow(item: SourceSettingItem, onChange: (Any) -> Unit) {
                     Column {
                         summary?.invoke()
                         Text(
-                            value.ifEmpty { "Not set" },
+                            value.ifEmpty {
+                                (pref.default as? String)?.takeIf { it.isNotBlank() }
+                                    ?.let { "Default: $it" } ?: "Default"
+                            },
                             color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.bodyMedium,
                         )

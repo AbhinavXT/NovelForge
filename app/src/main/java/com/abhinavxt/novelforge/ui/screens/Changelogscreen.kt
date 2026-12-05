@@ -174,6 +174,37 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.15.3",
+        date = "Dec 2026",
+        changes = listOf(
+            "When a source can't load, Browse and Search show what went wrong with a Retry button, instead of loading forever or saying no novels were found",
+            "Changing a source's settings, such as its site address, reloads its lists right away",
+            "An empty source setting shows the default it falls back to"
+        )
+    ),
+    VersionEntry(
+        version = "v2.15.2",
+        date = "Dec 2026",
+        changes = listOf(
+            "The app no longer freezes at startup when the offline voice is your text-to-speech engine: its voice model now loads in the background",
+            "Pressing play while the offline voice is still loading waits for it, instead of starting in the Google voice and switching partway",
+            "Switching to the Google voice while the offline voice loads is kept, and the Audio tab scans its folder in the background"
+        )
+    ),
+    VersionEntry(
+        version = "v2.15.1",
+        date = "Dec 2026",
+        changes = listOf(
+            "Plugin repositories on plain http work again. They are never marked verified, and every install still needs your approval",
+            "New manga and manhwa sources in Extensions: Weeb Central, Mangapill, Manganato, Asura Scans, Flame Comics, Hive Toons, Vortex Scans, Rizz Fables, MangaRead and WEBTOON. Adult sources stay hidden until you turn on Show NSFW",
+            "Covers from plugin sources load in Browse and the library on sites that check where an image request comes from",
+            "Safer connections: catalog sign-ins and Anna's Archive mirrors only use https, and a saved http mirror falls back to the default",
+            "A custom AI or translation address must start with https://, and Settings shows an error otherwise",
+            "Sync and translators refuse redirects from https to http, and a plugin repository that redirects to http is rejected",
+            "Plugin authors can check their files against a live site with PluginLiveCheck (see PLUGINS.md)"
+        )
+    ),
+    VersionEntry(
         version = "v2.15.0",
         date = "Nov 2026",
         changes = listOf(

@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.data.sync
 
+import com.abhinavxt.novelforge.BuildConfig
 import android.content.Context
 import android.os.Build
 import okhttp3.HttpUrl
@@ -198,7 +199,9 @@ class SyncSettings(private val context: Context, private val secrets: SecretStor
         prefs.edit().putString(K_SKIP_NOTES, o.toString()).apply()
     }
 
-    fun baseUrl(): HttpUrl? = serverUrl.toHttpUrlOrNull()
+    /** The stored address, or null when it is not one [validateServerUrl] accepts (https only in release). */
+    fun baseUrl(): HttpUrl? =
+        (validateServerUrl(serverUrl, BuildConfig.DEBUG) as? ServerUrlResult.Valid)?.url?.toHttpUrlOrNull()
 
     /**
      * Wipes every setting and the stored password. The device id file is kept, and so are the last sync

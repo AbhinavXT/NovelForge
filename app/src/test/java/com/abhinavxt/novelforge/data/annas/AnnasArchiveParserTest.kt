@@ -127,7 +127,8 @@ class AnnasArchiveParserTest {
     fun `mirror addresses are normalised to an origin`() {
         assertEquals("https://annas-archive.gl", AnnasArchivePrefs.normalizeBaseUrl("annas-archive.gl"))
         assertEquals("https://annas-archive.pk", AnnasArchivePrefs.normalizeBaseUrl(" https://annas-archive.pk/search?q=x "))
-        assertEquals("http://10.0.2.2:8080", AnnasArchivePrefs.normalizeBaseUrl("http://10.0.2.2:8080/"))
+        assertNull(AnnasArchivePrefs.normalizeBaseUrl("http://10.0.2.2:8080/"))
+        assertNull(AnnasArchivePrefs.normalizeBaseUrl("HTTP://annas-archive.gl"))
         assertNull(AnnasArchivePrefs.normalizeBaseUrl(""))
         assertNull(AnnasArchivePrefs.normalizeBaseUrl("not a url"))
     }

@@ -1,6 +1,6 @@
 // ── Version ──────────────────────────────────────────────────────────────
 // Single source of truth. Edit this line only.
-val appVersionName = "2.15.0"
+val appVersionName = "2.15.3"
 
 /**
  * major.minor.patch -> major*10000 + minor*100 + patch
@@ -75,6 +75,14 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
             // LivePluginCheck hits the real sites: opt-in with LIVE_PLUGINS=all (or ids).
+            // PluginLiveCheck runs one plugin file: -DpluginLive=/abs/plugin.js [-DpluginQuery=...].
+            val pluginLive = System.getProperty("pluginLive") ?: System.getenv("pluginLive")
+            if (!pluginLive.isNullOrBlank()) {
+                it.systemProperty("pluginLive", pluginLive)
+                (System.getProperty("pluginQuery") ?: System.getenv("pluginQuery"))?.let { q -> it.systemProperty("pluginQuery", q) }
+                it.outputs.upToDateWhen { false }
+                it.testLogging.showStandardStreams = true
+            }
             val live = System.getenv("LIVE_PLUGINS").orEmpty()
             if (live.isEmpty()) {
                 it.exclude("**/LivePluginCheck*")

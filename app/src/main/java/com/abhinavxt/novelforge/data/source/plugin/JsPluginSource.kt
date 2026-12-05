@@ -206,6 +206,9 @@ class JsPluginSource(
             .getOrNull()
     }
 
+    /** A cover URL; its host is registered so the image loader sends this plugin's Referer and User-Agent. */
+    private fun coverUrl(raw: String?): String? = resolve(raw)?.also { PluginCoverHeaders.register(it, plugin.site) }
+
     /** A string field; blank counts as missing. Not trimmed: values reach the app as the plugin wrote them. */
     private fun Map<*, *>.str(key: String): String? =
         (this[key] as? String)?.takeIf { it.isNotBlank() }
@@ -221,7 +224,7 @@ class JsPluginSource(
                     id = explicitId(item) ?: if (requiresExplicitIds) return@mapNotNull null else novelIdFromUrl(url),
                     title = item.str("name") ?: item.str("title") ?: return@mapNotNull null,
                     author = item.str("author") ?: "",
-                    coverUrl = resolve(item.str("cover")),
+                    coverUrl = coverUrl(item.str("cover")),
                     description = item.str("summary") ?: "",
                     source = name,
                 )
@@ -237,13 +240,26 @@ class JsPluginSource(
         fallback
     }
 
+    /**
+     * For list calls: logs and rethrows, so the UI can show an error with a Retry instead of an
+     * empty list that looks like "nothing found" (or an endless loader).
+     */
+    private inline fun <T> listCall(what: String, block: () -> T): T = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Logger.e(TAG, "[${plugin.id}] $what failed: ${e.message}")
+        throw e
+    }
+
     // ── Source ──────────────────────────────────────────────────────────
 
     override suspend fun search(query: String): List<NovelPreview> =
-        guarded("search", emptyList()) { toPreviews(call("searchNovels", query, 1)) }
+        listCall("search") { toPreviews(call("searchNovels", query, 1)) }
 
     override suspend fun getPopular(page: Int): List<NovelPreview> =
-        guarded("popularNovels(p$page)", emptyList()) { toPreviews(call("popularNovels", page)) }
+        listCall("popularNovels(p$page)") { toPreviews(call("popularNovels", page)) }
 
     override suspend fun browse(
         page: Int,
@@ -252,7 +268,7 @@ class JsPluginSource(
         tag: String?,
     ): List<NovelPreview> {
         if (!canBrowse) return emptyList()
-        return guarded("browseNovels(p$page)", emptyList()) {
+        return listCall("browseNovels(p$page)") {
             val options = mapOf("category" to category, "orderBy" to orderBy, "tag" to tag)
             toPreviews(call("browseNovels", page, options))
         }
@@ -283,7 +299,7 @@ class JsPluginSource(
             id = novelId,
             title = result.str("name") ?: result.str("title") ?: "Untitled",
             author = result.str("author") ?: "",
-            coverUrl = resolve(result.str("cover")),
+            coverUrl = coverUrl(result.str("cover")),
             description = result.str("summary") ?: "",
             source = name,
             status = result.str("status") ?: "Unknown",

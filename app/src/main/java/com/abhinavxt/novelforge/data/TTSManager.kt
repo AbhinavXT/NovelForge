@@ -91,6 +91,10 @@ private data class TextSegment(
  * Call [switchEngine] to change between Google TTS and Sherpa-ONNX.
  * The engine choice is persisted in SharedPreferences.
  */
+/** Whether a finished startup Sherpa load should still take over: only if the saved choice is still Sherpa. */
+internal fun shouldActivateStartupSherpa(currentEngineId: String): Boolean =
+    currentEngineId == SherpaOnnxEngine.ENGINE_ID
+
 class TTSManager(private val context: Context) {
 
     /** Set by NovelReaderApplication after both are initialized */
@@ -181,7 +185,7 @@ class TTSManager(private val context: Context) {
     }
     val modelManager: TTSModelManager by lazy { TTSModelManager(context) }
 
-    private var activeEngine: TTSEngine = googleEngine
+    @Volatile private var activeEngine: TTSEngine = googleEngine
 
     // ── Observable state ─────────────────────────────────────────
 
@@ -252,6 +256,17 @@ class TTSManager(private val context: Context) {
 
     /** Last paragraph written, so a save happens per paragraph, not per sentence. */
     private var lastPersistedParagraph = -1
+
+    /** The startup Sherpa model load, while it runs; null when none was needed. */
+    @Volatile private var startupLoad: kotlinx.coroutines.Job? = null
+    /** A speak request parked until [startupLoad] finishes. */
+    private var pendingSpeak: kotlinx.coroutines.Job? = null
+    @Volatile private var isShutDown = false
+
+    /** Suspends (without blocking a thread) until the startup model load, if any, has finished. */
+    suspend fun awaitStartupLoad() {
+        startupLoad?.join()
+    }
 
     private val _activeEngineId = MutableStateFlow(GoogleTTSEngine.ENGINE_ID)
     val activeEngineId: StateFlow<String> = _activeEngineId.asStateFlow()
@@ -325,18 +340,29 @@ class TTSManager(private val context: Context) {
         )
 
         // If user had Sherpa selected, try to initialize it too
+        // Loading the model reads and parses it natively (seconds on a slow device), and this constructor
+        // can run on the main thread during Application.onCreate, so it goes to the IO scope.
         if (savedEngineId == SherpaOnnxEngine.ENGINE_ID) {
-            sherpaEngine.initialize(
-                onReady = {
-                    Logger.d("TTSManager", "Sherpa-ONNX ready")
-                    activateEngine(sherpaEngine)
-                },
-                onError = { error ->
-                    Logger.w("TTSManager", "Sherpa-ONNX init failed: $error, falling back to Google")
-                    // Fall back to Google
-                    activateEngine(googleEngine)
-                }
-            )
+            startupLoad = managerScope.launch {
+                sherpaEngine.initialize(
+                    onReady = {
+                        if (shouldActivateStartupSherpa(_settings.value.engineId)) {
+                            Logger.d("TTSManager", "Sherpa-ONNX ready")
+                            activateEngine(sherpaEngine)
+                        } else {
+                            Logger.d("TTSManager", "Sherpa-ONNX ready, but the user chose another engine meanwhile")
+                            refreshVoiceList()
+                        }
+                    },
+                    onError = { error ->
+                        Logger.w("TTSManager", "Sherpa-ONNX init failed: $error, falling back to Google")
+                        // Fall back to Google, unless the user already picked something else
+                        if (shouldActivateStartupSherpa(_settings.value.engineId)) activateEngine(googleEngine)
+                    }
+                )
+                // shutdown() may have run while the model was loading and found nothing to release.
+                if (isShutDown) sherpaEngine.shutdown()
+            }
         }
     }
 
@@ -370,19 +396,34 @@ class TTSManager(private val context: Context) {
             onReady()
         } else {
             _state.value = TTSState.LOADING
-            engine.initialize(
-                onReady = {
-                    activateEngine(engine)
-                    _settings.value = _settings.value.copy(engineId = engineId)
-                    saveSettings()
-                    onReady()
-                },
-                onError = { error ->
-                    Logger.e("TTSManager", "Engine $engineId init failed: $error")
-                    _state.value = TTSState.ERROR
-                    onError(error)
+            val ready = {
+                activateEngine(engine)
+                _settings.value = _settings.value.copy(engineId = engineId)
+                saveSettings()
+                onReady()
+            }
+            val failed = { error: String ->
+                Logger.e("TTSManager", "Engine $engineId init failed: $error")
+                _state.value = TTSState.ERROR
+                onError(error)
+            }
+            if (engine is SherpaOnnxEngine) {
+                // Model loading is slow native work: never on the main thread, and reuse the startup load.
+                managerScope.launch {
+                    startupLoad?.join()
+                    if (engine.isReady) {
+                        handler.post { ready() }
+                    } else {
+                        engine.initialize(
+                            onReady = { handler.post { ready() } },
+                            onError = { error -> handler.post { failed(error) } }
+                        )
+                    }
+                    if (isShutDown) engine.shutdown()
                 }
-            )
+            } else {
+                engine.initialize(onReady = ready, onError = failed)
+            }
         }
     }
 
@@ -531,8 +572,30 @@ class TTSManager(private val context: Context) {
         chapterNumber: Int = 0,
         onComplete: (() -> Unit)? = null
     ) {
+        val loading = startupLoad
+        if (loading != null && loading.isActive) {
+            // The user's engine is still loading: wait for it so the first line is not spoken by the wrong one.
+            _state.value = TTSState.LOADING
+            pendingSpeak?.cancel()
+            pendingSpeak = managerScope.launch {
+                loading.join()
+                val self = coroutineContext[kotlinx.coroutines.Job]
+                handler.post {
+                    // A stop() or a newer speakText() since the post supersedes this request.
+                    if (pendingSpeak !== self) return@post
+                    pendingSpeak = null
+                    speakText(text, startFromParagraph, novelTitle, chapterTitle, coverUrl,
+                        novelId, chapterId, chapterUrl, chapterNumber, onComplete)
+                }
+            }
+            return
+        }
+        // A direct request replaces any parked one.
+        pendingSpeak?.cancel()
+        pendingSpeak = null
         if (!activeEngine.isReady) {
             Logger.e("TTSManager", "Active engine not ready")
+            if (_state.value == TTSState.LOADING) _state.value = TTSState.IDLE
             return
         }
 
@@ -651,7 +714,8 @@ class TTSManager(private val context: Context) {
         Logger.d("TTSManager", "Speaking sentence $currentIndex: ${segment.text.take(50)}...")
 
         val s = _settings.value
-        when (val engine = activeEngine) {
+        val active = activeEngine  // read once: a late engine switch must not split preparation and playback
+        when (val engine = active) {
             is SherpaOnnxEngine -> sherpaLine(textToSpeak, segment.voice, engine).let {
                 engine.setSpeakerId(it.speaker)
                 engine.setCastModel(it.model)
@@ -664,7 +728,7 @@ class TTSManager(private val context: Context) {
             else -> Unit
         }
 
-        activeEngine.speak(
+        active.speak(
             text = textToSpeak,
             utteranceId = "sentence_$currentIndex",
             speed = s.speed,
@@ -909,6 +973,8 @@ class TTSManager(private val context: Context) {
      */
     private fun stopPlaybackOnly() {
         cancelPendingPause()
+        pendingSpeak?.cancel()
+        pendingSpeak = null
         activeEngine.stop()
         currentIndex = 0
         _currentSentenceIndex.value = 0
@@ -929,6 +995,8 @@ class TTSManager(private val context: Context) {
 
     fun stop() {
         cancelPendingPause()
+        pendingSpeak?.cancel()
+        pendingSpeak = null
         cancelSleepTimerInternal()
         _sleepTimerMode.value = SleepTimerMode.NONE
         _sleepTimerRemainingMs.value = 0L
@@ -1183,6 +1251,7 @@ class TTSManager(private val context: Context) {
     // ── Lifecycle ────────────────────────────────────────────────
 
     fun shutdown() {
+        isShutDown = true
         cancelPendingPause()
         managerScope.cancel()
         googleEngine.shutdown()

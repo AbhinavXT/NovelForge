@@ -170,11 +170,15 @@ fun BrowseScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Text(
                             text = catalog.error ?: "Failed to load",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(onClick = { viewModel.reload() }) { Text("Retry") }
@@ -220,6 +224,25 @@ fun BrowseScreen(
                     ) {
                         items(catalog.items, key = { it.id }) { novel ->
                             NovelGridCard(novel = novel, onClick = { onNovelClick(novel) })
+                        }
+                        if (catalog.loadMoreError != null) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = catalog.loadMoreError ?: "Failed to load more",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedButton(onClick = { viewModel.retryLoadMore() }) { Text("Retry") }
+                                }
+                            }
                         }
                         if (catalog.isLoadingMore) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -366,6 +389,11 @@ private fun NovelGridCard(novel: NovelPreview, onClick: () -> Unit) {
                 model = novel.coverUrl,
                 contentDescription = novel.title,
                 contentScale = ContentScale.Crop,
+                onError = { state ->
+                    if (com.abhinavxt.novelforge.BuildConfig.DEBUG) {
+                        android.util.Log.w("BrowseCover", "cover failed: ${novel.coverUrl} - ${state.result.throwable}")
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(2f / 3f)

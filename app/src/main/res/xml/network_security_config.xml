@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Plain-http plugin repositories are allowed (docs/PLUGINS.md, "Trust and approval"): they are never
+  verified and every install needs approval. WebDAV sync and custom AI endpoints refuse http in code.
+  Trust anchors are the system store only, no user-added CAs.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
