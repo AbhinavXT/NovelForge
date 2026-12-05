@@ -174,6 +174,15 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.15.3",
+        date = "Dec 2026",
+        changes = listOf(
+            "When a source can't load, Browse and Search show what went wrong with a Retry button, instead of loading forever or saying no novels were found",
+            "Changing a source's settings, such as its site address, reloads its lists right away",
+            "An empty source setting shows the default it falls back to"
+        )
+    ),
+    VersionEntry(
         version = "v2.15.2",
         date = "Dec 2026",
         changes = listOf(
