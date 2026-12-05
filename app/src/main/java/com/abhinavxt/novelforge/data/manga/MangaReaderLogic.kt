@@ -11,6 +11,9 @@ import kotlin.math.roundToInt
 enum class MangaReaderMode {
     WEBTOON, PAGED_LTR, PAGED_RTL,
 
+    /** One page at a time, swiped top to bottom. */
+    PAGED_VERTICAL,
+
     /** Two-page spread; plain SPREAD is the legacy name and takes its direction from the app default. */
     SPREAD, SPREAD_RTL, SPREAD_LTR;
 
@@ -213,7 +216,7 @@ fun mangaTapAction(
     layout: TapZoneLayout
 ): MangaTap {
     if (layout == TapZoneLayout.DISABLED) return MangaTap.MENU
-    return if (mode == MangaReaderMode.WEBTOON) {
+    return if (mode == MangaReaderMode.WEBTOON || mode == MangaReaderMode.PAGED_VERTICAL) {
         when {
             yFrac < 1f / 3f -> MangaTap.PREVIOUS
             yFrac > 2f / 3f -> MangaTap.NEXT
@@ -408,3 +411,98 @@ fun fitSize(boxW: Float, boxH: Float, aspect: Float): Pair<Float, Float> {
  */
 fun webtoonZoomConsumes(pressedPointers: Int, panX: Float, panY: Float): Boolean =
     pressedPointers >= 2 || kotlin.math.abs(panX) > 2f * kotlin.math.abs(panY)
+
+
+// ───────────── Chapter transitions (remote books) ─────────────
+
+/** Which end of a chapter a transition card sits at. */
+enum class TransitionSide { PREVIOUS, NEXT }
+
+/** What a transition card shows: the chapter being left and the one it leads to ([toNumber] null = none). */
+data class ChapterTransition(
+    val side: TransitionSide,
+    val fromNumber: Int,
+    val toNumber: Int?,
+    /** Chapters missing between the two numbers (0 when consecutive or when there is no target). */
+    val gap: Int
+)
+
+/** Chapters missing between [from] and [to]: the numbers strictly between them. */
+fun chapterGap(from: Int, to: Int): Int = max(0, kotlin.math.abs(to - from) - 1)
+
+/** The transition card for [side] of chapter [current], looking the neighbour up in all chapter [numbers]. */
+fun chapterTransition(side: TransitionSide, current: Int, numbers: Collection<Int>): ChapterTransition {
+    val other = if (side == TransitionSide.NEXT) numbers.filter { it > current }.minOrNull()
+    else numbers.filter { it < current }.maxOrNull()
+    return ChapterTransition(side, current, other, other?.let { chapterGap(current, it) } ?: 0)
+}
+
+/** One list item of a webtoon strip: a slice of a page, or a transition card ([pageIndex] = -1). */
+data class StripSlot(val pageIndex: Int, val sliceIndex: Int, val transition: TransitionSide? = null) {
+    val isTransition: Boolean get() = transition != null
+}
+
+/** Slots for pages with [sliceCounts] slices each, with optional transition cards before and after. */
+fun buildStripSlots(sliceCounts: List<Int>, previousCard: Boolean, nextCard: Boolean): List<StripSlot> {
+    val out = ArrayList<StripSlot>()
+    if (previousCard) out.add(StripSlot(-1, 0, TransitionSide.PREVIOUS))
+    sliceCounts.forEachIndexed { p, n -> for (s in 0 until max(1, n)) out.add(StripSlot(p, s)) }
+    if (nextCard) out.add(StripSlot(-1, 0, TransitionSide.NEXT))
+    return out
+}
+
+/**
+ * The page a list position counts as: a page slot is its page, the previous card is the first page and the
+ * next card the last, so a transition never produces a page index of its own. -1 for an empty strip.
+ */
+fun pageForSlot(slots: List<StripSlot>, item: Int, pageCount: Int): Int {
+    val slot = slots.getOrNull(item) ?: return if (pageCount > 0) pageCount - 1 else -1
+    return when (slot.transition) {
+        null -> slot.pageIndex
+        TransitionSide.PREVIOUS -> 0
+        TransitionSide.NEXT -> pageCount - 1
+    }
+}
+
+/** First list item of each page (-1 when a page has no slot). */
+fun firstSlotOfPages(slots: List<StripSlot>, pageCount: Int): IntArray =
+    IntArray(pageCount) { -1 }.also { arr ->
+        slots.forEachIndexed { i, s -> if (!s.isTransition && s.pageIndex in arr.indices && arr[s.pageIndex] < 0) arr[s.pageIndex] = i }
+    }
+
+/** A pager page: a spread ([spread] index) or a transition card. */
+data class PagerSlot(val spread: Int, val transition: TransitionSide? = null)
+
+/** Pager page count including the cards. */
+fun pagerPageCount(spreadCount: Int, previousCard: Boolean, nextCard: Boolean): Int =
+    spreadCount + (if (previousCard) 1 else 0) + (if (nextCard) 1 else 0)
+
+/** What pager page [page] shows; spread indices skip the previous card. */
+fun pagerSlot(page: Int, spreadCount: Int, previousCard: Boolean): PagerSlot {
+    val lead = if (previousCard) 1 else 0
+    return when {
+        previousCard && page == 0 -> PagerSlot(-1, TransitionSide.PREVIOUS)
+        page - lead >= spreadCount -> PagerSlot(-1, TransitionSide.NEXT)
+        else -> PagerSlot(page - lead)
+    }
+}
+
+/** Pager page that shows spread [spread]. */
+fun pagerPageOfSpread(spread: Int, previousCard: Boolean): Int = spread + if (previousCard) 1 else 0
+
+/**
+ * Whether the saved scroll offset should be applied now (webtoon): once, when the page the reader opened on
+ * turns Ready after it was a placeholder (its height just changed), and only if the user has not moved yet.
+ */
+fun shouldReapplyOffset(wasReady: Boolean, isReady: Boolean, offset: Float, userMoved: Boolean): Boolean =
+    !wasReady && isReady && offset > 0.001f && !userMoved
+
+/** Pixel size to decode a page shown at the screen width (fit width): twice the width, height in proportion. */
+fun fitWidthDecodeSize(srcWidth: Int, srcHeight: Int, screenWidthPx: Int): Pair<Int, Int> {
+    val w = max(1, screenWidthPx * 2)
+    return w to max(1, (srcHeight.toLong() * w / max(1, srcWidth)).toInt())
+}
+
+/** True when a page shown at the screen width is taller than the viewport and so needs vertical scrolling. */
+fun fitWidthOverflows(srcWidth: Int, srcHeight: Int, screenWidthPx: Int, screenHeightPx: Int): Boolean =
+    srcWidth > 0 && screenWidthPx.toLong() * srcHeight > screenHeightPx.toLong() * srcWidth

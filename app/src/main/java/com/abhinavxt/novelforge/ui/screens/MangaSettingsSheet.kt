@@ -128,6 +128,7 @@ private fun ReadingMode(
         MangaReaderMode.WEBTOON to "Webtoon (vertical scroll)",
         MangaReaderMode.PAGED_RTL to "Paged, right to left",
         MangaReaderMode.PAGED_LTR to "Paged, left to right",
+        MangaReaderMode.PAGED_VERTICAL to "Paged, top to bottom",
         MangaReaderMode.SPREAD to "Two-page spread"
     )
     // Any spread variant selects the single "Two-page spread" row.
