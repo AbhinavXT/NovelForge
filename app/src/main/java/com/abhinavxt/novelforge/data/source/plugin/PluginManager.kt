@@ -1189,10 +1189,21 @@ object PluginManager {
         fetcher?.let { return it(url, limit) }
         val request = Request.Builder().url(url).header("User-Agent", DEFAULT_USER_AGENT).build()
         SourceHttp.client.newCall(request).execute().use { response ->
+            requireNoDowngrade(url, response.request.url)
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             val source = (response.body ?: throw IOException("empty response")).source()
             if (source.request(limit + 1)) throw IOException("response larger than ${limit / 1024 / 1024} MB")
             return source.readByteArray()
+        }
+    }
+
+    /**
+     * A repo or script fetched from an https address that ended up on plain http (a redirect) was
+     * never authenticated, yet would count as verified. Plain-http addresses stay allowed.
+     */
+    internal fun requireNoDowngrade(requested: String, finalUrl: okhttp3.HttpUrl) {
+        if (requested.startsWith("https://", ignoreCase = true) && !finalUrl.isHttps) {
+            throw IOException("redirected from https to plain http; refusing it")
         }
     }
 

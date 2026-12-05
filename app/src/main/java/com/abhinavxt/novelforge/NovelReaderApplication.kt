@@ -21,12 +21,14 @@ import com.abhinavxt.novelforge.util.NetworkMonitor
 import com.abhinavxt.novelforge.widget.WidgetStateRepository
 import com.abhinavxt.novelforge.worker.AutoBackupWorker
 import com.abhinavxt.novelforge.worker.UpdateCheckerWorker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -203,6 +205,29 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         com.abhinavxt.novelforge.data.source.plugin.PluginManager.init(this)
         com.abhinavxt.novelforge.data.Onboarding.init(this)
 
+        // Library and history covers from plugin sources need the plugin's Referer/User-Agent before anyone
+        // browses the source, so rebuild the cover-host map from the stored covers. PluginManager.init may
+        // register some plugins later (off-main hash checks), so redo it whenever the set of sources changes;
+        // this also drops entries of uninstalled plugins or ones whose site changed.
+        appScope.launch {
+            com.abhinavxt.novelforge.data.source.SourceManager.revision.collectLatest {
+                try {
+                    val sites = com.abhinavxt.novelforge.data.source.SourceManager.getAllSources()
+                        .filterIsInstance<com.abhinavxt.novelforge.data.source.plugin.JsPluginSource>()
+                        .associate { it.name to it.baseUrl }
+                    val headers = com.abhinavxt.novelforge.data.source.plugin.PluginCoverHeaders
+                    headers.retainSites(sites.values)
+                    headers.registerStored(
+                        database.novelDao().getRemoteCovers().map { it.source to it.coverUrl }, sites
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logger.e("NovelReaderApplication", "cover host warmup failed", e)
+                }
+            }
+        }
+
         // Load pronunciation cache so substitutions work immediately
         appScope.launch {
             pronunciationManager.loadCache()
@@ -302,7 +327,17 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val request = chain.request()
-                if (request.header("Referer") == null) {
+                val pluginHeaders = com.abhinavxt.novelforge.data.source.plugin.PluginCoverHeaders
+                    .headersFor(request.url.toString())
+                if (pluginHeaders != null) {
+                    chain.proceed(
+                        request.newBuilder().apply {
+                            pluginHeaders.forEach { (k, v) ->
+                                if (k != "Referer" || request.header("Referer") == null) header(k, v)
+                            }
+                        }.build()
+                    )
+                } else if (request.header("Referer") == null) {
                     val url = request.url
                     val referer = "${url.scheme}://${url.host}"
                     chain.proceed(

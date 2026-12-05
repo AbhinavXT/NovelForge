@@ -22,6 +22,8 @@ object AiCompletions {
         config.provider == AiProvider.CLAUDE ->
             "Add your Claude API key in Settings → Translation.".takeIf { config.apiKey.isBlank() }
         config.baseUrl.isBlank() -> "Add the translator's address in Settings → Translation."
+        !config.baseUrl.startsWith("https://", ignoreCase = true) ->
+            "The translator's address must start with https://."
         config.apiKey.isBlank() && config.provider != AiProvider.CUSTOM ->
             "Add your ${config.provider.label} API key in Settings → Translation."
         else -> null
