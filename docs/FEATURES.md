@@ -476,7 +476,7 @@ Every source is a plugin: a small JavaScript file that NovelForge runs in a sand
 - WTR-Lab
 - WuxiaClick
 
-The rest install from the same repository in **Settings → Extensions → Available**: ReadNovelFull, FreeWebNovel, LibRead, NovelFull (novelfull.net and novelfull.com), PawRead, FanMTL, HiraethTranslation, Light Novel Translations, Inori (lnori.com), MtlNovel, NoBadNovel, Novel Light, Ranobes, ReadFrom.Net, ReadHive, SonicMTL, Wattpad and WuxiaBox. Manga and manhwa sources: MangaDex, Weeb Central, Mangapill, Manganato, Asura Scans, Flame Comics, Hive Toons, Vortex Scans, Rizz Fables, MangaRead and WEBTOON (adult ones stay hidden until **Show NSFW** is on). Novels already in your library from one of them open again once it's installed.
+The rest install from the same repository in **Settings → Extensions → Available**: ReadNovelFull, FreeWebNovel, LibRead, NovelFull (novelfull.net and novelfull.com), PawRead, FanMTL, HiraethTranslation, Light Novel Translations, Inori (lnori.com), MtlNovel, NoBadNovel, Novel Light, Ranobes, ReadFrom.Net, ReadHive, SonicMTL, Wattpad and WuxiaBox. Manga and manhwa sources: MangaDex, Weeb Central, Mangapill, Manganato, Asura Scans, Flame Comics, Hive Toons, Vortex Scans, Rizz Fables, MangaRead and WEBTOON, plus 15 Madara and MangaThemesia sites: ManhuaPlus, Mangasushi, S2Manga, LH Translation, ManhwaReads, KS Group Scans, MangaEclipse, Tritinia, Lagoon Scans, Aster Scans, Rackus Reads, Scythe Scans, Akaza Scans, Rokari Comics and Thunder Scans. Each of these manga sources has a **Site address** setting for when the site moves (adult ones stay hidden until **Show NSFW** is on). Novels already in your library from one of them open again once it's installed.
 
 Writing a plugin is documented in [PLUGINS.md](PLUGINS.md).
 
@@ -615,7 +615,7 @@ Only downloaded chapters are exported (the export works fully offline). Chapters
 
 ### Comics in the library
 
-Comics sit in the same library as books, with a "Comic" badge on the cover and in the list. A type filter above the status chips (All, Books, Comics) narrows the shelf and combines with the status chips, search and categories. Imported comics are read from files on your phone. Manga from a source works the same way once its pages are downloaded; see [Manga from sources](#manga-from-sources).
+Comics sit in the same library as books, with a "Comic" badge on the cover and in the list. A type filter above the status chips (All, Books, Comics) narrows the shelf and combines with the status chips, search and categories. Imported comics are read from files on your phone. Manga from a source reads in the same reader, with pages arriving as they download; see [Manga from sources](#manga-from-sources).
 
 #### Importing
 
@@ -633,20 +633,25 @@ Pages are copied into the app's storage, so the original file can be kept or del
 
 #### Reading
 
-The reader has four layouts. Tap the settings button in the reader to switch; each book remembers its own.
+The reader has five layouts. Open the reading-mode or settings button in the bottom bar to switch; each book remembers its own.
 
 - **Webtoon scroll.** One long vertical strip. This is the default.
 - **Paged, right to left** (manga).
 - **Paged, left to right.**
+- **Paged, top to bottom.** One page at a time, turned by swiping or tapping up and down.
 - **Two-page spread.** Shows two pages side by side, with its own direction (right to left or left to right). Options: show the cover alone, and shift the pairing by one page when pairs come out misaligned. A double-page image always stands alone, and pairs never cross a chapter. Spreads are used in landscape or on a screen at least 600 dp wide; otherwise pages show one at a time in the same direction.
 
 "Set as default for new comics" in the same sheet makes the current layout the default for comics you import later. A ComicInfo.xml right-to-left setting overrides it for that comic.
 
-Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and double-tap again to zoom out. The status and navigation bars are hidden while you read and come back with the controls.
+**Bars.** The reader has a top and a bottom bar like the novel reader's. They are visible when a chapter opens and hide on their own once you start reading; tap the middle of the page to bring them back. The top bar has back, the chapter title, auto-scroll and the chapter list. The bottom bar has a page slider (reversed in right-to-left modes) with Previous and Next chapter buttons, the reading mode, the fullscreen button and settings. The chapter list opens the contents sheet to jump to another chapter. The fullscreen button hides the bars at once and shows a short hint; a small page-number pill stays on screen while they are hidden (switch it off with Show page number).
 
-**Tap zones.** In the reader's settings (Controls tab) pick a layout: **Thirds** (left and right thirds turn the page, the middle shows the controls), **L-shaped** (top and left go back, bottom and right go forward), **Kindle** (a thin band on top for the controls, the left third goes back, everything else forward), **Edge** (narrow strips at each side turn the page, the rest is the controls) or **Off** (every tap toggles the controls). Right-to-left modes mirror the layout, and in webtoon scroll and vertical paging the layout runs top to bottom. **Invert tap zones** swaps the zones horizontally, vertically or both. The first time you open the reader, and again whenever you change the layout or inversion, the zones are shown over the page for a few seconds; tap to dismiss.
+**Settings.** The reader's settings sheet has three tabs. **Reading**: reading mode (and the spread options), rotation for this series (free, portrait, landscape, or locked portrait or locked landscape), **Paged scale** (**Fit screen**, or **Fit width**, where a page taller than the screen scrolls inside its page) and Set as default for new comics. **Navigation**: tap zones, invert tap zones, invert volume keys, double-tap to zoom and **Load ahead only on Wi-Fi** (used by manga from sources). **Display**: background (black, gray, white or the app theme, which follows e-ink mode), show page number, fullscreen (hide the system bars while the controls are hidden) and draw under the camera cutout.
 
-**Volume keys.** If volume-key navigation is on in settings, volume up goes back and volume down goes forward. **Invert volume keys** swaps them.
+Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and double-tap again to zoom out. The system status and navigation bars are hidden while you read (if Fullscreen is on) and come back with the controls.
+
+**Tap zones.** In the reader's settings (Navigation tab) pick a layout: **Thirds** (left and right thirds turn the page, the middle shows the controls), **L-shaped** (top and left go back, bottom and right go forward), **Kindle** (a thin band on top for the controls, the left third goes back, everything else forward), **Edge** (narrow strips at each side turn the page, the rest is the controls) or **Off** (every tap toggles the controls). Right-to-left modes mirror the layout, and in webtoon scroll and vertical paging the layout runs top to bottom. **Invert tap zones** swaps the zones horizontally, vertically or both. The first time you open the reader, and again whenever you change the layout or inversion, the zones are shown over the page for a few seconds; tap to dismiss.
+
+**Volume keys.** If volume-key navigation is on in the app's reader settings, volume up goes back and volume down goes forward, but only while the bars are hidden. **Invert volume keys** swaps them.
 
 **Auto-scroll.** Tap the play icon in the reader's top bar to start. The bars hide and the page drifts on its own: smoothly in webtoon mode, or one page every few seconds in the paged layouts (a tall fit-width page scrolls through first). The speed slider (1 to 10) is in the bottom bar and is remembered. It pauses while you touch the screen or while the bars or a sheet are open, waits if the next page is still loading, and stops when you leave the reader, switch away or open the page actions. At the end of a chapter it carries on into the next one if **Next ch.** is on, otherwise it stops there.
 
@@ -654,7 +659,9 @@ Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and 
 
 **Automatic webtoon mode.** For a series whose reading mode you never chose, the reader checks the first pages once; if they are mostly tall strips (taller than 1.8 times their width) it switches that series to webtoon scroll and says so. Choosing a mode yourself always wins, and comics with their own reading direction in ComicInfo.xml are left alone.
 
-Your place is saved by chapter and page, with the scroll position in webtoon mode. The book's page shows Continue Reading and opens there.
+**Chapter transitions.** Between chapters the reader shows a card with the chapter you finished and the one that follows, a button to go on, and a warning such as "1 chapter missing in between" when the source has no chapters in the gap. At the very start or end it says there is no previous or next chapter.
+
+Your place is saved by chapter and page, with the scroll position in webtoon mode. The book's page shows Continue Reading and opens there, on the same page and offset, without jumping while other pages load.
 
 #### What is hidden for comics
 
@@ -670,17 +677,19 @@ Features that work on text are hidden: translation, the story so far, the codex,
 
 ### Manga from sources
 
-A source plugin can serve manga (the official repository has MangaDex; see [PLUGINS.md](PLUGINS.md#manga-sources) for writing one). Install it under Settings → Extensions → Available and it shows up in Search and Browse like any other source, with covers, filters and its own settings (for MangaDex: chapter language, data saver, and whether to show adult ratings, all off by default).
+A source plugin can serve manga (the official repository has MangaDex and many more; see [PLUGINS.md](PLUGINS.md#manga-sources) for writing one). Install it under Settings → Extensions → Available and it shows up in Search and Browse like any other source, with covers, filters and its own settings (for MangaDex: chapter language, data saver, and whether to show adult ratings, all off by default).
 
 - **Add to library.** Open a title and tap Add to Library. It sits on the shelf with the Comic badge. Reading a title also adds it to the library.
-- **Read online.** Tap a chapter and it opens at once: pages are downloaded as you read, with page-by-page progress, then it behaves like any imported comic. The reader has Previous and Next chapter buttons, and the chapter title is shown once.
+- **Read online.** Tap a chapter and the reader opens at once on the full page list. Pages appear as they arrive: the page you are on loads first, then the ones ahead of it, and every page not yet here shows its own progress placeholder. Jump to another page and it takes priority. Your saved page reopens where you left it, without jumps as other pages load. Leaving the chapter stops pages that were still downloading.
+- **Failed pages.** A page that can't be fetched shows a card with **Retry** for that page, and **Retry failed pages** when more than one failed. The other pages carry on loading.
+- **Load ahead.** As you near the end of a chapter, the next chapter's pages start downloading so it opens ready. **Load ahead only on Wi-Fi** (reader settings, Navigation tab) holds this back on mobile data.
 - **Download chapters.** The download button and the download queue work for manga chapters too, including automatic downloads of new chapters. Downloaded chapters read offline. The Downloads screen counts the space comic pages use.
 - **Updates.** The update check looks for new chapters of manga in your library and shows the usual "N new" badge.
 - **Delete after reading.** The Delete chapters after reading setting frees a manga chapter's pages the same way it does for books. Reading it again downloads it again.
 - **Removal.** Removing a title from the library, or deleting a chapter's download, deletes its page files from the phone.
 - **No readable chapters.** Some licensed titles have no chapters MangaDex can serve. The title's page explains this instead of showing an empty list. MangaDex chapters link to the scanlation groups that made them.
 
-If a page can't be fetched (the link expired, the site is down, or the file isn't an image), the chapter shows an error with a retry. Pages are checked on the way in and nothing half-downloaded is kept.
+If a page can't be fetched (the link expired, the site is down, or the file isn't an image), that page shows the retry card described above. Pages are checked on the way in and nothing half-downloaded is kept.
 
 When a source can't load its list (wrong site address, site down), Browse and Search show the error with a Retry instead of an endless loader, and a failed later page keeps what you already loaded with a Retry at the bottom. Saving a source's settings reloads its lists. An empty text setting shows the plugin's default.
 
