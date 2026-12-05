@@ -56,6 +56,7 @@ class SherpaOnnxEngine(
 
     override val displayName: String = "On-Device Neural TTS"
     override val engineId: String = ENGINE_ID
+    @Volatile
     override var isReady: Boolean = false
         private set
 

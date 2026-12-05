@@ -274,6 +274,8 @@ class AudioExporter(
         cast: VoiceCast? = null
     ): Boolean = withContext(Dispatchers.Default) {
 
+        // The startup model load may still be running; the engine choice is only settled after it.
+        ttsManager.awaitStartupLoad()
         val sherpaEngine = ttsManager.sherpaEngine
         val googleEngine = ttsManager.googleEngine
         val activeEngineId = ttsManager.activeEngineId.value
