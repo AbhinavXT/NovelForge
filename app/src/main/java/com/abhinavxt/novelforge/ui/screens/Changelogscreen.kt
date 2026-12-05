@@ -174,6 +174,18 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.15.1",
+        date = "Dec 2026",
+        changes = listOf(
+            "Plugin repositories on plain http work again. They are never marked verified, and every install still needs your approval",
+            "New manga and manhwa sources in Extensions: Weeb Central, Mangapill, Manganato, MangaKakalot, Natomanga, Asura Scans, Flame Comics, Hive Toons, Vortex Scans, Rizz Fables, MangaRead and WEBTOON. Adult sources stay hidden until you turn on Show NSFW",
+            "Safer connections: catalog sign-ins and Anna's Archive mirrors only use https, and a saved http mirror falls back to the default",
+            "A custom AI or translation address must start with https://, and Settings shows an error otherwise",
+            "Sync and translators refuse redirects from https to http, and a plugin repository that redirects to http is rejected",
+            "Plugin authors can check their files against a live site with PluginLiveCheck (see PLUGINS.md)"
+        )
+    ),
+    VersionEntry(
         version = "v2.15.0",
         date = "Nov 2026",
         changes = listOf(
