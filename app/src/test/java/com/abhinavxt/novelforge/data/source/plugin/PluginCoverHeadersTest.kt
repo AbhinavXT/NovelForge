@@ -39,4 +39,48 @@ class PluginCoverHeadersTest {
         assertEquals("https://mangapill.com/", PluginCoverHeaders.headersFor("https://cdn.a.com/x")?.get("Referer"))
         assertNull(PluginCoverHeaders.headersFor("https://cdn.b.com/2.jpg"))
     }
+
+    private fun referer(url: String) = PluginCoverHeaders.headersFor(url)?.get("Referer")
+
+    @Test fun sharedHostWithUnknownUrlGetsNoReferer() {
+        PluginCoverHeaders.register("https://i0.wp.com/a/1.jpg", "https://one.com")
+        PluginCoverHeaders.register("https://i0.wp.com/b/2.jpg", "https://two.com")
+        assertNull(referer("https://i0.wp.com/c/3.jpg"))
+    }
+
+    @Test fun exactUrlBeatsHostFallback() {
+        PluginCoverHeaders.register("https://i0.wp.com/a/1.jpg", "https://one.com")
+        PluginCoverHeaders.register("https://i0.wp.com/b/2.jpg", "https://two.com")
+        assertEquals("https://one.com/", referer("https://i0.wp.com/a/1.jpg"))
+        assertEquals("https://two.com/", referer("https://i0.wp.com/b/2.jpg"))
+    }
+
+    @Test fun singleSiteHostFallsBackToHost() {
+        PluginCoverHeaders.register("https://cdn.solo.com/a.jpg", "https://solo.com")
+        assertEquals("https://solo.com/", referer("https://cdn.solo.com/other.jpg"))
+    }
+
+    @Test fun nullHostIsIgnored() {
+        PluginCoverHeaders.register("file:///x.jpg", "https://a.com")
+        PluginCoverHeaders.register("relative/path.jpg", "https://a.com")
+        assertNull(referer("relative/path.jpg"))
+        assertNull(PluginCoverHeaders.headersFor("file:///x.jpg"))
+    }
+
+    @Test fun removingASiteDropsItsEntriesAndUnambiguatesTheHost() {
+        PluginCoverHeaders.register("https://i0.wp.com/a/1.jpg", "https://one.com")
+        PluginCoverHeaders.register("https://i0.wp.com/b/2.jpg", "https://two.com")
+        PluginCoverHeaders.removeSite("https://one.com")
+        assertEquals("https://two.com/", referer("https://i0.wp.com/a/1.jpg"))
+        PluginCoverHeaders.retainSites(emptyList())
+        assertNull(referer("https://i0.wp.com/b/2.jpg"))
+    }
+
+    @Test fun retainSitesKeepsOnlyListedSites() {
+        PluginCoverHeaders.register("https://c1.com/a.jpg", "https://one.com")
+        PluginCoverHeaders.register("https://c2.com/a.jpg", "https://two.com")
+        PluginCoverHeaders.retainSites(listOf("https://two.com/path"))
+        assertNull(referer("https://c1.com/a.jpg"))
+        assertEquals("https://two.com/", referer("https://c2.com/a.jpg"))
+    }
 }
