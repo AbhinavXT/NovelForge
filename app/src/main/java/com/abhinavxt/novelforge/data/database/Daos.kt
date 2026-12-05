@@ -14,6 +14,10 @@ interface NovelDao {
     @Query("SELECT * FROM novels ORDER BY lastUpdatedAt DESC")
     fun getAllNovels(): Flow<List<NovelEntity>>
 
+    /** Source name and remote cover of every novel that has one; used to rebuild the plugin cover-host map. */
+    @Query("SELECT source, coverUrl FROM novels WHERE coverUrl LIKE 'http%'")
+    suspend fun getRemoteCovers(): List<RemoteCoverRow>
+
     @Query("SELECT * FROM novels WHERE id = :novelId")
     suspend fun getNovelById(novelId: String): NovelEntity?
 
@@ -1185,3 +1189,5 @@ interface MangaPageDao {
     @Query("DELETE FROM manga_pages WHERE novelId = :novelId")
     suspend fun deleteForNovel(novelId: String)
 }
+
+data class RemoteCoverRow(val source: String, val coverUrl: String?)

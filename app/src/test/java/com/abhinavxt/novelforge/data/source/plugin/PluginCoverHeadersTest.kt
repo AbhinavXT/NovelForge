@@ -30,4 +30,13 @@ class PluginCoverHeadersTest {
     @Test fun refererKeepsPortAndDropsPath() {
         assertEquals("http://h.com:8080/", PluginCoverHeaders.refererFor("http://h.com:8080/x/y"))
     }
+
+    @Test fun storedCoversRegisterOnlyPluginSources() {
+        PluginCoverHeaders.registerStored(
+            listOf("Mangapill" to "https://cdn.a.com/1.jpg", "Local" to "https://cdn.b.com/2.jpg", "Mangapill" to null),
+            mapOf("Mangapill" to "https://mangapill.com"),
+        )
+        assertEquals("https://mangapill.com/", PluginCoverHeaders.headersFor("https://cdn.a.com/x")?.get("Referer"))
+        assertNull(PluginCoverHeaders.headersFor("https://cdn.b.com/2.jpg"))
+    }
 }

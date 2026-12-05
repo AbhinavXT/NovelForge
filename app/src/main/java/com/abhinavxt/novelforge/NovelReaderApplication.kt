@@ -203,6 +203,21 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         com.abhinavxt.novelforge.data.source.plugin.PluginManager.init(this)
         com.abhinavxt.novelforge.data.Onboarding.init(this)
 
+        // Library and history covers from plugin sources need the plugin's Referer/User-Agent before anyone
+        // browses the source, so rebuild the cover-host map from the stored covers.
+        appScope.launch {
+            try {
+                val sites = com.abhinavxt.novelforge.data.source.SourceManager.getAllSources()
+                    .filterIsInstance<com.abhinavxt.novelforge.data.source.plugin.JsPluginSource>()
+                    .associate { it.name to it.baseUrl }
+                com.abhinavxt.novelforge.data.source.plugin.PluginCoverHeaders.registerStored(
+                    database.novelDao().getRemoteCovers().map { it.source to it.coverUrl }, sites
+                )
+            } catch (e: Exception) {
+                Logger.e("NovelReaderApplication", "cover host warmup failed", e)
+            }
+        }
+
         // Load pronunciation cache so substitutions work immediately
         appScope.launch {
             pronunciationManager.loadCache()

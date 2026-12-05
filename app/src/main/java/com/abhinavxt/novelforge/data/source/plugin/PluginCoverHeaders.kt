@@ -20,6 +20,14 @@ object PluginCoverHeaders {
         refererByHost[host] = referer
     }
 
+    /**
+     * Rebuild the map from stored covers after a relaunch, so library and history covers load before the
+     * source is browsed. [covers] are (source name, cover URL) pairs; [siteBySourceName] maps plugin source names to sites.
+     */
+    fun registerStored(covers: List<Pair<String, String?>>, siteBySourceName: Map<String, String>) {
+        covers.forEach { (source, url) -> siteBySourceName[source]?.let { register(url, it) } }
+    }
+
     /** Headers (Referer and User-Agent) for [url], or null when it is not a plugin cover host. */
     fun headersFor(url: String): Map<String, String>? {
         val referer = refererByHost[hostOf(url) ?: return null] ?: return null
