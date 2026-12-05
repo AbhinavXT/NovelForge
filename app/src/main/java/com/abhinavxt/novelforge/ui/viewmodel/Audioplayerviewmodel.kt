@@ -82,9 +82,13 @@ class AudioPlayerViewModel(
 
     // ── Library scanning ─────────────────────────────────────────
 
+    private var scanJob: Job? = null
+
     fun scanAudioFiles() {
+        // A newer scan supersedes an older one, so a slow one cannot overwrite fresher results.
+        scanJob?.cancel()
         // Directory listing and file sizes: kept off the main thread.
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        scanJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
             val novelReaderDir = File(musicDir, AUDIO_DIR)
 
