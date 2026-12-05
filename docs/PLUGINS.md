@@ -363,3 +363,18 @@ built-in plugin, give your copy a different id.)
 The runtime is covered by `JsPluginTest`, which also loads the example
 plugin against canned HTML. That is a quick way to test a plugin's
 selectors on the JVM before going near a device.
+
+**Live check.** To run a plugin file against the real site, through the same
+runtime and host functions the app uses, pass it to `PluginLiveCheck`:
+
+```
+./gradlew :app:testDebugUnitTest --tests '*PluginLiveCheck*' \
+  -DpluginLive=/abs/path/plugin.js [-DpluginQuery=solo] -i
+```
+
+It prints popular, search, details, the chapter list, the page list of the
+first and last chapter, and the status, content type and size of the first
+page image fetched with the headers the plugin returned. It fails at the first
+step that throws or returns nothing, and is skipped when `pluginLive` is not
+set. There is no Cloudflare solver on the JVM, so a challenged site fails here
+but may work on a phone.
