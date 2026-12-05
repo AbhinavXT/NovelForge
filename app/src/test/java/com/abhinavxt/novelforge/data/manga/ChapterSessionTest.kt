@@ -96,18 +96,32 @@ class ChapterSessionTest {
     @Test
     fun fetchOrderFollowsFocusForwardFirst() = runBlocking {
         val order = CopyOnWriteArrayList<Int>()
-        val gate = CompletableDeferred<Unit>()
+        val gates = java.util.concurrent.ConcurrentHashMap<Int, CompletableDeferred<Unit>>()
         val s = d { req, dest, _ ->
-            order += pageNo(req)
-            if (order.size <= 3) gate.await()
+            val n = pageNo(req)
+            val g = gates.getOrPut(n) { CompletableDeferred() }
+            order += n
+            g.await()
             dest.writeBytes(jpeg); ImageResult(200)
         }.open("n", "c1", "ch/1")
         until("first three") { order.size == 3 }
         assertEquals(setOf(1, 2, 3), order.toSet())
         s.focus(8) // 0-based: page 9
-        gate.complete(Unit)
+        // Finish the in-flight pages one at a time, so each completion triggers exactly one pick and the
+        // picker's order is observable (starts from parallel workers would otherwise be recorded racily).
+        val inFlight = ArrayDeque(listOf(1, 2, 3))
+        var started = 3
+        while (inFlight.isNotEmpty()) {
+            gates.getOrPut(inFlight.removeFirst()) { CompletableDeferred() }.complete(Unit)
+            if (started < 12) {
+                started++
+                until("start $started") { order.size == started }
+                inFlight.addLast(order[started - 1])
+            }
+        }
         s.await()
-        // M8_READER_DESIGN.md: forward-biased, so the tie between 11 and 8 (both distance 2) goes forward.
+        // M8_READER_DESIGN.md: focus page first, then forward before backward (backward counts double),
+        // ties forward: 11 and 8 are both distance 2 and 11 goes first.
         assertEquals(listOf(9, 10, 11, 8, 12, 7, 6, 5, 4), order.toList().drop(3))
         s.release()
     }
