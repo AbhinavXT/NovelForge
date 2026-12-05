@@ -1,7 +1,10 @@
 package com.abhinavxt.novelforge.data.source
 
 import com.abhinavxt.novelforge.data.source.plugin.JsPluginSource
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -22,6 +25,15 @@ object SourceManager {
     private val _revision = MutableStateFlow(0)
     /** Bumps whenever a source is added or removed (plugin install/uninstall). */
     val revision: StateFlow<Int> = _revision.asStateFlow()
+
+    private val _sourceChanges = MutableSharedFlow<String>(extraBufferCapacity = 16)
+
+    /** Emits a source's id when its settings changed and cached lists for it are stale. */
+    val sourceChanges: SharedFlow<String> = _sourceChanges.asSharedFlow()
+
+    fun notifySourceChanged(id: String) {
+        _sourceChanges.tryEmit(id)
+    }
 
     /** Adds or replaces a source. Used by PluginManager. */
     fun registerSource(source: Source) {

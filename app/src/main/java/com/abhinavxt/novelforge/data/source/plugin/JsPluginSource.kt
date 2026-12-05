@@ -31,6 +31,7 @@ import com.abhinavxt.novelforge.data.source.BrowseSource
 import com.abhinavxt.novelforge.data.source.FilterOption
 import com.abhinavxt.novelforge.data.source.PageRequest
 import com.abhinavxt.novelforge.data.source.PageSource
+import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.util.Logger
 import com.abhinavxt.novelforge.util.ReaderText
 import kotlinx.coroutines.CancellationException
@@ -105,6 +106,7 @@ class JsPluginSource(
             loaded = null
             cachedFilters = null
         }
+        SourceManager.notifySourceChanged(id)
     }
 
     /** The declared settings with their current values; null without a store or if the script doesn't load. */
@@ -240,13 +242,26 @@ class JsPluginSource(
         fallback
     }
 
+    /**
+     * For list calls: logs and rethrows, so the UI can show an error with a Retry instead of an
+     * empty list that looks like "nothing found" (or an endless loader).
+     */
+    private inline fun <T> listCall(what: String, block: () -> T): T = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Logger.e(TAG, "[${plugin.id}] $what failed: ${e.message}")
+        throw e
+    }
+
     // ── Source ──────────────────────────────────────────────────────────
 
     override suspend fun search(query: String): List<NovelPreview> =
-        guarded("search", emptyList()) { toPreviews(call("searchNovels", query, 1)) }
+        listCall("search") { toPreviews(call("searchNovels", query, 1)) }
 
     override suspend fun getPopular(page: Int): List<NovelPreview> =
-        guarded("popularNovels(p$page)", emptyList()) { toPreviews(call("popularNovels", page)) }
+        listCall("popularNovels(p$page)") { toPreviews(call("popularNovels", page)) }
 
     override suspend fun browse(
         page: Int,
@@ -255,7 +270,7 @@ class JsPluginSource(
         tag: String?,
     ): List<NovelPreview> {
         if (!canBrowse) return emptyList()
-        return guarded("browseNovels(p$page)", emptyList()) {
+        return listCall("browseNovels(p$page)") {
             val options = mapOf("category" to category, "orderBy" to orderBy, "tag" to tag)
             toPreviews(call("browseNovels", page, options))
         }
