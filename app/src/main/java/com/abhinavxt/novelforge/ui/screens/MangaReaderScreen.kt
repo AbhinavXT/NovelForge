@@ -639,7 +639,9 @@ private fun WebtoonReader(
     val slots = remember(pageSlices, cards) {
         buildStripSlots(pageSlices.map { it.second.size }, cards.previous != null, cards.next != null)
     }
-    val items = remember(slots) {
+    // Keyed on pageSlices too: slots compare equal when a page turns Ready with the same slice count, and the
+    // items must still pick up the page's real size (stale placeholder sizes left every image black).
+    val items = remember(slots, pageSlices) {
         slots.map { slot ->
             if (slot.isTransition) WebtoonItem(-1, 0, SliceRange(0, 1), null, slot.transition)
             else pageSlices[slot.pageIndex].let { (ref, sl) -> WebtoonItem(slot.pageIndex, slot.sliceIndex, sl[slot.sliceIndex], ref) }
