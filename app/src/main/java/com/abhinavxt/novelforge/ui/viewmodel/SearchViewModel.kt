@@ -11,7 +11,9 @@ import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +39,13 @@ sealed interface SearchUiState {
     data class Error(val message: String) : SearchUiState
 }
 
+/** Where the per-source "Popular" list is: loading, shown (possibly empty) or failed. */
+sealed interface PopularStatus {
+    object Loading : PopularStatus
+    object Loaded : PopularStatus
+    data class Error(val message: String) : PopularStatus
+}
+
 class SearchViewModel(
     private val repository: NovelRepository,
     appContext: android.content.Context
@@ -53,10 +62,14 @@ class SearchViewModel(
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     private var searchJob: Job? = null
+    private var searchGeneration = 0
     private var popularJob: Job? = null  // Track popular novels loading job
 
     private val _popularNovels = MutableStateFlow<List<NovelPreview>>(emptyList())
     val popularNovels: StateFlow<List<NovelPreview>> = _popularNovels.asStateFlow()
+
+    private val _popularStatus = MutableStateFlow<PopularStatus>(PopularStatus.Loading)
+    val popularStatus: StateFlow<PopularStatus> = _popularStatus.asStateFlow()
 
     // Source selection
     private val _selectedSource = MutableStateFlow(SourceManager.getDefaultSource())
@@ -114,7 +127,18 @@ class SearchViewModel(
 
     init {
         loadPopularNovels()
+        // Saving a source's settings makes its popular list and results stale.
+        viewModelScope.launch {
+            SourceManager.sourceChanges.collect { id ->
+                if (!_allSourcesMode.value && id == _selectedSource.value.id) {
+                    loadPopularNovels()
+                    if (_searchQuery.value.isNotBlank()) searchNow()
+                }
+            }
+        }
     }
+
+    fun retryPopular() = loadPopularNovels()
 
     fun selectSource(source: Source) {
         // Track recency even for a re-select — "used" is what matters.
@@ -140,19 +164,30 @@ class SearchViewModel(
         // Cancel previous popular novels request
         popularJob?.cancel()
 
+        // Keep the previous list on screen while reloading; the screen shows a progress bar over it.
+        _popularStatus.value = PopularStatus.Loading
         popularJob = viewModelScope.launch {
             // Capture the source at the start of the request
             val requestSource = _selectedSource.value
 
             try {
                 val novels = repository.getPopularNovels(source = requestSource)
+                ensureActive()
 
                 // Only update if source hasn't changed during the request
                 if (_selectedSource.value.id == requestSource.id) {
                     _popularNovels.value = novels
+                    _popularStatus.value = PopularStatus.Loaded
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.e("Error", e)
+                ensureActive()
+                if (_selectedSource.value.id == requestSource.id) {
+                    _popularNovels.value = emptyList()
+                    _popularStatus.value = PopularStatus.Error(friendlyCatalogError(e))
+                }
             }
         }
     }
@@ -163,6 +198,8 @@ class SearchViewModel(
         searchJob?.cancel()
 
         if (query.isBlank()) {
+            // Invalidate any search still running outside searchJob (e.g. a settings reload).
+            searchGeneration++
             _uiState.value = SearchUiState.Initial
             return
         }
@@ -191,26 +228,28 @@ class SearchViewModel(
 
         _uiState.value = SearchUiState.Loading
 
-        // Capture the source at the start of the request
+        // Capture the source and a generation at the start of the request
         val requestSource = _selectedSource.value
+        val gen = ++searchGeneration
 
         try {
             val results = repository.searchNovels(query, source = requestSource)
+            currentCoroutineContext().ensureActive()
 
-            // Only update if source hasn't changed during the request
-            if (_selectedSource.value.id == requestSource.id) {
+            // Only update if neither the source nor the search has changed during the request
+            if (_selectedSource.value.id == requestSource.id && gen == searchGeneration) {
                 _uiState.value = if (results.isEmpty()) {
                     SearchUiState.Success(emptyList())
                 } else {
                     SearchUiState.Success(results)
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            // Only update if source hasn't changed
-            if (_selectedSource.value.id == requestSource.id) {
-                _uiState.value = SearchUiState.Error(
-                    e.message ?: "Search failed. Please check your internet connection."
-                )
+            currentCoroutineContext().ensureActive()
+            if (_selectedSource.value.id == requestSource.id && gen == searchGeneration) {
+                _uiState.value = SearchUiState.Error(friendlyCatalogError(e))
             }
         }
     }
@@ -259,9 +298,7 @@ class SearchViewModel(
             throw e
         } catch (e: Exception) {
             if (_allSourcesMode.value) {
-                _uiState.value = SearchUiState.Error(
-                    e.message ?: "Search failed. Please check your internet connection."
-                )
+                _uiState.value = SearchUiState.Error(friendlyCatalogError(e))
             }
         }
     }

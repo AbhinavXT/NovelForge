@@ -278,7 +278,9 @@ class PluginTrustTest {
 
         // The script is evaluated (its top-level fetch happens) only when the bytes match.
         val tampered = JsPluginSource(good.copy(sha256 = "0".repeat(64)), file, http)
-        runBlocking { tampered.getPopular(1) }
+        // List calls surface the failure (so the UI can show it) instead of returning an empty list.
+        val failure = runCatching { runBlocking { tampered.getPopular(1) } }.exceptionOrNull()
+        assertTrue(failure is PluginException)
         assertTrue("tampered script must not run", fetched.isEmpty())
 
         val ok = JsPluginSource(good, file, http)
