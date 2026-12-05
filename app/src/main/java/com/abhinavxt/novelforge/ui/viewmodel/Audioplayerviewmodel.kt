@@ -83,7 +83,8 @@ class AudioPlayerViewModel(
     // ── Library scanning ─────────────────────────────────────────
 
     fun scanAudioFiles() {
-        viewModelScope.launch {
+        // Directory listing and file sizes: kept off the main thread.
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
             val novelReaderDir = File(musicDir, AUDIO_DIR)
 
