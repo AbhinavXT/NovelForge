@@ -21,6 +21,15 @@ class MangaPreferencesTest {
         prefs = MangaPreferences(ctx)
     }
 
+    @Test fun autoScrollDefaultsAndClamping() {
+        assertEquals(4, prefs.autoScrollLevel)
+        assertEquals(true, prefs.autoScrollAdvance)
+        prefs.autoScrollLevel = 99
+        assertEquals(10, prefs.autoScrollLevel)
+        prefs.autoScrollAdvance = false
+        assertEquals(false, prefs.autoScrollAdvance)
+    }
+
     @Test fun defaultsWhenNothingStored() {
         assertEquals(MangaViewSettings(), prefs.view)
         assertEquals(MangaOrientation.FREE, prefs.orientationFor("a"))

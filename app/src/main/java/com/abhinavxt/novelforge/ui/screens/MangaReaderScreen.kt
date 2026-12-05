@@ -304,7 +304,17 @@ private fun MangaReaderContent(
     LaunchedEffect(pageMenu) { if (pageMenu != null) auto.running = false }
     val autoPaused = autoScrollPaused(false, chromeVisible, showModeSheet || showContents || pageMenu != null)
     // At a chapter's end: carry on into the next chapter when asked and there is one, else stop.
-    val autoEnd = { if (auto.advance && state.hasNext) onNextChapter() else auto.running = false }
+    val autoEnd = {
+        val empty = state.pages.isEmpty()
+        when (autoEndAction(auto.advance, state.hasNext, empty, auto.emptyHops)) {
+            AutoEndAction.ADVANCE -> { auto.emptyHops = if (empty) auto.emptyHops + 1 else 0; onNextChapter() }
+            AutoEndAction.STOP -> { auto.emptyHops = 0; auto.running = false }
+        }
+    }
+    val noticeContext = LocalContext.current
+    LaunchedEffect(auto.notice) {
+        auto.notice?.let { android.widget.Toast.makeText(noticeContext, it, android.widget.Toast.LENGTH_SHORT).show(); auto.notice = null }
+    }
     LaunchedEffect(showHint) { if (showHint) { kotlinx.coroutines.delay(3000); showHint = false } }
     var currentIndex by remember { mutableIntStateOf(state.startIndex) }
     // Where a (re)built reader opens: follows the reader, but a mode change from the view model wins.
@@ -353,8 +363,9 @@ private fun MangaReaderContent(
         onDispose { window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = old } }
     }
 
-    DisposableEffect(settings.keepScreenOn) {
-        view.keepScreenOn = settings.keepScreenOn
+    // Auto-scroll keeps the screen awake whatever the setting says; stopping puts the setting back.
+    DisposableEffect(settings.keepScreenOn, auto.running) {
+        view.keepScreenOn = settings.keepScreenOn || auto.running
         onDispose { view.keepScreenOn = false }
     }
 
@@ -726,7 +737,7 @@ private fun WebtoonReader(
     var touching by remember { mutableStateOf(false) }
     WebtoonAutoScroll(
         auto, autoScrollPaused(touching, autoPaused, false), listState, heightPx,
-        itemIsPlaceholder = { i -> items.getOrNull(i)?.let { it.ref != null && state.isPlaceholder(it.pageIndex) } == true },
+        itemState = { i -> items.getOrNull(i)?.takeIf { it.ref != null }?.let { autoPageState(state.pageLoads.getOrNull(it.pageIndex)) } ?: AutoPageState.READY },
         onEnd = onAutoEnd
     )
     val failedCount = remember(state.pageLoads) { state.pageLoads.count { it is PageLoad.Failed && it.retryable } }
@@ -880,9 +891,10 @@ private fun PagedReader(
     val autoNow = auto.running && !autoScrollPaused(touching, autoPaused, false)
     PagedAutoScroll(
         auto, autoScrollPaused(touching, autoPaused, false), pagerState, pageTotal,
-        pageIsPlaceholder = { p ->
+        pageState = { p ->
             val slot = pagerSlot(p, spreads.size, prevCard)
-            slot.transition == null && spreads.getOrNull(slot.spread)?.let { sp -> (sp.first..sp.last).any { state.isPlaceholder(it) } } == true
+            if (slot.transition != null) AutoPageState.READY
+            else spreads.getOrNull(slot.spread)?.let { sp -> autoSpreadState((sp.first..sp.last).map { autoPageState(state.pageLoads.getOrNull(it)) }) } ?: AutoPageState.READY
         },
         onEnd = onAutoEnd
     )

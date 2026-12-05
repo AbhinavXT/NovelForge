@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui.screens
 
+import com.abhinavxt.novelforge.data.manga.PageLoad
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,18 +37,54 @@ class MangaAutoScrollTest {
         assertTrue(autoScrollPaused(false, false, true))
     }
 
-    @Test fun webtoonWaitsOnlyForLoadingPages() {
-        assertFalse(autoScrollShouldWait(false, false, true))
-        assertTrue(autoScrollShouldWait(true, false, false))
-        assertTrue(autoScrollShouldWait(false, true, true))
-        assertFalse(autoScrollShouldWait(false, true, false))
+    @Test fun webtoonStepSeparatesLoadingFromFailed() {
+        val r = AutoPageState.READY; val l = AutoPageState.LOADING; val f = AutoPageState.FAILED
+        assertEquals(WebtoonAutoStep.SCROLL, webtoonAutoStep(r, r, true))
+        assertEquals(WebtoonAutoStep.WAIT, webtoonAutoStep(l, r, false))
+        assertEquals(WebtoonAutoStep.WAIT, webtoonAutoStep(r, l, true))
+        assertEquals(WebtoonAutoStep.SCROLL, webtoonAutoStep(r, l, false))
+        assertEquals(WebtoonAutoStep.STOP, webtoonAutoStep(f, r, false))
+        assertEquals(WebtoonAutoStep.STOP, webtoonAutoStep(r, f, true))
+        assertEquals(WebtoonAutoStep.SCROLL, webtoonAutoStep(r, f, false))
+    }
+
+    @Test fun pageStatesFromLoads() {
+        assertEquals(AutoPageState.READY, autoPageState(null))
+        assertEquals(AutoPageState.READY, autoPageState(PageLoad.Ready("a", 1, 1)))
+        assertEquals(AutoPageState.LOADING, autoPageState(PageLoad.Queued))
+        assertEquals(AutoPageState.LOADING, autoPageState(PageLoad.Loading(null)))
+        assertEquals(AutoPageState.FAILED, autoPageState(PageLoad.Failed("x", true)))
+        assertEquals(AutoPageState.FAILED, autoSpreadState(listOf(AutoPageState.LOADING, AutoPageState.FAILED)))
+        assertEquals(AutoPageState.LOADING, autoSpreadState(listOf(AutoPageState.READY, AutoPageState.LOADING)))
+        assertEquals(AutoPageState.READY, autoSpreadState(emptyList()))
+    }
+
+    @Test fun tallPageDwellRestartsAtTheBottom() {
+        assertEquals(100L, autoDwellElapsed(0L, false, 100))
+        assertEquals(0L, autoDwellElapsed(5_000L, true, 100))
+        assertEquals(100L, autoDwellElapsed(autoDwellElapsed(5_000L, true, 100), false, 100))
+    }
+
+    @Test fun emptyChapterAdvanceIsLimited() {
+        assertEquals(AutoEndAction.ADVANCE, autoEndAction(true, true, false, 0))
+        assertEquals(AutoEndAction.ADVANCE, autoEndAction(true, true, false, 5))
+        assertEquals(AutoEndAction.ADVANCE, autoEndAction(true, true, true, 0))
+        assertEquals(AutoEndAction.STOP, autoEndAction(true, true, true, 1))
+        assertEquals(AutoEndAction.STOP, autoEndAction(false, true, false, 0))
+        assertEquals(AutoEndAction.STOP, autoEndAction(true, false, false, 0))
+    }
+
+    @Test fun dragIsPastSlopTapIsNot() {
+        assertFalse(touchIsDrag(2f, 2f, 8f))
+        assertTrue(touchIsDrag(0f, 9f, 8f))
+        assertTrue(touchIsDrag(-9f, 0f, 8f))
     }
 
     @Test fun pagedStepDecision() {
-        assertEquals(PagedAutoStep.TURN, pagedAutoStep(2, 10, false, false))
-        assertEquals(PagedAutoStep.WAIT, pagedAutoStep(2, 10, true, false))
-        assertEquals(PagedAutoStep.WAIT, pagedAutoStep(2, 10, false, true))
-        assertEquals(PagedAutoStep.END, pagedAutoStep(9, 10, false, false))
-        assertEquals(PagedAutoStep.WAIT, pagedAutoStep(9, 10, false, true))
+        assertEquals(PagedAutoStep.TURN, pagedAutoStep(2, 10, AutoPageState.READY))
+        assertEquals(PagedAutoStep.WAIT, pagedAutoStep(2, 10, AutoPageState.LOADING))
+        assertEquals(PagedAutoStep.STOP, pagedAutoStep(2, 10, AutoPageState.FAILED))
+        assertEquals(PagedAutoStep.END, pagedAutoStep(9, 10, AutoPageState.READY))
+        assertEquals(PagedAutoStep.END, pagedAutoStep(9, 10, AutoPageState.FAILED))
     }
 }
