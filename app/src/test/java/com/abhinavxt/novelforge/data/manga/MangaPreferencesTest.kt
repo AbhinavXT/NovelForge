@@ -42,6 +42,20 @@ class MangaPreferencesTest {
         assertEquals(MangaOrientation.FREE, prefs.orientationFor("b"))
     }
 
+    @Test fun tapAndAutoDetectStateRoundTrips() {
+        assertEquals(null, prefs.tapHintKey)
+        prefs.tapHintKey = "EDGE_BOTH"
+        assertEquals("EDGE_BOTH", prefs.tapHintKey)
+        assertEquals(false, prefs.modeChosenFor("a"))
+        prefs.setModeChosen("a")
+        assertEquals(true, prefs.modeChosenFor("a"))
+        assertEquals(false, prefs.modeChosenFor("b"))
+        assertEquals(false, prefs.autoDetectDoneFor("a"))
+        prefs.setAutoDetectDone("a")
+        assertEquals(true, prefs.autoDetectDoneFor("a"))
+        assertEquals(false, prefs.autoDetectDoneFor("b"))
+    }
+
     @Test fun seriesModeOverridesDefault() {
         prefs.defaultReaderMode = MangaReaderMode.PAGED_LTR.name
         assertEquals(MangaReaderMode.WEBTOON, MangaReaderMode.resolve("WEBTOON", prefs.defaultReaderMode))

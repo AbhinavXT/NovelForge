@@ -1,7 +1,6 @@
 package com.abhinavxt.novelforge.data.manga
 
 import com.abhinavxt.novelforge.data.database.MangaPageEntity
-import com.abhinavxt.novelforge.data.model.TapZoneLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -118,7 +117,7 @@ class MangaReaderLogicTest {
 
     @Test fun pagedLtrTaps() {
         val m = MangaReaderMode.PAGED_LTR
-        val l = TapZoneLayout.SIDES
+        val l = MangaTapLayout.THIRDS
         assertEquals(MangaTap.PREVIOUS, mangaTapAction(0.1f, 0.5f, m, l))
         assertEquals(MangaTap.MENU, mangaTapAction(0.5f, 0.5f, m, l))
         assertEquals(MangaTap.NEXT, mangaTapAction(0.9f, 0.5f, m, l))
@@ -126,21 +125,21 @@ class MangaReaderLogicTest {
 
     @Test fun pagedRtlTapsAreReversed() {
         val m = MangaReaderMode.PAGED_RTL
-        val l = TapZoneLayout.SIDES
+        val l = MangaTapLayout.THIRDS
         assertEquals(MangaTap.NEXT, mangaTapAction(0.1f, 0.5f, m, l))
         assertEquals(MangaTap.PREVIOUS, mangaTapAction(0.9f, 0.5f, m, l))
     }
 
     @Test fun webtoonUsesTopAndBottomThirds() {
         val m = MangaReaderMode.WEBTOON
-        val l = TapZoneLayout.SIDES
+        val l = MangaTapLayout.THIRDS
         assertEquals(MangaTap.PREVIOUS, mangaTapAction(0.5f, 0.1f, m, l))
         assertEquals(MangaTap.MENU, mangaTapAction(0.1f, 0.5f, m, l))
         assertEquals(MangaTap.NEXT, mangaTapAction(0.5f, 0.9f, m, l))
     }
 
     @Test fun disabledLayoutOnlyTogglesMenu() {
-        assertEquals(MangaTap.MENU, mangaTapAction(0.9f, 0.9f, MangaReaderMode.PAGED_LTR, TapZoneLayout.DISABLED))
+        assertEquals(MangaTap.MENU, mangaTapAction(0.9f, 0.9f, MangaReaderMode.PAGED_LTR, MangaTapLayout.OFF))
     }
 
     @Test fun pageFileIsRelativeToBookDirWithoutExtraChapterSegment() {
@@ -358,8 +357,8 @@ class MangaReaderLogicTest {
     }
 
     @Test fun spreadRtlModeReversesSideTaps() {
-        assertEquals(MangaTap.NEXT, mangaTapAction(0.1f, 0.5f, MangaReaderMode.SPREAD_RTL, TapZoneLayout.SIDES))
-        assertEquals(MangaTap.NEXT, mangaTapAction(0.9f, 0.5f, MangaReaderMode.SPREAD_LTR, TapZoneLayout.SIDES))
+        assertEquals(MangaTap.NEXT, mangaTapAction(0.1f, 0.5f, MangaReaderMode.SPREAD_RTL, MangaTapLayout.THIRDS))
+        assertEquals(MangaTap.NEXT, mangaTapAction(0.9f, 0.5f, MangaReaderMode.SPREAD_LTR, MangaTapLayout.THIRDS))
     }
 
     @Test fun narrowScreenFallbackUsesSpreadDirection() {
@@ -434,7 +433,7 @@ class MangaReaderLogicTest {
     }
 
     @Test fun disabledTapZonesMakeEverywhereTheZoomZone() {
-        val a = mangaTapAction(0.05f, 0.5f, MangaReaderMode.PAGED_RTL, TapZoneLayout.DISABLED)
+        val a = mangaTapAction(0.05f, 0.5f, MangaReaderMode.PAGED_RTL, MangaTapLayout.OFF)
         assertTrue(doubleTapActs(a, false))
         assertTrue(!tapActsImmediately(a, false))
     }
