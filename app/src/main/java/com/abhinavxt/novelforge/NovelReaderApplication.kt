@@ -302,7 +302,13 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val request = chain.request()
-                if (request.header("Referer") == null) {
+                val pluginHeaders = com.abhinavxt.novelforge.data.source.plugin.PluginCoverHeaders
+                    .headersFor(request.url.toString())
+                if (pluginHeaders != null) {
+                    chain.proceed(
+                        request.newBuilder().apply { pluginHeaders.forEach { (k, v) -> header(k, v) } }.build()
+                    )
+                } else if (request.header("Referer") == null) {
                     val url = request.url
                     val referer = "${url.scheme}://${url.host}"
                     chain.proceed(

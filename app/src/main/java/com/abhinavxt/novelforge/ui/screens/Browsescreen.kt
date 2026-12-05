@@ -366,6 +366,11 @@ private fun NovelGridCard(novel: NovelPreview, onClick: () -> Unit) {
                 model = novel.coverUrl,
                 contentDescription = novel.title,
                 contentScale = ContentScale.Crop,
+                onError = { state ->
+                    if (com.abhinavxt.novelforge.BuildConfig.DEBUG) {
+                        android.util.Log.w("BrowseCover", "cover failed: ${novel.coverUrl} - ${state.result.throwable}")
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(2f / 3f)

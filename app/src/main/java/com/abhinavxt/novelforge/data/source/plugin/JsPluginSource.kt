@@ -206,6 +206,9 @@ class JsPluginSource(
             .getOrNull()
     }
 
+    /** A cover URL; its host is registered so the image loader sends this plugin's Referer and User-Agent. */
+    private fun coverUrl(raw: String?): String? = resolve(raw)?.also { PluginCoverHeaders.register(it, plugin.site) }
+
     /** A string field; blank counts as missing. Not trimmed: values reach the app as the plugin wrote them. */
     private fun Map<*, *>.str(key: String): String? =
         (this[key] as? String)?.takeIf { it.isNotBlank() }
@@ -221,7 +224,7 @@ class JsPluginSource(
                     id = explicitId(item) ?: if (requiresExplicitIds) return@mapNotNull null else novelIdFromUrl(url),
                     title = item.str("name") ?: item.str("title") ?: return@mapNotNull null,
                     author = item.str("author") ?: "",
-                    coverUrl = resolve(item.str("cover")),
+                    coverUrl = coverUrl(item.str("cover")),
                     description = item.str("summary") ?: "",
                     source = name,
                 )
@@ -283,7 +286,7 @@ class JsPluginSource(
             id = novelId,
             title = result.str("name") ?: result.str("title") ?: "Untitled",
             author = result.str("author") ?: "",
-            coverUrl = resolve(result.str("cover")),
+            coverUrl = coverUrl(result.str("cover")),
             description = result.str("summary") ?: "",
             source = name,
             status = result.str("status") ?: "Unknown",
