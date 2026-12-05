@@ -325,18 +325,22 @@ class TTSManager(private val context: Context) {
         )
 
         // If user had Sherpa selected, try to initialize it too
+        // Loading the model reads and parses it natively (seconds on a slow device), and this constructor
+        // can run on the main thread during Application.onCreate, so it goes to the IO scope.
         if (savedEngineId == SherpaOnnxEngine.ENGINE_ID) {
-            sherpaEngine.initialize(
-                onReady = {
-                    Logger.d("TTSManager", "Sherpa-ONNX ready")
-                    activateEngine(sherpaEngine)
-                },
-                onError = { error ->
-                    Logger.w("TTSManager", "Sherpa-ONNX init failed: $error, falling back to Google")
-                    // Fall back to Google
-                    activateEngine(googleEngine)
-                }
-            )
+            managerScope.launch {
+                sherpaEngine.initialize(
+                    onReady = {
+                        Logger.d("TTSManager", "Sherpa-ONNX ready")
+                        activateEngine(sherpaEngine)
+                    },
+                    onError = { error ->
+                        Logger.w("TTSManager", "Sherpa-ONNX init failed: $error, falling back to Google")
+                        // Fall back to Google
+                        activateEngine(googleEngine)
+                    }
+                )
+            }
         }
     }
 
