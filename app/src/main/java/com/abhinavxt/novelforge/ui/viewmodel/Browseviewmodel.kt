@@ -72,6 +72,8 @@ class BrowseViewModel(
         val endReached: Boolean = false,
         /** Non-null only when the FIRST page failed (nothing to show). */
         val error: String? = null,
+        /** Non-null when a later page failed; the pages already loaded stay on screen. */
+        val loadMoreError: String? = null,
     )
 
     private val _catalog = MutableStateFlow(CatalogState())
@@ -82,6 +84,12 @@ class BrowseViewModel(
 
     init {
         reload()
+        // Saving a source's settings makes its cached list stale.
+        viewModelScope.launch {
+            SourceManager.sourceChanges.collect { id ->
+                if (id == _selectedSource.value.id) reload()
+            }
+        }
     }
 
     // ── Actions ──────────────────────────────────────────────────
@@ -127,7 +135,17 @@ class BrowseViewModel(
     fun loadMore() {
         val state = _catalog.value
         if (state.isLoadingInitial || state.isLoadingMore || state.endReached) return
+        // After a failed page, wait for an explicit retry rather than re-firing on every scroll.
+        if (state.loadMoreError != null) return
         _catalog.value = state.copy(isLoadingMore = true)
+        loadNextPage()
+    }
+
+    /** Retries the page that failed after the first one. */
+    fun retryLoadMore() {
+        val state = _catalog.value
+        if (state.isLoadingInitial || state.isLoadingMore || state.loadMoreError == null) return
+        _catalog.value = state.copy(isLoadingMore = true, loadMoreError = null)
         loadNextPage()
     }
 
@@ -156,9 +174,10 @@ class BrowseViewModel(
                 val existing = _catalog.value.items
                 _catalog.value = CatalogState(
                     items = existing,
-                    endReached = existing.isNotEmpty(), // stop paging after a mid-scroll failure
                     error = if (existing.isEmpty())
                         (e.message ?: "Failed to load catalog") else null,
+                    loadMoreError = if (existing.isNotEmpty())
+                        (e.message ?: "Failed to load more") else null,
                 )
             }
         }

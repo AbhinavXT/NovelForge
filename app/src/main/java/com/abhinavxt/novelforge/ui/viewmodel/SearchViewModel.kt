@@ -37,6 +37,13 @@ sealed interface SearchUiState {
     data class Error(val message: String) : SearchUiState
 }
 
+/** Where the per-source "Popular" list is: loading, shown (possibly empty) or failed. */
+sealed interface PopularStatus {
+    object Loading : PopularStatus
+    object Loaded : PopularStatus
+    data class Error(val message: String) : PopularStatus
+}
+
 class SearchViewModel(
     private val repository: NovelRepository,
     appContext: android.content.Context
@@ -57,6 +64,9 @@ class SearchViewModel(
 
     private val _popularNovels = MutableStateFlow<List<NovelPreview>>(emptyList())
     val popularNovels: StateFlow<List<NovelPreview>> = _popularNovels.asStateFlow()
+
+    private val _popularStatus = MutableStateFlow<PopularStatus>(PopularStatus.Loading)
+    val popularStatus: StateFlow<PopularStatus> = _popularStatus.asStateFlow()
 
     // Source selection
     private val _selectedSource = MutableStateFlow(SourceManager.getDefaultSource())
@@ -114,7 +124,18 @@ class SearchViewModel(
 
     init {
         loadPopularNovels()
+        // Saving a source's settings makes its popular list and results stale.
+        viewModelScope.launch {
+            SourceManager.sourceChanges.collect { id ->
+                if (!_allSourcesMode.value && id == _selectedSource.value.id) {
+                    loadPopularNovels()
+                    if (_searchQuery.value.isNotBlank()) searchNow()
+                }
+            }
+        }
     }
+
+    fun retryPopular() = loadPopularNovels()
 
     fun selectSource(source: Source) {
         // Track recency even for a re-select — "used" is what matters.
@@ -140,6 +161,8 @@ class SearchViewModel(
         // Cancel previous popular novels request
         popularJob?.cancel()
 
+        _popularStatus.value = PopularStatus.Loading
+        _popularNovels.value = emptyList()
         popularJob = viewModelScope.launch {
             // Capture the source at the start of the request
             val requestSource = _selectedSource.value
@@ -150,9 +173,17 @@ class SearchViewModel(
                 // Only update if source hasn't changed during the request
                 if (_selectedSource.value.id == requestSource.id) {
                     _popularNovels.value = novels
+                    _popularStatus.value = PopularStatus.Loaded
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.e("Error", e)
+                if (_selectedSource.value.id == requestSource.id) {
+                    _popularStatus.value = PopularStatus.Error(
+                        e.message ?: "Couldn't load this source. Check your connection."
+                    )
+                }
             }
         }
     }
@@ -205,6 +236,8 @@ class SearchViewModel(
                     SearchUiState.Success(results)
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Only update if source hasn't changed
             if (_selectedSource.value.id == requestSource.id) {

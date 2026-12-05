@@ -672,6 +672,8 @@ A source plugin can serve manga (the official repository has MangaDex; see [PLUG
 
 If a page can't be fetched (the link expired, the site is down, or the file isn't an image), the chapter shows an error with a retry. Pages are checked on the way in and nothing half-downloaded is kept.
 
+When a source can't load its list (wrong site address, site down), Browse and Search show the error with a Retry instead of an endless loader, and a failed later page keeps what you already loaded with a Retry at the bottom. Saving a source's settings reloads its lists. An empty text setting shows the plugin's default.
+
 ## Translation
 
 Read raw Chinese, Japanese, Korean, French, Spanish or other novels in English (or any of ~60 languages), or clean up machine-translated English, with names that stay the same from chapter to chapter.

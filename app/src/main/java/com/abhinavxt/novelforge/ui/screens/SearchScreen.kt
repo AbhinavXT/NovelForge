@@ -30,6 +30,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,6 +53,7 @@ import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.source.health.SourceHealthStore
 import com.abhinavxt.novelforge.ui.components.OfflineBanner
 import com.abhinavxt.novelforge.ui.components.SourcePickerSheet
+import com.abhinavxt.novelforge.ui.viewmodel.PopularStatus
 import com.abhinavxt.novelforge.ui.viewmodel.SearchUiState
 import com.abhinavxt.novelforge.ui.viewmodel.SearchViewModel
 import com.abhinavxt.novelforge.util.NetworkMonitor
@@ -74,6 +76,7 @@ fun SearchScreen(
     val uiState by viewModel.uiState.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val popularNovels by viewModel.popularNovels.collectAsState()
+    val popularStatus by viewModel.popularStatus.collectAsState()
     val selectedSource by viewModel.selectedSource.collectAsState()
     val allSourcesMode by viewModel.allSourcesMode.collectAsState()
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -239,8 +242,22 @@ fun SearchScreen(
                             novels = popularNovels,
                             onNovelClick = onNovelClick
                         )
-                    } else {
-                        SkeletonNovelList()
+                    } else when (val status = popularStatus) {
+                        is PopularStatus.Error -> ErrorWithRetry(
+                            message = status.message,
+                            onRetry = { viewModel.retryPopular() }
+                        )
+                        PopularStatus.Loaded -> Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Nothing popular on ${selectedSource.name} right now",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        PopularStatus.Loading -> SkeletonNovelList()
                     }
                 }
 
@@ -307,27 +324,35 @@ fun SearchScreen(
                     }
                 }
 
-                is SearchUiState.Error -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "Error",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = state.message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                        }
-                    }
-                }
+                is SearchUiState.Error -> ErrorWithRetry(
+                    message = state.message,
+                    onRetry = { viewModel.searchNow() }
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun ErrorWithRetry(message: String, onRetry: () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "Error",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.error
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.outline
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(onClick = onRetry) { Text("Retry") }
         }
     }
 }
