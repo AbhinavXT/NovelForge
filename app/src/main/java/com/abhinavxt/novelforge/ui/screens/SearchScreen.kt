@@ -342,7 +342,10 @@ private fun ErrorWithRetry(message: String, onRetry: () -> Unit) {
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.padding(horizontal = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(
                 text = "Error",
                 style = MaterialTheme.typography.titleMedium,
@@ -352,7 +355,8 @@ private fun ErrorWithRetry(message: String, onRetry: () -> Unit) {
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.outline
+                color = MaterialTheme.colorScheme.outline,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(onClick = onRetry) { Text("Retry") }

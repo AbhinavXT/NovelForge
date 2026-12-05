@@ -11,7 +11,8 @@ import java.net.UnknownHostException
 class CatalogErrorsTest {
     @Test fun `unknown host shows host only`() {
         val m = friendlyCatalogError(UnknownHostException("Unable to resolve host \"example.com\""))
-        assertEquals("No network connection.", m)
+        assertEquals("Couldn't reach example.com. Check your connection.", m)
+        assertEquals("No network connection.", friendlyCatalogError(UnknownHostException(null)))
         val m2 = friendlyCatalogError(IOException("failed", UnknownHostException("https://example.com/a/b?q=secret")))
         assertEquals("Couldn't reach example.com. Check your connection.", m2)
         assertFalse(m2.contains("secret"))
@@ -41,5 +42,17 @@ class CatalogErrorsTest {
 
     @Test fun `blank message`() {
         assertEquals("The source failed.", friendlyCatalogError(Exception()))
+    }
+
+    @Test fun `plugin network error shows the host`() {
+        val e = Exception("browseNovels() failed: NetworkError: fetch Unable to resolve host \"nonexistent.invalid\": No address associated with hostname")
+        assertEquals("Couldn't reach nonexistent.invalid. Check your connection.", friendlyCatalogError(e))
+    }
+
+    @Test fun `plugin connect and timeout errors`() {
+        assertEquals("Couldn't reach api.example.com.",
+            friendlyCatalogError(Exception("NetworkError: fetch Failed to connect to api.example.com/1.2.3.4:443")))
+        assertEquals("The source took too long to respond.",
+            friendlyCatalogError(Exception("NetworkError: fetch timed out")))
     }
 }

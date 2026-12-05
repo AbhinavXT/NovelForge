@@ -9,6 +9,9 @@ import javax.net.ssl.SSLException
 private val URL_RE = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 private val HTTP_STATUS_RE = Regex("""\bHTTP[ /]?(\d{3})\b""", RegexOption.IGNORE_CASE)
 private const val MAX_DETAIL = 120
+// Plugin (JS) errors reach us as text only, e.g. `NetworkError: fetch Unable to resolve host "x.com": ...`.
+private val RESOLVE_HOST_RE = Regex("""Unable to resolve host "([^"\s]+)"""", RegexOption.IGNORE_CASE)
+private val CONNECT_HOST_RE = Regex("""Failed to connect to ([A-Za-z0-9.-]+)""", RegexOption.IGNORE_CASE)
 
 /**
  * A short, user-facing reason a source's list or search failed. Raw exception messages can carry
@@ -20,12 +23,16 @@ fun friendlyCatalogError(e: Throwable): String {
     val text = chain.mapNotNull { it.message }.joinToString(" ")
     val host = hostOf(text)
 
+    RESOLVE_HOST_RE.find(text)?.groupValues?.get(1)?.let { return "Couldn't reach $it. Check your connection." }
     if (chain.any { it is UnknownHostException }) {
         return if (host != null) "Couldn't reach $host. Check your connection." else "No network connection."
     }
     if (chain.any { it is SocketTimeoutException } ||
         (chain.any { it is InterruptedIOException } && text.contains("timeout", ignoreCase = true))
     ) return "The source took too long to respond."
+    if (text.contains("timed out", ignoreCase = true) || text.contains("SocketTimeout", ignoreCase = true))
+        return "The source took too long to respond."
+    CONNECT_HOST_RE.find(text)?.groupValues?.get(1)?.let { return "Couldn't reach $it." }
     if (chain.any { it is ConnectException }) {
         return if (host != null) "Couldn't reach $host." else "Couldn't connect to the source."
     }
