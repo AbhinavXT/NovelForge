@@ -97,6 +97,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.composed
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -188,6 +189,11 @@ fun MangaReaderScreen(
 
     var view by remember { mutableStateOf(preferences.view) }
     var tapHintKey by remember { mutableStateOf(preferences.tapHintKey) }
+    LaunchedEffect(settings.tapZoneLayout) {
+        if (preferences.adoptLegacyTapOff(settings.tapZoneLayout == com.abhinavxt.novelforge.data.model.TapZoneLayout.DISABLED)) {
+            view = preferences.view
+        }
+    }
     LaunchedEffect(viewModel) {
         viewModel.notices.collect { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
     }
@@ -381,7 +387,7 @@ private fun MangaReaderContent(
                 novelId = novelId,
                 state = state,
                 start = start,
-                settings = settings,
+                settings = settings.copy(volumeKeyNavigation = settings.volumeKeyNavigation && !chromeVisible),
                 vs = vs,
                 onLongPressPage = { pageMenu = it },
                 widthPx = widthPx,
@@ -404,7 +410,7 @@ private fun MangaReaderContent(
                 rtl = mode == MangaReaderMode.PAGED_RTL || (mode.isSpread && state.spreadRtl),
                 vertical = mode == MangaReaderMode.PAGED_VERTICAL,
                 startPage = start.first,
-                settings = settings,
+                settings = settings.copy(volumeKeyNavigation = settings.volumeKeyNavigation && !chromeVisible),
                 vs = vs,
                 onLongPressPage = { pageMenu = it },
                 fitWidth = vs.scale == MangaScale.FIT_WIDTH,
@@ -1073,7 +1079,12 @@ private fun Modifier.mangaTaps(
     lockY: Boolean,
     onLongPress: ((Offset) -> Unit)? = null,
     onTap: (MangaTap) -> Unit
-): Modifier = pointerInput(zoom, mode, vs.tapLayout, vs.tapInvert, aspect, lockY, onLongPress != null) {
+): Modifier = composed {
+    // The gesture loop restarts only when its real inputs change; callbacks (which capture page state) are read fresh.
+    val latestLongPress by rememberUpdatedState(onLongPress)
+    val latestTap by rememberUpdatedState(onTap)
+    val hasLongPress = onLongPress != null
+    pointerInput(zoom, mode, vs.tapLayout, vs.tapInvert, aspect, lockY, hasLongPress) {
     awaitEachGesture {
         val first = awaitFirstDown()
         var up: androidx.compose.ui.input.pointer.PointerInputChange? = null
@@ -1082,9 +1093,9 @@ private fun Modifier.mangaTaps(
             up = waitForUpOrCancellation()
             cancelled = up == null
         } != null
-        if (!released && onLongPress != null) {
+        if (!released && hasLongPress) {
             // Held past the long-press timeout without moving: a page menu, never a tap.
-            onLongPress(first.position)
+            latestLongPress?.invoke(first.position)
             waitForUpOrCancellation()?.consume()
             return@awaitEachGesture
         }
@@ -1100,7 +1111,7 @@ private fun Modifier.mangaTaps(
         val zoomed = zoom.zoomed
         if (tapActsImmediately(action, zoomed)) {
             lift.consume()
-            onTap(action)
+            latestTap(action)
             return@awaitEachGesture
         }
         lift.consume()
@@ -1117,9 +1128,10 @@ private fun Modifier.mangaTaps(
                 zoom.toggle(second.position, size.width.toFloat(), size.height.toFloat(), aspect, lockY)
             }
         } else if (deferredTapActs(action)) {
-            onTap(action)
+            latestTap(action)
         }
     }
+}
 }
 
 /** Volume up = previous, volume down = next (swapped by [invert]), only while the setting is on. */
