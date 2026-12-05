@@ -94,7 +94,11 @@ fun TranslationSettingsSection(settings: TranslationSettings) {
                     onValueChange = { url = it; settings.setCustomUrl(it) },
                     label = { Text("Address") },
                     placeholder = { Text("https://example.com/v1") },
-                    supportingText = { Text("An OpenAI-compatible endpoint, over https.") },
+                    isError = url.isNotBlank() && !url.trim().startsWith("https://", ignoreCase = true),
+                    supportingText = {
+                        if (url.isNotBlank() && !url.trim().startsWith("https://", ignoreCase = true)) Text("Must start with https://")
+                        else Text("An OpenAI-compatible endpoint, over https.")
+                    },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth()

@@ -182,6 +182,7 @@ class OpenAiCompatibleCompletion(
             OkHttpClient.Builder()
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(5, TimeUnit.MINUTES)
+                .followSslRedirects(false)
                 .build()
         }
     }
