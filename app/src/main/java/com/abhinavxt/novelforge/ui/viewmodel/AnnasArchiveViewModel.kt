@@ -165,6 +165,9 @@ class AnnasArchiveViewModel(
 
     /** @return an error to show, or null when saved. */
     fun saveSettings(mirror: String, key: String): String? {
+        if (mirror.trim().startsWith("http://", ignoreCase = true)) {
+            return "The mirror must use https, because your key is sent to it. Example: annas-archive.gl"
+        }
         val normalized = AnnasArchivePrefs.normalizeBaseUrl(mirror)
             ?: return "That isn't a web address. Example: annas-archive.gl"
         prefs.baseUrl = normalized

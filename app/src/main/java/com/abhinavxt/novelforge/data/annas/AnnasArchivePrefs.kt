@@ -50,6 +50,7 @@ class AnnasArchivePrefs(context: Context) {
             if (trimmed.isEmpty()) return null
             val withScheme = if ("://" in trimmed) trimmed else "https://$trimmed"
             val url = withScheme.toHttpUrlOrNull() ?: return null
+            if (!url.isHttps) return null // the secret key is sent to this address
             if (url.host.isBlank() || '.' !in url.host) return null
             val port = if (url.port == okhttp3.HttpUrl.defaultPort(url.scheme)) "" else ":${url.port}"
             return "${url.scheme}://${url.host}$port"

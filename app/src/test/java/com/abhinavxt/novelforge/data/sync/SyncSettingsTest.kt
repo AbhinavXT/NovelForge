@@ -58,6 +58,15 @@ class SyncSettingsTest {
     }
 
     @Test
+    fun baseUrlIsNullForStoredHttpUrl() {
+        val s = settings()
+        s.serverUrl = "http://dav.example.com/nf/"
+        assertNull(s.baseUrl())
+        s.serverUrl = "https://dav.example.com/nf/"
+        assertEquals("https://dav.example.com/nf/", s.baseUrl().toString())
+    }
+
+    @Test
     fun clearWipesEverythingIncludingSecret() {
         val secrets = FakeSecretStore()
         val s = settings(secrets)

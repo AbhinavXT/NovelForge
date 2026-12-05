@@ -29,8 +29,12 @@ class OpdsException(message: String, cause: Throwable? = null) : UserFacingExcep
  */
 class OpdsClient {
 
-    private val feedClient: OkHttpClient = SourceHttp.client
+    // No https -> http redirects: the Authorization header would follow them in cleartext.
+    private val feedClient: OkHttpClient = SourceHttp.client.newBuilder()
+        .followSslRedirects(false)
+        .build()
     private val fileClient: OkHttpClient = SourceHttp.client.newBuilder()
+        .followSslRedirects(false)
         .readTimeout(2, TimeUnit.MINUTES)
         .build()
 
@@ -124,8 +128,11 @@ class OpdsClient {
                 response.body?.string().orEmpty()
             }
 
-    private fun request(catalog: OpdsCatalog, url: String, accept: String? = null): Request {
+    internal fun request(catalog: OpdsCatalog, url: String, accept: String? = null): Request {
         val httpUrl = url.toHttpUrlOrNull() ?: throw OpdsException("That isn't a web address: $url")
+        // The app allows cleartext (for plugin repositories), so refuse it here: a catalog password
+        // or a book must never travel over plain http.
+        if (!httpUrl.isHttps) throw OpdsException(HTTPS_ONLY)
         return Request.Builder().url(httpUrl)
             .header("User-Agent", USER_AGENT)
             .apply {
@@ -142,10 +149,7 @@ class OpdsClient {
     private fun execute(client: OkHttpClient, request: Request) = try {
         client.newCall(request).execute()
     } catch (e: UnknownServiceException) {
-        // Android refuses plain http unless an app opts in; NovelForge doesn't.
-        throw OpdsException(
-            "NovelForge only connects to catalogs over https. Use your server's https address.", e
-        )
+        throw OpdsException(HTTPS_ONLY, e)
     }
 
     private fun checkStatus(code: Int, catalog: OpdsCatalog) {
@@ -161,6 +165,7 @@ class OpdsClient {
     }
 
     companion object {
+        private const val HTTPS_ONLY = "NovelForge only connects to catalogs over https. Use your server's https address."
         private const val MAX_FILE_BYTES = 200L * 1024 * 1024
         private const val USER_AGENT = "NovelForge (Android; OPDS)"
     }

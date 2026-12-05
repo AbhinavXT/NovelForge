@@ -30,6 +30,7 @@ object SyncHttp {
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
             .callTimeout(5, TimeUnit.MINUTES)
+            .followSslRedirects(false)
             // Auth is decided per request URL, so a redirect to another host never carries it.
             .addInterceptor(Interceptor { chain ->
                 val req = chain.request()

@@ -6,7 +6,11 @@ import org.junit.Test
 
 /** Plain-http plugin repositories need cleartext allowed; the config must stay referenced and system-CA only. */
 class NetworkSecurityConfigTest {
-    private fun src(path: String) = File("src/main/$path").readText()
+    /** Gradle runs unit tests in the module dir; an IDE may run them from the repo root. */
+    private fun src(path: String): String {
+        val candidates = listOf(File("src/main/$path"), File("app/src/main/$path"))
+        return (candidates.firstOrNull { it.isFile } ?: error("cannot find $path from ${File(".").absolutePath}")).readText()
+    }
 
     @Test fun manifestReferencesConfig() {
         assertTrue(src("AndroidManifest.xml").contains("android:networkSecurityConfig=\"@xml/network_security_config\""))
