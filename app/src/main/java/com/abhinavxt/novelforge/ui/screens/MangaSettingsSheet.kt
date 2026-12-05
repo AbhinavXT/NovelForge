@@ -16,6 +16,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -23,13 +24,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.novelforge.data.manga.BRIGHTNESS_MAX
+import com.abhinavxt.novelforge.data.manga.BRIGHTNESS_MIN
 import com.abhinavxt.novelforge.data.manga.MangaBackground
 import com.abhinavxt.novelforge.data.manga.MangaOrientation
 import com.abhinavxt.novelforge.data.manga.MangaReaderMode
@@ -38,6 +43,7 @@ import com.abhinavxt.novelforge.data.manga.MangaTapInvert
 import com.abhinavxt.novelforge.data.manga.MangaTapLayout
 import com.abhinavxt.novelforge.data.manga.MangaViewSettings
 import com.abhinavxt.novelforge.ui.viewmodel.MangaReaderUiState
+import kotlin.math.roundToInt
 
 /**
  * Comic reader settings: Reading (per series), Navigation and Display (app-wide). Tap layout, invert, volume invert,
@@ -112,6 +118,24 @@ fun MangaSettingsSheet(
                     SheetSwitch("Show page number", view.showPageNumber) { onView(view.copy(showPageNumber = it)) }
                     SheetSwitch("Fullscreen", view.fullscreen) { onView(view.copy(fullscreen = it)) }
                     SheetSwitch("Draw under cutout", view.drawUnderCutout) { onView(view.copy(drawUnderCutout = it)) }
+                    Label("Brightness")
+                    SheetSwitch("Use system brightness", view.brightness == null) { onView(view.copy(brightness = if (it) null else 0)) }
+                    view.brightness?.let { b ->
+                        // Local value so dragging does not write preferences on every frame.
+                        var drag by remember(b) { mutableFloatStateOf(b.toFloat()) }
+                        Slider(
+                            value = drag,
+                            onValueChange = { drag = it },
+                            onValueChangeFinished = { onView(view.copy(brightness = drag.roundToInt())) },
+                            valueRange = BRIGHTNESS_MIN.toFloat()..BRIGHTNESS_MAX.toFloat()
+                        )
+                        Text(
+                            if (drag.roundToInt() < 0) "Dimmed ${-drag.roundToInt()}%" else "${drag.roundToInt()}%",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    SheetSwitch("Grayscale", view.grayscale) { onView(view.copy(grayscale = it)) }
+                    SheetSwitch("Invert colours", view.invertColors) { onView(view.copy(invertColors = it)) }
                 }
             }
         }

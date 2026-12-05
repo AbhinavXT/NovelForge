@@ -184,6 +184,7 @@ private val changelogEntries = listOf(
             "Chapter cards between chapters, with a warning when chapters are missing in between",
             "Tap layouts (Thirds, L-shaped, Kindle, Edge) with invert, volume keys, long-press to share, save or copy a page, and automatic webtoon mode for tall strips",
             "Auto-scroll for manga, with a speed slider",
+            "Display tab: a brightness slider that can dim below the screen's minimum, plus grayscale and invert for pages",
             "15 more manga sources in Extensions, and a Site address setting for manga sources"
         )
     ),

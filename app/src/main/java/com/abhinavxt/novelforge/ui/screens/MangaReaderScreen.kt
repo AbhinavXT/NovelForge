@@ -25,6 +25,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.abhinavxt.novelforge.data.manga.Spread
+import com.abhinavxt.novelforge.data.manga.mangaBrightness
+import com.abhinavxt.novelforge.data.manga.mangaColorMatrix
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.pager.VerticalPager
@@ -363,6 +365,15 @@ private fun MangaReaderContent(
         onDispose { window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = old } }
     }
 
+    // Brightness above 0 sets the window level while the reader is open; the dim overlay is drawn below.
+    val brightness = mangaBrightness(vs.brightness)
+    DisposableEffect(brightness.windowBrightness) {
+        val window = activity?.window ?: return@DisposableEffect onDispose {}
+        val old = window.attributes.screenBrightness
+        window.attributes = window.attributes.apply { screenBrightness = brightness.windowBrightness }
+        onDispose { window.attributes = window.attributes.apply { screenBrightness = old } }
+    }
+
     // Auto-scroll keeps the screen awake whatever the setting says; stopping puts the setting back.
     DisposableEffect(settings.keepScreenOn, auto.running) {
         view.keepScreenOn = settings.keepScreenOn || auto.running
@@ -456,6 +467,11 @@ private fun MangaReaderContent(
             )
         }
         }
+        }
+
+        // Dim below 0: over pages and transition cards, under the bars. Draws only; touches pass through.
+        if (brightness.overlayAlpha > 0f) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = brightness.overlayAlpha)))
         }
 
         val page = state.pages.getOrNull(currentIndex)
@@ -797,6 +813,7 @@ private fun WebtoonReader(
             AsyncImage(
                 model = pageRequest(context, novelId, ref, item.slice, widthPx, webtoonHeight(ref, item.slice, widthPx)),
                 contentDescription = null,
+                colorFilter = mangaImageFilter(vs),
                 contentScale = ContentScale.FillBounds,
                 modifier = Modifier.fillMaxWidth()
                     .aspectRatio(ref.width.toFloat() / item.slice.height)
@@ -958,6 +975,15 @@ private fun PagedReader(
     }
 }
 
+/** Grayscale / invert filter for page images only; null when both are off. */
+@Composable
+private fun mangaImageFilter(vs: MangaViewSettings): androidx.compose.ui.graphics.ColorFilter? =
+    remember(vs.grayscale, vs.invertColors) {
+        mangaColorMatrix(vs.grayscale, vs.invertColors)?.let {
+            androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(it))
+        }
+    }
+
 /** One pager page showing a spread (one or two pages), with taps and zoom. */
 @Composable
 private fun PagedSpread(
@@ -1032,6 +1058,7 @@ private fun PagedSpread(
                     AsyncImage(
                         model = pageRequest(context, novelId, first, slice, w, h),
                         contentDescription = null,
+                        colorFilter = mangaImageFilter(vs),
                         contentScale = ContentScale.FillWidth,
                         modifier = Modifier.fillMaxWidth().aspectRatio(first.width.toFloat() / slice.height)
                     )
@@ -1051,6 +1078,7 @@ private fun PagedSpread(
                 AsyncImage(
                     model = pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h),
                     contentDescription = null,
+                    colorFilter = mangaImageFilter(vs),
                     contentScale = ContentScale.Fit,
                     // In a pair the two pages meet at the gutter.
                     alignment = when {

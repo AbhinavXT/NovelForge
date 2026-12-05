@@ -39,10 +39,37 @@ class MangaPreferencesTest {
         val v = MangaViewSettings(
             MangaBackground.GRAY, MangaScale.FIT_WIDTH, showPageNumber = false, fullscreen = false,
             drawUnderCutout = true, doubleTapZoom = false, tapLayout = MangaTapLayout.EDGE,
-            tapInvert = MangaTapInvert.BOTH, volumeInvert = true, loadAheadWifiOnly = true
+            tapInvert = MangaTapInvert.BOTH, volumeInvert = true, loadAheadWifiOnly = true,
+            brightness = -40, grayscale = true, invertColors = true
         )
         prefs.view = v
         assertEquals(v, prefs.view)
+    }
+
+    @Test fun brightnessClearsBackToSystem() {
+        prefs.view = MangaViewSettings(brightness = 60)
+        assertEquals(60, prefs.view.brightness)
+        prefs.view = MangaViewSettings(brightness = null)
+        assertEquals(null, prefs.view.brightness)
+    }
+
+    @Test fun brightnessMapping() {
+        assertEquals(MangaBrightness(-1f, 0f), mangaBrightness(null))
+        assertEquals(MangaBrightness(-1f, 0f), mangaBrightness(0))
+        assertEquals(MangaBrightness(0.5f, 0f), mangaBrightness(50))
+        assertEquals(MangaBrightness(1f, 0f), mangaBrightness(500))
+        assertEquals(MangaBrightness(-1f, 0.4f), mangaBrightness(-40))
+        assertEquals(MangaBrightness(-1f, 0.75f), mangaBrightness(-900))
+    }
+
+    @Test fun colorMatrices() {
+        assertEquals(null, mangaColorMatrix(false, false))
+        val inv = mangaColorMatrix(false, true)!!
+        assertEquals(-1f, inv[0]); assertEquals(255f, inv[4]); assertEquals(1f, inv[18])
+        val gray = mangaColorMatrix(true, false)!!
+        assertEquals(0.587f, gray[11]); assertEquals(0f, gray[4])
+        val both = mangaColorMatrix(true, true)!!
+        assertEquals(-0.299f, both[0]); assertEquals(255f, both[4]); assertEquals(-0.114f, both[12]); assertEquals(1f, both[18])
     }
 
     @Test fun orientationIsPerSeries() {

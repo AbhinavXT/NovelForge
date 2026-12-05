@@ -39,7 +39,10 @@ class MangaPreferences(context: Context) {
             tapLayout = enumOr(KEY_TAP_LAYOUT, MangaTapLayout.THIRDS),
             tapInvert = enumOr(KEY_TAP_INVERT, MangaTapInvert.NONE),
             volumeInvert = prefs.getBoolean(KEY_VOLUME_INVERT, false),
-            loadAheadWifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, false)
+            loadAheadWifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, false),
+            brightness = if (prefs.contains(KEY_BRIGHTNESS)) prefs.getInt(KEY_BRIGHTNESS, 0).coerceIn(BRIGHTNESS_MIN, BRIGHTNESS_MAX) else null,
+            grayscale = prefs.getBoolean(KEY_GRAYSCALE, false),
+            invertColors = prefs.getBoolean(KEY_INVERT, false)
         )
         set(v) = prefs.edit()
             .putString(KEY_BG, v.background.name).putString(KEY_SCALE, v.scale.name)
@@ -47,6 +50,11 @@ class MangaPreferences(context: Context) {
             .putBoolean(KEY_CUTOUT, v.drawUnderCutout).putBoolean(KEY_DOUBLE_TAP, v.doubleTapZoom)
             .putString(KEY_TAP_LAYOUT, v.tapLayout.name).putString(KEY_TAP_INVERT, v.tapInvert.name)
             .putBoolean(KEY_VOLUME_INVERT, v.volumeInvert).putBoolean(KEY_WIFI_ONLY, v.loadAheadWifiOnly)
+            .putBoolean(KEY_GRAYSCALE, v.grayscale).putBoolean(KEY_INVERT, v.invertColors)
+            .apply {
+                if (v.brightness == null) remove(KEY_BRIGHTNESS)
+                else putInt(KEY_BRIGHTNESS, v.brightness.coerceIn(BRIGHTNESS_MIN, BRIGHTNESS_MAX))
+            }
             .apply()
 
     /**
@@ -104,6 +112,9 @@ class MangaPreferences(context: Context) {
         const val KEY_TAP_INVERT = "view_tap_invert"
         const val KEY_VOLUME_INVERT = "view_volume_invert"
         const val KEY_WIFI_ONLY = "view_wifi_only"
+        const val KEY_BRIGHTNESS = "view_brightness"
+        const val KEY_GRAYSCALE = "view_grayscale"
+        const val KEY_INVERT = "view_invert"
         const val KEY_TAP_HINT = "tap_hint_key"
         const val KEY_SPREAD_RTL = "spread_rtl"
         const val KEY_COVER_ALONE = "spread_cover_alone"
@@ -130,8 +141,61 @@ data class MangaViewSettings(
     val tapLayout: MangaTapLayout = MangaTapLayout.THIRDS,
     val tapInvert: MangaTapInvert = MangaTapInvert.NONE,
     val volumeInvert: Boolean = false,
-    val loadAheadWifiOnly: Boolean = false
+    val loadAheadWifiOnly: Boolean = false,
+    /** Null = follow the system. Otherwise [BRIGHTNESS_MIN]..[BRIGHTNESS_MAX]; see [mangaBrightness]. */
+    val brightness: Int? = null,
+    val grayscale: Boolean = false,
+    val invertColors: Boolean = false
 )
+
+const val BRIGHTNESS_MIN = -75
+const val BRIGHTNESS_MAX = 100
+
+/**
+ * Window brightness (0..1, or [windowBrightness] = -1 for "system") and black overlay alpha (0..0.75) for a
+ * brightness setting. Above 0 the window is set (never fully off); at or below 0 the system level is kept and
+ * the overlay dims further. Null (use system) changes nothing.
+ */
+data class MangaBrightness(val windowBrightness: Float, val overlayAlpha: Float)
+
+fun mangaBrightness(value: Int?): MangaBrightness {
+    if (value == null) return MangaBrightness(-1f, 0f)
+    val v = value.coerceIn(BRIGHTNESS_MIN, BRIGHTNESS_MAX)
+    return if (v > 0) MangaBrightness((v / 100f).coerceAtLeast(0.01f), 0f)
+    else MangaBrightness(-1f, -v / 100f)
+}
+
+/**
+ * Row-major 4x5 colour matrix (the android.graphics.ColorMatrix layout) for the page filters, or null when
+ * neither is on. Grayscale uses Rec. 601 luma; invert is 255 - c, applied after grayscale.
+ */
+fun mangaColorMatrix(grayscale: Boolean, invert: Boolean): FloatArray? {
+    if (!grayscale && !invert) return null
+    val gray = floatArrayOf(
+        0.299f, 0.587f, 0.114f, 0f, 0f,
+        0.299f, 0.587f, 0.114f, 0f, 0f,
+        0.299f, 0.587f, 0.114f, 0f, 0f,
+        0f, 0f, 0f, 1f, 0f
+    )
+    val inv = floatArrayOf(
+        -1f, 0f, 0f, 0f, 255f,
+        0f, -1f, 0f, 0f, 255f,
+        0f, 0f, -1f, 0f, 255f,
+        0f, 0f, 0f, 1f, 0f
+    )
+    return when {
+        grayscale && !invert -> gray
+        !grayscale -> inv
+        else -> FloatArray(20).also { out ->
+            // inv * gray: each colour row is -1 * grayRow, offset 255.
+            for (r in 0..2) {
+                for (c in 0..4) out[r * 5 + c] = -gray[r * 5 + c]
+                out[r * 5 + 4] = 255f
+            }
+            out[18] = 1f
+        }
+    }
+}
 
 /** Page background: e-ink always gets white; THEME follows the app colour [theme]. */
 fun mangaBackgroundColor(bg: MangaBackground, eink: Boolean, theme: Color): Color = when {
