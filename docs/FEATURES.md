@@ -648,6 +648,8 @@ Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and 
 
 **Volume keys.** If volume-key navigation is on in settings, volume up goes back and volume down goes forward. **Invert volume keys** swaps them.
 
+**Auto-scroll.** Tap the play icon in the reader's top bar to start. The bars hide and the page drifts on its own: smoothly in webtoon mode, or one page every few seconds in the paged layouts (a tall fit-width page scrolls through first). The speed slider (1 to 10) is in the bottom bar and is remembered. It pauses while you touch the screen or while the bars or a sheet are open, waits if the next page is still loading, and stops when you leave the reader, switch away or open the page actions. At the end of a chapter it carries on into the next one if **Next ch.** is on, otherwise it stops there.
+
 **Page actions.** Press and hold a page for **Share**, **Save to device** (you choose where; no storage permission is needed) or **Copy image**.
 
 **Automatic webtoon mode.** For a series whose reading mode you never chose, the reader checks the first pages once; if they are mostly tall strips (taller than 1.8 times their width) it switches that series to webtoon scroll and says so. Choosing a mode yourself always wins, and comics with their own reading direction in ComicInfo.xml are left alone.

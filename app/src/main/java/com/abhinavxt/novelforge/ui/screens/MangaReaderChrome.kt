@@ -21,6 +21,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -109,7 +111,10 @@ internal fun BoxScope.MangaReaderChrome(
     onNext: () -> Unit,
     onReadingMode: () -> Unit,
     onFullscreen: () -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    autoScrollRunning: Boolean = false,
+    onAutoScroll: (() -> Unit)? = null,
+    autoScrollPanel: @Composable () -> Unit = {}
 ) {
     val barColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
     val content = MaterialTheme.colorScheme.onSurface
@@ -132,6 +137,15 @@ internal fun BoxScope.MangaReaderChrome(
                     Text(
                         chapterLabel, color = content.copy(alpha = 0.7f), maxLines = 1,
                         overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            if (onAutoScroll != null) {
+                IconButton(onClick = onAutoScroll) {
+                    Icon(
+                        if (autoScrollRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (autoScrollRunning) "Stop auto-scroll" else "Start auto-scroll",
+                        tint = content
                     )
                 }
             }
@@ -174,6 +188,7 @@ internal fun BoxScope.MangaReaderChrome(
                     }
                 }
             }
+            autoScrollPanel()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 IconButton(onClick = onReadingMode) {
                     Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Reading mode", tint = content)
