@@ -174,6 +174,15 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.15.2",
+        date = "Dec 2026",
+        changes = listOf(
+            "The app no longer freezes at startup when the offline voice is your text-to-speech engine: its voice model now loads in the background",
+            "Pressing play while the offline voice is still loading waits for it, instead of starting in the Google voice and switching partway",
+            "Switching to the Google voice while the offline voice loads is kept, and the Audio tab scans its folder in the background"
+        )
+    ),
+    VersionEntry(
         version = "v2.15.1",
         date = "Dec 2026",
         changes = listOf(
