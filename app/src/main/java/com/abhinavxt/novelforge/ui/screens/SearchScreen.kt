@@ -233,6 +233,9 @@ fun SearchScreen(
                             }
                         }
                     } else if (popularNovels.isNotEmpty()) {
+                        if (popularStatus == PopularStatus.Loading) {
+                            androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
                         Text(
                             text = "Popular on ${selectedSource.name}",
                             style = MaterialTheme.typography.titleMedium

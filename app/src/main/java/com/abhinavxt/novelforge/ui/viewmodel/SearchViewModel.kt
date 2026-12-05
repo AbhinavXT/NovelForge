@@ -11,7 +11,9 @@ import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +62,7 @@ class SearchViewModel(
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     private var searchJob: Job? = null
+    private var searchGeneration = 0
     private var popularJob: Job? = null  // Track popular novels loading job
 
     private val _popularNovels = MutableStateFlow<List<NovelPreview>>(emptyList())
@@ -161,14 +164,15 @@ class SearchViewModel(
         // Cancel previous popular novels request
         popularJob?.cancel()
 
+        // Keep the previous list on screen while reloading; the screen shows a progress bar over it.
         _popularStatus.value = PopularStatus.Loading
-        _popularNovels.value = emptyList()
         popularJob = viewModelScope.launch {
             // Capture the source at the start of the request
             val requestSource = _selectedSource.value
 
             try {
                 val novels = repository.getPopularNovels(source = requestSource)
+                ensureActive()
 
                 // Only update if source hasn't changed during the request
                 if (_selectedSource.value.id == requestSource.id) {
@@ -179,10 +183,10 @@ class SearchViewModel(
                 throw e
             } catch (e: Exception) {
                 Logger.e("Error", e)
+                ensureActive()
                 if (_selectedSource.value.id == requestSource.id) {
-                    _popularStatus.value = PopularStatus.Error(
-                        e.message ?: "Couldn't load this source. Check your connection."
-                    )
+                    _popularNovels.value = emptyList()
+                    _popularStatus.value = PopularStatus.Error(friendlyCatalogError(e))
                 }
             }
         }
@@ -222,14 +226,16 @@ class SearchViewModel(
 
         _uiState.value = SearchUiState.Loading
 
-        // Capture the source at the start of the request
+        // Capture the source and a generation at the start of the request
         val requestSource = _selectedSource.value
+        val gen = ++searchGeneration
 
         try {
             val results = repository.searchNovels(query, source = requestSource)
+            currentCoroutineContext().ensureActive()
 
-            // Only update if source hasn't changed during the request
-            if (_selectedSource.value.id == requestSource.id) {
+            // Only update if neither the source nor the search has changed during the request
+            if (_selectedSource.value.id == requestSource.id && gen == searchGeneration) {
                 _uiState.value = if (results.isEmpty()) {
                     SearchUiState.Success(emptyList())
                 } else {
@@ -239,11 +245,9 @@ class SearchViewModel(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Only update if source hasn't changed
-            if (_selectedSource.value.id == requestSource.id) {
-                _uiState.value = SearchUiState.Error(
-                    e.message ?: "Search failed. Please check your internet connection."
-                )
+            currentCoroutineContext().ensureActive()
+            if (_selectedSource.value.id == requestSource.id && gen == searchGeneration) {
+                _uiState.value = SearchUiState.Error(friendlyCatalogError(e))
             }
         }
     }
@@ -292,9 +296,7 @@ class SearchViewModel(
             throw e
         } catch (e: Exception) {
             if (_allSourcesMode.value) {
-                _uiState.value = SearchUiState.Error(
-                    e.message ?: "Search failed. Please check your internet connection."
-                )
+                _uiState.value = SearchUiState.Error(friendlyCatalogError(e))
             }
         }
     }

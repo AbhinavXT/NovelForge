@@ -80,7 +80,7 @@ class CatalogErrorTest {
     fun `browse first page failure shows error then retry succeeds`() {
         fake.failing += 1
         val vm = browse()
-        assertEquals("dns failure", vm.catalog.value.error)
+        assertEquals("The source failed: dns failure", vm.catalog.value.error)
         assertTrue(vm.catalog.value.items.isEmpty())
         fake.failing.clear()
         vm.reload()
@@ -96,7 +96,7 @@ class CatalogErrorTest {
         val s = vm.catalog.value
         assertEquals(2, s.items.size)
         assertNull(s.error)
-        assertEquals("dns failure", s.loadMoreError)
+        assertEquals("The source failed: dns failure", s.loadMoreError)
         assertTrue(!s.endReached && !s.isLoadingMore)
         val callsBefore = fake.calls
         vm.loadMore() // scroll trigger must not auto-retry
