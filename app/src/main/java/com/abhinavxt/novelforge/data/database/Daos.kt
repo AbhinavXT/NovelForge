@@ -15,7 +15,7 @@ interface NovelDao {
     fun getAllNovels(): Flow<List<NovelEntity>>
 
     /** Source name and remote cover of every novel that has one; used to rebuild the plugin cover-host map. */
-    @Query("SELECT source, coverUrl FROM novels WHERE coverUrl LIKE 'http%'")
+    @Query("SELECT DISTINCT source, coverUrl FROM novels WHERE coverUrl LIKE 'http%'")
     suspend fun getRemoteCovers(): List<RemoteCoverRow>
 
     @Query("SELECT * FROM novels WHERE id = :novelId")
