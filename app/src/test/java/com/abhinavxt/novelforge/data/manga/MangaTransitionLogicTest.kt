@@ -98,7 +98,29 @@ class MangaTransitionLogicTest {
         assertFalse(fitWidthOverflows(1000, 1200, 1080, 2000))
     }
     @Test fun fitWidthDecodeKeepsProportions() {
-        assertEquals(2160 to 6480, fitWidthDecodeSize(1000, 3000, 1080))
+        assertEquals(2160 to 3240, fitWidthDecodeSize(1000, 1500, 1080))
+    }
+    @Test fun fitWidthDecodeIsClampedToMaxSide() {
+        val (w, h) = fitWidthDecodeSize(1000, 3000, 1080)
+        assertEquals(4096, h)
+        assertEquals(1365, w)
+        val (w2, h2) = fitWidthDecodeSize(1000, 20000, 1080)
+        assertTrue(w2 <= MAX_DECODE_SIDE && h2 <= MAX_DECODE_SIDE && w2 >= 1 && h2 >= 1)
+        val (w3, h3) = fitWidthDecodeSize(8000, 1000, 3000)
+        assertEquals(4096, w3)
+        assertTrue(h3 in 1..4096)
+    }
+    @Test fun scrollTapScrollsUntilTheEdge() {
+        assertEquals(ScrollTapAction.SCROLL, scrollTapAction(true, 0, 5000))
+        assertEquals(ScrollTapAction.TURN, scrollTapAction(true, 5000, 5000))
+        assertEquals(ScrollTapAction.SCROLL, scrollTapAction(false, 100, 5000))
+        assertEquals(ScrollTapAction.TURN, scrollTapAction(false, 0, 5000))
+        assertEquals(ScrollTapAction.TURN, scrollTapAction(true, 0, 0))
+    }
+    @Test fun transitionIsUnknownWithoutChapterNumbers() {
+        assertTrue(chapterTransition(TransitionSide.NEXT, 3, emptyList()).unknown)
+        assertFalse(chapterTransition(TransitionSide.NEXT, 3, listOf(1, 2, 3)).unknown)
+        assertNull(chapterTransition(TransitionSide.NEXT, 3, listOf(1, 2, 3)).toNumber)
     }
 
     // ── vertical paged mode ──

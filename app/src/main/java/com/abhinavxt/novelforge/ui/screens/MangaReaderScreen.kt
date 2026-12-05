@@ -33,6 +33,13 @@ import com.abhinavxt.novelforge.data.manga.buildStripSlots
 import com.abhinavxt.novelforge.data.manga.chapterTransition
 import com.abhinavxt.novelforge.data.manga.firstSlotOfPages
 import com.abhinavxt.novelforge.data.manga.fitWidthDecodeSize
+import com.abhinavxt.novelforge.data.manga.ScrollTapAction
+import com.abhinavxt.novelforge.data.manga.scrollTapAction
+import com.abhinavxt.novelforge.data.manga.scrollTapDistance
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import com.abhinavxt.novelforge.data.manga.fitWidthOverflows
 import com.abhinavxt.novelforge.data.manga.pageForSlot
 import com.abhinavxt.novelforge.data.manga.pagerPageCount
@@ -482,7 +489,9 @@ private fun TransitionCard(
             color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium
         )
         Spacer(Modifier.height(12.dp))
-        if (t.toNumber == null) {
+        if (t.toNumber == null && t.unknown) {
+            Text("Checking chapters...", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.titleMedium)
+        } else if (t.toNumber == null) {
             Text(if (previous) "No previous chapter" else "No next chapter", color = Color.White, style = MaterialTheme.typography.titleMedium)
         } else {
             Text(
@@ -658,7 +667,7 @@ private fun WebtoonReader(
     }
     VolumeKeys(settings.volumeKeyNavigation) { forward -> scrollBy(forward) }
 
-    val failedCount = state.pageLoads.count { it is PageLoad.Failed }
+    val failedCount = remember(state.pageLoads) { state.pageLoads.count { it is PageLoad.Failed && it.retryable } }
     // One zoom layer around the whole list: horizontal pan is clamped, vertical drags scroll the list.
     Box(
         Modifier.fillMaxSize().clipToBounds()
@@ -695,9 +704,11 @@ private fun WebtoonReader(
                 return@itemsIndexed
             }
             if (state.isPlaceholder(item.pageIndex)) {
+                val pi = item.pageIndex
+                val retryThis = remember(pi, onRetryPage) { { onRetryPage(pi) } }
                 PagePlaceholder(
-                    item.pageIndex + 1, state.pageLoads[item.pageIndex], failedCount,
-                    { onRetryPage(item.pageIndex) }, onRetryFailed,
+                    pi + 1, state.pageLoads[pi], failedCount,
+                    retryThis, onRetryFailed,
                     Modifier.fillMaxWidth().aspectRatio(widthPx.toFloat() / heightPx)
                 )
                 return@itemsIndexed
@@ -755,7 +766,7 @@ private fun PagedReader(
     val zoom = remember { MangaZoomState() }
     // Read through derivedStateOf so the pager recomposes only when this flips, not on every pinch frame.
     val scrollEnabled by remember(zoom) { derivedStateOf { !zoom.zoomed } }
-    val failedCount = state.pageLoads.count { it is PageLoad.Failed }
+    val failedCount = remember(state.pageLoads) { state.pageLoads.count { it is PageLoad.Failed && it.retryable } }
 
     LaunchedEffect(pagerState) {
         val queued = HashSet<Int>()
@@ -879,9 +890,22 @@ private fun PagedSpread(
     else indices.sumOf { state.pages[it].let { p -> p.width.toDouble() / p.height } }.toFloat()
     val scrollState = rememberScrollState()
     val scrollEnabled by remember(zoom) { derivedStateOf { !zoom.zoomed } }
+    val tapScope = rememberCoroutineScope()
+    // On a scrolling fit-width page a side tap scrolls by about a viewport; it turns only at the page's edge.
+    val pageTap: (MangaTap) -> Unit = { tap ->
+        val forward = tap == MangaTap.NEXT
+        if (scrolls && tap != MangaTap.MENU &&
+            scrollTapAction(forward, scrollState.value, scrollState.maxValue) == ScrollTapAction.SCROLL
+        ) {
+            tapScope.launch {
+                val d = scrollTapDistance(heightPx)
+                scrollState.animateScrollBy(if (forward) d else -d)
+            }
+        } else onTap(tap)
+    }
     Box(
         Modifier.fillMaxSize().clipToBounds()
-            .mangaTaps(zoom, tapMode, settings, aspect, false, onTap)
+            .mangaTaps(zoom, tapMode, settings, aspect, false, pageTap)
             .mangaZoomGestures(zoom, webtoon = false, aspect = aspect)
             .graphicsLayer {
                 if (isCurrent) {
@@ -891,14 +915,19 @@ private fun PagedSpread(
             }
     ) {
         if (scrolls) {
-            val (w, h) = fitWidthDecodeSize(first.width, first.height, widthPx)
+            val slices = remember(first.width, first.height, widthPx, heightPx) {
+                computeSlices(first.width, first.height, widthPx, heightPx)
+            }
             Column(Modifier.fillMaxSize().verticalScroll(scrollState, enabled = scrollEnabled)) {
-                AsyncImage(
-                    model = pageRequest(context, novelId, first, SliceRange(0, first.height), w, h),
-                    contentDescription = null,
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(first.width.toFloat() / first.height)
-                )
+                slices.forEach { slice ->
+                    val (w, h) = fitWidthDecodeSize(first.width, slice.height, widthPx)
+                    AsyncImage(
+                        model = pageRequest(context, novelId, first, slice, w, h),
+                        contentDescription = null,
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier.fillMaxWidth().aspectRatio(first.width.toFloat() / slice.height)
+                    )
+                }
             }
             return@Box
         }
@@ -906,7 +935,8 @@ private fun PagedSpread(
             indices.forEachIndexed { k, pi ->
                 val ref = state.pages[pi]
                 if (state.isPlaceholder(pi)) {
-                    PagePlaceholder(pi + 1, state.pageLoads[pi], failedCount, { onRetryPage(pi) }, onRetryFailed, Modifier.weight(1f).fillMaxHeight())
+                    val retryThis = remember(pi, onRetryPage) { { onRetryPage(pi) } }
+                    PagePlaceholder(pi + 1, state.pageLoads[pi], failedCount, retryThis, onRetryFailed, Modifier.weight(1f).fillMaxHeight())
                     return@forEachIndexed
                 }
                 val (w, h) = pagedDecodeSize(ref, widthPx / sp.count, heightPx)
@@ -950,7 +980,12 @@ private fun PagePlaceholder(
             }
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 val progress = (load as? PageLoad.Loading)?.progress
-                if (progress != null) CircularProgressIndicator(progress = { progress }) else CircularProgressIndicator()
+                val ringModifier = Modifier.semantics {
+                    contentDescription = "Loading page $pageNumber"
+                    if (progress != null) progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
+                }
+                if (progress != null) CircularProgressIndicator(progress = { progress }, modifier = ringModifier)
+                else CircularProgressIndicator(modifier = ringModifier)
                 Spacer(Modifier.height(8.dp))
                 Text("$pageNumber", color = Color.White.copy(alpha = 0.5f), style = MaterialTheme.typography.bodySmall)
             }

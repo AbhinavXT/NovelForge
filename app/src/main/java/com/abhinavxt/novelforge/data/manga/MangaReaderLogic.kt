@@ -424,7 +424,9 @@ data class ChapterTransition(
     val fromNumber: Int,
     val toNumber: Int?,
     /** Chapters missing between the two numbers (0 when consecutive or when there is no target). */
-    val gap: Int
+    val gap: Int,
+    /** True while no chapter numbers are known, so "no neighbour" cannot be claimed yet. */
+    val unknown: Boolean = false
 )
 
 /** Chapters missing between [from] and [to]: the numbers strictly between them. */
@@ -434,7 +436,7 @@ fun chapterGap(from: Int, to: Int): Int = max(0, kotlin.math.abs(to - from) - 1)
 fun chapterTransition(side: TransitionSide, current: Int, numbers: Collection<Int>): ChapterTransition {
     val other = if (side == TransitionSide.NEXT) numbers.filter { it > current }.minOrNull()
     else numbers.filter { it < current }.maxOrNull()
-    return ChapterTransition(side, current, other, other?.let { chapterGap(current, it) } ?: 0)
+    return ChapterTransition(side, current, other, other?.let { chapterGap(current, it) } ?: 0, unknown = numbers.isEmpty())
 }
 
 /** One list item of a webtoon strip: a slice of a page, or a transition card ([pageIndex] = -1). */
@@ -497,12 +499,34 @@ fun pagerPageOfSpread(spread: Int, previousCard: Boolean): Int = spread + if (pr
 fun shouldReapplyOffset(wasReady: Boolean, isReady: Boolean, offset: Float, userMoved: Boolean): Boolean =
     !wasReady && isReady && offset > 0.001f && !userMoved
 
-/** Pixel size to decode a page shown at the screen width (fit width): twice the width, height in proportion. */
+/**
+ * Pixel size to decode a page (or slice) shown at the screen width (fit width): twice the width, height in
+ * proportion, scaled down together (aspect kept) so neither side exceeds [MAX_DECODE_SIDE].
+ */
 fun fitWidthDecodeSize(srcWidth: Int, srcHeight: Int, screenWidthPx: Int): Pair<Int, Int> {
-    val w = max(1, screenWidthPx * 2)
-    return w to max(1, (srcHeight.toLong() * w / max(1, srcWidth)).toInt())
+    var w = max(1, screenWidthPx * 2).toLong()
+    var h = max(1L, srcHeight.toLong() * w / max(1, srcWidth))
+    val big = max(w, h)
+    if (big > MAX_DECODE_SIDE) {
+        h = max(1L, h * MAX_DECODE_SIDE / big)
+        w = max(1L, w * MAX_DECODE_SIDE / big)
+    }
+    return w.toInt() to h.toInt()
 }
 
+/** What a side-zone tap does on a fit-width page that scrolls vertically inside its pager page. */
+enum class ScrollTapAction { SCROLL, TURN }
+
+/**
+ * A forward tap scrolls while the page has more below, a backward tap while it has more above; only at the
+ * edge does the tap turn the page. [value] and [maxValue] are the scroll position and its range in pixels.
+ */
+fun scrollTapAction(forward: Boolean, value: Int, maxValue: Int): ScrollTapAction =
+    if (forward) { if (value < maxValue) ScrollTapAction.SCROLL else ScrollTapAction.TURN }
+    else { if (value > 0) ScrollTapAction.SCROLL else ScrollTapAction.TURN }
+
+/** Scroll distance of one such tap: most of the viewport, keeping a little overlap. */
+fun scrollTapDistance(viewportPx: Int): Float = viewportPx * 0.85f
 /** True when a page shown at the screen width is taller than the viewport and so needs vertical scrolling. */
 fun fitWidthOverflows(srcWidth: Int, srcHeight: Int, screenWidthPx: Int, screenHeightPx: Int): Boolean =
     srcWidth > 0 && screenWidthPx.toLong() * srcHeight > screenHeightPx.toLong() * srcWidth
