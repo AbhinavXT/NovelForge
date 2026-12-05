@@ -7,6 +7,7 @@ import com.abhinavxt.novelforge.data.source.plugin.PluginPreference
 import com.abhinavxt.novelforge.data.source.plugin.PluginPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -165,5 +166,28 @@ class SourceSettingsViewModelTest {
             check(System.currentTimeMillis() < end) { "timed out" }
             Thread.sleep(10)
         }
+    }
+
+    @Test
+    fun `setting the current value does not reload`() {
+        val t = target()
+        val m = vm(t)
+        m.setValue("hd", false)
+        m.setValue("lang", "en")
+        assertEquals(0, t.reloads)
+    }
+
+    @Test
+    fun `a real change announces the source once and an unchanged one does not`() {
+        val seen = mutableListOf<String>()
+        val job = CoroutineScope(Dispatchers.Unconfined).launch {
+            com.abhinavxt.novelforge.data.source.SourceManager.sourceChanges.collect { seen += it }
+        }
+        val m = vm(target())
+        m.setValue("hd", false)
+        assertTrue(seen.isEmpty())
+        m.setValue("hd", true)
+        assertEquals(listOf("s"), seen)
+        job.cancel()
     }
 }

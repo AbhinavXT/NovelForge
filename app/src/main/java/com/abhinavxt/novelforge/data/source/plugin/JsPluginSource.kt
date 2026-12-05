@@ -31,7 +31,6 @@ import com.abhinavxt.novelforge.data.source.BrowseSource
 import com.abhinavxt.novelforge.data.source.FilterOption
 import com.abhinavxt.novelforge.data.source.PageRequest
 import com.abhinavxt.novelforge.data.source.PageSource
-import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.util.Logger
 import com.abhinavxt.novelforge.util.ReaderText
 import kotlinx.coroutines.CancellationException
@@ -106,7 +105,6 @@ class JsPluginSource(
             loaded = null
             cachedFilters = null
         }
-        SourceManager.notifySourceChanged(id)
     }
 
     /** The declared settings with their current values; null without a store or if the script doesn't load. */

@@ -70,6 +70,7 @@ class SourceSettingsViewModel(
     /** Serialises writes so snapshots are published in the order the edits were made. */
     private val writeLock = Mutex()
     private val pending = AtomicInteger(0)
+    private val dirty = java.util.concurrent.atomic.AtomicBoolean(false)
 
     init {
         this.scope.launch { load() }
@@ -108,12 +109,12 @@ class SourceSettingsViewModel(
     /** Stores [value] for [key] and reloads the plugin so the change takes effect. */
     fun setValue(key: String, value: Any) {
         showOptimistically(key, value)
-        write { p -> p.set(key, value) }
+        write(unchanged = { p -> p.get(key) == value }) { p -> p.set(key, value) }
     }
 
     /** Clears every stored value (back to the declared defaults) and reloads the plugin. */
     fun resetToDefaults() {
-        write { p ->
+        write(unchanged = { p -> p.declared.none { p.isCustomised(it.key) } }) { p ->
             p.resetAll()
             true
         }
@@ -124,23 +125,36 @@ class SourceSettingsViewModel(
      * [edit], reloads and publishes a snapshot. Only the last of several queued edits publishes,
      * so an older snapshot never overwrites a newer optimistic value.
      */
-    private fun write(edit: (PluginPreferences) -> Boolean) {
+    private fun write(
+        unchanged: (PluginPreferences) -> Boolean = { false },
+        edit: (PluginPreferences) -> Boolean,
+    ) {
         pending.incrementAndGet()
         scope.launch {
             try {
-                val outcome = writeLock.withLock { withContext(io) { apply(edit) } }
+                val outcome = writeLock.withLock { withContext(io) { apply(unchanged, edit) } }
+                if (outcome.changed) dirty.set(true)
                 if (outcome.error != null) _message.value = outcome.error
                 // The last queued edit publishes; earlier ones would only show stale values.
-                if (pending.get() == 1) outcome.state?.let { _state.value = it }
+                if (pending.get() == 1) {
+                    outcome.state?.let { _state.value = it }
+                    // One announcement per batch of edits, and only if something really changed,
+                    // so Browse/Search refetch once rather than per edit.
+                    if (dirty.getAndSet(false)) SourceManager.notifySourceChanged(sourceId)
+                }
             } finally {
                 pending.decrementAndGet()
             }
         }
     }
 
-    private class Outcome(val state: SourceSettingsState?, val error: String? = null)
+    private class Outcome(
+        val state: SourceSettingsState?,
+        val error: String? = null,
+        val changed: Boolean = false,
+    )
 
-    private fun apply(edit: (PluginPreferences) -> Boolean): Outcome {
+    private fun apply(unchanged: (PluginPreferences) -> Boolean, edit: (PluginPreferences) -> Boolean): Outcome {
         val t = try {
             lookup(sourceId)
         } catch (e: Exception) {
@@ -151,6 +165,7 @@ class SourceSettingsViewModel(
         } catch (e: Exception) {
             null
         } ?: return Outcome(null, "The plugin could not be loaded, so its settings are unavailable.")
+        if (unchanged(p)) return Outcome(snapshot(t, p))
         val accepted = edit(p)
         if (!accepted) return Outcome(snapshot(t, p), "That value is not allowed for this setting.")
         val error = try {
@@ -160,7 +175,7 @@ class SourceSettingsViewModel(
             e.message ?: "The plugin failed to reload."
         }
         // The value is stored even if the reload failed: keep the list visible and report the error.
-        return Outcome(snapshot(t, p), error)
+        return Outcome(snapshot(t, p), error, changed = true)
     }
 
     fun messageShown() {
