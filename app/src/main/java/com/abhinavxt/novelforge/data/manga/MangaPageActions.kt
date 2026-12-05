@@ -12,7 +12,7 @@ import java.io.File
  * Long-press actions on one page image: share, save to a user-picked location, copy to the clipboard.
  * Sharing and copying go through a copy in the cache and the app's FileProvider; saving writes to a
  * document the user chose (Storage Access Framework), so no storage permission is needed on any API level.
- * All functions do file IO: call them off the main thread (the share/copy ones only start an intent or set the clip).
+ * All functions do file IO: call them off the main thread (share builds the intent, start it on the main thread).
  */
 object MangaPageActions {
     private const val SHARE_DIR = "manga_share"
@@ -35,23 +35,43 @@ object MangaPageActions {
         return "$clean - ch ${ref.chapterNumber} - p ${ref.pageIndex + 1}.$ext"
     }
 
-    /** Copies the page into the shareable cache folder (replacing earlier copies) and returns its content Uri. */
+    /** Copies are kept this long, so a copied image's Uri outlives later shares and copies. */
+    internal const val KEEP_MS = 60 * 60 * 1000L
+
+    /** Deletes copies last modified more than [maxAgeMs] before [now], and any folder this empties. Returns how many files went. */
+    internal fun pruneCopies(dir: File, now: Long, maxAgeMs: Long = KEEP_MS): Int {
+        var removed = 0
+        dir.listFiles()?.forEach { entry ->
+            if (entry.isDirectory) {
+                removed += pruneCopies(entry, now, maxAgeMs)
+                if (entry.listFiles().isNullOrEmpty()) entry.delete()
+            } else if (now - entry.lastModified() > maxAgeMs && entry.delete()) removed++
+        }
+        return removed
+    }
+
+    /** A fresh file for one action: its own folder per action keeps the readable [name] without clashing with other copies. */
+    internal fun newCopyFile(dir: File, name: String, unique: String): File =
+        File(File(dir, unique).apply { mkdirs() }, name)
+
+    /** Copies the page into the shareable cache folder under a unique path, pruning only old copies, and returns its content Uri. */
     private fun cachedUri(context: Context, source: File, name: String): Uri {
         val dir = File(context.cacheDir, SHARE_DIR).apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val copy = File(dir, name)
+        pruneCopies(dir, System.currentTimeMillis())
+        val copy = newCopyFile(dir, name, java.util.UUID.randomUUID().toString())
         source.copyTo(copy, overwrite = true)
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy)
     }
 
-    fun share(context: Context, source: File, name: String) {
+    /** Copies the page (file IO: call off the main thread) and returns the chooser intent; start it on the main thread. */
+    fun shareIntent(context: Context, source: File, name: String): Intent {
         val uri = cachedUri(context, source, name)
         val send = Intent(Intent.ACTION_SEND).apply {
             type = mimeFor(name)
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(send, "Share page").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return Intent.createChooser(send, "Share page").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     fun copyToClipboard(context: Context, source: File, name: String) {
