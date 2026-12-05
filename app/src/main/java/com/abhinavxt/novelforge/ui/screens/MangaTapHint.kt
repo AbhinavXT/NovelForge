@@ -15,6 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.novelforge.data.manga.MangaReaderMode
 import com.abhinavxt.novelforge.data.manga.MangaTap
@@ -45,8 +48,16 @@ internal fun MangaTapHint(mode: MangaReaderMode, layout: MangaTapLayout, invert:
         MangaTap.PREVIOUS to Color(0x99E53935), MangaTap.NEXT to Color(0x9943A047), MangaTap.MENU to Color(0x991E88E5)
     )
     val labels = mapOf(MangaTap.PREVIOUS to "Back", MangaTap.NEXT to "Forward", MangaTap.MENU to "Menu")
+    val summary = remember(centres) {
+        "Tap zones: " + MangaTap.entries.filter { centres[it] != null }.joinToString(", ") { "${labels.getValue(it)} zone" }
+    }
     Box(
-        Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
+        Modifier.fillMaxSize()
+            .semantics { contentDescription = summary }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null,
+                onClickLabel = "Dismiss tap zones hint", role = Role.Button, onClick = onDismiss
+            )
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val cw = size.width / GRID; val ch = size.height / GRID
