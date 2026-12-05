@@ -1,7 +1,6 @@
 package com.abhinavxt.novelforge.data.manga
 
 import com.abhinavxt.novelforge.data.database.MangaPageEntity
-import com.abhinavxt.novelforge.data.model.TapZoneLayout
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -205,32 +204,101 @@ fun offsetForSlice(sliceHeights: List<Float>, sliceIndex: Int, scrollOffsetPx: I
 enum class MangaTap { PREVIOUS, NEXT, MENU }
 
 /**
- * Tap zones in thirds. Paged: left/right thirds turn the page (reversed for RTL), webtoon: top/bottom
- * thirds scroll. The middle third toggles the menu. The user's "Off" tap-zone layout turns every tap
- * into a menu toggle.
+ * What a tap at ([xFrac], [yFrac]) (0..1 of the page area) does. The layouts are drawn for a left-to-right
+ * paged reader: [MangaTapLayout.THIRDS] = left third back, right third forward, middle menu;
+ * L_SHAPED = top band and left column back, bottom band and right column forward; KINDLE = a thin menu
+ * band on top, the left third back and everything else forward; EDGE = 20% strips at each side turn,
+ * the rest is the menu; OFF = every tap is the menu.
+ *
+ * [invert] flips the screen coordinates first (horizontal, vertical or both), then RTL modes mirror
+ * horizontally, then the vertical modes (webtoon, vertical pager) transpose the layout so "left/right"
+ * becomes "top/bottom".
  */
 fun mangaTapAction(
     xFrac: Float,
     yFrac: Float,
     mode: MangaReaderMode,
-    layout: TapZoneLayout
+    layout: MangaTapLayout,
+    invert: MangaTapInvert = MangaTapInvert.NONE
 ): MangaTap {
-    if (layout == TapZoneLayout.DISABLED) return MangaTap.MENU
-    return if (mode == MangaReaderMode.WEBTOON || mode == MangaReaderMode.PAGED_VERTICAL) {
-        when {
-            yFrac < 1f / 3f -> MangaTap.PREVIOUS
-            yFrac > 2f / 3f -> MangaTap.NEXT
+    if (layout == MangaTapLayout.OFF) return MangaTap.MENU
+    var x = xFrac.coerceIn(0f, 1f)
+    var y = yFrac.coerceIn(0f, 1f)
+    if (invert == MangaTapInvert.HORIZONTAL || invert == MangaTapInvert.BOTH) x = 1f - x
+    if (invert == MangaTapInvert.VERTICAL || invert == MangaTapInvert.BOTH) y = 1f - y
+    if (mode == MangaReaderMode.PAGED_RTL || mode == MangaReaderMode.SPREAD_RTL) x = 1f - x
+    if (mode == MangaReaderMode.WEBTOON || mode == MangaReaderMode.PAGED_VERTICAL) { val t = x; x = y; y = t }
+    val third = 1f / 3f
+    return when (layout) {
+        MangaTapLayout.THIRDS -> when {
+            x < third -> MangaTap.PREVIOUS
+            x > 2 * third -> MangaTap.NEXT
             else -> MangaTap.MENU
         }
-    } else {
-        val rtl = mode == MangaReaderMode.PAGED_RTL || mode == MangaReaderMode.SPREAD_RTL
-        when {
-            xFrac < 1f / 3f -> if (rtl) MangaTap.NEXT else MangaTap.PREVIOUS
-            xFrac > 2f / 3f -> if (rtl) MangaTap.PREVIOUS else MangaTap.NEXT
+        MangaTapLayout.L_SHAPED -> when {
+            y < third -> MangaTap.PREVIOUS
+            y > 2 * third -> MangaTap.NEXT
+            x < third -> MangaTap.PREVIOUS
+            x > 2 * third -> MangaTap.NEXT
             else -> MangaTap.MENU
         }
+        MangaTapLayout.KINDLE -> when {
+            y < KINDLE_MENU_BAND -> MangaTap.MENU
+            x < third -> MangaTap.PREVIOUS
+            else -> MangaTap.NEXT
+        }
+        MangaTapLayout.EDGE -> when {
+            x < EDGE_STRIP -> MangaTap.PREVIOUS
+            x > 1f - EDGE_STRIP -> MangaTap.NEXT
+            else -> MangaTap.MENU
+        }
+        MangaTapLayout.OFF -> MangaTap.MENU
     }
 }
+
+private const val KINDLE_MENU_BAND = 0.25f
+private const val EDGE_STRIP = 0.2f
+
+/** Volume-up goes back and volume-down forward, swapped when [invert] is on. */
+fun volumeKeyForward(down: Boolean, invert: Boolean): Boolean = down != invert
+
+// ───────────── Webtoon auto-detect ─────────────
+
+/** A median page taller than this many widths marks a series as a long strip. */
+const val WEBTOON_ASPECT = 1.8f
+
+/** Ready pages needed before the rule is applied (earlier pages of a chapter may be a title card). */
+const val AUTO_DETECT_MIN_PAGES = 3
+
+/** Median of height/width over [pages]; null when there are none. Even counts average the middle two. */
+fun medianAspect(pages: List<MangaPageRef>): Float? {
+    val ratios = pages.filter { it.width > 0 && it.height > 0 }.map { it.height.toFloat() / it.width }.sorted()
+    if (ratios.isEmpty()) return null
+    val mid = ratios.size / 2
+    return if (ratios.size % 2 == 1) ratios[mid] else (ratios[mid - 1] + ratios[mid]) / 2f
+}
+
+enum class AutoDetect { WAIT, KEEP, WEBTOON }
+
+/**
+ * One-shot decision for a series. [WAIT] = not enough pages yet (call again as more load); [KEEP] = leave the
+ * mode alone (the user chose one, a mode is already stored, the rule ran before, or the pages are not tall);
+ * [WEBTOON] = switch. [allReady] means no more pages are coming, so fewer than [AUTO_DETECT_MIN_PAGES] suffice.
+ */
+fun autoDetectMode(
+    userChose: Boolean,
+    alreadyDecided: Boolean,
+    storedMode: String?,
+    readyPages: List<MangaPageRef>,
+    allReady: Boolean
+): AutoDetect {
+    if (userChose || alreadyDecided || storedMode != null) return AutoDetect.KEEP
+    if (readyPages.size < AUTO_DETECT_MIN_PAGES && !(allReady && readyPages.isNotEmpty())) return AutoDetect.WAIT
+    val median = medianAspect(readyPages.take(AUTO_DETECT_SAMPLE)) ?: return AutoDetect.WAIT
+    return if (median > WEBTOON_ASPECT) AutoDetect.WEBTOON else AutoDetect.KEEP
+}
+
+private const val AUTO_DETECT_SAMPLE = 20
 
 /** True when a first tap acts at once on release: only page turns / scrolls, and only at 1x. */
 fun tapActsImmediately(action: MangaTap, zoomed: Boolean): Boolean = !zoomed && action != MangaTap.MENU

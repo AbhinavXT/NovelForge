@@ -1,6 +1,5 @@
 package com.abhinavxt.novelforge.data.manga
 
-import com.abhinavxt.novelforge.data.model.TapZoneLayout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -125,7 +124,7 @@ class MangaTransitionLogicTest {
 
     // ── vertical paged mode ──
     @Test fun verticalPagedTapsUseTopAndBottomThirds() {
-        val l = TapZoneLayout.entries.first { it != TapZoneLayout.DISABLED }
+        val l = MangaTapLayout.THIRDS
         assertEquals(MangaTap.PREVIOUS, mangaTapAction(0.5f, 0.1f, MangaReaderMode.PAGED_VERTICAL, l))
         assertEquals(MangaTap.NEXT, mangaTapAction(0.5f, 0.9f, MangaReaderMode.PAGED_VERTICAL, l))
         assertEquals(MangaTap.MENU, mangaTapAction(0.1f, 0.5f, MangaReaderMode.PAGED_VERTICAL, l))

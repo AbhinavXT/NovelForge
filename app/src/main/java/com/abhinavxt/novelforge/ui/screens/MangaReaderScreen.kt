@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.ui.geometry.Offset
+import com.abhinavxt.novelforge.data.manga.volumeKeyForward
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -185,6 +187,10 @@ fun MangaReaderScreen(
     val settings by viewModel.settings.collectAsState()
 
     var view by remember { mutableStateOf(preferences.view) }
+    var tapHintKey by remember { mutableStateOf(preferences.tapHintKey) }
+    LaunchedEffect(viewModel) {
+        viewModel.notices.collect { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
+    }
     var orientation by remember(novelId) { mutableStateOf(preferences.orientationFor(novelId)) }
     val eink = com.abhinavxt.novelforge.ui.theme.LocalEinkMode.current
     val bg = mangaBackgroundColor(view.background, eink, MaterialTheme.colorScheme.background)
@@ -230,6 +236,8 @@ fun MangaReaderScreen(
                 state = s,
                 settings = settings,
                 vs = view,
+                tapHintSeen = tapHintKey,
+                onTapHintSeen = { tapHintKey = it; preferences.tapHintKey = it },
                 orientation = orientation,
                 onView = { view = it; preferences.view = it },
                 onOrientation = { orientation = it; preferences.setOrientation(novelId, it) },
@@ -255,6 +263,8 @@ private fun MangaReaderContent(
     state: MangaReaderUiState.Ready,
     settings: ReaderSettings,
     vs: MangaViewSettings,
+    tapHintSeen: String?,
+    onTapHintSeen: (String) -> Unit,
     orientation: MangaOrientation,
     onView: (MangaViewSettings) -> Unit,
     onOrientation: (MangaOrientation) -> Unit,
@@ -276,6 +286,7 @@ private fun MangaReaderContent(
     var showHint by remember { mutableStateOf(false) }
     var showContents by remember { mutableStateOf(false) }
     var showModeSheet by remember { mutableStateOf(false) }
+    var pageMenu by remember { mutableStateOf<MangaPageRef?>(null) }
     LaunchedEffect(showHint) { if (showHint) { kotlinx.coroutines.delay(3000); showHint = false } }
     var currentIndex by remember { mutableIntStateOf(state.startIndex) }
     // Where a (re)built reader opens: follows the reader, but a mode change from the view model wins.
@@ -371,6 +382,8 @@ private fun MangaReaderContent(
                 state = state,
                 start = start,
                 settings = settings,
+                vs = vs,
+                onLongPressPage = { pageMenu = it },
                 widthPx = widthPx,
                 heightPx = heightPx,
                 onPosition = { i, o, e -> reportPosition.value(i, o, e) },
@@ -392,6 +405,8 @@ private fun MangaReaderContent(
                 vertical = mode == MangaReaderMode.PAGED_VERTICAL,
                 startPage = start.first,
                 settings = settings,
+                vs = vs,
+                onLongPressPage = { pageMenu = it },
                 fitWidth = vs.scale == MangaScale.FIT_WIDTH,
                 widthPx = widthPx,
                 heightPx = heightPx,
@@ -435,6 +450,12 @@ private fun MangaReaderContent(
         )
         MangaPagePill(visible = !chromeVisible && vs.showPageNumber, text = "${currentIndex - range.first + 1} / ${range.count()}")
         MangaMenuHint(visible = showHint && !chromeVisible)
+        val hintKey = "${vs.tapLayout.name}_${vs.tapInvert.name}"
+        if (tapHintSeen != hintKey && !showModeSheet) {
+            LaunchedEffect(hintKey) { kotlinx.coroutines.delay(5000); onTapHintSeen(hintKey) }
+            MangaTapHint(mode, vs.tapLayout, vs.tapInvert) { onTapHintSeen(hintKey) }
+        }
+        pageMenu?.let { MangaPageActionsSheet(novelId, state.title, it) { pageMenu = null } }
         if (showContents) {
             val entries = state.chapterEntries
             ContentsSheet(
@@ -528,6 +549,8 @@ private fun WebtoonReader(
     state: MangaReaderUiState.Ready,
     start: Pair<Int, Float>,
     settings: ReaderSettings,
+    vs: MangaViewSettings,
+    onLongPressPage: (MangaPageRef) -> Unit,
     widthPx: Int,
     heightPx: Int,
     onPosition: (Int, Float, Boolean) -> Unit,
@@ -665,13 +688,20 @@ private fun WebtoonReader(
         userMoved = true
         listState.animateScrollBy((if (forward) 1 else -1) * heightPx * 0.8f)
     }
-    VolumeKeys(settings.volumeKeyNavigation) { forward -> scrollBy(forward) }
+    VolumeKeys(settings.volumeKeyNavigation, vs.volumeInvert) { forward -> scrollBy(forward) }
 
     val failedCount = remember(state.pageLoads) { state.pageLoads.count { it is PageLoad.Failed && it.retryable } }
     // One zoom layer around the whole list: horizontal pan is clamped, vertical drags scroll the list.
     Box(
         Modifier.fillMaxSize().clipToBounds()
-            .mangaTaps(zoom, MangaReaderMode.WEBTOON, settings, null, true) { tap ->
+            .mangaTaps(zoom, MangaReaderMode.WEBTOON, vs, null, true, onLongPress = { p ->
+                // Undo the zoom layer (scaled about the centre, shifted horizontally) to find the touched slice.
+                val vh = listState.layoutInfo.viewportSize.height.toFloat()
+                val y = (p.y - vh / 2f) / zoom.scale + vh / 2f
+                val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }
+                val pageIndex = hit?.let { items.getOrNull(it.index) }?.takeIf { it.ref != null }?.pageIndex
+                if (pageIndex != null && !state.isPlaceholder(pageIndex)) onLongPressPage(state.pages[pageIndex])
+            }) { tap ->
                 when (tap) {
                     MangaTap.MENU -> onToggleChrome()
                     MangaTap.NEXT -> scope.launch { scrollBy(true) }
@@ -739,6 +769,8 @@ private fun PagedReader(
     vertical: Boolean,
     startPage: Int,
     settings: ReaderSettings,
+    vs: MangaViewSettings,
+    onLongPressPage: (MangaPageRef) -> Unit,
     fitWidth: Boolean,
     widthPx: Int,
     heightPx: Int,
@@ -800,14 +832,14 @@ private fun PagedReader(
         val target = (pagerState.currentPage + if (forward) 1 else -1).coerceIn(0, pageTotal - 1)
         pagerState.animateScrollToPage(target)
     }
-    VolumeKeys(settings.volumeKeyNavigation) { forward -> turn(forward) }
+    VolumeKeys(settings.volumeKeyNavigation, vs.volumeInvert) { forward -> turn(forward) }
 
     val pageContent: @Composable (Int) -> Unit = { page ->
         val slot = pagerSlot(page, spreads.size, prevCard)
         if (slot.transition != null) {
             val t = if (slot.transition == TransitionSide.PREVIOUS) cards.previous else cards.next
             Box(
-                Modifier.fillMaxSize().clipToBounds().mangaTaps(zoom, tapMode, settings, null, false) { tap ->
+                Modifier.fillMaxSize().clipToBounds().mangaTaps(zoom, tapMode, vs, null, false) { tap ->
                     when (tap) {
                         MangaTap.MENU -> onToggleChrome()
                         MangaTap.NEXT -> scope.launch { turn(true) }
@@ -825,7 +857,7 @@ private fun PagedReader(
             }
         } else {
             PagedSpread(
-                novelId, state, spreads[slot.spread], rtl, fitWidth && !vertical, widthPx, heightPx, settings,
+                novelId, state, spreads[slot.spread], rtl, fitWidth && !vertical, widthPx, heightPx, vs, onLongPressPage,
                 tapMode, zoom, isCurrent = page == pagerState.currentPage, failedCount,
                 onToggleChrome, onRetryPage, onRetryFailed,
                 onTap = { tap ->
@@ -870,7 +902,8 @@ private fun PagedSpread(
     fitWidth: Boolean,
     widthPx: Int,
     heightPx: Int,
-    settings: ReaderSettings,
+    vs: MangaViewSettings,
+    onLongPressPage: (MangaPageRef) -> Unit,
     tapMode: MangaReaderMode,
     zoom: MangaZoomState,
     isCurrent: Boolean,
@@ -905,7 +938,13 @@ private fun PagedSpread(
     }
     Box(
         Modifier.fillMaxSize().clipToBounds()
-            .mangaTaps(zoom, tapMode, settings, aspect, false, pageTap)
+            .mangaTaps(zoom, tapMode, vs, aspect, false, onLongPress = { p ->
+                // Spread pairs: the touched half (zoom undone about the centre), counted in display order.
+                val x = if (isCurrent) (p.x - zoom.tx - widthPx / 2f) / zoom.scale + widthPx / 2f else p.x
+                val k = (x / widthPx * indices.size).toInt().coerceIn(0, indices.size - 1)
+                val pi = indices[k]
+                if (!state.isPlaceholder(pi)) onLongPressPage(state.pages[pi])
+            }, onTap = pageTap)
             .mangaZoomGestures(zoom, webtoon = false, aspect = aspect)
             .graphicsLayer {
                 if (isCurrent) {
@@ -1029,27 +1068,42 @@ private fun pageRequest(
 private fun Modifier.mangaTaps(
     zoom: MangaZoomState,
     mode: MangaReaderMode,
-    settings: ReaderSettings,
+    vs: MangaViewSettings,
     aspect: Float?,
     lockY: Boolean,
+    onLongPress: ((Offset) -> Unit)? = null,
     onTap: (MangaTap) -> Unit
-): Modifier = pointerInput(zoom, mode, settings.tapZoneLayout, aspect, lockY) {
+): Modifier = pointerInput(zoom, mode, vs.tapLayout, vs.tapInvert, aspect, lockY, onLongPress != null) {
     awaitEachGesture {
-        awaitFirstDown()
-        val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+        val first = awaitFirstDown()
+        var up: androidx.compose.ui.input.pointer.PointerInputChange? = null
+        var cancelled = false
+        val released = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            up = waitForUpOrCancellation()
+            cancelled = up == null
+        } != null
+        if (!released && onLongPress != null) {
+            // Held past the long-press timeout without moving: a page menu, never a tap.
+            onLongPress(first.position)
+            waitForUpOrCancellation()?.consume()
+            return@awaitEachGesture
+        }
+        val lift = (if (released) up else waitForUpOrCancellation()) ?: return@awaitEachGesture
+        if (cancelled) return@awaitEachGesture
         val action = mangaTapAction(
-            xFrac = up.position.x / size.width,
-            yFrac = up.position.y / size.height,
+            xFrac = lift.position.x / size.width,
+            yFrac = lift.position.y / size.height,
             mode = mode,
-            layout = settings.tapZoneLayout
+            layout = vs.tapLayout,
+            invert = vs.tapInvert
         )
         val zoomed = zoom.zoomed
         if (tapActsImmediately(action, zoomed)) {
-            up.consume()
+            lift.consume()
             onTap(action)
             return@awaitEachGesture
         }
-        up.consume()
+        lift.consume()
         var dragged = false
         val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
             awaitFirstDown()
@@ -1068,15 +1122,15 @@ private fun Modifier.mangaTaps(
     }
 }
 
-/** Volume up = previous, volume down = next, only while the setting is on. */
+/** Volume up = previous, volume down = next (swapped by [invert]), only while the setting is on. */
 @Composable
-private fun VolumeKeys(enabled: Boolean, onKey: suspend (forward: Boolean) -> Unit) {
+private fun VolumeKeys(enabled: Boolean, invert: Boolean, onKey: suspend (forward: Boolean) -> Unit) {
     if (!enabled) return
     val app = LocalContext.current.applicationContext as? NovelReaderApplication ?: return
     val latest by rememberUpdatedState(onKey)
     LaunchedEffect(Unit) {
         app.volumeKeyEvents.collect { event ->
-            latest(event == VolumeKeyEvent.DOWN)
+            latest(volumeKeyForward(event == VolumeKeyEvent.DOWN, invert))
         }
     }
 }

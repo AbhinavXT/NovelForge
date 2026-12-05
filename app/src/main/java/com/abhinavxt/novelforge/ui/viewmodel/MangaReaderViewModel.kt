@@ -15,6 +15,8 @@ import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.manga.MangaPageRef
 import com.abhinavxt.novelforge.data.manga.MangaPreferences
 import com.abhinavxt.novelforge.data.manga.MangaReaderMode
+import com.abhinavxt.novelforge.data.manga.AutoDetect
+import com.abhinavxt.novelforge.data.manga.autoDetectMode
 import com.abhinavxt.novelforge.data.manga.buildPageRefs
 import com.abhinavxt.novelforge.data.manga.buildSpreads
 import com.abhinavxt.novelforge.data.manga.positionForMode
@@ -108,6 +110,13 @@ class MangaReaderViewModel(
     val settings: StateFlow<ReaderSettings> = repository.getReaderSettingsFlow()
         .stateIn(viewModelScope, SharingStarted.Eagerly, ReaderSettings())
 
+    /** One-line messages for the screen to toast (e.g. the webtoon auto-switch). */
+    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val notices: kotlinx.coroutines.flow.SharedFlow<String> = _notices
+
+    /** The mode stored on the book when it was opened; null = the user never chose one. */
+    private var storedMode: String? = null
+
     private val position = MutableStateFlow<MangaPosition?>(null)
     private var lastSaved: MangaPosition? = null
     private var sessionChapterId: String? = null
@@ -166,6 +175,7 @@ class MangaReaderViewModel(
                 savedPage = progress?.paragraphIndex ?: 0,
                 savedOffset = progress?.pageOffset ?: 0f
             )
+            storedMode = book.second
             val loadedMode = MangaReaderMode.resolve(book.second, preferences.defaultReaderMode)
             _state.value = MangaReaderUiState.Ready(
                 title = book.first,
@@ -191,6 +201,7 @@ class MangaReaderViewModel(
             // Do not save the opening position: only real movement may overwrite saved progress.
             openingPosition = start.index to start.offset
             onPosition(start.index, start.offset)
+            maybeAutoDetect()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -242,9 +253,34 @@ class MangaReaderViewModel(
                             it.copy(pages = refsFromLoads(id, it.pages.firstOrNull()?.chapterNumber ?: 0, loads), pageLoads = loads)
                         } else it
                     }
+                    maybeAutoDetect()
                 }
             }
             launch { s.status.collect { maybePrefetch() } }
+        }
+    }
+
+    /**
+     * One-shot per series: when the user never chose a mode, a median page taller than 1.8 widths switches the
+     * book to the webtoon layout. Decided once enough pages are on disk; a user choice always wins.
+     */
+    private fun maybeAutoDetect() {
+        val ready = _state.value as? MangaReaderUiState.Ready ?: return
+        val readyPages = ready.pages.filterIndexed { i, _ -> !ready.isPlaceholder(i) }
+        val decision = autoDetectMode(
+            userChose = preferences.modeChosenFor(novelId),
+            alreadyDecided = preferences.autoDetectDoneFor(novelId),
+            storedMode = storedMode,
+            readyPages = readyPages,
+            allReady = readyPages.size == ready.pages.size
+        )
+        if (decision == AutoDetect.WAIT) return
+        preferences.setAutoDetectDone(novelId)
+        if (decision == AutoDetect.WEBTOON && ready.mode != MangaReaderMode.WEBTOON) {
+            storedMode = MangaReaderMode.WEBTOON.name
+            viewModelScope.launch { runCatching { repository.setMangaReaderMode(novelId, MangaReaderMode.WEBTOON.name) } }
+            relayout(ready.copy(mode = MangaReaderMode.WEBTOON, spreadRtl = false), true)
+            _notices.tryEmit("Switched to webtoon (change in settings)")
         }
     }
 
@@ -357,6 +393,7 @@ class MangaReaderViewModel(
     fun setMode(mode: MangaReaderMode, makeDefault: Boolean, spreadsFit: Boolean = true) {
         val ready = _state.value as? MangaReaderUiState.Ready ?: return
         val next = pickSpreadMode(mode, ready.mode, preferences.spreadRtl)
+        preferences.setModeChosen(novelId)
         if (makeDefault) preferences.defaultReaderMode = next.name
         if (next != ready.mode) {
             viewModelScope.launch { runCatching { repository.setMangaReaderMode(novelId, next.name) } }
@@ -377,6 +414,7 @@ class MangaReaderViewModel(
         if (rtl != null && ready.mode.isSpread) {
             next = if (rtl) MangaReaderMode.SPREAD_RTL else MangaReaderMode.SPREAD_LTR
             if (next != ready.mode) {
+                preferences.setModeChosen(novelId)
                 viewModelScope.launch { runCatching { repository.setMangaReaderMode(novelId, next.name) } }
             }
         }

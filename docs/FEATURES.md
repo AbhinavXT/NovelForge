@@ -642,7 +642,15 @@ The reader has four layouts. Tap the settings button in the reader to switch; ea
 
 "Set as default for new comics" in the same sheet makes the current layout the default for comics you import later. A ComicInfo.xml right-to-left setting overrides it for that comic.
 
-Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and double-tap again to zoom out. In paged layouts the left and right thirds of the screen turn the page (swapped for right to left); in webtoon scroll the top and bottom thirds scroll. The middle third shows or hides the controls. With tap zones set to Off, every tap toggles the controls. If volume-key navigation is on in settings, volume up goes back and volume down goes forward. The status and navigation bars are hidden while you read and come back with the controls.
+Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and double-tap again to zoom out. The status and navigation bars are hidden while you read and come back with the controls.
+
+**Tap zones.** In the reader's settings (Controls tab) pick a layout: **Thirds** (left and right thirds turn the page, the middle shows the controls), **L-shaped** (top and left go back, bottom and right go forward), **Kindle** (a thin band on top for the controls, the left third goes back, everything else forward), **Edge** (narrow strips at each side turn the page, the rest is the controls) or **Off** (every tap toggles the controls). Right-to-left modes mirror the layout, and in webtoon scroll and vertical paging the layout runs top to bottom. **Invert tap zones** swaps the zones horizontally, vertically or both. The first time you open the reader, and again whenever you change the layout or inversion, the zones are shown over the page for a few seconds; tap to dismiss.
+
+**Volume keys.** If volume-key navigation is on in settings, volume up goes back and volume down goes forward. **Invert volume keys** swaps them.
+
+**Page actions.** Press and hold a page for **Share**, **Save to device** (you choose where; no storage permission is needed) or **Copy image**.
+
+**Automatic webtoon mode.** For a series whose reading mode you never chose, the reader checks the first pages once; if they are mostly tall strips (taller than 1.8 times their width) it switches that series to webtoon scroll and says so. Choosing a mode yourself always wins, and comics with their own reading direction in ComicInfo.xml are left alone.
 
 Your place is saved by chapter and page, with the scroll position in webtoon mode. The book's page shows Continue Reading and opens there.
 

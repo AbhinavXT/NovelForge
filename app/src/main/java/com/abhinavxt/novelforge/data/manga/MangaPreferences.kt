@@ -55,6 +55,21 @@ class MangaPreferences(context: Context) {
     fun setOrientation(novelId: String, value: MangaOrientation) =
         prefs.edit().putString("orientation_$novelId", value.name).apply()
 
+    /** True once the user picked a reading mode for this series; auto-detect then never overrides it. */
+    fun modeChosenFor(novelId: String): Boolean = prefs.getBoolean("mode_chosen_$novelId", false)
+
+    fun setModeChosen(novelId: String) = prefs.edit().putBoolean("mode_chosen_$novelId", true).apply()
+
+    /** True once the webtoon auto-detect rule has run for this series (it runs once). */
+    fun autoDetectDoneFor(novelId: String): Boolean = prefs.getBoolean("autodetect_done_$novelId", false)
+
+    fun setAutoDetectDone(novelId: String) = prefs.edit().putBoolean("autodetect_done_$novelId", true).apply()
+
+    /** The tap layout + invert the zone hint was last shown for (null = never shown). */
+    var tapHintKey: String?
+        get() = prefs.getString(KEY_TAP_HINT, null)
+        set(value) = prefs.edit().apply { if (value == null) remove(KEY_TAP_HINT) else putString(KEY_TAP_HINT, value) }.apply()
+
     private inline fun <reified E : Enum<E>> enumOr(key: String, default: E): E =
         prefs.getString(key, null)?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default
 
@@ -69,6 +84,7 @@ class MangaPreferences(context: Context) {
         const val KEY_TAP_INVERT = "view_tap_invert"
         const val KEY_VOLUME_INVERT = "view_volume_invert"
         const val KEY_WIFI_ONLY = "view_wifi_only"
+        const val KEY_TAP_HINT = "tap_hint_key"
         const val KEY_SPREAD_RTL = "spread_rtl"
         const val KEY_COVER_ALONE = "spread_cover_alone"
         const val KEY_DEFAULT_MODE = "default_reader_mode"
