@@ -156,6 +156,20 @@ class MangaReaderRemoteTest {
     }
 
     @Test
+    fun failedPagesRetryWhenConnectivityComesBack() {
+        val online = kotlinx.coroutines.flow.MutableStateFlow(true)
+        failUrlEnding = "/2.jpg"
+        val vm = MangaReaderViewModel("p_1", "c1", -1, repo, null, MangaPreferences(context), downloader, null, { true }, online)
+        await("one failed page") { (vm.state.value as? MangaReaderUiState.Ready)?.pageLoads?.get(1) is PageLoad.Failed }
+        failUrlEnding = null
+        online.value = false
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue((vm.state.value as MangaReaderUiState.Ready).pageLoads[1] is PageLoad.Failed)
+        online.value = true
+        await("recovered without a tap") { (vm.state.value as MangaReaderUiState.Ready).pageLoads.all { it is PageLoad.Ready } }
+    }
+
+    @Test
     fun sessionIsReleasedOnceOnSwitchAndOnClear() {
         gate[0] = CountDownLatch(1)
         val vm = vm()

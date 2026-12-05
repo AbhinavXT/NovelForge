@@ -24,6 +24,7 @@ import com.abhinavxt.novelforge.data.manga.isOpeningPosition
 import com.abhinavxt.novelforge.data.manga.resolveStart
 import com.abhinavxt.novelforge.data.manga.pickSpreadMode
 import com.abhinavxt.novelforge.data.manga.spreadRtlFor
+import com.abhinavxt.novelforge.data.manga.shouldRetryOnReconnect
 import com.abhinavxt.novelforge.data.model.ReaderSettings
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,7 +99,9 @@ class MangaReaderViewModel(
     private val downloader: RemoteChapterDownloader? = null,
     private val downloadManager: DownloadManager? = null,
     /** True on an unmetered network; gates the next-chapter prefetch when "Load ahead only on Wi-Fi" is on. */
-    private val isUnmetered: () -> Boolean = { true }
+    private val isUnmetered: () -> Boolean = { true },
+    /** Connectivity; when it comes back, failed pages are retried once. Null: no auto-retry. */
+    private val online: Flow<Boolean>? = null
 ) : ViewModel() {
 
     private var chapterId = initialChapterId
@@ -141,6 +145,16 @@ class MangaReaderViewModel(
     init {
         loadJob = viewModelScope.launch { load() }
         viewModelScope.launch { focusIndex.debounce(FOCUS_DEBOUNCE_MS).collect { session?.focus(it) } }
+        online?.let { flow ->
+            viewModelScope.launch {
+                var was: Boolean? = null
+                flow.collect { now ->
+                    val loads = (_state.value as? MangaReaderUiState.Ready)?.pageLoads.orEmpty()
+                    if (shouldRetryOnReconnect(was, now, loads)) retryFailedPages()
+                    was = now
+                }
+            }
+        }
         viewModelScope.launch {
             // Debounce saves when the reader settles; sample saves during continuous scrolling.
             merge(position.debounce(SAVE_DEBOUNCE_MS), position.sample(SAVE_INTERVAL_MS))
@@ -486,11 +500,12 @@ class MangaReaderViewModel(
             preferences: MangaPreferences,
             downloader: RemoteChapterDownloader? = null,
             downloadManager: DownloadManager? = null,
-            isUnmetered: () -> Boolean = { true }
+            isUnmetered: () -> Boolean = { true },
+            online: Flow<Boolean>? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                MangaReaderViewModel(novelId, chapterId, targetPage, repository, statsTracker, preferences, downloader, downloadManager, isUnmetered) as T
+                MangaReaderViewModel(novelId, chapterId, targetPage, repository, statsTracker, preferences, downloader, downloadManager, isUnmetered, online) as T
         }
     }
 }

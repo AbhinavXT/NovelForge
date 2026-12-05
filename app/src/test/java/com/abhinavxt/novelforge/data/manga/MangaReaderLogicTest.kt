@@ -445,4 +445,16 @@ class MangaReaderLogicTest {
         assertTrue(webtoonZoomConsumes(1, 30f, 5f))
         assertTrue(webtoonZoomConsumes(2, 0f, 30f))
     }
+
+    @Test
+    fun failedPagesRetryOnlyWhenConnectivityComesBack() {
+        val failed = listOf(PageLoad.Ready("a", 1, 1), PageLoad.Failed("offline", true))
+        val allReady = listOf(PageLoad.Ready("a", 1, 1))
+        assertTrue(shouldRetryOnReconnect(false, true, failed))
+        assertTrue(!shouldRetryOnReconnect(null, true, failed))   // first value is not a reconnect
+        assertTrue(!shouldRetryOnReconnect(true, true, failed))   // still online
+        assertTrue(!shouldRetryOnReconnect(true, false, failed))  // going offline
+        assertTrue(!shouldRetryOnReconnect(false, true, allReady)) // nothing to retry
+        assertTrue(!shouldRetryOnReconnect(false, true, listOf(PageLoad.Loading(null), PageLoad.Queued)))
+    }
 }

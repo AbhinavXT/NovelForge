@@ -598,3 +598,7 @@ fun scrollTapDistance(viewportPx: Int): Float = viewportPx * 0.85f
 /** True when a page shown at the screen width is taller than the viewport and so needs vertical scrolling. */
 fun fitWidthOverflows(srcWidth: Int, srcHeight: Int, screenWidthPx: Int, screenHeightPx: Int): Boolean =
     srcWidth > 0 && screenWidthPx.toLong() * srcHeight > screenHeightPx.toLong() * srcWidth
+
+/** True when connectivity has just come back ([wasOnline] false, now true) and some page failed: retry them once. */
+fun shouldRetryOnReconnect(wasOnline: Boolean?, online: Boolean, loads: List<PageLoad>): Boolean =
+    wasOnline == false && online && loads.any { it is PageLoad.Failed }
