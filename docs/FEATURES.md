@@ -476,7 +476,7 @@ Every source is a plugin: a small JavaScript file that NovelForge runs in a sand
 - WTR-Lab
 - WuxiaClick
 
-The rest install from the same repository in **Settings → Extensions → Available**: ReadNovelFull, FreeWebNovel, LibRead, NovelFull (novelfull.net and novelfull.com), PawRead, FanMTL, HiraethTranslation, Light Novel Translations, Inori (lnori.com), MtlNovel, NoBadNovel, Novel Light, Ranobes, ReadFrom.Net, ReadHive, SonicMTL, Wattpad and WuxiaBox. Manga and manhwa sources: MangaDex, Weeb Central, Mangapill, Manganato, MangaKakalot, Natomanga, Asura Scans, Flame Comics, Hive Toons, Vortex Scans, Rizz Fables, MangaRead and WEBTOON (adult ones stay hidden until **Show NSFW** is on). Novels already in your library from one of them open again once it's installed.
+The rest install from the same repository in **Settings → Extensions → Available**: ReadNovelFull, FreeWebNovel, LibRead, NovelFull (novelfull.net and novelfull.com), PawRead, FanMTL, HiraethTranslation, Light Novel Translations, Inori (lnori.com), MtlNovel, NoBadNovel, Novel Light, Ranobes, ReadFrom.Net, ReadHive, SonicMTL, Wattpad and WuxiaBox. Manga and manhwa sources: MangaDex, Weeb Central, Mangapill, Manganato, Asura Scans, Flame Comics, Hive Toons, Vortex Scans, Rizz Fables, MangaRead and WEBTOON (adult ones stay hidden until **Show NSFW** is on). Novels already in your library from one of them open again once it's installed.
 
 Writing a plugin is documented in [PLUGINS.md](PLUGINS.md).
 
