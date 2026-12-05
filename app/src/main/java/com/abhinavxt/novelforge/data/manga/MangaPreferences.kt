@@ -49,6 +49,16 @@ class MangaPreferences(context: Context) {
             .putBoolean(KEY_VOLUME_INVERT, v.volumeInvert).putBoolean(KEY_WIFI_ONLY, v.loadAheadWifiOnly)
             .apply()
 
+    /**
+     * One-time carry-over of the novel reader's "tap zones off" choice: when no manga tap layout was ever
+     * stored and [legacyTapZonesOff] is set, the manga layout becomes [MangaTapLayout.OFF]. Returns true when it wrote.
+     */
+    fun adoptLegacyTapOff(legacyTapZonesOff: Boolean): Boolean {
+        if (!legacyTapZonesOff || prefs.contains(KEY_TAP_LAYOUT)) return false
+        prefs.edit().putString(KEY_TAP_LAYOUT, MangaTapLayout.OFF.name).apply()
+        return true
+    }
+
     /** Per-series rotation; [MangaOrientation.FREE] when the series has no choice stored. */
     fun orientationFor(novelId: String): MangaOrientation = enumOr("orientation_$novelId", MangaOrientation.FREE)
 

@@ -35,6 +35,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.combine
@@ -111,8 +112,9 @@ class MangaReaderViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, ReaderSettings())
 
     /** One-line messages for the screen to toast (e.g. the webtoon auto-switch). */
-    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val notices: kotlinx.coroutines.flow.SharedFlow<String> = _notices
+    // A buffered channel keeps a notice emitted while no screen is collecting (e.g. mid-rotation) until it is shown once.
+    private val _notices = kotlinx.coroutines.channels.Channel<String>(4, BufferOverflow.DROP_OLDEST)
+    val notices: kotlinx.coroutines.flow.Flow<String> = _notices.receiveAsFlow()
 
     /** The mode stored on the book when it was opened; null = the user never chose one. */
     private var storedMode: String? = null
@@ -280,7 +282,7 @@ class MangaReaderViewModel(
             storedMode = MangaReaderMode.WEBTOON.name
             viewModelScope.launch { runCatching { repository.setMangaReaderMode(novelId, MangaReaderMode.WEBTOON.name) } }
             relayout(ready.copy(mode = MangaReaderMode.WEBTOON, spreadRtl = false), true)
-            _notices.tryEmit("Switched to webtoon (change in settings)")
+            _notices.trySend("Switched to webtoon (change in settings)")
         }
     }
 

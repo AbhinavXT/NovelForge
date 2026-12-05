@@ -68,4 +68,20 @@ class MangaPreferencesTest {
         assertEquals(Color.Black, mangaBackgroundColor(MangaBackground.BLACK, false, theme))
         assertEquals(theme, mangaBackgroundColor(MangaBackground.THEME, false, theme))
     }
+
+    @Test fun legacyTapZonesOffCarriesOverOnce() {
+        assertEquals(false, prefs.adoptLegacyTapOff(false))
+        assertEquals(MangaTapLayout.THIRDS, prefs.view.tapLayout)
+        assertEquals(true, prefs.adoptLegacyTapOff(true))
+        assertEquals(MangaTapLayout.OFF, prefs.view.tapLayout)
+        prefs.view = prefs.view.copy(tapLayout = MangaTapLayout.EDGE)
+        assertEquals(false, prefs.adoptLegacyTapOff(true))
+        assertEquals(MangaTapLayout.EDGE, prefs.view.tapLayout)
+    }
+
+    @Test fun legacyTapOffNeverOverridesAChosenLayout() {
+        prefs.view = prefs.view.copy(tapLayout = MangaTapLayout.KINDLE)
+        assertEquals(false, prefs.adoptLegacyTapOff(true))
+        assertEquals(MangaTapLayout.KINDLE, prefs.view.tapLayout)
+    }
 }

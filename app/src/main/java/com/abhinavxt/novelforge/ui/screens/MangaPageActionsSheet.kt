@@ -16,6 +16,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.novelforge.data.manga.MangaPageActions
 import com.abhinavxt.novelforge.data.manga.MangaPageRef
@@ -40,6 +43,14 @@ internal fun MangaPageActionsSheet(novelId: String, title: String, page: MangaPa
             toast(if (ok) "Page saved" else "Could not save the page")
         }
     }
+    fun share() {
+        scope.launch {
+            val intent = withContext(Dispatchers.IO) { runCatching { MangaPageActions.shareIntent(context, source, name) }.getOrNull() }
+            val started = intent != null && runCatching { context.startActivity(intent) }.isSuccess
+            if (!started) toast("Could not complete that action")
+        }
+        onDismiss()
+    }
     fun run(done: String, action: () -> Unit) {
         scope.launch {
             val ok = withContext(Dispatchers.IO) { runCatching { action() }.isSuccess }
@@ -50,7 +61,8 @@ internal fun MangaPageActionsSheet(novelId: String, title: String, page: MangaPa
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
-            ActionRow("Share") { run("") { MangaPageActions.share(context, source, name) } }
+            Text("Page actions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).semantics { heading() })
+            ActionRow("Share") { share() }
             ActionRow("Save to device") { save.launch(name); onDismiss() }
             ActionRow("Copy image") { run("Image copied") { MangaPageActions.copyToClipboard(context, source, name) } }
         }
@@ -62,6 +74,6 @@ private fun ActionRow(label: String, onClick: () -> Unit) {
     Text(
         label,
         style = MaterialTheme.typography.bodyLarge,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 16.dp)
+        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 24.dp, vertical = 16.dp)
     )
 }
