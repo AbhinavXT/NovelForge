@@ -247,3 +247,48 @@ class GlobalSearcherTest {
         }
     }
 }
+
+class GlobalSearchSupportTest {
+
+    @Test
+    fun `a low-memory device runs fewer sources at once`() {
+        assertEquals(8, globalSearchConcurrency(lowRamDevice = true))
+        assertEquals(24, globalSearchConcurrency(lowRamDevice = false))
+    }
+
+    /** The ViewModel's rule: a result is shown only if its search is still the current one. */
+    @Test
+    fun `results of a previous query are dropped once a new query starts`() = runBlocking {
+        val generation = SearchGeneration()
+        val shown = Collections.synchronizedList(mutableListOf<String>())
+        val release = CompletableDeferred<Unit>()
+        val searcher = GlobalSearcher(2, 10_000, Dispatchers.Default) { source, q ->
+            if (q == "old") release.await()
+            listOf(NovelPreview("${source.id}-$q", q, "", null, "", source.id))
+        }
+        fun source(id: String) = object : Source {
+            override val id = id
+            override val name = id
+            override val baseUrl = "https://$id.example"
+            override suspend fun search(query: String) = emptyList<NovelPreview>()
+            override suspend fun getPopular(page: Int) = emptyList<NovelPreview>()
+            override suspend fun getNovelDetails(novelUrl: String): Novel? = null
+            override suspend fun getChapterContent(chapterUrl: String): String? = null
+        }
+        val sources = listOf(source("a"), source("b"))
+        suspend fun run(query: String) {
+            val gen = generation.begin()
+            searcher.search(sources, query).collect { r ->
+                if (generation.isCurrent(gen)) shown += "$query:${r.sourceId}"
+            }
+        }
+        val first = launch(Dispatchers.Default) { run("old") }
+        delay(100)
+        run("new")            // starts while "old" is still waiting
+        release.complete(Unit)
+        first.join()
+
+        assertEquals(setOf("new:a", "new:b"), shown.toSet())
+        assertEquals(2, shown.size)
+    }
+}
