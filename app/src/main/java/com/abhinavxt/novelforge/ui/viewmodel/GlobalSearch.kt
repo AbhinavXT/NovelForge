@@ -111,8 +111,30 @@ class GlobalSearcher(
 
     companion object {
         const val DEFAULT_MAX_CONCURRENT = 24
+        const val LOW_RAM_MAX_CONCURRENT = 8
         const val DEFAULT_TIMEOUT_MS = 10_000L
     }
+}
+
+/** How many sources a global search runs at once: fewer on a low-memory device, where each live request costs real memory. */
+fun globalSearchConcurrency(lowRamDevice: Boolean): Int =
+    if (lowRamDevice) GlobalSearcher.LOW_RAM_MAX_CONCURRENT else GlobalSearcher.DEFAULT_MAX_CONCURRENT
+
+/**
+ * Tells searches apart: [begin] starts a new one and makes every earlier one stale, so late
+ * results from a previous query are dropped by [isCurrent].
+ */
+class SearchGeneration {
+    @Volatile private var current = 0
+
+    fun begin(): Int = ++current
+
+    fun current(): Int = current
+
+    /** Invalidates the running search without starting another. */
+    fun invalidate() { current++ }
+
+    fun isCurrent(generation: Int): Boolean = generation == current
 }
 
 /** A source that couldn't be searched, with what to offer the user. */

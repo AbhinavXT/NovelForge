@@ -67,7 +67,9 @@ class SearchViewModel(
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     private var searchJob: Job? = null
-    private var searchGeneration = 0
+    private val searchGeneration = SearchGeneration()
+    // Set when a source was opened to search straight away: its popular list loads only if the query is cleared.
+    private var popularPending = false
     private var popularJob: Job? = null  // Track popular novels loading job
 
     private val _popularNovels = MutableStateFlow<List<NovelPreview>>(emptyList())
@@ -146,7 +148,7 @@ class SearchViewModel(
 
     fun retryPopular() = loadPopularNovels()
 
-    fun selectSource(source: Source) {
+    fun selectSource(source: Source, loadPopular: Boolean = true) {
         // Track recency even for a re-select — "used" is what matters.
         recordRecent(source.id)
 
@@ -164,12 +166,13 @@ class SearchViewModel(
         _searchQuery.value = ""
         _uiState.value = SearchUiState.Initial
         _popularNovels.value = emptyList()
-        loadPopularNovels()
+        if (loadPopular) loadPopularNovels() else popularPending = true
     }
 
     private fun loadPopularNovels() {
         // Cancel previous popular novels request
         popularJob?.cancel()
+        popularPending = false
 
         // Keep the previous list on screen while reloading; the screen shows a progress bar over it.
         _popularStatus.value = PopularStatus.Loading
@@ -206,8 +209,9 @@ class SearchViewModel(
 
         if (query.isBlank()) {
             // Invalidate any search still running outside searchJob (e.g. a settings reload).
-            searchGeneration++
+            searchGeneration.invalidate()
             cancelGlobalRetries()
+            if (popularPending && !_allSourcesMode.value) loadPopularNovels()
             _uiState.value = SearchUiState.Initial
             return
         }
@@ -238,14 +242,14 @@ class SearchViewModel(
 
         // Capture the source and a generation at the start of the request
         val requestSource = _selectedSource.value
-        val gen = ++searchGeneration
+        val gen = searchGeneration.begin()
 
         try {
             val results = repository.searchNovels(query, source = requestSource)
             currentCoroutineContext().ensureActive()
 
             // Only update if neither the source nor the search has changed during the request
-            if (_selectedSource.value.id == requestSource.id && gen == searchGeneration) {
+            if (_selectedSource.value.id == requestSource.id && searchGeneration.isCurrent(gen)) {
                 _uiState.value = if (results.isEmpty()) {
                     SearchUiState.Success(emptyList())
                 } else {
@@ -256,14 +260,20 @@ class SearchViewModel(
             throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            if (_selectedSource.value.id == requestSource.id && gen == searchGeneration) {
+            if (_selectedSource.value.id == requestSource.id && searchGeneration.isCurrent(gen)) {
                 _uiState.value = SearchUiState.Error(friendlyCatalogError(e))
             }
         }
     }
 
     // ── Global search: one entry per source, final ones in the order they arrived ──
-    private val globalSearcher = GlobalSearcher(search = { source, q -> repository.searchNovels(q, source = source) })
+    private val globalSearcher = GlobalSearcher(
+        maxConcurrent = globalSearchConcurrency(
+            (appContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)
+                ?.isLowRamDevice == true
+        ),
+        search = { source, q -> repository.searchNovels(q, source = source) }
+    )
     private var globalResults: List<SourceSearchResult> = emptyList()
     private var globalQuery = ""
     private val globalRetryJobs = mutableListOf<Job>()
@@ -298,7 +308,7 @@ class SearchViewModel(
      */
     private suspend fun performGlobalSearch(query: String) {
         cancelGlobalRetries()
-        val gen = ++searchGeneration
+        val gen = searchGeneration.begin()
         val sources = globalSearchOrder(availableSources)
         globalQuery = query
         globalResults = sources.map { SourceSearchResult(it.id, it.name, SourceSearchStatus.Searching) }
@@ -308,7 +318,7 @@ class SearchViewModel(
         globalSearcher.search(sources, query).collect { result ->
             Logger.d(TAG, "${System.currentTimeMillis() - started}ms [${result.sourceName}] ${result.status.summary()}")
             // Ignore stale results if the user left all-sources mode or searched again
-            if (_allSourcesMode.value && gen == searchGeneration) replaceGlobal(result)
+            if (_allSourcesMode.value && searchGeneration.isCurrent(gen)) replaceGlobal(result)
         }
         Logger.d(TAG, "all ${sources.size} sources in ${System.currentTimeMillis() - started}ms")
     }
@@ -317,12 +327,12 @@ class SearchViewModel(
     fun retryGlobalSource(sourceId: String) {
         if (!_allSourcesMode.value) return
         val source = SourceManager.getSource(sourceId) ?: return
-        val gen = searchGeneration
+        val gen = searchGeneration.current()
         val query = globalQuery
         replaceGlobal(SourceSearchResult(source.id, source.name, SourceSearchStatus.Searching))
         globalRetryJobs += viewModelScope.launch {
             val result = globalSearcher.searchOne(source, query)
-            if (_allSourcesMode.value && gen == searchGeneration) replaceGlobal(result)
+            if (_allSourcesMode.value && searchGeneration.isCurrent(gen)) replaceGlobal(result)
         }
     }
 
@@ -330,7 +340,8 @@ class SearchViewModel(
     fun openSourceWithQuery(sourceId: String) {
         val source = SourceManager.getSource(sourceId) ?: return
         val query = globalQuery
-        selectSource(source)
+        // Search only: a popular-list request on the same plugin would queue the search behind it.
+        selectSource(source, loadPopular = false)
         _searchQuery.value = query
         searchNow()
     }
