@@ -36,6 +36,7 @@ If you just want a quick summary, see the [README](../README.md).
   - [Search](#search)
     - [Full-text library search](#full-text-library-search)
     - [In-book find](#in-book-find)
+    - [Search all sources](#search-all-sources)
   - [The codex](#the-codex)
     - [Character codex](#character-codex)
     - [The spoiler guard](#the-spoiler-guard)
@@ -345,7 +346,7 @@ Open it from the notes icon at the top of a library book's page, or from the rec
 
 ## Search
 
-Two ranges: your whole library, or the chapter in front of you.
+Two ranges inside your books: your whole library, or the chapter in front of you. To find a book online, [search all sources](#search-all-sources).
 
 ### Full-text library search
 
@@ -373,6 +374,14 @@ One quirk to know: while TTS is playing, the paragraph currently being read alou
 For the whole book at once, use library search - in-book find is deliberately close-range.
 
 ---
+
+### Search all sources
+
+**Open it:** Search tab → **All sources**, then type and search.
+
+Every installed source is searched at once, and each source's results appear as soon as that source answers, so the quick ones show within a second or two while the rest are still working. A line at the top counts how many sources have answered. Pinned sources are searched first and their results sit at the top; the others appear in the order they arrive, so a group doesn't jump once it's on screen.
+
+A source gets 10 seconds. One that is slow, down or broken never holds up the rest: it's listed under **Couldn't search** at the bottom with the reason and a **Retry**. A site that asks for a Cloudflare browser check is listed with **Open** instead, which switches to that source and runs the same search there, where the check can run. Sources with nothing for the query are counted in one line rather than listed. Typing a new search cancels the old one.
 
 ## The codex
 

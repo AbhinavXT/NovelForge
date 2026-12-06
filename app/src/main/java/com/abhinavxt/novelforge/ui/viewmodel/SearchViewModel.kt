@@ -9,13 +9,9 @@ import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,8 +29,17 @@ sealed interface SearchUiState {
     object Loading : SearchUiState
     data class Success(val novels: List<NovelPreview>) : SearchUiState
 
-    /** Global search results, grouped by source (Phase 7). */
-    data class SuccessGrouped(val groups: List<SourceResults>) : SearchUiState
+    /**
+     * Global search, grouped by source and filled in as sources answer: [searching] of [total]
+     * are still running; [problems] couldn't be searched; [emptyCount] found nothing.
+     */
+    data class SuccessGrouped(
+        val groups: List<SourceResults>,
+        val searching: Int = 0,
+        val total: Int = groups.size,
+        val problems: List<SourceProblem> = emptyList(),
+        val emptyCount: Int = 0,
+    ) : SearchUiState
 
     data class Error(val message: String) : SearchUiState
 }
@@ -62,7 +67,9 @@ class SearchViewModel(
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     private var searchJob: Job? = null
-    private var searchGeneration = 0
+    private val searchGeneration = SearchGeneration()
+    // Set when a source was opened to search straight away: its popular list loads only if the query is cleared.
+    private var popularPending = false
     private var popularJob: Job? = null  // Track popular novels loading job
 
     private val _popularNovels = MutableStateFlow<List<NovelPreview>>(emptyList())
@@ -118,6 +125,7 @@ class SearchViewModel(
     fun selectAllSources() {
         if (_allSourcesMode.value) return
         searchJob?.cancel()
+        cancelGlobalRetries()
         popularJob?.cancel()
         _allSourcesMode.value = true
         _searchQuery.value = ""
@@ -140,7 +148,7 @@ class SearchViewModel(
 
     fun retryPopular() = loadPopularNovels()
 
-    fun selectSource(source: Source) {
+    fun selectSource(source: Source, loadPopular: Boolean = true) {
         // Track recency even for a re-select — "used" is what matters.
         recordRecent(source.id)
 
@@ -151,18 +159,20 @@ class SearchViewModel(
 
         // Cancel any ongoing requests
         searchJob?.cancel()
+        cancelGlobalRetries()
         popularJob?.cancel()
 
         _selectedSource.value = source
         _searchQuery.value = ""
         _uiState.value = SearchUiState.Initial
         _popularNovels.value = emptyList()
-        loadPopularNovels()
+        if (loadPopular) loadPopularNovels() else popularPending = true
     }
 
     private fun loadPopularNovels() {
         // Cancel previous popular novels request
         popularJob?.cancel()
+        popularPending = false
 
         // Keep the previous list on screen while reloading; the screen shows a progress bar over it.
         _popularStatus.value = PopularStatus.Loading
@@ -199,7 +209,9 @@ class SearchViewModel(
 
         if (query.isBlank()) {
             // Invalidate any search still running outside searchJob (e.g. a settings reload).
-            searchGeneration++
+            searchGeneration.invalidate()
+            cancelGlobalRetries()
+            if (popularPending && !_allSourcesMode.value) loadPopularNovels()
             _uiState.value = SearchUiState.Initial
             return
         }
@@ -230,14 +242,14 @@ class SearchViewModel(
 
         // Capture the source and a generation at the start of the request
         val requestSource = _selectedSource.value
-        val gen = ++searchGeneration
+        val gen = searchGeneration.begin()
 
         try {
             val results = repository.searchNovels(query, source = requestSource)
             currentCoroutineContext().ensureActive()
 
             // Only update if neither the source nor the search has changed during the request
-            if (_selectedSource.value.id == requestSource.id && gen == searchGeneration) {
+            if (_selectedSource.value.id == requestSource.id && searchGeneration.isCurrent(gen)) {
                 _uiState.value = if (results.isEmpty()) {
                     SearchUiState.Success(emptyList())
                 } else {
@@ -248,62 +260,100 @@ class SearchViewModel(
             throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            if (_selectedSource.value.id == requestSource.id && gen == searchGeneration) {
+            if (_selectedSource.value.id == requestSource.id && searchGeneration.isCurrent(gen)) {
                 _uiState.value = SearchUiState.Error(friendlyCatalogError(e))
             }
         }
+    }
+
+    // ── Global search: one entry per source, final ones in the order they arrived ──
+    private val globalSearcher = GlobalSearcher(
+        maxConcurrent = globalSearchConcurrency(
+            (appContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)
+                ?.isLowRamDevice == true
+        ),
+        search = { source, q -> repository.searchNovels(q, source = source) }
+    )
+    private var globalResults: List<SourceSearchResult> = emptyList()
+    private var globalQuery = ""
+    private val globalRetryJobs = mutableListOf<Job>()
+
+    private fun publishGlobal() {
+        _uiState.value = buildGlobalState(globalResults, _pinnedSourceIds.value)
+    }
+
+    private fun replaceGlobal(result: SourceSearchResult) {
+        globalResults = globalResults.filter { it.sourceId != result.sourceId } + result
+        publishGlobal()
+    }
+
+    /** Pinned sources, then recently used, then the rest: the ones the user cares about start first. */
+    private fun globalSearchOrder(sources: List<Source>): List<Source> {
+        val pinned = _pinnedSourceIds.value
+        val recent = _recentSourceIds.value
+        return sources.sortedWith(
+            compareBy<Source>({ it.id !in pinned }, { recent.indexOf(it.id).let { i -> if (i < 0) Int.MAX_VALUE else i } })
+        )
+    }
+
+    private fun cancelGlobalRetries() {
+        globalRetryJobs.forEach { it.cancel() }
+        globalRetryJobs.clear()
     }
 
     /**
-     * Fan-out search across every source concurrently (Phase 7).
-     * Per-source isolation: one dead site can't kill the whole search —
-     * failures and timeouts (12s) just drop that source's group.
+     * Fan-out search across every source (see [GlobalSearcher]). Each source's group is shown as
+     * soon as it answers; a slow, failing or challenged source is listed with a Retry or Open
+     * instead of holding up the rest.
      */
     private suspend fun performGlobalSearch(query: String) {
-        _uiState.value = SearchUiState.Loading
+        cancelGlobalRetries()
+        val gen = searchGeneration.begin()
+        val sources = globalSearchOrder(availableSources)
+        globalQuery = query
+        globalResults = sources.map { SourceSearchResult(it.id, it.name, SourceSearchStatus.Searching) }
+        publishGlobal()
 
-        try {
-            val sources = availableSources
-            val results = supervisorScope {
-                sources.map { source ->
-                    async {
-                        try {
-                            withTimeoutOrNull(12_000) {
-                                repository.searchNovels(query, source = source)
-                            } ?: emptyList()
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Logger.e("Global search failed for ${source.name}", e)
-                            emptyList()
-                        }
-                    }
-                }.awaitAll()
-            }
+        val started = System.currentTimeMillis()
+        globalSearcher.search(sources, query).collect { result ->
+            Logger.d(TAG, "${System.currentTimeMillis() - started}ms [${result.sourceName}] ${result.status.summary()}")
+            // Ignore stale results if the user left all-sources mode or searched again
+            if (_allSourcesMode.value && searchGeneration.isCurrent(gen)) replaceGlobal(result)
+        }
+        Logger.d(TAG, "all ${sources.size} sources in ${System.currentTimeMillis() - started}ms")
+    }
 
-            // Ignore stale results if the user left all-sources mode
-            if (!_allSourcesMode.value) return
-
-            val groups = sources.zip(results)
-                .filter { (_, novels) -> novels.isNotEmpty() }
-                .map { (source, novels) ->
-                    SourceResults(
-                        sourceName = source.name,
-                        sourceId = source.id,
-                        novels = novels
-                    )
-                }
-            _uiState.value = SearchUiState.SuccessGrouped(groups)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (_allSourcesMode.value) {
-                _uiState.value = SearchUiState.Error(friendlyCatalogError(e))
-            }
+    /** Searches one source of the current global search again. */
+    fun retryGlobalSource(sourceId: String) {
+        if (!_allSourcesMode.value) return
+        val source = SourceManager.getSource(sourceId) ?: return
+        val gen = searchGeneration.current()
+        val query = globalQuery
+        replaceGlobal(SourceSearchResult(source.id, source.name, SourceSearchStatus.Searching))
+        globalRetryJobs += viewModelScope.launch {
+            val result = globalSearcher.searchOne(source, query)
+            if (_allSourcesMode.value && searchGeneration.isCurrent(gen)) replaceGlobal(result)
         }
     }
 
+    /** Leaves global search for [sourceId] and runs the same query there, where a browser check can run. */
+    fun openSourceWithQuery(sourceId: String) {
+        val source = SourceManager.getSource(sourceId) ?: return
+        val query = globalQuery
+        // Search only: a popular-list request on the same plugin would queue the search behind it.
+        selectSource(source, loadPopular = false)
+        _searchQuery.value = query
+        searchNow()
+    }
+
+    private fun SourceSearchStatus.summary(): String = when (this) {
+        is SourceSearchStatus.Found -> "${novels.size} results"
+        is SourceSearchStatus.Failed -> "failed: $message"
+        else -> javaClass.simpleName
+    }
+
     companion object {
+        private const val TAG = "GlobalSearch"
         private const val PREFS_NAME = "source_picker_prefs"
         private const val PREF_PINNED = "pinned_source_ids"
         private const val PREF_RECENTS = "recent_source_ids"

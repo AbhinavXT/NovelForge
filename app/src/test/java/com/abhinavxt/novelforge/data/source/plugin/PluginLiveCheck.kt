@@ -125,6 +125,18 @@ class PluginLiveCheck {
         println("  first: ${chapters.first().title}  ${chapters.first().url}")
         println("  last:  ${chapters.last().title}  ${chapters.last().url}")
 
+        if (!source.isManga) {
+            // Novel plugin: check the chapter text instead of page images.
+            for ((label, chapter) in listOf("first" to chapters.first(), "last" to chapters.last())) {
+                val text = step("text($label chapter)") { runBlocking { source.getChapterContent(chapter.url) } }
+                val words = text.split(Regex("\\s+")).count { it.isNotBlank() }
+                println("text of $label chapter: ${text.length} chars, $words words; starts: ${text.take(80).replace('\n', ' ')}")
+                if (words < 50) throw StepFailed("[text($label chapter)] only $words words; plugin log: ${loggedErrors()}")
+            }
+            println("OK: ${info.id}\n")
+            return
+        }
+
         var firstImage: com.abhinavxt.novelforge.data.source.PageRequest? = null
         for ((label, chapter) in listOf("first" to chapters.first(), "last" to chapters.last())) {
             val pages = step("pages($label chapter)") { runBlocking { source.getChapterPages(chapter.url) } }

@@ -301,7 +301,7 @@ fun SearchScreen(
                 }
 
                 is SearchUiState.SuccessGrouped -> {
-                    if (state.groups.isEmpty()) {
+                    if (state.groups.isEmpty() && state.searching == 0 && state.problems.isEmpty()) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
@@ -321,8 +321,10 @@ fun SearchScreen(
                         }
                     } else {
                         GroupedNovelList(
-                            groups = state.groups,
-                            onNovelClick = onNovelClick
+                            state = state,
+                            onNovelClick = onNovelClick,
+                            onRetrySource = viewModel::retryGlobalSource,
+                            onOpenSource = viewModel::openSourceWithQuery
                         )
                     }
                 }
@@ -467,35 +469,96 @@ private fun NovelListItem(
 }
 
 /**
- * Global-search results: per-source header, then that source's novels
- * (Phase 7). One LazyColumn so scroll state spans all groups.
+ * Global-search results: a progress line while sources are still answering, a header and the
+ * novels for each source with results, then the sources that couldn't be searched (Retry, or
+ * Open for a browser check) and a count of the ones with nothing. One LazyColumn so scroll
+ * state spans all groups; keyed items keep the scroll position as groups stream in.
  */
 @Composable
 private fun GroupedNovelList(
-    groups: List<com.abhinavxt.novelforge.ui.viewmodel.SourceResults>,
-    onNovelClick: (NovelPreview) -> Unit
+    state: SearchUiState.SuccessGrouped,
+    onNovelClick: (NovelPreview) -> Unit,
+    onRetrySource: (String) -> Unit,
+    onOpenSource: (String) -> Unit
 ) {
-    LazyColumn(
-        contentPadding = PaddingValues(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        groups.forEach { group ->
-            item(key = "header_${group.sourceId}") {
-                Text(
-                    text = "${group.sourceName} · ${group.novels.size}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
-                )
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (state.searching > 0) {
+            androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(
+                text = "Searched ${state.total - state.searching} of ${state.total} sources",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            if (state.groups.isEmpty()) {
+                SkeletonNovelList()
+                return@Column
             }
-            items(
-                items = group.novels.distinctBy { it.id },
-                key = { "${group.sourceId}_${it.id}" }
-            ) { novel ->
-                NovelListItem(
-                    novel = novel,
-                    onClick = { onNovelClick(novel) }
-                )
+        }
+        LazyColumn(
+            contentPadding = PaddingValues(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            state.groups.forEach { group ->
+                item(key = "header_${group.sourceId}") {
+                    Text(
+                        text = "${group.sourceName} · ${group.novels.size}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                    )
+                }
+                items(
+                    items = group.novels.distinctBy { it.id },
+                    key = { "${group.sourceId}_${it.id}" }
+                ) { novel ->
+                    NovelListItem(
+                        novel = novel,
+                        onClick = { onNovelClick(novel) }
+                    )
+                }
+            }
+            if (state.problems.isNotEmpty()) {
+                item(key = "problems_header") {
+                    Text(
+                        text = "Couldn't search",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 16.dp, bottom = 2.dp)
+                    )
+                }
+                items(items = state.problems, key = { "problem_${it.sourceId}" }) { problem ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = problem.sourceName, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = problem.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        if (problem.needsBrowser) {
+                            OutlinedButton(onClick = { onOpenSource(problem.sourceId) }) { Text("Open") }
+                        } else {
+                            OutlinedButton(onClick = { onRetrySource(problem.sourceId) }) { Text("Retry") }
+                        }
+                    }
+                }
+            }
+            if (state.emptyCount > 0) {
+                item(key = "empty_count") {
+                    Text(
+                        text = if (state.emptyCount == 1) "No results from 1 source"
+                        else "No results from ${state.emptyCount} sources",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.padding(top = 16.dp)
+                    )
+                }
             }
         }
     }

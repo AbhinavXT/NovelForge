@@ -174,6 +174,16 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.16.1",
+        date = "Dec 2026",
+        changes = listOf(
+            "Search all sources is much faster: each source's results show as soon as it answers, usually within a second, instead of after the slowest source",
+            "Sources are searched in parallel with a 10 second limit each, and a progress line shows how many have answered",
+            "Sources that fail or take too long are listed with Retry; sources behind a browser check get Open, which searches them directly",
+            "Novel sources get the Site address setting in Extensions (update the plugins)"
+        )
+    ),
+    VersionEntry(
         version = "v2.16.0",
         date = "Dec 2026",
         changes = listOf(
