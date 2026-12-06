@@ -230,6 +230,9 @@ credit lines are removed, unless the plugin exports `stripCredits: false`.
 - Scripts are capped at 2 MB and HTTP responses at 10 MB.
 - Calls into the same plugin run one at a time; different plugins run in
   parallel.
+- In a search across all sources, `searchNovels` gets 10 seconds, and a
+  Cloudflare challenge is reported to the user rather than solved, so keep
+  search to one or two requests.
 - Avoid regular expressions that can backtrack catastrophically (like
   `/(a+)+$/` on long input): Rhino's regex engine doesn't check the time
   budget, so such a match can't be stopped.
