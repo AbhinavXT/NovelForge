@@ -174,6 +174,21 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.16.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Manga reader v2: chapters open at once on the page list, and pages appear as they download, the one you are on first, each with its own progress",
+            "A page that fails shows a Retry card, plus Retry failed pages. The next chapter loads ahead as you finish, with an option to do it only on Wi-Fi",
+            "New reader controls: top and bottom bars, a page slider, a chapter list, a fullscreen button, and a new top-to-bottom paged mode",
+            "Settings in three tabs: reading mode, rotation, fit screen or fit width, tap zone layouts, background and more",
+            "Chapter cards between chapters, with a warning when chapters are missing in between",
+            "Tap layouts (Thirds, L-shaped, Kindle, Edge) with invert, volume keys, long-press to share, save or copy a page, and automatic webtoon mode for tall strips",
+            "Auto-scroll for manga, with a speed slider",
+            "Display tab: a brightness slider that can dim below the screen's minimum, plus grayscale and invert for pages",
+            "15 more manga sources in Extensions, and a Site address setting for manga sources"
+        )
+    ),
+    VersionEntry(
         version = "v2.15.3",
         date = "Dec 2026",
         changes = listOf(

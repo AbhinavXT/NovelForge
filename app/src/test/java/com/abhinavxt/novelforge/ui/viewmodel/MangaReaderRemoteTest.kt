@@ -13,6 +13,7 @@ import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.data.manga.ImageHttp
 import com.abhinavxt.novelforge.data.manga.ImageResult
 import com.abhinavxt.novelforge.data.manga.MangaPreferences
+import com.abhinavxt.novelforge.data.manga.PageLoad
 import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
 import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.data.model.NovelPreview
@@ -46,6 +47,10 @@ class MangaReaderRemoteTest {
     private val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 1, 2)
     private val gate = CountDownLatch(0).let { arrayOf(it) }
     private val status = AtomicInteger(200)
+    private val pageCount = AtomicInteger(3)
+    private val requested = java.util.concurrent.CopyOnWriteArrayList<String>()
+    @Volatile private var listFails = false
+    @Volatile private var failUrlEnding: String? = null
 
     private val source = object : PageSource {
         override val id = "fake"
@@ -55,8 +60,10 @@ class MangaReaderRemoteTest {
         override suspend fun getPopular(page: Int) = emptyList<NovelPreview>()
         override suspend fun getNovelDetails(novelUrl: String): Novel? = null
         override suspend fun getChapterContent(chapterUrl: String): String? = null
-        override suspend fun getChapterPages(chapterUrl: String) =
-            (1..3).map { PageRequest("https://img/$chapterUrl/$it.jpg") }
+        override suspend fun getChapterPages(chapterUrl: String): List<PageRequest> {
+            if (listFails) throw java.io.IOException("list down")
+            return (1..pageCount.get()).map { PageRequest("https://img/$chapterUrl/$it.jpg") }
+        }
     }
 
     private lateinit var downloader: RemoteChapterDownloader
@@ -67,8 +74,10 @@ class MangaReaderRemoteTest {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
         repo = NovelRepository(db)
         filesDir = java.nio.file.Files.createTempDirectory("mrr").toFile()
-        downloader = RemoteChapterDownloader(filesDir, db, { source }, ImageHttp { _, dest, _ ->
+        downloader = RemoteChapterDownloader(filesDir, db, { source }, ImageHttp { req, dest, _ ->
+            requested += req.url
             gate[0].await()
+            if (failUrlEnding?.let { req.url.endsWith(it) } == true) return@ImageHttp ImageResult(500)
             if (status.get() != 200) return@ImageHttp ImageResult(status.get())
             dest.writeBytes(jpeg); ImageResult(200)
         }, { Pair(100, 200) })
@@ -80,12 +89,15 @@ class MangaReaderRemoteTest {
 
     @After
     fun tearDown() {
+        // Sessions parked on the gate ignore coroutine cancellation; release them or the next setUp's reset waits on them.
+        gate[0].countDown()
+        RemoteChapterDownloader.resetLocksForTests()
         db.close()
         filesDir.deleteRecursively()
     }
 
-    private fun vm(chapterId: String = "c1") =
-        MangaReaderViewModel("p_1", chapterId, 0, repo, null, MangaPreferences(context), downloader, null)
+    private fun vm(chapterId: String = "c1", unmetered: () -> Boolean = { true }) =
+        MangaReaderViewModel("p_1", chapterId, -1, repo, null, MangaPreferences(context), downloader, null, unmetered)
 
     private fun await(what: String, cond: () -> Boolean) {
         repeat(300) {
@@ -97,12 +109,16 @@ class MangaReaderRemoteTest {
     }
 
     @Test
-    fun downloadingThenReadyWithOnlyThisChaptersPages() {
+    fun readerOpensOnThePageListBeforeAnyImage() {
         gate[0] = CountDownLatch(1)
         val vm = vm()
-        await("Downloading") { vm.state.value is MangaReaderUiState.Downloading }
+        await("Ready on placeholders") { vm.state.value is MangaReaderUiState.Ready }
+        val early = vm.state.value as MangaReaderUiState.Ready
+        assertEquals(3, early.pageLoads.size)
+        assertTrue(early.pageLoads.none { it is PageLoad.Ready })
+        assertTrue((0..2).all { early.isPlaceholder(it) } && early.pages.all { it.fileName.isEmpty() })
         gate[0].countDown()
-        await("Ready") { vm.state.value is MangaReaderUiState.Ready }
+        await("images") { (vm.state.value as? MangaReaderUiState.Ready)?.pageLoads?.all { it is PageLoad.Ready } == true }
         val ready = vm.state.value as MangaReaderUiState.Ready
         assertEquals(3, ready.pages.size)
         assertTrue(ready.pages.all { it.chapterId == "c1" && it.fileName.startsWith("r/") })
@@ -111,12 +127,143 @@ class MangaReaderRemoteTest {
     }
 
     @Test
+    fun focusFollowsTheVisiblePageDebounced() {
+        pageCount.set(10)
+        gate[0] = CountDownLatch(1)
+        val vm = vm()
+        await("Ready") { vm.state.value is MangaReaderUiState.Ready }
+        await("first three in flight") { requested.size >= 3 }
+        // A fling past pages 4..7 settles on page 8: only the settled page counts.
+        (4..8).forEach { vm.onPosition(it, 0f) }
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        gate[0].countDown()
+        await("all pages") { (vm.state.value as MangaReaderUiState.Ready).pageLoads.all { it is PageLoad.Ready } }
+        fun at(i: Int) = requested.indexOfFirst { it.endsWith("/${i + 1}.jpg") }
+        assertTrue(at(8) < at(3))
+    }
+
+    @Test
+    fun failedPageShowsReasonAndRetryRecoversIt() {
+        failUrlEnding = "/2.jpg"
+        val vm = vm()
+        await("one failed page") { (vm.state.value as? MangaReaderUiState.Ready)?.pageLoads?.get(1) is PageLoad.Failed }
+        val ready = vm.state.value as MangaReaderUiState.Ready
+        assertTrue(ready.pageLoads[0] is PageLoad.Ready && ready.pageLoads[2] is PageLoad.Ready)
+        assertTrue((ready.pageLoads[1] as PageLoad.Failed).message.isNotBlank())
+        failUrlEnding = null
+        vm.retryPage(1)
+        await("recovered") { (vm.state.value as MangaReaderUiState.Ready).pageLoads.all { it is PageLoad.Ready } }
+    }
+
+    @Test
+    fun failedPagesRetryWhenConnectivityComesBack() {
+        val online = kotlinx.coroutines.flow.MutableStateFlow(true)
+        failUrlEnding = "/2.jpg"
+        val vm = MangaReaderViewModel("p_1", "c1", -1, repo, null, MangaPreferences(context), downloader, null, { true }, online)
+        await("one failed page") { (vm.state.value as? MangaReaderUiState.Ready)?.pageLoads?.get(1) is PageLoad.Failed }
+        failUrlEnding = null
+        online.value = false
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue((vm.state.value as MangaReaderUiState.Ready).pageLoads[1] is PageLoad.Failed)
+        online.value = true
+        await("recovered without a tap") { (vm.state.value as MangaReaderUiState.Ready).pageLoads.all { it is PageLoad.Ready } }
+    }
+
+    @Test
+    fun sessionIsReleasedOnceOnSwitchAndOnClear() {
+        gate[0] = CountDownLatch(1)
+        val vm = vm()
+        await("Ready") { vm.state.value is MangaReaderUiState.Ready }
+        val probe = runBlocking { downloader.open("p_1", "c1", "ch1") }
+        assertEquals(2, RemoteChapterDownloader.holdersForTests("c1"))
+        vm.nextChapter()
+        await("c2") { (vm.state.value as? MangaReaderUiState.Ready)?.chapterId == "c2" }
+        await("vm released c1") { RemoteChapterDownloader.holdersForTests("c1") == 1 }
+        probe.release(); probe.release() // idempotent: the second call must not take anyone else's hold
+        await("c1 stopped") { RemoteChapterDownloader.holdersForTests("c1") == 0 }
+        val probe2 = runBlocking { downloader.open("p_1", "c2", "ch2") }
+        assertEquals(2, RemoteChapterDownloader.holdersForTests("c2"))
+        vm.javaClass.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(vm)
+        await("released on clear") { RemoteChapterDownloader.holdersForTests("c2") == 1 }
+        probe2.release()
+        await("c2 stopped") { RemoteChapterDownloader.holdersForTests("c2") == 0 }
+        gate[0].countDown()
+    }
+
+    @Test
+    fun sessionOutlivesTheLastReaderWhileTheWorkerHoldsIt() {
+        gate[0] = CountDownLatch(1)
+        val worker = Thread { runBlocking { downloader.download("p_1", "c1", "ch1") } }.also { it.start() }
+        await("worker holds") { RemoteChapterDownloader.holdersForTests("c1") == 1 }
+        val reader = runBlocking { downloader.open("p_1", "c1", "ch1") }
+        assertEquals(2, RemoteChapterDownloader.holdersForTests("c1"))
+        reader.release(); reader.release()
+        await("reader left") { RemoteChapterDownloader.holdersForTests("c1") == 1 }
+        gate[0].countDown()
+        worker.join(10_000)
+        await("worker done") { RemoteChapterDownloader.holdersForTests("c1") == 0 }
+    }
+
+    @Test
+    fun resumeOffsetIsSavedAndRestoredOnPlaceholders() {
+        gate[0] = CountDownLatch(1)
+        val vm = vm()
+        await("Ready") { vm.state.value is MangaReaderUiState.Ready }
+        vm.onPosition(1, 0.4f)
+        vm.flush()
+        await("saved") { runBlocking { repo.getReadingProgress("p_1") }?.pageOffset == 0.4f }
+        assertEquals(1, runBlocking { repo.getReadingProgress("p_1") }!!.paragraphIndex)
+        val again = vm()
+        await("Ready again") { again.state.value is MangaReaderUiState.Ready }
+        val r = again.state.value as MangaReaderUiState.Ready
+        assertEquals(1, r.startIndex)
+        assertEquals(0.4f, r.startOffset, 0.001f)
+        assertTrue(r.isPlaceholder(1))
+        gate[0].countDown()
+    }
+
+    @Test
+    fun nextChapterPrefetchWaitsForCompleteAndTheLastPages() {
+        gate[0] = CountDownLatch(1)
+        val vm = vm()
+        await("Ready") { vm.state.value is MangaReaderUiState.Ready }
+        vm.onPosition(2, 0f)
+        Thread.sleep(300)
+        assertTrue(requested.none { it.contains("ch2") })
+        gate[0].countDown()
+        await("c2 fetched") { requested.any { it.contains("ch2") } }
+    }
+
+    @Test
+    fun loadAheadOnlyOnWifiHoldsPrefetchUntilUnmetered() {
+        val prefs = MangaPreferences(context)
+        prefs.view = prefs.view.copy(loadAheadWifiOnly = true)
+        var unmetered = false
+        val vm = vm(unmetered = { unmetered })
+        await("c1 complete") { (vm.state.value as? MangaReaderUiState.Ready)?.pageLoads?.all { it is PageLoad.Ready } == true }
+        vm.onPosition(2, 0f)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(requested.none { it.contains("ch2") })
+        unmetered = true
+        vm.onPosition(2, 0.1f)
+        await("c2 fetched once unmetered") { requested.any { it.contains("ch2") } }
+    }
+
+    @Test
+    fun loadAheadIgnoresMeteredNetworkWhenWifiOnlyIsOff() {
+        val vm = vm(unmetered = { false })
+        await("c1 complete") { (vm.state.value as? MangaReaderUiState.Ready)?.pageLoads?.all { it is PageLoad.Ready } == true }
+        vm.onPosition(2, 0f)
+        await("c2 fetched") { requested.any { it.contains("ch2") } }
+    }
+
+    @Test
     fun failureShowsErrorAndRetrySucceeds() {
-        status.set(500)
+        listFails = true
         val vm = vm()
         await("Error") { vm.state.value is MangaReaderUiState.Error }
         assertTrue((vm.state.value as MangaReaderUiState.Error).canRetry)
-        status.set(200)
+        listFails = false
         vm.retry()
         await("Ready") { vm.state.value is MangaReaderUiState.Ready }
     }

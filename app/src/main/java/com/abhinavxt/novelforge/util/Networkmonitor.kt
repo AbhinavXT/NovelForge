@@ -133,3 +133,8 @@ class NetworkMonitor(context: Context) {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 }
+/** True when the active network is not metered (Wi-Fi, ethernet); false when offline. */
+fun isUnmeteredNetwork(context: Context): Boolean {
+    val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+    return cm.activeNetwork != null && !cm.isActiveNetworkMetered
+}

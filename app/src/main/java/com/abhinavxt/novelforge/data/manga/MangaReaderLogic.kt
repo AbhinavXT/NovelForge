@@ -1,7 +1,6 @@
 package com.abhinavxt.novelforge.data.manga
 
 import com.abhinavxt.novelforge.data.database.MangaPageEntity
-import com.abhinavxt.novelforge.data.model.TapZoneLayout
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -10,6 +9,9 @@ import kotlin.math.roundToInt
 /** How the manga reader lays pages out. Stored by name in NovelEntity.readerMode / MangaPreferences. */
 enum class MangaReaderMode {
     WEBTOON, PAGED_LTR, PAGED_RTL,
+
+    /** One page at a time, swiped top to bottom. */
+    PAGED_VERTICAL,
 
     /** Two-page spread; plain SPREAD is the legacy name and takes its direction from the app default. */
     SPREAD, SPREAD_RTL, SPREAD_LTR;
@@ -78,6 +80,13 @@ fun buildPageRefs(
     val n = chapterNumbers[p.chapterId] ?: return@mapNotNull null
     MangaPageRef(p.chapterId, n, p.pageIndex, p.fileName, max(1, p.width), max(1, p.height))
 }.sortedWith(compareBy({ it.chapterNumber }, { it.pageIndex }))
+
+/** Refs for one remote chapter: pages not Ready yet get a portrait placeholder (no file) so the list is usable at once. */
+fun refsFromLoads(chapterId: String, chapterNumber: Int, loads: List<PageLoad>): List<MangaPageRef> =
+    loads.mapIndexed { i, l ->
+        if (l is PageLoad.Ready) MangaPageRef(chapterId, chapterNumber, i, l.fileName, max(1, l.width), max(1, l.height))
+        else MangaPageRef(chapterId, chapterNumber, i, "", 2, 3)
+    }
 
 /**
  * Flat index of (chapterNumber, pageIndex). A page index past the chapter's end clamps to its last
@@ -195,32 +204,101 @@ fun offsetForSlice(sliceHeights: List<Float>, sliceIndex: Int, scrollOffsetPx: I
 enum class MangaTap { PREVIOUS, NEXT, MENU }
 
 /**
- * Tap zones in thirds. Paged: left/right thirds turn the page (reversed for RTL), webtoon: top/bottom
- * thirds scroll. The middle third toggles the menu. The user's "Off" tap-zone layout turns every tap
- * into a menu toggle.
+ * What a tap at ([xFrac], [yFrac]) (0..1 of the page area) does. The layouts are drawn for a left-to-right
+ * paged reader: [MangaTapLayout.THIRDS] = left third back, right third forward, middle menu;
+ * L_SHAPED = top band and left column back, bottom band and right column forward; KINDLE = a thin menu
+ * band on top, the left third back and everything else forward; EDGE = 20% strips at each side turn,
+ * the rest is the menu; OFF = every tap is the menu.
+ *
+ * [invert] flips the screen coordinates first (horizontal, vertical or both), then RTL modes mirror
+ * horizontally, then the vertical modes (webtoon, vertical pager) transpose the layout so "left/right"
+ * becomes "top/bottom".
  */
 fun mangaTapAction(
     xFrac: Float,
     yFrac: Float,
     mode: MangaReaderMode,
-    layout: TapZoneLayout
+    layout: MangaTapLayout,
+    invert: MangaTapInvert = MangaTapInvert.NONE
 ): MangaTap {
-    if (layout == TapZoneLayout.DISABLED) return MangaTap.MENU
-    return if (mode == MangaReaderMode.WEBTOON) {
-        when {
-            yFrac < 1f / 3f -> MangaTap.PREVIOUS
-            yFrac > 2f / 3f -> MangaTap.NEXT
+    if (layout == MangaTapLayout.OFF) return MangaTap.MENU
+    var x = xFrac.coerceIn(0f, 1f)
+    var y = yFrac.coerceIn(0f, 1f)
+    if (invert == MangaTapInvert.HORIZONTAL || invert == MangaTapInvert.BOTH) x = 1f - x
+    if (invert == MangaTapInvert.VERTICAL || invert == MangaTapInvert.BOTH) y = 1f - y
+    if (mode == MangaReaderMode.PAGED_RTL || mode == MangaReaderMode.SPREAD_RTL) x = 1f - x
+    if (mode == MangaReaderMode.WEBTOON || mode == MangaReaderMode.PAGED_VERTICAL) { val t = x; x = y; y = t }
+    val third = 1f / 3f
+    return when (layout) {
+        MangaTapLayout.THIRDS -> when {
+            x < third -> MangaTap.PREVIOUS
+            x > 2 * third -> MangaTap.NEXT
             else -> MangaTap.MENU
         }
-    } else {
-        val rtl = mode == MangaReaderMode.PAGED_RTL || mode == MangaReaderMode.SPREAD_RTL
-        when {
-            xFrac < 1f / 3f -> if (rtl) MangaTap.NEXT else MangaTap.PREVIOUS
-            xFrac > 2f / 3f -> if (rtl) MangaTap.PREVIOUS else MangaTap.NEXT
+        MangaTapLayout.L_SHAPED -> when {
+            y < third -> MangaTap.PREVIOUS
+            y > 2 * third -> MangaTap.NEXT
+            x < third -> MangaTap.PREVIOUS
+            x > 2 * third -> MangaTap.NEXT
             else -> MangaTap.MENU
         }
+        MangaTapLayout.KINDLE -> when {
+            y < KINDLE_MENU_BAND -> MangaTap.MENU
+            x < third -> MangaTap.PREVIOUS
+            else -> MangaTap.NEXT
+        }
+        MangaTapLayout.EDGE -> when {
+            x < EDGE_STRIP -> MangaTap.PREVIOUS
+            x > 1f - EDGE_STRIP -> MangaTap.NEXT
+            else -> MangaTap.MENU
+        }
+        MangaTapLayout.OFF -> MangaTap.MENU
     }
 }
+
+private const val KINDLE_MENU_BAND = 0.25f
+private const val EDGE_STRIP = 0.2f
+
+/** Volume-up goes back and volume-down forward, swapped when [invert] is on. */
+fun volumeKeyForward(down: Boolean, invert: Boolean): Boolean = down != invert
+
+// ───────────── Webtoon auto-detect ─────────────
+
+/** A median page taller than this many widths marks a series as a long strip. */
+const val WEBTOON_ASPECT = 1.8f
+
+/** Ready pages needed before the rule is applied (earlier pages of a chapter may be a title card). */
+const val AUTO_DETECT_MIN_PAGES = 3
+
+/** Median of height/width over [pages]; null when there are none. Even counts average the middle two. */
+fun medianAspect(pages: List<MangaPageRef>): Float? {
+    val ratios = pages.filter { it.width > 0 && it.height > 0 }.map { it.height.toFloat() / it.width }.sorted()
+    if (ratios.isEmpty()) return null
+    val mid = ratios.size / 2
+    return if (ratios.size % 2 == 1) ratios[mid] else (ratios[mid - 1] + ratios[mid]) / 2f
+}
+
+enum class AutoDetect { WAIT, KEEP, WEBTOON }
+
+/**
+ * One-shot decision for a series. [WAIT] = not enough pages yet (call again as more load); [KEEP] = leave the
+ * mode alone (the user chose one, a mode is already stored, the rule ran before, or the pages are not tall);
+ * [WEBTOON] = switch. [allReady] means no more pages are coming, so fewer than [AUTO_DETECT_MIN_PAGES] suffice.
+ */
+fun autoDetectMode(
+    userChose: Boolean,
+    alreadyDecided: Boolean,
+    storedMode: String?,
+    readyPages: List<MangaPageRef>,
+    allReady: Boolean
+): AutoDetect {
+    if (userChose || alreadyDecided || storedMode != null) return AutoDetect.KEEP
+    if (readyPages.size < AUTO_DETECT_MIN_PAGES && !(allReady && readyPages.isNotEmpty())) return AutoDetect.WAIT
+    val median = medianAspect(readyPages.take(AUTO_DETECT_SAMPLE)) ?: return AutoDetect.WAIT
+    return if (median > WEBTOON_ASPECT) AutoDetect.WEBTOON else AutoDetect.KEEP
+}
+
+private const val AUTO_DETECT_SAMPLE = 20
 
 /** True when a first tap acts at once on release: only page turns / scrolls, and only at 1x. */
 fun tapActsImmediately(action: MangaTap, zoomed: Boolean): Boolean = !zoomed && action != MangaTap.MENU
@@ -401,3 +479,126 @@ fun fitSize(boxW: Float, boxH: Float, aspect: Float): Pair<Float, Float> {
  */
 fun webtoonZoomConsumes(pressedPointers: Int, panX: Float, panY: Float): Boolean =
     pressedPointers >= 2 || kotlin.math.abs(panX) > 2f * kotlin.math.abs(panY)
+
+
+// ───────────── Chapter transitions (remote books) ─────────────
+
+/** Which end of a chapter a transition card sits at. */
+enum class TransitionSide { PREVIOUS, NEXT }
+
+/** What a transition card shows: the chapter being left and the one it leads to ([toNumber] null = none). */
+data class ChapterTransition(
+    val side: TransitionSide,
+    val fromNumber: Int,
+    val toNumber: Int?,
+    /** Chapters missing between the two numbers (0 when consecutive or when there is no target). */
+    val gap: Int,
+    /** True while no chapter numbers are known, so "no neighbour" cannot be claimed yet. */
+    val unknown: Boolean = false
+)
+
+/** Chapters missing between [from] and [to]: the numbers strictly between them. */
+fun chapterGap(from: Int, to: Int): Int = max(0, kotlin.math.abs(to - from) - 1)
+
+/** The transition card for [side] of chapter [current], looking the neighbour up in all chapter [numbers]. */
+fun chapterTransition(side: TransitionSide, current: Int, numbers: Collection<Int>): ChapterTransition {
+    val other = if (side == TransitionSide.NEXT) numbers.filter { it > current }.minOrNull()
+    else numbers.filter { it < current }.maxOrNull()
+    return ChapterTransition(side, current, other, other?.let { chapterGap(current, it) } ?: 0, unknown = numbers.isEmpty())
+}
+
+/** One list item of a webtoon strip: a slice of a page, or a transition card ([pageIndex] = -1). */
+data class StripSlot(val pageIndex: Int, val sliceIndex: Int, val transition: TransitionSide? = null) {
+    val isTransition: Boolean get() = transition != null
+}
+
+/** Slots for pages with [sliceCounts] slices each, with optional transition cards before and after. */
+fun buildStripSlots(sliceCounts: List<Int>, previousCard: Boolean, nextCard: Boolean): List<StripSlot> {
+    val out = ArrayList<StripSlot>()
+    if (previousCard) out.add(StripSlot(-1, 0, TransitionSide.PREVIOUS))
+    sliceCounts.forEachIndexed { p, n -> for (s in 0 until max(1, n)) out.add(StripSlot(p, s)) }
+    if (nextCard) out.add(StripSlot(-1, 0, TransitionSide.NEXT))
+    return out
+}
+
+/**
+ * The page a list position counts as: a page slot is its page, the previous card is the first page and the
+ * next card the last, so a transition never produces a page index of its own. -1 for an empty strip.
+ */
+fun pageForSlot(slots: List<StripSlot>, item: Int, pageCount: Int): Int {
+    val slot = slots.getOrNull(item) ?: return if (pageCount > 0) pageCount - 1 else -1
+    return when (slot.transition) {
+        null -> slot.pageIndex
+        TransitionSide.PREVIOUS -> 0
+        TransitionSide.NEXT -> pageCount - 1
+    }
+}
+
+/** First list item of each page (-1 when a page has no slot). */
+fun firstSlotOfPages(slots: List<StripSlot>, pageCount: Int): IntArray =
+    IntArray(pageCount) { -1 }.also { arr ->
+        slots.forEachIndexed { i, s -> if (!s.isTransition && s.pageIndex in arr.indices && arr[s.pageIndex] < 0) arr[s.pageIndex] = i }
+    }
+
+/** A pager page: a spread ([spread] index) or a transition card. */
+data class PagerSlot(val spread: Int, val transition: TransitionSide? = null)
+
+/** Pager page count including the cards. */
+fun pagerPageCount(spreadCount: Int, previousCard: Boolean, nextCard: Boolean): Int =
+    spreadCount + (if (previousCard) 1 else 0) + (if (nextCard) 1 else 0)
+
+/** What pager page [page] shows; spread indices skip the previous card. */
+fun pagerSlot(page: Int, spreadCount: Int, previousCard: Boolean): PagerSlot {
+    val lead = if (previousCard) 1 else 0
+    return when {
+        previousCard && page == 0 -> PagerSlot(-1, TransitionSide.PREVIOUS)
+        page - lead >= spreadCount -> PagerSlot(-1, TransitionSide.NEXT)
+        else -> PagerSlot(page - lead)
+    }
+}
+
+/** Pager page that shows spread [spread]. */
+fun pagerPageOfSpread(spread: Int, previousCard: Boolean): Int = spread + if (previousCard) 1 else 0
+
+/**
+ * Whether the saved scroll offset should be applied now (webtoon): once, when the page the reader opened on
+ * turns Ready after it was a placeholder (its height just changed), and only if the user has not moved yet.
+ */
+fun shouldReapplyOffset(wasReady: Boolean, isReady: Boolean, offset: Float, userMoved: Boolean): Boolean =
+    !wasReady && isReady && offset > 0.001f && !userMoved
+
+/**
+ * Pixel size to decode a page (or slice) shown at the screen width (fit width): twice the width, height in
+ * proportion, scaled down together (aspect kept) so neither side exceeds [MAX_DECODE_SIDE].
+ */
+fun fitWidthDecodeSize(srcWidth: Int, srcHeight: Int, screenWidthPx: Int): Pair<Int, Int> {
+    var w = max(1, screenWidthPx * 2).toLong()
+    var h = max(1L, srcHeight.toLong() * w / max(1, srcWidth))
+    val big = max(w, h)
+    if (big > MAX_DECODE_SIDE) {
+        h = max(1L, h * MAX_DECODE_SIDE / big)
+        w = max(1L, w * MAX_DECODE_SIDE / big)
+    }
+    return w.toInt() to h.toInt()
+}
+
+/** What a side-zone tap does on a fit-width page that scrolls vertically inside its pager page. */
+enum class ScrollTapAction { SCROLL, TURN }
+
+/**
+ * A forward tap scrolls while the page has more below, a backward tap while it has more above; only at the
+ * edge does the tap turn the page. [value] and [maxValue] are the scroll position and its range in pixels.
+ */
+fun scrollTapAction(forward: Boolean, value: Int, maxValue: Int): ScrollTapAction =
+    if (forward) { if (value < maxValue) ScrollTapAction.SCROLL else ScrollTapAction.TURN }
+    else { if (value > 0) ScrollTapAction.SCROLL else ScrollTapAction.TURN }
+
+/** Scroll distance of one such tap: most of the viewport, keeping a little overlap. */
+fun scrollTapDistance(viewportPx: Int): Float = viewportPx * 0.85f
+/** True when a page shown at the screen width is taller than the viewport and so needs vertical scrolling. */
+fun fitWidthOverflows(srcWidth: Int, srcHeight: Int, screenWidthPx: Int, screenHeightPx: Int): Boolean =
+    srcWidth > 0 && screenWidthPx.toLong() * srcHeight > screenHeightPx.toLong() * srcWidth
+
+/** True when connectivity has just come back ([wasOnline] false, now true) and some page failed: retry them once. */
+fun shouldRetryOnReconnect(wasOnline: Boolean?, online: Boolean, loads: List<PageLoad>): Boolean =
+    wasOnline == false && online && loads.any { it is PageLoad.Failed }

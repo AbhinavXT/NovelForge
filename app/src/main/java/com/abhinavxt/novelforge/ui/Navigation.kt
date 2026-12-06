@@ -57,9 +57,17 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.MenuBook
     ) {
         fun createRoute(novelId: String, novelUrl: String): String {
-            val encoded = URLEncoder.encode(novelUrl, "UTF-8")
+            // An empty path segment matches no route (and crashes navigate), e.g. a library book
+            // whose source plugin was uninstalled has no URL; send a placeholder instead.
+            val encoded = if (novelUrl.isEmpty()) NO_URL else URLEncoder.encode(novelUrl, "UTF-8")
             return "detail/$novelId/$encoded"
         }
+
+        /** Route placeholder for "no URL"; never produced by URLEncoder for a real URL. */
+        const val NO_URL = "_"
+
+        fun decodeUrl(arg: String): String =
+            if (arg == NO_URL) "" else URLDecoder.decode(arg, "UTF-8")
     }
 
     object Reader : Screen(
@@ -619,9 +627,8 @@ fun NavigationHost(
                         com.abhinavxt.novelforge.ui.components.LocalNavAnimatedVisibilityScope provides this@composable
                     ) {
                         val novelId = backStackEntry.arguments?.getString("novelId")!!
-                        val novelUrl = URLDecoder.decode(
-                            backStackEntry.arguments?.getString("novelUrl")!!,
-                            "UTF-8"
+                        val novelUrl = Screen.Detail.decodeUrl(
+                            backStackEntry.arguments?.getString("novelUrl")!!
                         )
 
                         NovelDetailScreen(

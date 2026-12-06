@@ -15,9 +15,11 @@ import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -39,6 +41,11 @@ import java.util.concurrent.atomic.AtomicLong
 /** Result of one image request. The body is in the destination file when [status] is 2xx. */
 class ImageResult(val status: Int, val retryAfterSeconds: Long? = null)
 
+/** Coroutine-context element an [ImageHttp] may use to report `(bytesSoFar, contentLength or null)`. */
+class PageProgress(val report: (Long, Long?) -> Unit) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<PageProgress>
+}
+
 /** Transport for page images; the app backs it with the plugin OkHttp client, tests with a stub. */
 fun interface ImageHttp {
     /** Writes the body to [dest] (at most [maxBytes], else throws IOException) and returns the status. */
@@ -59,14 +66,15 @@ class OkHttpImageHttp(private val client: () -> OkHttpClient) : ImageHttp {
         return coroutineScope {
             val watcher = launch { try { awaitCancellation() } finally { call.cancel() } }
             try {
-                call.execute().use { response -> readResponse(response, dest, maxBytes) }
+                val progress = currentCoroutineContext()[PageProgress]
+                call.execute().use { response -> readResponse(response, dest, maxBytes, progress) }
             } finally {
                 watcher.cancel()
             }
         }
     }
 
-    private fun readResponse(response: okhttp3.Response, dest: File, maxBytes: Long): ImageResult {
+    private fun readResponse(response: okhttp3.Response, dest: File, maxBytes: Long, progress: PageProgress?): ImageResult {
         val body = response.body
         if (!response.isSuccessful || body == null) {
             return ImageResult(response.code, response.header("Retry-After")?.trim()?.toLongOrNull())
@@ -82,6 +90,7 @@ class OkHttpImageHttp(private val client: () -> OkHttpClient) : ImageHttp {
                     total += n
                     if (total > maxBytes) throw IOException("page larger than ${maxBytes / 1024 / 1024} MB")
                     out.write(buf, 0, n)
+                    progress?.report(total, body.contentLength().takeIf { it > 0 })
                 }
             }
         }
@@ -90,37 +99,58 @@ class OkHttpImageHttp(private val client: () -> OkHttpClient) : ImageHttp {
 }
 
 /**
- * Downloads a plugin manga chapter into the local comic layout so the reader treats it like
- * an imported one: `filesDir/manga/<novelId>/r/<chapterKey>/<0001>.<ext>`, one [MangaPageEntity]
+ * Fetches plugin manga chapters into the local comic layout so the reader treats them like
+ * imported ones: `filesDir/manga/<novelId>/r/<chapterKey>/<0001>.<ext>`, one [MangaPageEntity]
  * per page (fileName relative to the book dir), chapter flagged downloaded with `content = null`.
- * Everything lands in `manga/.staging/<uuid>` first; rows and flag are written only once every
- * page is on disk, so a chapter is either complete or absent.
+ * The work is done by one process-wide [ChapterSession] per chapter; the reader ([open]), the
+ * worker ([download]) and [delete] all share it. Rows and flag are written only once every page
+ * is on disk, so a chapter is either complete or absent.
  */
 class RemoteChapterDownloader(
     private val filesDir: File,
-    private val database: AppDatabase,
-    private val sourceFor: (novelId: String) -> Source? = SourceManager::getSourceFromNovelId,
-    private val http: ImageHttp = OkHttpImageHttp { PluginManager.imageClient },
-    private val imageSize: (File) -> Pair<Int, Int>? = ::decodeBounds,
-    private val maxPageBytes: Long = MAX_PAGE_BYTES,
-    private val maxChapterBytes: Long = MAX_CHAPTER_BYTES,
-    private val freeSpace: () -> Long = { filesDir.usableSpace },
-    private val pause: suspend (Long) -> Unit = { delay(it) },
+    internal val database: AppDatabase,
+    internal val sourceFor: (novelId: String) -> Source? = SourceManager::getSourceFromNovelId,
+    internal val http: ImageHttp = OkHttpImageHttp { PluginManager.imageClient },
+    internal val imageSize: (File) -> Pair<Int, Int>? = ::decodeBounds,
+    internal val maxPageBytes: Long = MAX_PAGE_BYTES,
+    internal val maxChapterBytes: Long = MAX_CHAPTER_BYTES,
+    internal val freeSpace: () -> Long = { filesDir.usableSpace },
+    internal val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
     constructor(context: Context) : this(context.filesDir, AppDatabase.getDatabase(context))
 
     /** [error] is a short user-facing reason when [ok] is false. */
     class Outcome(val ok: Boolean, val error: String? = null)
 
-    private val pageDao = database.mangaPageDao()
-    private val chapterDao = database.chapterDao()
-
-    private class Expired : Exception()
-    private class PageFailure(message: String) : Exception(message)
+    internal val pageDao = database.mangaPageDao()
+    internal val chapterDao = database.chapterDao()
 
     /**
-     * Downloads the chapter unless it is already complete. Concurrent calls for the same chapter
-     * run one after the other, so the second finds it done. Never throws except for cancellation.
+     * Opens (or attaches to) the chapter's session for the reader. The page list is exposed as soon
+     * as it resolves. The caller must call [ChapterSession.release] once; when the last holder
+     * leaves mid-chapter, fetching stops. A chapter already downloaded gets a finished session.
+     */
+    suspend fun open(novelId: String, chapterId: String, chapterUrl: String): ChapterSession {
+        var handle: ChapterSession? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                if (chapterDao.isDownloaded(chapterId) == true) {
+                    val rows = pageDao.pagesForChapter(chapterId)
+                    if (rows.isNotEmpty()) return@withContext ChapterSession.completed(this@RemoteChapterDownloader, novelId, chapterId, rows)
+                }
+                acquire(this@RemoteChapterDownloader, filesDir, novelId, chapterId, chapterUrl, reader = true)
+                    .newHandle().also { handle = it }
+            }
+        } catch (e: CancellationException) {
+            // Cancelled as withContext returned: the caller never gets the session, so give the hold back.
+            handle?.release()
+            throw e
+        }
+    }
+
+    /**
+     * Downloads the chapter unless it is already complete, attaching to a running session (a reader's)
+     * instead of waiting for it. Never throws except for cancellation.
      */
     suspend fun download(
         novelId: String,
@@ -128,191 +158,137 @@ class RemoteChapterDownloader(
         chapterUrl: String,
         onProgress: ((done: Int, total: Int) -> Unit)? = null
     ): Outcome =
-        withChapterLock(chapterId) {
-            withContext(Dispatchers.IO) {
-                if (chapterDao.isDownloaded(chapterId) == true && pageDao.pagesForChapter(chapterId).isNotEmpty()) {
-                    return@withContext Outcome(true)
-                }
-                enter(filesDir)
-                try {
-                    fetchChapter(novelId, chapterId, chapterUrl, onProgress)
-                    Outcome(true)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Logger.e(TAG, "Chapter download failed", e)
-                    Outcome(false, e.message ?: "Download failed")
-                } finally {
-                    leave()
+        withContext(Dispatchers.IO) {
+            if (chapterDao.isDownloaded(chapterId) == true && pageDao.pagesForChapter(chapterId).isNotEmpty()) {
+                return@withContext Outcome(true)
+            }
+            var session: ChapterSession? = null
+            val listener: ((Int, Int) -> Unit)? = onProgress?.let { cb -> { done: Int, total: Int -> cb(done, total) } }
+            try {
+                session = acquire(this@RemoteChapterDownloader, filesDir, novelId, chapterId, chapterUrl, reader = false)
+                if (session.status.value == SessionStatus.INCOMPLETE || session.status.value == SessionStatus.FAILED) session.retry()
+                listener?.let { session.addListener(it) }
+                val status = session.await()
+                if (status == SessionStatus.COMPLETE) Outcome(true) else Outcome(false, session.error ?: "Download failed")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e(TAG, "Chapter download failed", e)
+                Outcome(false, e.message ?: "Download failed")
+            } finally {
+                if (session != null) {
+                    listener?.let { session.removeListener(it) }
+                    withContext(NonCancellable) { detach(session) }
                 }
             }
         }
 
-    /** Removes rows, files and the downloaded flag of one chapter. */
+    /** Cancels and joins any live session, then removes rows, files and the downloaded flag of one chapter. */
     suspend fun delete(novelId: String, chapterId: String) {
-        withChapterLock(chapterId) {
-            withContext(Dispatchers.IO + NonCancellable) {
+        withContext(Dispatchers.IO + NonCancellable) {
+            // Claim the slot (a closing placeholder when no session exists) so an open() waits until the files are gone.
+            var claimed: ChapterSession
+            while (true) {
+                var wait: ChapterSession? = null
+                claimed = synchronized(sessions) {
+                    val ex = sessions[chapterId]
+                    if (ex != null && ex.closing) { wait = ex; ex }
+                    else (ex ?: ChapterSession(this@RemoteChapterDownloader, novelId, chapterId, "").also { sessions[chapterId] = it })
+                        .also { it.closing = true }
+                }
+                val w = wait ?: break
+                w.closed.await()
+            }
+            try {
+                claimed.stop(removeFiles = true)
+                claimed.markDeleted()
                 database.withTransaction {
                     pageDao.deleteForChapter(chapterId)
                     chapterDao.deleteDownload(chapterId)
                 }
                 chapterDir(novelId, chapterId).deleteRecursively()
-                // Succeeds only when empty: drop the "r" folder and the book folder once the last chapter is gone.
-                File(MangaPaths.dirFor(filesDir, novelId), "r").delete()
-                MangaPaths.dirFor(filesDir, novelId).delete()
+                pruneBookDirs(novelId)
+            } finally {
+                synchronized(sessions) { sessions.remove(chapterId, claimed) }
+                claimed.closed.complete(Unit)
             }
         }
     }
 
-    private fun chapterDir(novelId: String, chapterId: String) =
+    internal fun chapterDir(novelId: String, chapterId: String) =
         File(File(MangaPaths.dirFor(filesDir, novelId), "r"), chapterKey(chapterId))
 
-    private suspend fun fetchChapter(
-        novelId: String,
-        chapterId: String,
-        chapterUrl: String,
-        onProgress: ((Int, Int) -> Unit)?
-    ) {
-        val source = sourceFor(novelId) as? PageSource ?: throw PageFailure("This source does not provide comic pages")
-        var requests = source.getChapterPages(chapterUrl) ?: throw PageFailure("No pages found for this chapter")
-        if (requests.isEmpty()) throw PageFailure("No pages found for this chapter")
-        val staging = File(remoteStagingRoot(filesDir), UUID.randomUUID().toString())
-        val finalDir = chapterDir(novelId, chapterId)
-        var committed = false
-        var placed = false
-        try {
-            staging.mkdirs()
-            val files = arrayOfNulls<String>(requests.size) // file name inside staging, set once a page is done
-            val sizes = arrayOfNulls<Pair<Int, Int>>(requests.size)
-            var reResolved = false
-            val total = AtomicLong()
-            val done = java.util.concurrent.atomic.AtomicInteger()
-            onProgress?.invoke(0, requests.size)
-            while (true) {
-                val expired = AtomicBoolean(false)
-                val gate = Semaphore(PARALLEL)
-                val pending = files.indices.filter { files[it] == null }
-                // A non-expiry failure throws out of the scope and cancels the sibling downloads.
-                coroutineScope {
-                    pending.map { i ->
-                        async {
-                            gate.withPermit {
-                                if (expired.get()) return@withPermit
-                                try {
-                                    val (name, size) = fetchPage(requests[i], i, staging, total)
-                                    sizes[i] = size
-                                    files[i] = name
-                                    onProgress?.invoke(done.incrementAndGet(), requests.size)
-                                } catch (e: Expired) {
-                                    expired.set(true)
-                                }
-                            }
-                        }
-                    }.awaitAll()
-                }
-                if (!expired.get()) break
-                if (reResolved) throw PageFailure("Page links expired again")
-                reResolved = true
-                // Image links are short-lived: ask the plugin for fresh ones and carry on from the failed pages.
-                val fresh = source.getChapterPages(chapterUrl)
-                if (fresh == null || fresh.size != requests.size) throw PageFailure("Page links expired")
-                requests = fresh
-            }
-
-            finalDir.deleteRecursively()
-            finalDir.parentFile!!.mkdirs()
-            if (!staging.renameTo(finalDir)) throw IOException("Could not store the chapter")
-            placed = true
-            val rel = "r/${chapterKey(chapterId)}"
-            val rows = files.indices.map { i ->
-                MangaPageEntity(chapterId, i, novelId, "$rel/${files[i]}", sizes[i]!!.first, sizes[i]!!.second)
-            }
-            // Commit and flag together: a cancellation after commit must not delete the files.
-            withContext(NonCancellable) {
-                database.withTransaction {
-                    pageDao.deleteForChapter(chapterId)
-                    pageDao.insertAll(rows)
-                    chapterDao.updateDownloadStatus(chapterId, true, null, System.currentTimeMillis())
-                }
-                committed = true
-            }
-        } finally {
-            if (!committed) {
-                withContext(NonCancellable) {
-                    staging.deleteRecursively()
-                    if (placed) finalDir.deleteRecursively()
-                }
-            }
-            // Only succeed when empty, so another download or an import in flight keeps its folder.
-            remoteStagingRoot(filesDir).delete()
-            File(filesDir, "manga/.staging").delete()
-        }
-    }
-
-    /** Downloads one page into [staging]; returns its final file name and pixel size. */
-    private suspend fun fetchPage(request: PageRequest, index: Int, staging: File, total: AtomicLong): Pair<String, Pair<Int, Int>> {
-        val part = File(staging, "%04d.part".format(index + 1))
-        if (freeSpace() < STORAGE_RESERVE_BYTES + maxPageBytes) throw PageFailure("Not enough free storage")
-        var result = http.fetch(request, part, maxPageBytes)
-        if (result.status == 429) {
-            pause((result.retryAfterSeconds ?: 5).coerceIn(1, 30) * 1000)
-            result = http.fetch(request, part, maxPageBytes)
-        }
-        when (result.status) {
-            in 200..299 -> Unit
-            403, 404, 410 -> throw Expired()
-            else -> throw PageFailure("Page ${index + 1} failed (HTTP ${result.status})")
-        }
-        if (total.addAndGet(part.length()) > maxChapterBytes) throw PageFailure("Chapter is too large")
-        if (part.length() > maxPageBytes) throw PageFailure("Page ${index + 1} is too large")
-        val ext = sniffExtension(part) ?: throw PageFailure("Page ${index + 1} is not a supported image")
-        val size = imageSize(part)?.takeIf { it.first > 0 && it.second > 0 }
-            ?: throw PageFailure("Page ${index + 1} could not be read as an image")
-        val name = "%04d.%s".format(index + 1, ext)
-        if (!part.renameTo(File(staging, name))) throw IOException("Could not store page ${index + 1}")
-        return name to size
+    /** Succeeds only when empty: drops the "r" folder and the book folder once the last chapter is gone. */
+    internal fun pruneBookDirs(novelId: String) {
+        File(MangaPaths.dirFor(filesDir, novelId), "r").delete()
+        MangaPaths.dirFor(filesDir, novelId).delete()
     }
 
     companion object {
         private const val TAG = "RemoteChapterDownloader"
-        private const val PARALLEL = 3
         const val MAX_PAGE_BYTES = 25L * 1024 * 1024
         const val MAX_CHAPTER_BYTES = 500L * 1024 * 1024
         /** Free space that must remain after a page, so the device is never filled to the brim. */
         const val STORAGE_RESERVE_BYTES = 100L * 1024 * 1024
         const val CALL_TIMEOUT_SECONDS = 120L
 
-        // Process-wide, so the reader, the worker and delete() never touch one chapter at once
-        // whichever instance they use. Entries are removed when no caller holds or awaits them.
-        private class LockEntry { val mutex = Mutex(); var refs = 0 }
-        private val locks = HashMap<String, LockEntry>()
+        internal const val PARALLEL = 3
 
-        /** Tests share this static map; a download left running by one test must not block the next. */
-        internal fun resetLocksForTests() = synchronized(locks) { locks.clear() }
-
-        private suspend fun <T> withChapterLock(chapterId: String, block: suspend () -> T): T {
-            val entry = synchronized(locks) { locks.getOrPut(chapterId) { LockEntry() }.also { it.refs++ } }
-            try {
-                return entry.mutex.withLock { block() }
-            } finally {
-                synchronized(locks) { if (--entry.refs == 0) locks.remove(chapterId, entry) }
-            }
-        }
-
-        // Leftover staging from a killed process is swept once, before the first download of this process.
-        private val stagingLock = Any()
+        // Process-wide, so the reader, the worker and delete() share one session per chapter
+        // whichever downloader instance they use. Guarded by its own monitor.
+        private val sessions = HashMap<String, ChapterSession>()
+        private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val sweepLock = Mutex()
         private var swept = false
-        private var active = 0
 
-        private fun enter(filesDir: File) = synchronized(stagingLock) {
-            if (!swept && active == 0) {
-                swept = true
-                sweepStaging(filesDir)
-            }
-            active++
+        /** Tests share this static state; a session left running by one test must not leak into the next. */
+        internal fun resetLocksForTests() {
+            val live = synchronized(sessions) { sessions.values.toList().also { sessions.clear() } }
+            runBlocking { live.forEach { it.stop(removeFiles = false) } }
+            swept = false
         }
 
-        private fun leave() = synchronized(stagingLock) { active-- }
+        /** Readers and workers currently holding the chapter's session; 0 when none is open. */
+        internal fun holdersForTests(chapterId: String): Int = synchronized(sessions) { sessions[chapterId]?.holders ?: 0 }
+
+        private suspend fun acquire(
+            d: RemoteChapterDownloader, filesDir: File, novelId: String, chapterId: String, chapterUrl: String, reader: Boolean
+        ): ChapterSession {
+            sweepLock.withLock {
+                // Leftovers of a killed process are swept once, before the first session of this one writes.
+                if (!swept && synchronized(sessions) { sessions.isEmpty() }) {
+                    withContext(Dispatchers.IO) { sweepStaging(filesDir); sweepOrphans(filesDir, d.pageDao.chapterIdsWithPages()) }
+                    swept = true
+                }
+            }
+            while (true) {
+                var created: ChapterSession? = null
+                var closing: ChapterSession? = null
+                val found = synchronized(sessions) {
+                    val ex = sessions[chapterId]
+                    when {
+                        ex == null -> ChapterSession(d, novelId, chapterId, chapterUrl).also { created = it; sessions[chapterId] = it }
+                        ex.closing -> { closing = ex; null }
+                        else -> ex
+                    }?.also { it.holders++; if (reader) it.readerSeen = true }
+                }
+                closing?.let { it.closed.await(); return@let }
+                if (found != null) { created?.start(); return found }
+            }
+        }
+
+        /** Drops one holder; the last one stops the session (a worker-held session continues until the worker leaves). */
+        internal suspend fun detach(s: ChapterSession) {
+            val last = synchronized(sessions) { if (s.closing) false else (--s.holders == 0).also { if (it) s.closing = true } }
+            if (!last) return
+            withContext(NonCancellable) {
+                s.stop(removeFiles = false)
+                synchronized(sessions) { sessions.remove(s.chapterId, s) }
+                s.closed.complete(Unit)
+            }
+        }
+
+        internal fun releaseAsync(s: ChapterSession) { cleanupScope.launch { detach(s) } }
 
         internal fun remoteStagingRoot(filesDir: File) = File(filesDir, "manga/.staging/remote")
 
@@ -321,6 +297,17 @@ class RemoteChapterDownloader(
             MangaImporter.cleanStaleStaging(remoteStagingRoot(filesDir), System.currentTimeMillis(), -1)
             remoteStagingRoot(filesDir).delete()
             File(filesDir, "manga/.staging").delete()
+        }
+
+        /** Deletes `r/<key>` dirs whose chapter has no committed rows (partial pages of an earlier process). */
+        internal fun sweepOrphans(filesDir: File, chapterIdsWithPages: List<String>) {
+            val keep = chapterIdsWithPages.map { chapterKey(it) }.toSet()
+            MangaPaths.root(filesDir).listFiles { f -> f.isDirectory && !f.name.startsWith(".") }?.forEach { book ->
+                val r = File(book, "r")
+                r.listFiles { f -> f.isDirectory && f.name !in keep }?.forEach { it.deleteRecursively() }
+                r.delete()
+                book.delete()
+            }
         }
 
         /** First 12 hex of sha1(chapterId): ids with odd characters never become paths. */
@@ -344,7 +331,7 @@ class RemoteChapterDownloader(
             }
         }
 
-        private fun decodeBounds(file: File): Pair<Int, Int>? {
+        internal fun decodeBounds(file: File): Pair<Int, Int>? {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, o)
             return if (o.outWidth > 0 && o.outHeight > 0) o.outWidth to o.outHeight else null
