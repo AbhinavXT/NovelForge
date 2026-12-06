@@ -37,6 +37,7 @@ import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.util.Logger
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.abhinavxt.novelforge.data.source.net.BrowserCheck
 import com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor
 import com.abhinavxt.novelforge.data.source.net.USER_AGENT
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +59,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.CountDownLatch
 import java.net.URI
 
 /** A plugin on disk. Persisted as JSON — keep field names stable. */
@@ -1237,8 +1240,18 @@ private fun readLimited(body: okhttp3.ResponseBody, limit: Long): String {
  * fetch() for plugins, on the shared source client (retries, timeouts,
  * pooling) plus CloudflareInterceptor: when a response is a Cloudflare
  * challenge, a hidden WebView solves it and the request is replayed.
+ *
+ * The call is enqueued and awaited rather than executed on the plugin's
+ * thread: a blocking socket read ignores Thread.interrupt(), so a cancelled
+ * search would otherwise keep its thread until the read timed out (30 s, per
+ * retry). Interrupting the wait cancels the call. Plugin calls get their own
+ * dispatcher so they never queue behind cover and page image loads.
  */
-private class OkHttpPluginHttp(private val client: okhttp3.OkHttpClient) : PluginHttp {
+private class OkHttpPluginHttp(client: okhttp3.OkHttpClient) : PluginHttp {
+
+    private val client: okhttp3.OkHttpClient = client.newBuilder()
+        .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 8 })
+        .build()
 
     override fun execute(request: PluginRequest): PluginResponse {
         val url = request.url.toHttpUrlOrNull() ?: throw IOException("invalid URL: ${request.url}")
@@ -1247,6 +1260,7 @@ private class OkHttpPluginHttp(private val client: okhttp3.OkHttpClient) : Plugi
         if (request.headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
             builder.header("User-Agent", DEFAULT_USER_AGENT)
         }
+        BrowserCheck.current()?.let { builder.tag(BrowserCheck.Probe::class.java, it) }
 
         val method = request.method
         val body = if (method == "GET" || method == "HEAD") null else {
@@ -1257,17 +1271,50 @@ private class OkHttpPluginHttp(private val client: okhttp3.OkHttpClient) : Plugi
         }
         builder.method(method, body)
 
-        client.newCall(builder.build()).execute().use { response ->
-            val text = response.body?.let { readLimited(it, MAX_BODY_BYTES) } ?: ""
-            return PluginResponse(
-                status = response.code,
-                url = response.request.url.toString(),
-                body = text,
-                headers = response.headers.names().associate { name ->
-                    name.lowercase() to response.headers.values(name).joinToString(", ")
-                },
-            )
+        val call = client.newCall(builder.build())
+        val done = CountDownLatch(1)
+        var result: PluginResponse? = null
+        var failure: IOException? = null
+        call.enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: IOException) {
+                failure = e
+                done.countDown()
+            }
+
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                try {
+                    response.use { result = toPluginResponse(it) }
+                } catch (e: IOException) {
+                    failure = e
+                } catch (e: RuntimeException) {
+                    failure = IOException(e.message ?: e.javaClass.simpleName, e)
+                } finally {
+                    done.countDown()
+                }
+            }
+        })
+        try {
+            done.await()
+        } catch (e: InterruptedException) {
+            call.cancel()
+            Thread.currentThread().interrupt()
+            throw InterruptedIOException("Canceled")
         }
+        // The latch's countDown/await pair publishes result and failure to this thread.
+        failure?.let { throw it }
+        return result ?: throw IOException("no response")
+    }
+
+    private fun toPluginResponse(response: okhttp3.Response): PluginResponse {
+        val text = response.body?.let { readLimited(it, MAX_BODY_BYTES) } ?: ""
+        return PluginResponse(
+            status = response.code,
+            url = response.request.url.toString(),
+            body = text,
+            headers = response.headers.names().associate { name ->
+                name.lowercase() to response.headers.values(name).joinToString(", ")
+            },
+        )
     }
 
     private companion object {

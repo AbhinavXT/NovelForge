@@ -553,6 +553,9 @@ private class Bridge(
             return networkError(cx, "fetch $url: ${e.message ?: "timed out"}")
         } catch (e: IOException) {
             return networkError(cx, "fetch $url: ${e.message ?: e.javaClass.simpleName}")
+        } catch (e: InterruptedException) {
+            // A checked exception Rhino cannot pass through (it fails with a ClassCastException).
+            throw PluginCancelled()
         } catch (e: IllegalArgumentException) {
             // OkHttp rejects e.g. non-ASCII header values; make it catchable.
             throw ScriptRuntime.typeError("fetch $url: ${e.message}")

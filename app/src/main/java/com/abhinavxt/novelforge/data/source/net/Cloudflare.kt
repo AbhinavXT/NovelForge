@@ -26,6 +26,8 @@ import okhttp3.Response
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import java.io.IOException
 
 /** The User-Agent sent when a source doesn't set its own. */
 const val USER_AGENT =
@@ -53,7 +55,9 @@ object WebViewSupport {
 /**
  * Gets requests past Cloudflare's JavaScript challenge (see the top of this file).
  * Challenges that need a person (a CAPTCHA) time out after [solveTimeoutMs] and
- * the challenge response is returned as is.
+ * the challenge response is returned as is. Requests tagged with a
+ * [BrowserCheck.Probe] are never solved here: the probe is marked and the
+ * challenge returned at once.
  */
 class CloudflareInterceptor(private val solveTimeoutMs: Long = 30_000L) : Interceptor {
 
@@ -63,20 +67,32 @@ class CloudflareInterceptor(private val solveTimeoutMs: Long = 30_000L) : Interc
         val response = chain.proceed(withWebViewIdentity(original))
         if (!isChallenge(response)) return response
 
+        // Background work (global search) must not wait on a solve: report the challenge instead.
+        original.tag(BrowserCheck.Probe::class.java)?.let { probe ->
+            probe.hit = true
+            return response
+        }
         val context = WebViewSupport.context ?: return response
         // The solver needs the main thread; waiting on it from there would deadlock.
         if (Looper.myLooper() == Looper.getMainLooper()) return response
         response.close()
 
-        synchronized(locks.getOrPut(original.url.host) { Any() }) {
+        val lock = locks.getOrPut(original.url.host) { ReentrantLock() }
+        // Wait for another request's solve in slices, so a cancelled call stops waiting.
+        while (!lock.tryLock(POLL_MS, TimeUnit.MILLISECONDS)) {
+            if (chain.call().isCanceled()) throw IOException("Canceled")
+        }
+        try {
             // Another request may have solved it while this one waited.
-            if (clearanceFor(original.url) == sentClearance) solve(context, original)
+            if (clearanceFor(original.url) == sentClearance) solve(context, original, chain)
+        } finally {
+            lock.unlock()
         }
         return chain.proceed(withWebViewIdentity(original))
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun solve(context: Context, request: Request) {
+    private fun solve(context: Context, request: Request, chain: Interceptor.Chain) {
         val url = request.url.toString()
         val before = clearanceFor(request.url)
         val done = CountDownLatch(1)
@@ -107,7 +123,12 @@ class CloudflareInterceptor(private val solveTimeoutMs: Long = 30_000L) : Interc
             }
         }
 
-        val solved = done.await(solveTimeoutMs, TimeUnit.MILLISECONDS)
+        // Waits in slices so a cancelled call gives up the solve instead of holding a thread.
+        val deadline = System.currentTimeMillis() + solveTimeoutMs
+        var solved = false
+        while (!solved && System.currentTimeMillis() < deadline && !chain.call().isCanceled()) {
+            solved = done.await(POLL_MS, TimeUnit.MILLISECONDS)
+        }
         main.post {
             main.removeCallbacks(poll)
             CookieManager.getInstance().flush()
@@ -121,7 +142,7 @@ class CloudflareInterceptor(private val solveTimeoutMs: Long = 30_000L) : Interc
         private const val TAG = "Cloudflare"
         private const val POLL_MS = 500L
         private const val CLEARANCE = "cf_clearance"
-        private val locks = ConcurrentHashMap<String, Any>()
+        private val locks = ConcurrentHashMap<String, ReentrantLock>()
 
         /** A Cloudflare challenge page rather than the site's own answer (an error page or real content). */
         fun isChallenge(response: Response): Boolean {
