@@ -27,44 +27,83 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Long-press menu for one page: Share, Save to device, Copy image. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun MangaPageActionsSheet(novelId: String, title: String, page: MangaPageRef, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val source = mangaPageFile(context.filesDir, novelId, page.fileName)
-    val name = MangaPageActions.suggestedName(title, page)
-    fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+/** Page actions owned by the reader screen so they outlive the sheet that triggers them. */
+internal class MangaPageActionsController(
+    private val context: android.content.Context,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val novelId: () -> String,
+    private val title: () -> String,
+) {
+    internal var launchSave: (String) -> Unit = {}
+    private var pendingSource: java.io.File? = null
 
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(MangaPageActions.mimeFor(name))) { uri ->
-        if (uri != null) scope.launch {
+    private fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    private fun sourceOf(page: MangaPageRef) = mangaPageFile(context.filesDir, novelId(), page.fileName)
+    private fun nameOf(page: MangaPageRef) = MangaPageActions.suggestedName(title(), page)
+
+    fun save(page: MangaPageRef) {
+        pendingSource = sourceOf(page)
+        launchSave(nameOf(page))
+    }
+
+    fun onSaveResult(uri: android.net.Uri?) {
+        val source = pendingSource ?: return
+        if (uri == null) return
+        scope.launch {
             val ok = withContext(Dispatchers.IO) { MangaPageActions.saveTo(context, source, uri) }
             toast(if (ok) "Page saved" else "Could not save the page")
         }
     }
-    fun share() {
+
+    fun share(page: MangaPageRef) {
+        val source = sourceOf(page)
+        val name = nameOf(page)
         scope.launch {
             val intent = withContext(Dispatchers.IO) { runCatching { MangaPageActions.shareIntent(context, source, name) }.getOrNull() }
             val started = intent != null && runCatching { context.startActivity(intent) }.isSuccess
             if (!started) toast("Could not complete that action")
         }
-        onDismiss()
-    }
-    fun run(done: String, action: () -> Unit) {
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) { runCatching { action() }.isSuccess }
-            if (!ok) toast("Could not complete that action") else if (done.isNotEmpty()) toast(done)
-        }
-        onDismiss()
     }
 
+    fun copy(page: MangaPageRef) {
+        val source = sourceOf(page)
+        val name = nameOf(page)
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { MangaPageActions.copyToClipboard(context, source, name) }.isSuccess }
+            // Android 13+ shows its own clipboard confirmation.
+            if (!ok) toast("Could not complete that action")
+            else if (android.os.Build.VERSION.SDK_INT < 33) toast("Image copied")
+        }
+    }
+}
+
+@Composable
+internal fun rememberMangaPageActions(novelId: String, title: String): MangaPageActionsController {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val latestId = androidx.compose.runtime.rememberUpdatedState(novelId)
+    val latestTitle = androidx.compose.runtime.rememberUpdatedState(title)
+    val controller = androidx.compose.runtime.remember(context, scope) {
+        MangaPageActionsController(context, scope, { latestId.value }, { latestTitle.value })
+    }
+    val launcher = rememberLauncherForActivityResult(object : ActivityResultContracts.CreateDocument("*/*") {
+        override fun createIntent(context: android.content.Context, input: String) =
+            super.createIntent(context, input).setType(MangaPageActions.mimeFor(input))
+    }) { controller.onSaveResult(it) }
+    controller.launchSave = { launcher.launch(it) }
+    return controller
+}
+
+/** Long-press menu for one page: Share, Save to device, Copy image. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MangaPageActionsSheet(actions: MangaPageActionsController, page: MangaPageRef, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
             Text("Page actions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).semantics { heading() })
-            ActionRow("Share") { share() }
-            ActionRow("Save to device") { save.launch(name); onDismiss() }
-            ActionRow("Copy image") { run("Image copied") { MangaPageActions.copyToClipboard(context, source, name) } }
+            ActionRow("Share") { actions.share(page); onDismiss() }
+            ActionRow("Save to device") { actions.save(page); onDismiss() }
+            ActionRow("Copy image") { actions.copy(page); onDismiss() }
         }
     }
 }

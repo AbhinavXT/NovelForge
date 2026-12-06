@@ -303,6 +303,7 @@ private fun MangaReaderContent(
     var showContents by remember { mutableStateOf(false) }
     var showModeSheet by remember { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf<MangaPageRef?>(null) }
+    val pageActions = rememberMangaPageActions(novelId, state.title)
     // The page sheet is a stop, not a pause.
     LaunchedEffect(pageMenu) { if (pageMenu != null) auto.running = false }
     val autoPaused = autoScrollPaused(false, chromeVisible, showModeSheet || showContents || pageMenu != null)
@@ -513,7 +514,7 @@ private fun MangaReaderContent(
             LaunchedEffect(hintKey) { kotlinx.coroutines.delay(5000); onTapHintSeen(hintKey) }
             MangaTapHint(mode, vs.tapLayout, vs.tapInvert) { onTapHintSeen(hintKey) }
         }
-        pageMenu?.let { MangaPageActionsSheet(novelId, state.title, it) { pageMenu = null } }
+        pageMenu?.let { MangaPageActionsSheet(pageActions, it) { pageMenu = null } }
         if (showContents) {
             val entries = state.chapterEntries
             ContentsSheet(
