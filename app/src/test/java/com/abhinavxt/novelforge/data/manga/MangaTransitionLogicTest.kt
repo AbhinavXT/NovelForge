@@ -62,6 +62,70 @@ class MangaTransitionLogicTest {
         assertEquals(-1, pageForSlot(emptyList(), 0, 0))
     }
 
+    // ── multi-chapter strip ──
+    private val two = listOf(StripSegment("a", 5, listOf(1, 2)), StripSegment("b", 6, listOf(1, 1, 3)))
+
+    @Test fun dividerSitsBetweenSegmentsAndPageIndicesRunOn() {
+        val slots = buildStripSlots(two, previousCard = false, tail = TailState.None)
+        assertEquals(3 + 1 + 5, slots.size)
+        val divider = slots[3]
+        assertEquals(StripCardKind.DIVIDER, divider.card!!.kind)
+        assertEquals("card:divider:b", divider.card!!.key)
+        assertEquals(5, divider.card!!.fromNumber)
+        assertEquals(6, divider.card!!.toNumber)
+        assertEquals(0, divider.card!!.gap)
+        assertEquals(listOf(2, 3, 4, 4, 4), slots.drop(4).map { it.pageIndex })
+    }
+    @Test fun dividerKeepsTheChapterGapWarning() {
+        val slots = buildStripSlots(
+            listOf(StripSegment("a", 5, listOf(1)), StripSegment("b", 9, listOf(1))), false, TailState.None
+        )
+        assertEquals(3, slots[1].card!!.gap)
+    }
+    @Test fun dividerCountsAsTheLastPageOfThePreviousChapter() {
+        val slots = buildStripSlots(two, previousCard = true, tail = TailState.End)
+        // previous, p0, p1, p1, divider, p2, p3, p4, p4, p4, end
+        assertEquals(11, slots.size)
+        assertEquals(0, pageForSlot(slots, 0, 5))
+        assertEquals(2 - 1, pageForSlot(slots, 4, 5))
+        assertEquals(4, pageForSlot(slots, 10, 5))
+        assertEquals(2, pageForSlot(slots, 5, 5))
+    }
+    @Test fun firstSlotOfPagesSkipsDividers() {
+        val slots = buildStripSlots(two, previousCard = false, tail = TailState.None)
+        assertArrayEquals(intArrayOf(0, 1, 4, 5, 6), firstSlotOfPages(slots, 5))
+    }
+    @Test fun tailCardPerState() {
+        fun tail(t: TailState) = buildStripSlots(two, false, t).last().card
+        assertNull(tail(TailState.None))
+        assertEquals(StripCardKind.TAIL_NEXT, tail(TailState.Next("c", 7))!!.kind)
+        assertEquals("card:next:c", tail(TailState.Next("c", 7))!!.key)
+        assertEquals(StripCardKind.TAIL_LOADING, tail(TailState.Loading(7))!!.kind)
+        assertEquals(7, tail(TailState.Loading(7))!!.toNumber)
+        val failed = tail(TailState.Failed("c", "offline"))!!
+        assertEquals(StripCardKind.TAIL_FAILED, failed.kind)
+        assertEquals("offline", failed.message)
+        assertEquals("c", failed.chapterId)
+        assertEquals(StripCardKind.TAIL_END, tail(TailState.End)!!.kind)
+    }
+    @Test fun nextTailWithoutKnownChapterKeysOnTheLastSegment() {
+        assertEquals("card:next:b", buildStripSlots(two, false, TailState.Next()).last().card!!.key)
+    }
+    @Test fun tailCountsAsTheLastPage() {
+        val slots = buildStripSlots(two, false, TailState.End)
+        assertEquals(4, pageForSlot(slots, slots.lastIndex, 5))
+    }
+    @Test fun cardKeysAreUnique() {
+        val keys = buildStripSlots(
+            listOf(StripSegment("a", 1, listOf(1)), StripSegment("b", 2, listOf(1)), StripSegment("c", 3, listOf(1))),
+            true, TailState.Next("d", 4)
+        ).mapNotNull { it.card?.key }
+        assertEquals(keys.size, keys.toSet().size)
+    }
+    @Test fun emptySegmentsMakeNoSlotsExceptCards() {
+        assertTrue(buildStripSlots(emptyList(), false, TailState.None).isEmpty())
+    }
+
     // ── pager slots ──
     @Test fun pagerSlotsSkipThePreviousCard() {
         assertEquals(5, pagerPageCount(3, previousCard = true, nextCard = true))
@@ -133,4 +197,45 @@ class MangaTransitionLogicTest {
         assertEquals(MangaReaderMode.PAGED_VERTICAL, MangaReaderMode.parse("PAGED_VERTICAL"))
         assertFalse(MangaReaderMode.PAGED_VERTICAL.isSpread)
     }
+}
+
+class EdgeSwipeTargetTest {
+    private val n = TransitionSide.NEXT
+    private val p = TransitionSide.PREVIOUS
+
+    @Test fun ltrLeftDragOnEndCardGoesNext() =
+        org.junit.Assert.assertEquals(n, edgeSwipeTarget(n, -250f, 0f, 1000f, rtl = false, vertical = false))
+
+    @Test fun ltrRightDragOnEndCardDoesNothing() =
+        org.junit.Assert.assertNull(edgeSwipeTarget(n, 250f, 0f, 1000f, rtl = false, vertical = false))
+
+    @Test fun rtlRightDragOnEndCardGoesNext() =
+        org.junit.Assert.assertEquals(n, edgeSwipeTarget(n, 250f, 0f, 1000f, rtl = true, vertical = false))
+
+    @Test fun rtlLeftDragOnEndCardDoesNothing() =
+        org.junit.Assert.assertNull(edgeSwipeTarget(n, -250f, 0f, 1000f, rtl = true, vertical = false))
+
+    @Test fun verticalIgnoresRtlFlag() =
+        org.junit.Assert.assertEquals(n, edgeSwipeTarget(n, -250f, 0f, 1000f, rtl = true, vertical = true))
+
+    @Test fun tinyDragIgnored() =
+        org.junit.Assert.assertNull(edgeSwipeTarget(n, -50f, 0f, 1000f, rtl = false, vertical = false))
+
+    @Test fun fastFlingWithSmallDragCounts() =
+        org.junit.Assert.assertEquals(n, edgeSwipeTarget(n, -40f, -3000f, 1000f, rtl = false, vertical = false))
+
+    @Test fun flingWithoutAnyDragIgnored() =
+        org.junit.Assert.assertNull(edgeSwipeTarget(n, 0f, -3000f, 1000f, rtl = false, vertical = false))
+
+    @Test fun previousCardGoesBackOnRightDragLtr() =
+        org.junit.Assert.assertEquals(p, edgeSwipeTarget(p, 250f, 0f, 1000f, rtl = false, vertical = false))
+
+    @Test fun previousCardForwardDragDoesNothing() =
+        org.junit.Assert.assertNull(edgeSwipeTarget(p, -250f, 0f, 1000f, rtl = false, vertical = false))
+
+    @Test fun previousCardRtlGoesBackOnLeftDrag() =
+        org.junit.Assert.assertEquals(p, edgeSwipeTarget(p, -250f, 0f, 1000f, rtl = true, vertical = false))
+
+    @Test fun noCardNoTarget() =
+        org.junit.Assert.assertNull(edgeSwipeTarget(null, -900f, -5000f, 1000f, rtl = false, vertical = false))
 }

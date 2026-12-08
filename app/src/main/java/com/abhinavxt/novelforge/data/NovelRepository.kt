@@ -100,6 +100,12 @@ class NovelRepository(
         }
     }
 
+    /** Adds new chapters and refreshes listing fields of known ones; a REPLACE would wipe their download state. */
+    private suspend fun upsertChapterListing(chapters: List<ChapterEntity>) {
+        chapterDao.insertChaptersIfAbsent(chapters)
+        chapters.forEach { chapterDao.updateChapterListing(it.id, it.number, it.title, it.url) }
+    }
+
     suspend fun isInLibrary(novelId: String): Boolean {
         return novelDao.isNovelInLibrary(novelId)
     }
@@ -131,7 +137,7 @@ class NovelRepository(
                     url = chapter.url
                 )
             }
-            chapterDao.insertChapters(chapterEntities)
+            upsertChapterListing(chapterEntities)
         }
     }
 
@@ -309,12 +315,14 @@ class NovelRepository(
         chapterId: String,
         chapterNumber: Int,
         paragraphIndex: Int = 0,
-        pageOffset: Float = 0f
+        pageOffset: Float = 0f,
+        // False for a move that must not count as another chapter read (manga strip scrolled back across a divider).
+        countRead: Boolean = true
     ) {
         val existing = progressDao.getProgress(novelId)
 
         val chaptersRead = if (existing != null) {
-            if (existing.currentChapterId != chapterId) {
+            if (existing.currentChapterId != chapterId && countRead) {
                 existing.chaptersRead + 1
             } else {
                 existing.chaptersRead
@@ -781,7 +789,7 @@ class NovelRepository(
                     readerMode = old.readerMode
                 )
             )
-            chapterDao.insertChapters(target.chapters.map {
+            upsertChapterListing(target.chapters.map {
                 ChapterEntity(id = it.id, novelId = target.id, number = it.number, title = it.title, url = it.url)
             })
 

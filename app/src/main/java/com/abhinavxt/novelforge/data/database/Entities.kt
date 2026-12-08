@@ -145,7 +145,9 @@ data class ChapterEntity(
     val url: String,
     val isDownloaded: Boolean = false,
     val content: String? = null,
-    val downloadedAt: Long? = null
+    val downloadedAt: Long? = null,
+    /** Set while a remote comic chapter is only a reader cache (isDownloaded stays false); null otherwise. */
+    val readerCacheAt: Long? = null
 )
 
 @Entity(tableName = "reading_progress")

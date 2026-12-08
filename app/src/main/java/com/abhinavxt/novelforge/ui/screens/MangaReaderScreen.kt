@@ -7,6 +7,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import com.abhinavxt.novelforge.data.manga.volumeKeyForward
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.selection.selectable
@@ -25,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.abhinavxt.novelforge.data.manga.Spread
+import com.abhinavxt.novelforge.data.manga.edgeSwipeTarget
 import com.abhinavxt.novelforge.data.manga.mangaBrightness
 import com.abhinavxt.novelforge.data.manga.mangaColorMatrix
 import androidx.compose.foundation.interaction.DragInteraction
@@ -33,6 +38,11 @@ import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.ui.text.style.TextAlign
 import com.abhinavxt.novelforge.data.manga.ChapterTransition
 import com.abhinavxt.novelforge.data.manga.TransitionSide
+import com.abhinavxt.novelforge.data.manga.PageKey
+import com.abhinavxt.novelforge.data.manga.StripCard
+import com.abhinavxt.novelforge.data.manga.StripCardKind
+import com.abhinavxt.novelforge.data.manga.StripSegment
+import com.abhinavxt.novelforge.data.manga.flatIndexOf
 import com.abhinavxt.novelforge.data.manga.buildStripSlots
 import com.abhinavxt.novelforge.data.manga.chapterTransition
 import com.abhinavxt.novelforge.data.manga.firstSlotOfPages
@@ -156,6 +166,7 @@ import com.abhinavxt.novelforge.data.manga.sliceDisplayHeight
 import com.abhinavxt.novelforge.data.manga.webtoonScrollTarget
 import com.abhinavxt.novelforge.data.model.ReaderSettings
 import com.abhinavxt.novelforge.ui.components.PageSlice
+import com.abhinavxt.novelforge.ui.viewmodel.MangaPosition
 import com.abhinavxt.novelforge.ui.viewmodel.MangaReaderUiState
 import com.abhinavxt.novelforge.ui.viewmodel.MangaReaderViewModel
 import kotlinx.coroutines.launch
@@ -191,10 +202,14 @@ fun MangaReaderScreen(
     val settings by viewModel.settings.collectAsState()
 
     var view by remember { mutableStateOf(preferences.view) }
-    val auto = remember {
+    // `running` is saved so a rotation keeps auto-scroll going.
+    val newAuto = { running: Boolean ->
         MangaAutoScrollState(preferences.autoScrollLevel, preferences.autoScrollAdvance,
-            { preferences.autoScrollLevel = it }, { preferences.autoScrollAdvance = it })
+            { preferences.autoScrollLevel = it }, { preferences.autoScrollAdvance = it }, running)
     }
+    val auto = androidx.compose.runtime.saveable.rememberSaveable(
+        saver = androidx.compose.runtime.saveable.Saver<MangaAutoScrollState, Boolean>(save = { it.running }, restore = { newAuto(it) })
+    ) { newAuto(false) }
     var tapHintKey by remember { mutableStateOf(preferences.tapHintKey) }
     LaunchedEffect(settings.tapZoneLayout) {
         if (preferences.adoptLegacyTapOff(settings.tapZoneLayout == com.abhinavxt.novelforge.data.model.TapZoneLayout.DISABLED)) {
@@ -236,9 +251,18 @@ fun MangaReaderScreen(
             }
             is MangaReaderUiState.Ready -> {
                 val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                val hostActivity = LocalContext.current as? android.app.Activity
                 DisposableEffect(lifecycleOwner) {
                     val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                        if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) { auto.running = false; viewModel.flush() }
+                        when (event) {
+                            // A rotation stops the activity too; only real backgrounding ends auto-scroll.
+                            androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                                auto.dispatch(AutoEvent.Stopped(hostActivity?.isChangingConfigurations == true)); viewModel.flush()
+                            }
+                            androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> auto.dispatch(AutoEvent.LifecyclePaused)
+                            androidx.lifecycle.Lifecycle.Event.ON_RESUME -> auto.dispatch(AutoEvent.LifecycleResumed)
+                            else -> {}
+                        }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -255,7 +279,14 @@ fun MangaReaderScreen(
                 orientation = orientation,
                 onView = { view = it; preferences.view = it },
                 onOrientation = { orientation = it; preferences.setOrientation(novelId, it) },
-                onPosition = viewModel::onPosition,
+                onPosition = { ref, idx, off, end, tail ->
+                    // A remote strip reports by chapter and page: unloading earlier chapters shifts the flat indices.
+                    if (s.segments.isNotEmpty()) viewModel.onPosition(ref.chapterId, ref.pageIndex, off, end, tail)
+                    else viewModel.onPosition(idx, off, end)
+                },
+                resumeAt = viewModel::resumePosition,
+                onLoadNext = viewModel::loadNext,
+                onRetryTail = viewModel::retryTail,
                 onSetMode = viewModel::setMode,
                 onSpreadOptions = viewModel::setSpreadOptions,
                 onBackClick = onBackClick,
@@ -283,7 +314,11 @@ private fun MangaReaderContent(
     orientation: MangaOrientation,
     onView: (MangaViewSettings) -> Unit,
     onOrientation: (MangaOrientation) -> Unit,
-    onPosition: (index: Int, offset: Float, atEnd: Boolean) -> Unit,
+    onPosition: (page: MangaPageRef, index: Int, offset: Float, atEnd: Boolean, tailVisible: Boolean) -> Unit,
+    /** Where a rebuilt reader (rotation) resumes, mapped by chapter and page onto the current strip; null: use the state's start. */
+    resumeAt: () -> MangaPosition? = { null },
+    onLoadNext: () -> Unit,
+    onRetryTail: () -> Unit,
     onSetMode: (MangaReaderMode, Boolean, Boolean) -> Unit,
     onSpreadOptions: (rtl: Boolean?, coverAlone: Boolean?, shift: Boolean?, spreadsFit: Boolean) -> Unit,
     onBackClick: () -> Unit,
@@ -304,26 +339,59 @@ private fun MangaReaderContent(
     var showModeSheet by remember { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf<MangaPageRef?>(null) }
     val pageActions = rememberMangaPageActions(novelId, state.title)
-    // The page sheet is a stop, not a pause.
-    LaunchedEffect(pageMenu) { if (pageMenu != null) auto.running = false }
-    val autoPaused = autoScrollPaused(false, chromeVisible, showModeSheet || showContents || pageMenu != null)
-    // At a chapter's end: carry on into the next chapter when asked and there is one, else stop.
-    val autoEnd = {
-        val empty = state.pages.isEmpty()
-        when (autoEndAction(auto.advance, state.hasNext, empty, auto.emptyHops)) {
-            AutoEndAction.ADVANCE -> { auto.emptyHops = if (empty) auto.emptyHops + 1 else 0; onNextChapter() }
-            AutoEndAction.STOP -> { auto.emptyHops = 0; auto.running = false }
+    // Each thing that holds auto-scroll still is a pause reason; the page sheet is a stop.
+    LaunchedEffect(chromeVisible) { auto.dispatch(if (chromeVisible) AutoEvent.BarsShown else AutoEvent.BarsHidden) }
+    LaunchedEffect(pageMenu != null) { auto.dispatch(if (pageMenu != null) AutoEvent.PageMenuOpened else AutoEvent.PageMenuClosed) }
+    LaunchedEffect(showContents) { if (showContents) auto.dispatch(AutoEvent.SheetOpened) else auto.dispatch(AutoEvent.SheetClosed(resume = false, nowMs = 0L)) }
+    // Driven by the sheet's state, not by one dismiss callback: back, scrim, swipe and any other close all resume
+    // a running auto-scroll (bars hidden, speed as just chosen) after the same short delay.
+    var settingsWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(showModeSheet) {
+        if (showModeSheet) {
+            settingsWasOpen = true
+            auto.dispatch(AutoEvent.SheetOpened)
+        } else if (settingsWasOpen) {
+            settingsWasOpen = false
+            if (auto.running) { chromeVisible = false; autoHidden = true }
+            auto.startDelayPending = false
+            auto.dispatch(AutoEvent.SheetClosed(resume = true, nowMs = android.os.SystemClock.elapsedRealtime()))
         }
     }
+    DisposableEffect(Unit) { onDispose { auto.dispatch(AutoEvent.ReaderLeft); auto.resetDwell() } }
+    AutoScrollResumeEffect(auto)
+    // At a chapter's end: carry on into the next chapter when asked and there is one, else stop.
+    // A webtoon strip only ends at its end card: the next chapter, if any, was appended already.
+    val stripWebtoon = state.segments.isNotEmpty() && state.mode == MangaReaderMode.WEBTOON
+    val autoEnd = {
+        if (stripWebtoon) auto.stop()
+        else when (auto.onChapterEnd(state.hasNext, state.pages.isEmpty())) {
+            AutoEndAction.ADVANCE -> onNextChapter()
+            AutoEndAction.STOP -> auto.stop()
+            null -> {}
+        }
+    }
+    // A reader for another chapter or mode starts the paged dwell interval afresh and ends a pending advance.
+    LaunchedEffect(state.chapterId, state.mode) { auto.chapterShown() }
     val noticeContext = LocalContext.current
     LaunchedEffect(auto.notice) {
         auto.notice?.let { android.widget.Toast.makeText(noticeContext, it, android.widget.Toast.LENGTH_SHORT).show(); auto.notice = null }
     }
     LaunchedEffect(showHint) { if (showHint) { kotlinx.coroutines.delay(3000); showHint = false } }
-    var currentIndex by remember { mutableIntStateOf(state.startIndex) }
+    val resume = remember { resumeAt() }
+    var currentIndex by remember { mutableIntStateOf(resume?.index ?: state.startIndex) }
+    // The page on screen by chapter and page: unloading an earlier chapter shifts the flat index under it.
+    var currentKey by remember { mutableStateOf<PageKey?>(null) }
+    LaunchedEffect(state.segments) {
+        val k = currentKey ?: return@LaunchedEffect
+        flatIndexOf(state.segments, k.chapterId, k.pageIndex).takeIf { it >= 0 }?.let { currentIndex = it }
+    }
     // Where a (re)built reader opens: follows the reader, but a mode change from the view model wins.
-    var start by remember(state.startIndex, state.startOffset) {
-        mutableStateOf(state.startIndex to state.startOffset)
+    var start by remember(state.startIndex, state.startOffset, state.mode) {
+        val r = resumeAt()
+        mutableStateOf(
+            if (r != null && r.index in state.pages.indices) r.index to r.offset
+            else state.startIndex.coerceIn(0, maxOf(0, state.pages.lastIndex)) to state.startOffset
+        )
     }
     val view = LocalView.current
 
@@ -382,15 +450,16 @@ private fun MangaReaderContent(
         onDispose { view.keepScreenOn = false }
     }
 
-    val reportPosition = rememberUpdatedState { index: Int, offset: Float, atEndNow: Boolean ->
+    val reportPosition = rememberUpdatedState { ref: MangaPageRef, index: Int, offset: Float, atEndNow: Boolean, tailVisible: Boolean ->
         currentIndex = index
+        currentKey = PageKey(ref.chapterId, ref.pageIndex)
         if (chromeVisible && !autoHidden) {
             val b = baseline
             if (b == null) baseline = index to offset
             else if (scrolledAway(b.first, b.second, index, offset)) { chromeVisible = false; autoHidden = true }
         }
         start = index to offset
-        onPosition(index, offset, atEndNow)
+        onPosition(ref, index, offset, atEndNow, tailVisible)
     }
     val chromeDirection = LocalLayoutDirection.current
     val onTapChrome = { chromeVisible = !chromeVisible }
@@ -423,7 +492,6 @@ private fun MangaReaderContent(
                 novelId = novelId,
                 state = state,
                 auto = auto,
-                autoPaused = autoPaused,
                 onAutoEnd = autoEnd,
                 start = start,
                 settings = settings.copy(volumeKeyNavigation = settings.volumeKeyNavigation && !chromeVisible),
@@ -431,7 +499,7 @@ private fun MangaReaderContent(
                 onLongPressPage = { pageMenu = it },
                 widthPx = widthPx,
                 heightPx = heightPx,
-                onPosition = { i, o, e -> reportPosition.value(i, o, e) },
+                onPosition = { r, i, o, e, t -> reportPosition.value(r, i, o, e, t) },
                 onPageShown = { currentIndex = it },
                 onToggleChrome = onTapChrome,
                 onRetryPage = onRetryPage,
@@ -439,6 +507,9 @@ private fun MangaReaderContent(
                 cards = cards,
                 onPreviousChapter = onPreviousChapter,
                 onNextChapter = onNextChapter,
+                onOpenChapter = onOpenChapter,
+                onLoadNext = onLoadNext,
+                onRetryTail = onRetryTail,
                 seek = seek
             )
         } else {
@@ -446,7 +517,6 @@ private fun MangaReaderContent(
                 novelId = novelId,
                 state = state,
                 auto = auto,
-                autoPaused = autoPaused,
                 onAutoEnd = autoEnd,
                 spreads = spreads,
                 rtl = mode == MangaReaderMode.PAGED_RTL || (mode.isSpread && state.spreadRtl),
@@ -458,7 +528,7 @@ private fun MangaReaderContent(
                 fitWidth = vs.scale == MangaScale.FIT_WIDTH,
                 widthPx = widthPx,
                 heightPx = heightPx,
-                onPosition = { i, o, e -> reportPosition.value(i, o, e) },
+                onPosition = { r, i, o, e, t -> reportPosition.value(r, i, o, e, t) },
                 onToggleChrome = onTapChrome,
                 onRetryPage = onRetryPage,
                 onRetryFailed = onRetryFailed,
@@ -500,13 +570,17 @@ private fun MangaReaderContent(
             onReadingMode = { showModeSheet = true },
             onFullscreen = { chromeVisible = false; autoHidden = true; showHint = true },
             onSettings = { showModeSheet = true },
-            autoScrollRunning = auto.running,
+            autoButton = autoButtonState(auto.machine),
             onAutoScroll = {
-                if (auto.running) auto.running = false
-                else { auto.running = true; chromeVisible = false; autoHidden = true }
+                when (autoButtonState(auto.machine)) {
+                    AutoButtonState.START -> { auto.start(); chromeVisible = false; autoHidden = true }
+                    AutoButtonState.RESUME -> { chromeVisible = false; autoHidden = true }
+                    AutoButtonState.STOP -> auto.stop()
+                }
             },
-            autoScrollPanel = { MangaAutoScrollPanel(auto) }
+            onAutoStop = { auto.stop() }
         )
+        MangaWaitingPill(visible = auto.running && auto.waiting && !chromeVisible)
         MangaPagePill(visible = !chromeVisible && vs.showPageNumber, text = "${currentIndex - range.first + 1} / ${range.count()}")
         MangaMenuHint(visible = showHint && !chromeVisible)
         val hintKey = "${vs.tapLayout.name}_${vs.tapInvert.name}"
@@ -538,7 +612,13 @@ private fun MangaReaderContent(
                 onSetMode = { m, d -> onSetMode(m, d, fits) },
                 onSpreadOptions = { r, c, sh -> onSpreadOptions(r, c, sh, fits) },
                 onOrientation = onOrientation,
-                onView = onView
+                onView = onView,
+                autoRunning = auto.running,
+                autoLevel = auto.level,
+                autoAdvance = auto.advance,
+                onAutoRunning = { if (it) auto.start() else auto.stop() },
+                onAutoLevel = auto::changeLevel,
+                onAutoAdvance = auto::changeAdvance
             )
         }
         }
@@ -591,6 +671,64 @@ private fun TransitionCard(
     }
 }
 
+/** A card of a chapter strip: the previous-chapter card, a divider between chapters, or what follows the last chapter. */
+@Composable
+private fun StripCardView(
+    card: StripCard,
+    titles: Map<Int, String>,
+    previousChapterId: String?,
+    onOpenChapter: (String) -> Unit,
+    onLoadNext: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    fun label(n: Int?) = if (n == null) "" else mangaChapterLabel(titles[n], n)
+    val dim = Color.White.copy(alpha = 0.7f)
+    if (card.kind == StripCardKind.PREVIOUS) {
+        TransitionCard(
+            chapterTransition(TransitionSide.PREVIOUS, card.toNumber ?: 0, titles.keys), titles,
+            onGo = { previousChapterId?.let(onOpenChapter) }, modifier = modifier
+        )
+        return
+    }
+    Column(
+        modifier.padding(horizontal = 24.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("Finished: " + label(card.fromNumber), color = dim, style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(12.dp))
+        when (card.kind) {
+            StripCardKind.TAIL_END -> Text("No next chapter", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            StripCardKind.TAIL_FAILED -> {
+                Text("The next chapter could not load", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                card.message?.let { Text(it, color = dim, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = onRetry) { Text("Retry") }
+            }
+            StripCardKind.TAIL_LOADING -> {
+                Text("Loading " + label(card.toNumber) + "…", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(16.dp))
+                CircularProgressIndicator()
+            }
+            else -> {
+                Text("Next: " + label(card.toNumber), color = Color.White, style = MaterialTheme.typography.titleMedium)
+                if (card.gap > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (card.gap == 1) "1 chapter missing in between" else "${card.gap} chapters missing in between",
+                        color = Color(0xFFFFB74D), style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                if (card.kind == StripCardKind.TAIL_NEXT) {
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = onLoadNext) { Text("Load next chapter") }
+                }
+            }
+        }
+    }
+}
+
 // ───────────────────────────── Webtoon ─────────────────────────────
 
 /** [ref] is null for a transition card. */
@@ -599,15 +737,40 @@ private class WebtoonItem(
     val sliceIndex: Int,
     val slice: SliceRange,
     val ref: MangaPageRef?,
-    val transition: TransitionSide? = null
+    val transition: TransitionSide? = null,
+    val card: StripCard? = null
 )
+
+/** Where the webtoon reader is, by chapter and page, so a size change or an unloaded chapter above cannot misplace it. */
+private class WebtoonLogical(var flat: Int, var key: PageKey?, var offset: Float)
+
+private data class WebtoonScroll(val first: Int, val offset: Int, val atEnd: Boolean, val last: Int)
+
+private fun isTailCard(kind: StripCardKind?) =
+    kind == StripCardKind.TAIL_NEXT || kind == StripCardKind.TAIL_LOADING || kind == StripCardKind.TAIL_FAILED || kind == StripCardKind.TAIL_END
+
+/**
+ * [webtoonScrollTarget] for page [pageIndex] of a strip whose pages start at [firstItemOfPage] with slice heights
+ * [heightsByPage]. A page index outside the strip (a position remembered before chapters were unloaded or appended)
+ * is clamped to the nearest page instead of throwing; an empty strip gives (0, 0).
+ */
+internal fun safeWebtoonTarget(
+    firstItemOfPage: IntArray,
+    heightsByPage: List<List<Float>>,
+    pageIndex: Int,
+    offset: Float
+): Pair<Int, Int> {
+    val last = minOf(firstItemOfPage.lastIndex, heightsByPage.lastIndex)
+    if (last < 0) return 0 to 0
+    val i = pageIndex.coerceIn(0, last)
+    return webtoonScrollTarget(firstItemOfPage[i], heightsByPage[i], if (i == pageIndex) offset else 0f)
+}
 
 @Composable
 private fun WebtoonReader(
     novelId: String,
     state: MangaReaderUiState.Ready,
     auto: MangaAutoScrollState,
-    autoPaused: Boolean,
     onAutoEnd: () -> Unit,
     start: Pair<Int, Float>,
     settings: ReaderSettings,
@@ -615,7 +778,7 @@ private fun WebtoonReader(
     onLongPressPage: (MangaPageRef) -> Unit,
     widthPx: Int,
     heightPx: Int,
-    onPosition: (Int, Float, Boolean) -> Unit,
+    onPosition: (MangaPageRef, Int, Float, Boolean, Boolean) -> Unit,
     onPageShown: (Int) -> Unit,
     onToggleChrome: () -> Unit,
     onRetryPage: (Int) -> Unit,
@@ -623,6 +786,9 @@ private fun WebtoonReader(
     cards: MangaCards,
     onPreviousChapter: () -> Unit,
     onNextChapter: () -> Unit,
+    onOpenChapter: (String) -> Unit,
+    onLoadNext: () -> Unit,
+    onRetryTail: () -> Unit,
     seek: MangaSeek?
 ) {
     val context = LocalContext.current
@@ -638,14 +804,29 @@ private fun WebtoonReader(
             ref to computeSlices(ref.width, ref.height, widthPx, heightPx)
         }
     }
-    val slots = remember(pageSlices, cards) {
-        buildStripSlots(pageSlices.map { it.second.size }, cards.previous != null, cards.next != null)
+    // A remote book is a strip of chapters (dividers between them, a card for what follows the last); a local comic
+    // keeps its single whole-book strip.
+    val strip = state.segments.isNotEmpty()
+    val previousChapterId = remember(state.segments, state.chapterEntries) {
+        val first = state.segments.firstOrNull() ?: return@remember null
+        val at = state.chapterEntries.indexOfFirst { it.chapterId == first.chapterId }
+        if (at > 0) state.chapterEntries[at - 1].chapterId else null
+    }
+    val slots = remember(pageSlices, cards, state.segments, state.tail, previousChapterId) {
+        if (strip) {
+            buildStripSlots(
+                state.segments.map { seg ->
+                    StripSegment(seg.chapterId, seg.number, (seg.firstIndex until seg.endIndex).map { pageSlices[it].second.size })
+                },
+                previousChapterId != null, state.tail
+            )
+        } else buildStripSlots(pageSlices.map { it.second.size }, cards.previous != null, cards.next != null)
     }
     // Keyed on pageSlices too: slots compare equal when a page turns Ready with the same slice count, and the
     // items must still pick up the page's real size (stale placeholder sizes left every image black).
     val items = remember(slots, pageSlices) {
         slots.map { slot ->
-            if (slot.isTransition) WebtoonItem(-1, 0, SliceRange(0, 1), null, slot.transition)
+            if (slot.isTransition) WebtoonItem(-1, 0, SliceRange(0, 1), null, slot.transition, slot.card)
             else pageSlices[slot.pageIndex].let { (ref, sl) -> WebtoonItem(slot.pageIndex, slot.sliceIndex, sl[slot.sliceIndex], ref) }
         }
     }
@@ -657,27 +838,39 @@ private fun WebtoonReader(
         out
     }
     fun targetFor(pageIndex: Int, offset: Float): Pair<Int, Int> =
-        webtoonScrollTarget(firstItemOfPage[pageIndex], heightsByPage[pageIndex], offset)
+        safeWebtoonTarget(firstItemOfPage, heightsByPage, pageIndex, offset)
 
     // Logical position (page + fraction), kept so a size change can re-derive the list position.
-    val logical = remember { floatArrayOf(start.first.toFloat(), start.second) }
+    val logical = remember {
+        WebtoonLogical(start.first, state.pages.getOrNull(start.first)?.let { PageKey(it.chapterId, it.pageIndex) }, start.second)
+    }
+    fun logicalFlat(): Int {
+        val byKey = logical.key?.let { k -> if (strip) flatIndexOf(state.segments, k.chapterId, k.pageIndex).takeIf { it >= 0 } else null }
+        return (byKey ?: logical.flat).coerceIn(0, max(0, pageCount - 1))
+    }
+    // Only the first composition's value is used, so work it out once (a stale start must not be looked up again
+    // after the strip changed under it).
+    val initialTarget = remember { targetFor(start.first, start.second) }
     val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = targetFor(start.first, start.second).first,
-        initialFirstVisibleItemScrollOffset = targetFor(start.first, start.second).second
+        initialFirstVisibleItemIndex = initialTarget.first,
+        initialFirstVisibleItemScrollOffset = initialTarget.second
     )
 
     // The opening page may still be a placeholder: once it turns Ready its height changes, so the saved
     // offset is applied again, unless the reader has moved by then.
     val open = remember { start }
+    val openKey = remember { state.pages.getOrNull(start.first)?.let { PageKey(it.chapterId, it.pageIndex) } }
+    // The opening page's index now: its chapter may have been unloaded since (then there is nothing left to re-apply).
+    val openFlat = if (strip && openKey != null) flatIndexOf(state.segments, openKey.chapterId, openKey.pageIndex) else open.first
     var userMoved by remember { mutableStateOf(false) }
-    var openPageWasReady by remember { mutableStateOf(!state.isPlaceholder(open.first)) }
-    val openPageReady = !state.isPlaceholder(open.first)
+    var openPageWasReady by remember { mutableStateOf(!state.isPlaceholder(openFlat)) }
+    val openPageReady = openFlat < 0 || !state.isPlaceholder(openFlat)
     LaunchedEffect(listState) {
         listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) userMoved = true }
     }
     LaunchedEffect(openPageReady, slots) {
         if (shouldReapplyOffset(openPageWasReady, openPageReady, open.second, userMoved)) {
-            val (i, px) = targetFor(open.first, open.second)
+            val (i, px) = targetFor(openFlat, open.second)
             listState.scrollToItem(i, px)
         }
         openPageWasReady = openPageReady
@@ -705,26 +898,31 @@ private fun WebtoonReader(
         // visible item by its key.
         if (restoredFor != widthPx to heightPx) {
             restoredFor = widthPx to heightPx
-            val (restoreIndex, restoreOffset) = targetFor(logical[0].toInt(), logical[1])
+            val (restoreIndex, restoreOffset) = targetFor(logicalFlat(), logical.offset)
             listState.scrollToItem(restoreIndex, restoreOffset)
         }
+        fun report(flat: Int, offset: Float, atEnd: Boolean, tailVisible: Boolean) {
+            val ref = state.pages.getOrNull(flat) ?: return
+            logical.flat = flat; logical.key = PageKey(ref.chapterId, ref.pageIndex); logical.offset = offset
+            onPosition(ref, flat, offset, atEnd, tailVisible)
+        }
         snapshotFlow {
-            Triple(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, !listState.canScrollForward)
-        }.collect { (idx, scrollOffset, atEnd) ->
+            WebtoonScroll(
+                listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, !listState.canScrollForward,
+                listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: listState.firstVisibleItemIndex
+            )
+        }.collect { (idx, scrollOffset, atEnd, last) ->
             val item = items.getOrNull(idx) ?: return@collect
-            when (item.transition) {
-                // Cards are not pages: the previous card keeps the last position, the next card counts as the end.
-                TransitionSide.PREVIOUS -> return@collect
-                TransitionSide.NEXT -> {
-                    logical[0] = (pageCount - 1).toFloat(); logical[1] = 1f
-                    onPosition(pageCount - 1, 1f, true)
-                }
-                null -> {
-                    val offset = offsetForSlice(heightsByPage[item.pageIndex], item.sliceIndex, scrollOffset)
-                    logical[0] = item.pageIndex.toFloat()
-                    logical[1] = offset
-                    onPosition(item.pageIndex, offset, atEnd)
-                }
+            val tailVisible = isTailCard(items.getOrNull(last)?.card?.kind)
+            val card = item.card
+            when {
+                // Cards are not pages: the previous card keeps the last position; a divider counts as the end of the
+                // chapter it closes, the tail card as the end of the strip.
+                card != null && card.kind == StripCardKind.PREVIOUS -> return@collect
+                card != null -> report(pageForSlot(slots, idx, pageCount), 1f, isTailCard(card.kind), tailVisible)
+                item.transition == TransitionSide.PREVIOUS -> return@collect
+                item.transition == TransitionSide.NEXT -> report(pageCount - 1, 1f, true, false)
+                else -> report(item.pageIndex, offsetForSlice(heightsByPage[item.pageIndex], item.sliceIndex, scrollOffset), atEnd, tailVisible)
             }
         }
     }
@@ -754,17 +952,17 @@ private fun WebtoonReader(
     }
     VolumeKeys(settings.volumeKeyNavigation, vs.volumeInvert) { forward -> scrollBy(forward) }
 
-    var touching by remember { mutableStateOf(false) }
     WebtoonAutoScroll(
-        auto, autoScrollPaused(touching, autoPaused, false), listState, heightPx,
+        auto, listState, heightPx,
         itemState = { i -> items.getOrNull(i)?.takeIf { it.ref != null }?.let { autoPageState(state.pageLoads.getOrNull(it.pageIndex)) } ?: AutoPageState.READY },
+        cardAt = { i -> items.getOrNull(i)?.card },
         onEnd = onAutoEnd
     )
     val failedCount = remember(state.pageLoads) { state.pageLoads.count { it is PageLoad.Failed && it.retryable } }
     // One zoom layer around the whole list: horizontal pan is clamped, vertical drags scroll the list.
     Box(
         Modifier.fillMaxSize().clipToBounds()
-            .trackTouch { touching = it }
+            .trackTouch { auto.dispatch(AutoEvent.Touch(it)) }
             .mangaTaps(zoom, MangaReaderMode.WEBTOON, vs, null, true, onLongPress = { p ->
                 // Undo the zoom layer (scaled about the centre, shifted horizontally) to find the touched slice.
                 val vh = listState.layoutInfo.viewportSize.height.toFloat()
@@ -790,10 +988,18 @@ private fun WebtoonReader(
         itemsIndexed(
             items,
             // Stable across loads: a placeholder and the first slice of its page share a key, so the list keeps the visible item still.
-            key = { _, it -> if (it.ref == null) "card:${it.transition}" else "${it.ref.chapterId}:${it.ref.pageIndex}:${it.sliceIndex}" }
+            key = { _, it -> it.card?.key ?: if (it.ref == null) "card:${it.transition}" else "${it.ref.chapterId}:${it.ref.pageIndex}:${it.sliceIndex}" }
         ) { _, item ->
             val ref = item.ref
             if (ref == null) {
+                val card = item.card
+                if (card != null) {
+                    StripCardView(
+                        card, state.chapterTitles, previousChapterId, onOpenChapter, onLoadNext, onRetryTail,
+                        Modifier.fillMaxWidth().heightIn(min = 240.dp)
+                    )
+                    return@itemsIndexed
+                }
                 val t = if (item.transition == TransitionSide.PREVIOUS) cards.previous else cards.next
                 if (t != null) {
                     TransitionCard(
@@ -808,7 +1014,7 @@ private fun WebtoonReader(
                 val pi = item.pageIndex
                 val retryThis = remember(pi, onRetryPage) { { onRetryPage(pi) } }
                 PagePlaceholder(
-                    pi + 1, state.pageLoads[pi], failedCount,
+                    ref.pageIndex + 1, state.pageLoads[pi], failedCount,
                     retryThis, onRetryFailed,
                     Modifier.fillMaxWidth().aspectRatio(widthPx.toFloat() / heightPx)
                 )
@@ -837,7 +1043,6 @@ private fun PagedReader(
     novelId: String,
     state: MangaReaderUiState.Ready,
     auto: MangaAutoScrollState,
-    autoPaused: Boolean,
     onAutoEnd: () -> Unit,
     spreads: List<Spread>,
     rtl: Boolean,
@@ -849,7 +1054,7 @@ private fun PagedReader(
     fitWidth: Boolean,
     widthPx: Int,
     heightPx: Int,
-    onPosition: (Int, Float, Boolean) -> Unit,
+    onPosition: (MangaPageRef, Int, Float, Boolean, Boolean) -> Unit,
     onToggleChrome: () -> Unit,
     onRetryPage: (Int) -> Unit,
     onRetryFailed: () -> Unit,
@@ -884,7 +1089,7 @@ private fun PagedReader(
             if (slot.transition == TransitionSide.PREVIOUS) return@collect
             val si = if (slot.transition == TransitionSide.NEXT) spreads.lastIndex else slot.spread
             val current = spreads[si]
-            onPosition(current.last, 0f, current.last == state.pages.lastIndex)
+            onPosition(state.pages[current.last], current.last, 0f, current.last == state.pages.lastIndex, slot.transition == TransitionSide.NEXT)
             val loader = context.imageLoader
             // Neighbouring spreads only: the current one is loaded by its own composable.
             for (n in listOf(spreads.getOrNull(si - PAGED_PRELOAD), spreads.getOrNull(si + PAGED_PRELOAD))) {
@@ -908,10 +1113,9 @@ private fun PagedReader(
         pagerState.animateScrollToPage(target)
     }
     VolumeKeys(settings.volumeKeyNavigation, vs.volumeInvert) { forward -> turn(forward) }
-    var touching by remember { mutableStateOf(false) }
-    val autoNow = auto.running && !autoScrollPaused(touching, autoPaused, false)
+    val autoNow = auto.active
     PagedAutoScroll(
-        auto, autoScrollPaused(touching, autoPaused, false), pagerState, pageTotal,
+        auto, pagerState, pageTotal,
         pageState = { p ->
             val slot = pagerSlot(p, spreads.size, prevCard)
             if (slot.transition != null) AutoPageState.READY
@@ -962,10 +1166,36 @@ private fun PagedReader(
         if (slot.transition != null) "card:${slot.transition}"
         else spreads[slot.spread].let { sp -> state.pages[sp.first].let { p -> "${p.chapterId}:${p.pageIndex}:${sp.count}" } }
     }
+    // A swipe the pager cannot take (it rests on an end card) opens the neighbouring chapter, like the card's button.
+    val onNextChapterState = rememberUpdatedState(onNextChapter)
+    val onPreviousChapterState = rememberUpdatedState(onPreviousChapter)
+    val currentGo by rememberUpdatedState(Triple(cards, prevCard, spreads.size))
+    val edgeSwipe = remember(pagerState, rtl, vertical) {
+        object : NestedScrollConnection {
+            var drag = 0f
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) drag += if (vertical) available.y else available.x
+                return Offset.Zero
+            }
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                val (c, hasPrev, count) = currentGo
+                val side = pagerSlot(pagerState.currentPage, count, hasPrev).transition
+                val extent = (if (vertical) pagerState.layoutInfo.viewportSize.height else pagerState.layoutInfo.viewportSize.width).toFloat()
+                val speed = if (vertical) available.y else available.x
+                val target = edgeSwipeTarget(side, drag, speed, extent, rtl, vertical)
+                drag = 0f
+                val t = if (side == TransitionSide.PREVIOUS) c.previous else c.next
+                if (target != null && t?.toNumber != null) {
+                    if (target == TransitionSide.PREVIOUS) onPreviousChapterState.value() else onNextChapterState.value()
+                }
+                return Velocity.Zero
+            }
+        }
+    }
     if (vertical) {
         VerticalPager(
             state = pagerState, userScrollEnabled = scrollEnabled,
-            modifier = Modifier.fillMaxSize().trackTouch { touching = it }, key = pageKey
+            modifier = Modifier.fillMaxSize().nestedScroll(edgeSwipe).trackTouch { auto.dispatch(AutoEvent.Touch(it)) }, key = pageKey
         ) { pageContent(it) }
     } else {
         HorizontalPager(
@@ -973,7 +1203,7 @@ private fun PagedReader(
             reverseLayout = rtl,
             // Swiping between pages only at 1x; zoomed, a drag pans the page instead.
             userScrollEnabled = scrollEnabled,
-            modifier = Modifier.fillMaxSize().trackTouch { touching = it },
+            modifier = Modifier.fillMaxSize().nestedScroll(edgeSwipe).trackTouch { auto.dispatch(AutoEvent.Touch(it)) },
             key = pageKey
         ) { pageContent(it) }
     }

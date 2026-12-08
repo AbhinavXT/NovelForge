@@ -205,6 +205,17 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         com.abhinavxt.novelforge.data.source.plugin.PluginManager.init(this)
         com.abhinavxt.novelforge.data.Onboarding.init(this)
 
+        // Chapters the manga reader fetched are temporary; drop the ones a previous run left behind.
+        appScope.launch {
+            try {
+                com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(this@NovelReaderApplication).sweepTransient()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e("NovelReaderApp", "Temporary chapter sweep failed", e)
+            }
+        }
+
         // Library and history covers from plugin sources need the plugin's Referer/User-Agent before anyone
         // browses the source, so rebuild the cover-host map from the stored covers. PluginManager.init may
         // register some plugins later (off-main hash checks), so redo it whenever the set of sources changes;
