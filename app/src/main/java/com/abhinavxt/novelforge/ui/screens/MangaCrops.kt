@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 
 private const val CROP_BEHIND = 3
 private const val CROP_AHEAD = 10
+private const val CROP_BUCKET = 4
 
 /**
  * Crop regions by page file name for the pages around [currentIndex]. A key with a null value means "checked,
@@ -39,19 +40,24 @@ fun rememberMangaCrops(
     val context = LocalContext.current
     var crops by remember(novelId, enabled, horizontalOnly) { mutableStateOf<Map<String, PageRegion?>>(emptyMap()) }
     if (!enabled) return emptyMap()
-    val lo = (currentIndex - CROP_BEHIND).coerceAtLeast(0)
-    val hi = (currentIndex + CROP_AHEAD).coerceAtMost(pages.lastIndex)
+    // One gate and one in-flight set for the life of the reader: effect restarts must not stack decodes.
+    val gate = remember { Semaphore(2) }
+    val inFlight = remember { HashSet<String>() }
+    // Window moves in steps, so scrolling a page at a time does not restart the work.
+    val bucket = currentIndex / CROP_BUCKET
+    val lo = (bucket * CROP_BUCKET - CROP_BEHIND).coerceAtLeast(0)
+    val hi = (bucket * CROP_BUCKET + CROP_BUCKET - 1 + CROP_AHEAD).coerceAtMost(pages.lastIndex)
     val readyKey = (lo..hi).map { pageReady(it) }
-    LaunchedEffect(novelId, pages, currentIndex, horizontalOnly, readyKey) {
-        val gate = Semaphore(2)
+    LaunchedEffect(novelId, pages, bucket, horizontalOnly, readyKey) {
         // Work outward from the current page.
         val order = (lo..hi).sortedBy { kotlin.math.abs(it - currentIndex) }
         val dir = context.filesDir
         coroutineScope {
             for (i in order) {
                 val ref = pages.getOrNull(i) ?: continue
-                if (!pageReady(i) || crops.containsKey(ref.fileName)) continue
-                launchCrop(gate, dir, novelId, ref, horizontalOnly) { region ->
+                if (!pageReady(i) || crops.containsKey(ref.fileName) || ref.fileName in inFlight) continue
+                inFlight.add(ref.fileName)
+                launchCrop(gate, dir, novelId, ref, horizontalOnly, { inFlight.remove(ref.fileName) }) { region ->
                     crops = crops + (ref.fileName to region)
                 }
             }
@@ -66,14 +72,19 @@ private fun kotlinx.coroutines.CoroutineScope.launchCrop(
     novelId: String,
     ref: MangaPageRef,
     horizontalOnly: Boolean,
+    done: () -> Unit,
     publish: (PageRegion?) -> Unit
 ) {
     async {
-        val region = gate.withPermit {
-            withContext(Dispatchers.IO) {
-                MangaCropCache.cropFor(mangaPageFile(filesDir, novelId, ref.fileName), ref.width, ref.height, horizontalOnly)
-            }
-        }?.let { PageRegion(it[0], it[1], it[2], it[3]) }
-        publish(region)
+        try {
+            val region = gate.withPermit {
+                withContext(Dispatchers.IO) {
+                    MangaCropCache.cropFor(mangaPageFile(filesDir, novelId, ref.fileName), ref.width, ref.height, horizontalOnly)
+                }
+            }?.let { PageRegion(it[0], it[1], it[2], it[3]) }
+            publish(region)
+        } finally {
+            done()
+        }
     }
 }

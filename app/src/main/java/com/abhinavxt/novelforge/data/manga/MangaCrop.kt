@@ -79,12 +79,25 @@ fun detectContentBounds(luma: IntArray, w: Int, h: Int, horizontalOnly: Boolean 
     return intArrayOf(left, top, right, bottom)
 }
 
+private const val SAMPLE_WIDTH = 360
+private const val SAMPLE_MAX_PIXELS = 3_000_000L
+
+/**
+ * Power-of-two decode sample for crop detection: keeps at least [SAMPLE_WIDTH] columns when the page is wide
+ * enough, but never more than [SAMPLE_MAX_PIXELS] pixels (a tall webtoon strip must not decode to tens of MB).
+ */
+fun cropSampleSize(width: Int, height: Int): Int {
+    var sample = 1
+    while (width / (sample * 2) >= SAMPLE_WIDTH) sample *= 2
+    while ((width.toLong() / sample) * (height.toLong() / sample) > SAMPLE_MAX_PIXELS) sample *= 2
+    return sample
+}
+
 /** Memory-only cache of crop results per page file; "no crop" is cached too. */
 object MangaCropCache {
     private class Entry(val bounds: IntArray?)
 
     private val cache = LruCache<String, Entry>(1500)
-    private const val SAMPLE_WIDTH = 360
 
     internal fun key(file: File) = "${file.path}|${file.length()}|${file.lastModified()}"
 
@@ -102,8 +115,7 @@ object MangaCropCache {
     }
 
     private fun detect(file: File, width: Int, height: Int, horizontalOnly: Boolean): IntArray? {
-        var sample = 1
-        while (width / (sample * 2) >= SAMPLE_WIDTH) sample *= 2
+        val sample = cropSampleSize(width, height)
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -112,11 +124,16 @@ object MangaCropCache {
         try {
             val w = bmp.width
             val h = bmp.height
-            val px = IntArray(w * h)
-            bmp.getPixels(px, 0, w, 0, 0, w, h)
-            val luma = IntArray(w * h) {
-                val c = px[it]
-                (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+            // Luma row by row: no second full-size pixel copy.
+            val luma = IntArray(w * h)
+            val row = IntArray(w)
+            for (y in 0 until h) {
+                bmp.getPixels(row, 0, w, 0, y, w, 1)
+                val base = y * w
+                for (x in 0 until w) {
+                    val c = row[x]
+                    luma[base + x] = (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+                }
             }
             val r = detectContentBounds(luma, w, h, horizontalOnly) ?: return null
             val sx = width.toDouble() / w
