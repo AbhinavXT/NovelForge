@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -296,9 +298,7 @@ class NovelDetailViewModel(
         val state = _uiState.value as? NovelDetailUiState.Success ?: return
         if (state.isLocalNovel) return
         if (repository.prepareForDownload(state.novel)) {
-            (_uiState.value as? NovelDetailUiState.Success)?.let {
-                _uiState.value = it.copy(isInLibrary = true)
-            }
+            _uiState.update { if (it is NovelDetailUiState.Success) it.copy(isInLibrary = true) else it }
         }
     }
 
@@ -343,6 +343,9 @@ class NovelDetailViewModel(
 
     /** Chapters whose download the list should show as gone while the Undo is on offer. */
     val pendingDownloadDeletes: StateFlow<Set<String>> = pendingDeletes.pending
+
+    /** Deletes the Undo still covers; 0 once they have started. */
+    val undoableDownloadDeletes: StateFlow<Int> = pendingDeletes.undoable
 
     /** Hides one downloaded remote comic chapter's download; the delete happens after the Undo window. */
     fun deleteChapterDownload(chapter: Chapter) {
@@ -405,17 +408,20 @@ class NovelDetailViewModel(
         enqueueDownload(nextUnreadToDownload(state.novel.chapters, _currentReadingChapterId.value, count))
     }
 
+    /**
+     * Keeps each chapter's downloaded flag equal to the database. The list is re-synced whenever either the ids
+     * or the screen state change: other writers copy the state they read earlier, and one that lands after a
+     * download or delete would otherwise bring a stale flag back until the next database change.
+     */
     private fun observeDownloadedChapters() {
         if (isLocalNovel) return
         viewModelScope.launch {
-            downloadManager.downloadedChapterIds(novelId).collect { ids ->
-                val state = _uiState.value as? NovelDetailUiState.Success ?: return@collect
-                if (state.novel.chapters.none { (it.id in ids) != it.isDownloaded }) return@collect
-                _uiState.value = state.copy(
-                    novel = state.novel.copy(
-                        chapters = state.novel.chapters.map { it.copy(isDownloaded = it.id in ids) }
-                    )
-                )
+            combine(downloadManager.downloadedChapterIds(novelId), _uiState) { ids, _ -> ids }.collect { ids ->
+                _uiState.update { state ->
+                    if (state !is NovelDetailUiState.Success) return@update state
+                    val synced = withDownloadedFlags(state.novel.chapters, ids) ?: return@update state
+                    state.copy(novel = state.novel.copy(chapters = synced))
+                }
             }
         }
     }
@@ -423,11 +429,13 @@ class NovelDetailViewModel(
     /** Picks up chapter titles that translating or restoring just changed. */
     fun refreshChapterTitles() {
         viewModelScope.launch {
-            val state = _uiState.value as? NovelDetailUiState.Success ?: return@launch
             val stored = repository.getStoredChapterTitles(novelId)
             if (stored.isEmpty()) return@launch
-            val chapters = state.novel.chapters.map { c -> stored[c.id]?.let { c.copy(title = it) } ?: c }
-            _uiState.value = state.copy(novel = state.novel.copy(chapters = chapters))
+            _uiState.update { state ->
+                if (state !is NovelDetailUiState.Success) return@update state
+                val chapters = state.novel.chapters.map { c -> stored[c.id]?.let { c.copy(title = it) } ?: c }
+                state.copy(novel = state.novel.copy(chapters = chapters))
+            }
         }
     }
 
@@ -443,9 +451,7 @@ class NovelDetailViewModel(
                 repository.addToLibrary(currentState.novel)
             }
 
-            _uiState.value = currentState.copy(
-                isInLibrary = !currentState.isInLibrary
-            )
+            _uiState.update { if (it is NovelDetailUiState.Success) it.copy(isInLibrary = !currentState.isInLibrary) else it }
         }
     }
 

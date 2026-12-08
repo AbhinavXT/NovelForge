@@ -50,3 +50,14 @@ internal fun readChaptersToDelete(
         .filter { isChapterRead(it.number, currentChapterNumber, hasProgress) && (it.isDownloaded || it.id in cachedIds) }
         .map { it.id }
 }
+
+/**
+ * [chapters] with each downloaded flag set from [downloadedIds] (the database's answer), or null when none differ.
+ */
+internal fun withDownloadedFlags(
+    chapters: List<com.abhinavxt.novelforge.data.model.Chapter>,
+    downloadedIds: Set<String>
+): List<com.abhinavxt.novelforge.data.model.Chapter>? {
+    if (chapters.none { (it.id in downloadedIds) != it.isDownloaded }) return null
+    return chapters.map { it.copy(isDownloaded = it.id in downloadedIds) }
+}

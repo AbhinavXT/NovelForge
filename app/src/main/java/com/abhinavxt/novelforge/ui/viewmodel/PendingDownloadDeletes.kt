@@ -35,7 +35,13 @@ class PendingDownloadDeletes(
     /** Chapter ids whose download is hidden and not yet deleted. */
     val pending: StateFlow<Set<String>> = _pending.asStateFlow()
 
+    private val _undoable = MutableStateFlow(0)
+
+    /** How many deletes can still be undone: those waiting out the window; 0 once the timer has run out and the deletes start. The Undo offer lasts while this is above 0. */
+    val undoable: StateFlow<Int> = _undoable.asStateFlow()
+
     private fun publish() {
+        _undoable.value = if (timer != null) waiting.size else 0
         _pending.value = LinkedHashSet(waiting).also { set -> inFlight?.let { set.add(it) } }
     }
 
@@ -43,7 +49,6 @@ class PendingDownloadDeletes(
         synchronized(lock) {
             if (chapterId == inFlight) return
             waiting.add(chapterId)
-            publish()
             timer?.cancel()
             lateinit var job: Job
             job = scope.launch {
@@ -51,11 +56,13 @@ class PendingDownloadDeletes(
                 val batch = synchronized(lock) {
                     if (timer !== job) return@launch
                     timer = null
+                    publish()
                     waiting.toList()
                 }
                 commitMutex.withLock { commitAll(batch) }
             }
             timer = job
+            publish()
         }
     }
 

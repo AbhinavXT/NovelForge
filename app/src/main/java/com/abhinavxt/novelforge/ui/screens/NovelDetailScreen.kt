@@ -238,10 +238,12 @@ fun NovelDetailScreen(
     // A deleted download vanishes from the list at once; Undo within the window brings it back.
     // A change in the count restarts this, which dismisses the old snackbar before the next shows.
     val pendingDeletes by viewModel.pendingDownloadDeletes.collectAsState()
-    LaunchedEffect(pendingDeletes.size) {
-        if (pendingDeletes.isEmpty()) return@LaunchedEffect
+    // It follows the deletes still waiting, so it goes as soon as one starts: Undo is never offered for a delete that cannot be undone.
+    val undoable by viewModel.undoableDownloadDeletes.collectAsState()
+    LaunchedEffect(undoable) {
+        if (undoable == 0) return@LaunchedEffect
         val result = snackbarHostState.showSnackbar(
-            message = if (pendingDeletes.size == 1) "Download deleted" else "${pendingDeletes.size} downloads deleted",
+            message = if (undoable == 1) "Download deleted" else "$undoable downloads deleted",
             actionLabel = "Undo",
             duration = androidx.compose.material3.SnackbarDuration.Indefinite
         )

@@ -126,6 +126,21 @@ class PendingDownloadDeletesTest {
         assertTrue(d.pending.value.isEmpty())
     }
 
+    @Test
+    fun undoOfferEndsWhenTheTimerRunsOutNotWhenTheDeletesFinish() = runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val d = PendingDownloadDeletes(scope, 50) { id -> gate.await(); committed += id }
+        d.request("a")
+        d.request("b")
+        assertEquals(2, d.undoable.value)
+        delay(300) // a is committing; b waits behind it
+        assertEquals(0, d.undoable.value)
+        assertEquals(setOf("a", "b"), d.pending.value)
+        gate.complete(Unit)
+        delay(200)
+        assertTrue(d.pending.value.isEmpty())
+    }
+
     private fun CoroutineScope.launchRequest(d: PendingDownloadDeletes, id: String) {
         d.request(id)
     }
