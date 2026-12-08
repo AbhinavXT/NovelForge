@@ -4,6 +4,7 @@ import android.webkit.CookieManager
 import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.plugin.JsPluginSource
 import com.abhinavxt.novelforge.data.source.plugin.PluginPrefType
+import com.abhinavxt.novelforge.data.source.plugin.PluginPreferences
 
 /**
  * Cookies shared between the in-app WebView screen and source requests. They live in the system
@@ -11,7 +12,8 @@ import com.abhinavxt.novelforge.data.source.plugin.PluginPrefType
  */
 object WebCookies {
 
-    private val SITE_KEYS = setOf("site", "siteurl", "site_url", "baseurl", "base_url")
+    /** Every plugin's "Site address" setting is stored under this key. */
+    internal const val SITE_PREF_KEY = "domain"
 
     /** Cookie names in a `Cookie`-style header ("a=1; b=2"). */
     fun cookieNames(header: String?): List<String> =
@@ -35,23 +37,21 @@ object WebCookies {
         candidates.firstNotNullOfOrNull { c -> c?.trim()?.takeIf { it.isNotEmpty() && isHttps(it) } }
 
     /**
-     * The site to open for a source: the value of its "Site address" setting when it is an https
+     * The site to open for a source: the value of its "Site address" (`domain`) setting when it is an https
      * address, else the plugin's own site. Null when there is nothing https to open.
      */
     fun siteUrlFor(source: Source?): String? {
         if (source == null) return null
         val custom = (source as? JsPluginSource)?.let { js ->
-            runCatching {
-                val prefs = js.preferences() ?: return@runCatching null
-                val pref = prefs.declared.firstOrNull {
-                    it.type == PluginPrefType.TEXT && it.title.contains("site address", ignoreCase = true)
-                } ?: prefs.declared.firstOrNull {
-                    it.type == PluginPrefType.TEXT && it.key.lowercase() in SITE_KEYS
-                }
-                pref?.let { prefs.getString(it.key) }
-            }.getOrNull()
+            runCatching { siteAddress(js.preferences()) }.getOrNull()
         }
         return firstHttps(custom, source.baseUrl)
+    }
+
+    /** The current "Site address" (`domain`) text setting, or null when the plugin declares none. */
+    fun siteAddress(prefs: PluginPreferences?): String? {
+        val pref = prefs?.declared?.firstOrNull { it.type == PluginPrefType.TEXT && it.key == SITE_PREF_KEY }
+        return pref?.let { prefs.getString(it.key) }
     }
 
     /** Expires every cookie the WebView holds for [host] and its parent domains. */

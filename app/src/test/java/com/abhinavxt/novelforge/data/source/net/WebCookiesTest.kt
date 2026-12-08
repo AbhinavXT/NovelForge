@@ -31,4 +31,27 @@ class WebCookiesTest {
         assertEquals("https://b.com", WebCookies.firstHttps(" ", "http://a.com", " https://b.com ", "https://c.com"))
         assertNull(WebCookies.firstHttps(null, "", "http://a.com"))
     }
+
+    private fun text(key: String, title: String, default: String) =
+        com.abhinavxt.novelforge.data.source.plugin.PluginPreference(
+            key, com.abhinavxt.novelforge.data.source.plugin.PluginPrefType.TEXT, title, null, default
+        )
+
+    @Test fun `site address is read from the domain key`() {
+        val store = com.abhinavxt.novelforge.data.source.plugin.MemoryPluginPrefStore()
+        val prefs = com.abhinavxt.novelforge.data.source.plugin.PluginPreferences(
+            listOf(text("other", "Site", "https://wrong.com"), text("domain", "Site address", "https://a.com")), store
+        )
+        assertEquals("https://a.com", WebCookies.siteAddress(prefs))
+        store.put("domain", "https://mirror.com")
+        assertEquals("https://mirror.com", WebCookies.siteAddress(prefs))
+    }
+
+    @Test fun `no domain setting gives null so baseUrl is used`() {
+        val prefs = com.abhinavxt.novelforge.data.source.plugin.PluginPreferences(
+            listOf(text("site", "Site address", "https://x.com")), com.abhinavxt.novelforge.data.source.plugin.MemoryPluginPrefStore()
+        )
+        assertNull(WebCookies.siteAddress(prefs))
+        assertNull(WebCookies.siteAddress(null))
+    }
 }
