@@ -77,6 +77,8 @@ open class ChapterSession internal constructor(
     // Guarded by the registry lock in RemoteChapterDownloader.
     internal var holders = 0
     internal var readerSeen = false
+    /** Set once a worker holds the session: the commit is then an explicit download, not reader cache. */
+    @Volatile internal var keep = false
     internal var closing = false
     internal val closed = CompletableDeferred<Unit>()
     internal var local = false
@@ -411,7 +413,10 @@ open class ChapterSession internal constructor(
                 d.database.withTransaction {
                     d.pageDao.deleteForChapter(chapterId)
                     d.pageDao.insertAll(rows)
-                    d.chapterDao.updateDownloadStatus(chapterId, true, null, System.currentTimeMillis())
+                    val now = System.currentTimeMillis()
+                    if (keep) {
+                        d.chapterDao.markExplicit(chapterId, now)
+                    } else d.chapterDao.markCached(chapterId, now)
                 }
                 synchronized(lock) { committed = true }
             }

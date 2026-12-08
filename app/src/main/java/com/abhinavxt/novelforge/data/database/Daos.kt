@@ -389,11 +389,41 @@ interface ChapterDao {
     @Query("SELECT COUNT(*) FROM chapters WHERE novelId = :novelId AND isDownloaded = 1")
     fun getDownloadedChapterCount(novelId: String): Flow<Int>
 
-    @Query("UPDATE chapters SET isDownloaded = 0, content = NULL, downloadedAt = NULL WHERE novelId = :novelId")
+    @Query("UPDATE chapters SET isDownloaded = 0, content = NULL, downloadedAt = NULL, readerCacheAt = NULL WHERE novelId = :novelId")
     suspend fun deleteAllDownloadsForNovel(novelId: String)
 
-    @Query("UPDATE chapters SET isDownloaded = 0, content = NULL, downloadedAt = NULL WHERE id = :chapterId")
+    @Query("UPDATE chapters SET isDownloaded = 0, content = NULL, downloadedAt = NULL, readerCacheAt = NULL WHERE id = :chapterId")
     suspend fun deleteDownload(chapterId: String)
+
+    /** The reader fetched this chapter: pages are on disk but it is temporary, not a download. */
+    @Query("UPDATE chapters SET isDownloaded = 0, content = NULL, downloadedAt = NULL, readerCacheAt = :now WHERE id = :chapterId")
+    suspend fun markCached(chapterId: String, now: Long)
+
+    /** A comic chapter whose pages are all committed by a user-initiated download. */
+    @Query("UPDATE chapters SET isDownloaded = 1, content = NULL, downloadedAt = :now, readerCacheAt = NULL WHERE id = :chapterId")
+    suspend fun markExplicit(chapterId: String, now: Long)
+
+    /** Makes a temporary chapter an explicit download. Idempotent. */
+    @Query("UPDATE chapters SET isDownloaded = 1, downloadedAt = :now, readerCacheAt = NULL WHERE id = :chapterId AND readerCacheAt IS NOT NULL")
+    suspend fun promoteCached(chapterId: String, now: Long): Int
+
+    @Query("SELECT readerCacheAt FROM chapters WHERE id = :chapterId")
+    suspend fun readerCacheAt(chapterId: String): Long?
+
+    /** Chapters kept only as reader cache, per book. */
+    @Query("SELECT id FROM chapters WHERE novelId = :novelId AND readerCacheAt IS NOT NULL")
+    suspend fun getCachedChapterIds(novelId: String): List<String>
+
+    @Query("SELECT DISTINCT novelId FROM chapters WHERE readerCacheAt IS NOT NULL")
+    suspend fun novelIdsWithCachedChapters(): List<String>
+
+    /** Id of the chapter numbered just above [number], or null. */
+    @Query("SELECT id FROM chapters WHERE novelId = :novelId AND number > :number ORDER BY number ASC LIMIT 1")
+    suspend fun getNextChapterId(novelId: String, number: Int): String?
+
+    /** Refreshes the listing fields of existing rows without touching download state or text. */
+    @Query("UPDATE chapters SET number = :number, title = :title, url = :url WHERE id = :chapterId")
+    suspend fun updateChapterListing(chapterId: String, number: Int, title: String, url: String)
 
     @Query("""
         SELECT id, novelId, number, title, url, isDownloaded, downloadedAt

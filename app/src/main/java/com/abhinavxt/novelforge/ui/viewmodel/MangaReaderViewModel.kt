@@ -318,7 +318,7 @@ class MangaReaderViewModel(
         // Not marked as prefetched, so the next position update retries once the network qualifies.
         if (preferences.view.loadAheadWifiOnly && !isUnmetered()) return
         prefetchedFor = chapterId
-        viewModelScope.launch { runCatching { downloader!!.download(novelId, next.id, next.url) } }
+        viewModelScope.launch { runCatching { downloader!!.open(novelId, next.id, next.url).let { h -> try { h.await() } finally { h.release() } } } }
     }
 
     /** Re-queues one failed page (index within this chapter). */

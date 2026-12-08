@@ -100,6 +100,12 @@ class NovelRepository(
         }
     }
 
+    /** Adds new chapters and refreshes listing fields of known ones; a REPLACE would wipe their download state. */
+    private suspend fun upsertChapterListing(chapters: List<ChapterEntity>) {
+        chapterDao.insertChaptersIfAbsent(chapters)
+        chapters.forEach { chapterDao.updateChapterListing(it.id, it.number, it.title, it.url) }
+    }
+
     suspend fun isInLibrary(novelId: String): Boolean {
         return novelDao.isNovelInLibrary(novelId)
     }
@@ -131,7 +137,7 @@ class NovelRepository(
                     url = chapter.url
                 )
             }
-            chapterDao.insertChapters(chapterEntities)
+            upsertChapterListing(chapterEntities)
         }
     }
 
@@ -781,7 +787,7 @@ class NovelRepository(
                     readerMode = old.readerMode
                 )
             )
-            chapterDao.insertChapters(target.chapters.map {
+            upsertChapterListing(target.chapters.map {
                 ChapterEntity(id = it.id, novelId = target.id, number = it.number, title = it.title, url = it.url)
             })
 

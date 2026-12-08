@@ -461,7 +461,7 @@ class DownloadManager(
     suspend fun deleteAllDownloads(novelId: String) {
         withContext(Dispatchers.IO) {
             // A source comic's pages are rows and files: clear them chapter by chapter to free the space.
-            if (isRemoteBook(novelId)) chapterDao.getDownloadedChapterIds(novelId).forEach { remote.delete(novelId, it) }
+            if (isRemoteBook(novelId)) (chapterDao.getDownloadedChapterIds(novelId) + chapterDao.getCachedChapterIds(novelId)).forEach { remote.delete(novelId, it) }
             chapterDao.deleteAllDownloadsForNovel(novelId)
         }
     }
