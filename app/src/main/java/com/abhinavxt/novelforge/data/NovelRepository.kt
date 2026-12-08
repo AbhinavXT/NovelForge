@@ -412,6 +412,28 @@ class NovelRepository(
         return progressDao.getTotalChaptersRead() ?: 0
     }
 
+    /** One entry per comic series with reading progress, for the Comics history tab (unfiltered). */
+    fun getComicHistory(): Flow<List<ComicHistoryRow>> {
+        return progressDao.getAllProgress().map { rows ->
+            rows.mapNotNull { p ->
+                val novel = novelDao.getNovelById(p.novelId) ?: return@mapNotNull null
+                if (novel.contentType != com.abhinavxt.novelforge.data.database.ContentType.MANGA) return@mapNotNull null
+                val chapter = chapterDao.getChapterById(p.currentChapterId) ?: return@mapNotNull null
+                ComicHistoryRow(
+                    novelId = novel.id,
+                    title = novel.title,
+                    coverUrl = novel.coverUrl,
+                    chapterId = chapter.id,
+                    chapterUrl = chapter.url,
+                    chapterNumber = chapter.number,
+                    chapterTitle = chapter.title.takeIf { it.isNotBlank() },
+                    page = p.paragraphIndex + 1,
+                    lastReadAt = p.lastReadAt
+                )
+            }
+        }
+    }
+
     fun getNovelsWithProgress(): Flow<List<ReadingProgressEntity>> {
         return progressDao.getAllProgress()
     }

@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Delete
@@ -137,6 +138,7 @@ fun LibraryScreen(
     onImportUrlClick: (String) -> Unit = {},
     onAnnasArchiveClick: () -> Unit = {},
     onCatalogsClick: () -> Unit = {},
+    onComicHistoryClick: () -> Unit = {},
     networkMonitor: NetworkMonitor,
     viewModel: LibraryViewModel = viewModel(
         factory = LibraryViewModel.provideFactory(repository, LocalContext.current)
@@ -644,6 +646,12 @@ fun LibraryScreen(
                                 Icon(
                                     imageVector = Icons.Default.ManageSearch,
                                     contentDescription = "Search in books"
+                                )
+                            }
+                            IconButton(onClick = onComicHistoryClick) {
+                                Icon(
+                                    imageVector = Icons.Default.History,
+                                    contentDescription = "Comic history"
                                 )
                             }
                             IconButton(onClick = onHighlightsClick) {
