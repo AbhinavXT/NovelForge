@@ -169,7 +169,11 @@ import androidx.compose.ui.graphics.luminance
 import com.abhinavxt.novelforge.data.manga.MangaReaderMode
 import com.abhinavxt.novelforge.data.manga.MangaTap
 import com.abhinavxt.novelforge.data.manga.SliceRange
+import com.abhinavxt.novelforge.data.manga.alignPairRegions
 import com.abhinavxt.novelforge.data.manga.computeSlices
+import com.abhinavxt.novelforge.data.manga.needsPositionCorrection
+import com.abhinavxt.novelforge.data.manga.webtoonSavedOffset
+import com.abhinavxt.novelforge.data.manga.webtoonStartOffset
 import com.abhinavxt.novelforge.data.manga.mangaPageFile
 import com.abhinavxt.novelforge.data.manga.mangaTapAction
 import com.abhinavxt.novelforge.data.manga.offsetForSlice
@@ -876,7 +880,9 @@ private fun WebtoonReader(
                 // Side crop only: the height (and so the saved offset and the slices' rows) is unchanged.
                 val region = crops[page.fileName]?.let { regionFor(page, PagePart.WHOLE, false, it, true) }
                 val ref = if (region == null) page else page.copy(width = region.width, height = region.height)
-                Triple(ref, computeSlices(ref.width, ref.height, widthPx, heightPx), region)
+                // Slice boundaries come from the uncropped page: a crop must not change the slice count, or the
+                // chapter:page:slice keys would point at different rows when it arrives.
+                Triple(ref, computeSlices(page.width, page.height, widthPx, heightPx), region)
             }
         }
     }
@@ -917,8 +923,9 @@ private fun WebtoonReader(
         safeWebtoonTarget(firstItemOfPage, heightsByPage, pageIndex, offset)
 
     // Logical position (page + fraction), kept so a size change can re-derive the list position.
+    val startOffset = remember { webtoonStartOffset(start.second) }
     val logical = remember {
-        WebtoonLogical(start.first, state.pages.getOrNull(start.first)?.let { PageKey(it.chapterId, it.pageIndex) }, start.second)
+        WebtoonLogical(start.first, state.pages.getOrNull(start.first)?.let { PageKey(it.chapterId, it.pageIndex) }, startOffset)
     }
     fun logicalFlat(): Int {
         val byKey = logical.key?.let { k -> if (strip) flatIndexOf(state.segments, k.chapterId, k.pageIndex).takeIf { it >= 0 } else null }
@@ -926,7 +933,7 @@ private fun WebtoonReader(
     }
     // Only the first composition's value is used, so work it out once (a stale start must not be looked up again
     // after the strip changed under it).
-    val initialTarget = remember { targetFor(start.first, start.second) }
+    val initialTarget = remember { targetFor(start.first, startOffset) }
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = initialTarget.first,
         initialFirstVisibleItemScrollOffset = initialTarget.second
@@ -934,7 +941,7 @@ private fun WebtoonReader(
 
     // The opening page may still be a placeholder: once it turns Ready its height changes, so the saved
     // offset is applied again, unless the reader has moved by then.
-    val open = remember { start }
+    val open = remember { start.first to startOffset }
     val openKey = remember { state.pages.getOrNull(start.first)?.let { PageKey(it.chapterId, it.pageIndex) } }
     // The opening page's index now: its chapter may have been unloaded since (then there is nothing left to re-apply).
     val openFlat = if (strip && openKey != null) flatIndexOf(state.segments, openKey.chapterId, openKey.pageIndex) else open.first
@@ -968,6 +975,9 @@ private fun WebtoonReader(
     }
 
     var restoredFor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    // Slice heights of the logical page when the position was last applied or reported; a change means a crop
+    // arrived and the page grew (or shrank) under the pixel offset.
+    val appliedHeights = remember { arrayOfNulls<List<Float>>(1) }
     LaunchedEffect(listState, items) {
         // Restore from the logical position only when the viewport size changes (and on first run), so the
         // stale item index is never reported. A page turning Ready needs no restore: the list keeps the
@@ -976,11 +986,18 @@ private fun WebtoonReader(
             restoredFor = widthPx to heightPx
             val (restoreIndex, restoreOffset) = targetFor(logicalFlat(), logical.offset)
             listState.scrollToItem(restoreIndex, restoreOffset)
+        } else if (needsPositionCorrection(appliedHeights[0], heightsByPage.getOrNull(logicalFlat()))) {
+            // A crop changed the logical page's height: re-derive the pixel offset from page + fraction, and do it
+            // before the collector below reports anything.
+            val (ci, co) = targetFor(logicalFlat(), logical.offset)
+            listState.scrollToItem(ci, co)
         }
+        appliedHeights[0] = heightsByPage.getOrNull(logicalFlat())
         fun report(flat: Int, offset: Float, atEnd: Boolean, tailVisible: Boolean) {
             val ref = state.pages.getOrNull(flat) ?: return
             logical.flat = flat; logical.key = PageKey(ref.chapterId, ref.pageIndex); logical.offset = offset
-            onPosition(ref, flat, offset, atEnd, tailVisible)
+            appliedHeights[0] = heightsByPage.getOrNull(flat)
+            onPosition(ref, flat, webtoonSavedOffset(offset), atEnd, tailVisible)
         }
         snapshotFlow {
             WebtoonScroll(
@@ -1016,7 +1033,10 @@ private fun WebtoonReader(
             for (i in candidates) {
                 val item = items.getOrNull(i) ?: continue
                 val ref = item.ref ?: continue
-                if (state.isPlaceholder(item.pageIndex) || !queued.add(i)) continue
+                if (state.isPlaceholder(item.pageIndex)) continue
+                // Crop still pending: a preload now would be decoded again (new key) once the crop lands.
+                if (vs.cropBorders && !crops.containsKey(ref.fileName)) continue
+                if (!queued.add(i)) continue
                 loader.enqueue(pageRequest(context, novelId, ref, item.slice, widthPx, webtoonHeight(ref, item.slice, widthPx), item.region?.left ?: 0, item.region?.right ?: -1))
             }
         }
@@ -1204,10 +1224,13 @@ private fun PagedReader(
             // Neighbouring units only: the current one is loaded by its own composable.
             for (n in listOf(units.getOrNull(si - PAGED_PRELOAD), units.getOrNull(si + PAGED_PRELOAD))) {
                 n ?: continue
+                // Crop still pending for any page of the unit: skip, a later decode would use another key.
+                if (vs.cropBorders && (n.first..n.last).any { !st.isPlaceholder(it) && !cropsLatest.containsKey(st.pages[it].fileName) }) continue
+                val regions = unitRegions(st, n, rtl, cropsLatest)
                 for (i in n.first..n.last) {
                     val ref = st.pages[i]
                     if (st.isPlaceholder(i) || !queued.add(i * 3 + n.part.ordinal)) continue
-                    val region = regionFor(ref, n.part, rtl, cropsLatest[ref.fileName], false)
+                    val region = regions[i] ?: continue
                     loader.enqueue(pagedRequest(context, novelId, ref, region, widthPx / n.count, heightPx))
                 }
             }
@@ -1372,7 +1395,7 @@ private fun PagedSpread(
     fun regionOf(pi: Int): PageRegion {
         val ref = state.pages[pi]
         if (state.isPlaceholder(pi)) return PageRegion(0, 0, ref.width, ref.height)
-        return regionFor(ref, sp.part, rtl, crops[ref.fileName], false)
+        return unitRegions(state, sp, rtl, crops)[pi] ?: regionFor(ref, sp.part, rtl, crops[ref.fileName], false)
     }
     val firstRegion = regionOf(sp.first)
     // Fit width shows a tall single page at the screen width and lets it scroll vertically.
@@ -1458,6 +1481,14 @@ private fun PagedSpread(
             }
         }
     }
+}
+
+/** Visible region per page index of [unit]; a pair shares one vertical range so both pages draw at the same height. */
+private fun unitRegions(state: MangaReaderUiState.Ready, unit: Spread, rtl: Boolean, crops: Map<String, PageRegion?>): Map<Int, PageRegion> {
+    val idx = (unit.first..unit.last).filter { !state.isPlaceholder(it) }
+    val raw = idx.map { regionFor(state.pages[it], unit.part, rtl, crops[state.pages[it].fileName], false) }
+    val aligned = alignPairRegions(raw, idx.map { state.pages[it].height })
+    return idx.zip(aligned).toMap()
 }
 
 /**

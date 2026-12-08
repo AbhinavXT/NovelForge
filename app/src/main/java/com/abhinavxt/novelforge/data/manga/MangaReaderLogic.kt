@@ -462,7 +462,38 @@ fun unitIndexOf(units: List<Spread>, page: Int, secondHalf: Boolean): Int {
 fun unitOffset(unit: Spread): Float = if (unit.part == PagePart.SECOND) 0.5f else 0f
 
 /** True when the saved [offset] means "second half" (only meaningful for paged layouts). */
-fun isSecondHalfOffset(offset: Float): Boolean = offset >= 0.5f
+fun isSecondHalfOffset(offset: Float): Boolean = offset == SPLIT_SECOND_HALF_OFFSET
+
+/** The one offset paged mode saves for the second half of a split page. */
+const val SPLIT_SECOND_HALF_OFFSET = 0.5f
+
+/** Webtoon start offset: the paged split marker means "top of the page" (a webtoon has no halves). */
+fun webtoonStartOffset(saved: Float): Float = if (saved == SPLIT_SECOND_HALF_OFFSET) 0f else saved
+
+/** Webtoon offset to save: never exactly the split marker, so paged mode cannot read it as a second half. */
+fun webtoonSavedOffset(offset: Float): Float =
+    if (offset == SPLIT_SECOND_HALF_OFFSET) Math.nextDown(SPLIT_SECOND_HALF_OFFSET) else offset
+
+/**
+ * True when a page's displayed slice heights changed (a crop arrived) so the list position must be re-derived
+ * from the logical position instead of keeping the pixel scroll offset.
+ */
+fun needsPositionCorrection(previous: List<Float>?, now: List<Float>?): Boolean {
+    if (previous == null || now == null) return false
+    if (previous.size != now.size) return true
+    return previous.indices.any { kotlin.math.abs(previous[it] - now[it]) > 0.5f }
+}
+
+/**
+ * Gives the pages of a spread pair the same vertical range (the union of their crops, clamped to each page's
+ * height) so both draw at the same height and meet cleanly at the gutter. A single region is returned as is.
+ */
+fun alignPairRegions(regions: List<PageRegion>, heights: List<Int>): List<PageRegion> {
+    if (regions.size < 2) return regions
+    val top = regions.minOf { it.top }
+    val bottom = regions.maxOf { it.bottom }
+    return regions.mapIndexed { i, r -> r.copy(top = top.coerceIn(0, heights[i]), bottom = bottom.coerceIn(0, heights[i])) }
+}
 
 /** A page wider than tall is already a double-page image and always stands alone. */
 fun isWidePage(p: MangaPageRef): Boolean = p.width > p.height
