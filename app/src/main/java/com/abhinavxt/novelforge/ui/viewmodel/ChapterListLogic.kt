@@ -94,3 +94,44 @@ internal fun canMarkRead(targetNumber: Int, currentChapterNumber: Int, hasProgre
 
 internal fun canMarkUnread(targetNumber: Int, currentChapterNumber: Int, hasProgress: Boolean): Boolean =
     hasProgress && targetNumber <= currentChapterNumber
+
+/**
+ * Long-press in selection mode: every id from [anchor] to [target] in [displayed] order, both included.
+ * Empty when either is not displayed.
+ */
+internal fun rangeSelect(displayed: List<String>, anchor: String, target: String): Set<String> {
+    val a = displayed.indexOf(anchor)
+    val t = displayed.indexOf(target)
+    if (a < 0 || t < 0) return emptySet()
+    return displayed.subList(minOf(a, t), maxOf(a, t) + 1).toSet()
+}
+
+/** Every displayed row not in [selected] (ids not displayed are dropped). */
+internal fun invertSelection(displayed: List<String>, selected: Set<String>): Set<String> =
+    displayed.filter { it !in selected }.toSet()
+
+/** Everything between the first and last selected row in [displayed] order; [selected] itself when it has fewer than two displayed rows. */
+internal fun fillRange(displayed: List<String>, selected: Set<String>): Set<String> {
+    val indices = displayed.indices.filter { displayed[it] in selected }
+    if (indices.isEmpty()) return selected
+    return displayed.subList(indices.first(), indices.last() + 1).toSet() + selected
+}
+
+/**
+ * The chapters a bulk "Mark read up to" and "Mark unread from" act on: (highest selected, lowest selected),
+ * by number, ties broken by stored order (later wins for highest, earlier for lowest). Null when none selected.
+ */
+internal fun bulkMarkTargets(
+    chapters: List<com.abhinavxt.novelforge.data.model.Chapter>,
+    selectedIds: Set<String>
+): Pair<com.abhinavxt.novelforge.data.model.Chapter?, com.abhinavxt.novelforge.data.model.Chapter?> {
+    val selected = chapters.filter { it.id in selectedIds }
+    if (selected.isEmpty()) return null to null
+    val highest = selected.reduce { best, c -> if (c.number >= best.number) c else best }
+    val lowest = selected.reduce { best, c -> if (c.number < best.number) c else best }
+    return highest to lowest
+}
+
+/** Bookmarks-tab badge text: a whole-chapter bookmark (paragraphIndex -1) says so. */
+internal fun bookmarkChapterLabel(chapterNumber: Int, paragraphIndex: Int): String =
+    if (paragraphIndex == com.abhinavxt.novelforge.data.CHAPTER_BOOKMARK) "Ch. $chapterNumber (whole chapter)" else "Ch. $chapterNumber"

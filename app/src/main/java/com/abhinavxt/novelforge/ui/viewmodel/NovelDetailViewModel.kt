@@ -189,6 +189,96 @@ class NovelDetailViewModel(
         chapterSortPrefs.setDescending(novelId, next)
     }
 
+    private val _filters = MutableStateFlow(chapterSortPrefs.filters(novelId))
+
+    /** This series' chapter filters (Unread, Downloaded, Bookmarked), remembered per series. */
+    val filters: StateFlow<com.abhinavxt.novelforge.data.ChapterFilters> = _filters.asStateFlow()
+
+    fun setFilters(value: com.abhinavxt.novelforge.data.ChapterFilters) {
+        _filters.value = value
+        chapterSortPrefs.setFilters(novelId, value)
+    }
+
+    /** Chapters with a whole-chapter bookmark. */
+    val chapterBookmarkIds: StateFlow<Set<String>> = repository.chapterBookmarkIds(novelId)
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    /** Chapters with any bookmark (chapter, paragraph or page). */
+    val bookmarkedChapterIds: StateFlow<Set<String>> = repository.bookmarkedChapterIds(novelId)
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    // ============ MULTI-SELECT ============
+
+    private val _selection = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Ids of the selected chapters; non-empty means selection mode. Survives recomposition, cleared on back. */
+    val selection: StateFlow<Set<String>> = _selection.asStateFlow()
+    private var selectionAnchor: String? = null
+
+    /** Long-press: enters selection mode with [id], or in selection mode selects the range from the anchor to [id]. */
+    fun longPressChapter(id: String, displayed: List<String>) {
+        val anchor = selectionAnchor
+        if (_selection.value.isEmpty() || anchor == null) {
+            selectionAnchor = id
+            _selection.value = setOf(id)
+        } else {
+            _selection.value = _selection.value + rangeSelect(displayed, anchor, id)
+        }
+    }
+
+    /** Tap in selection mode. Deselecting the last one ends selection mode. */
+    fun toggleChapterSelected(id: String) {
+        val next = if (id in _selection.value) _selection.value - id else _selection.value + id
+        if (next.isEmpty()) selectionAnchor = null else if (id !in _selection.value) selectionAnchor = id
+        _selection.value = next
+    }
+
+    fun selectAllChapters(displayed: List<String>) {
+        _selection.value = displayed.toSet()
+        if (selectionAnchor == null) selectionAnchor = displayed.firstOrNull()
+    }
+
+    fun invertChapterSelection(displayed: List<String>) {
+        _selection.value = invertSelection(displayed, _selection.value)
+        if (_selection.value.isEmpty()) selectionAnchor = null
+    }
+
+    fun fillChapterRange(displayed: List<String>) {
+        _selection.value = fillRange(displayed, _selection.value)
+    }
+
+    fun clearChapterSelection() {
+        selectionAnchor = null
+        _selection.value = emptySet()
+    }
+
+    /** Drops selected ids that are no longer in the chapter list (after a refresh). */
+    fun pruneSelection(existingIds: Set<String>) {
+        val kept = _selection.value.filter { it in existingIds }.toSet()
+        if (kept.size != _selection.value.size) {
+            _selection.value = kept
+            if (kept.isEmpty() || selectionAnchor !in kept) selectionAnchor = kept.firstOrNull()
+        }
+    }
+
+    /** Bulk bookmark toggle: all selected bookmarked -> remove them, else add the missing ones. */
+    fun toggleChapterBookmarks(chapters: List<Chapter>) {
+        val (toAdd, toRemove) = com.abhinavxt.novelforge.data.bookmarkTargets(chapters, chapterBookmarkIds.value)
+        viewModelScope.launch {
+            try {
+                if (toAdd.isNotEmpty()) repository.setChapterBookmarks(novelId, toAdd, true)
+                if (toRemove.isNotEmpty()) repository.setChapterBookmarks(novelId, toRemove, false)
+            } catch (e: Exception) {
+                Logger.e("Failed to bookmark chapters", e)
+            }
+        }
+    }
+
+    /** Hides the downloads of [chapters] (remote comics only); the existing Undo covers them. */
+    fun deleteChapterDownloads(chapters: List<Chapter>) {
+        chapters.filter { it.isDownloaded }.forEach { deleteChapterDownload(it) }
+    }
+
     private val _groupPrefs = MutableStateFlow(chapterSortPrefs.groupPrefs(novelId))
 
     /** This series' scanlator group choices (hidden groups, preferred groups, hide duplicates). Display only. */
@@ -970,8 +1060,9 @@ class NovelDetailViewModel(
                     null -> Unit
                     is MarkResult.MovePointer -> moveProgressTo(result.chapter)
                     MarkResult.LastChapter -> {
-                        moveProgressTo(chapter)
-                        repository.setReadingStatus(novelId, com.abhinavxt.novelforge.data.database.ReadingStatus.COMPLETED)
+                        // Everything is read: the position goes to the last chapter and the shelf says Completed.
+                        repository.markAllRead(novelId)
+                        state.novel.chapters.lastOrNull()?.let { refreshProgressFlows(it) }
                     }
                 }
             } catch (e: Exception) {
@@ -980,12 +1071,23 @@ class NovelDetailViewModel(
         }
     }
 
-    /** Moves the position back to the start of [chapter], so it and later chapters count as unread. */
+    /** Moves the position back to the start of [chapter], so it and later chapters count as unread. A Completed title goes back to Reading. */
     fun markUnreadFrom(chapter: Chapter) {
         pendingDeletes.restore(chapter.id)
         viewModelScope.launch {
             try {
-                (markUnreadTarget(chapter) as? MarkResult.MovePointer)?.let { moveProgressTo(it.chapter) }
+                val first = (_uiState.value as? NovelDetailUiState.Success)?.novel?.chapters?.firstOrNull()
+                if (first != null && first.id == chapter.id) {
+                    repository.markAllUnread(novelId)
+                    refreshProgressFlows(chapter)
+                } else {
+                    (markUnreadTarget(chapter) as? MarkResult.MovePointer)?.let { moveProgressTo(it.chapter) }
+                    val status = com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(appContext)
+                        .novelDao().getNovelById(novelId)?.readingStatus
+                    if (status == com.abhinavxt.novelforge.data.database.ReadingStatus.COMPLETED.name) {
+                        repository.setReadingStatus(novelId, com.abhinavxt.novelforge.data.database.ReadingStatus.READING)
+                    }
+                }
             } catch (e: Exception) {
                 Logger.e("Failed to mark unread", e)
             }
@@ -994,7 +1096,11 @@ class NovelDetailViewModel(
 
     private suspend fun moveProgressTo(chapter: Chapter) {
         repository.movePointerOnly(novelId, chapter.id, chapter.number)
-        // The Continue label and the dimmed read rows come from these flows, so refresh them now.
+        refreshProgressFlows(chapter)
+    }
+
+    // The Continue label and the dimmed read rows come from these flows, so refresh them now.
+    private fun refreshProgressFlows(chapter: Chapter) {
         _currentReadingChapterId.value = chapter.id
         _currentChapterNumber.value = chapter.number
         _currentPageIndex.value = 0

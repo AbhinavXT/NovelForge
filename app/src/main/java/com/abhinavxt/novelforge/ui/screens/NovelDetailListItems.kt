@@ -2,7 +2,14 @@ package com.abhinavxt.novelforge.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +19,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -22,6 +33,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +50,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.novelforge.AppConfig
@@ -52,6 +67,9 @@ import java.util.Locale
 // Same package, pure move — no behavior change. Declarations used
 // across files were promoted private → internal.
 // ─────────────────────────────────────────────────────────────────
+
+/** Which bookmark icon a chapter row shows: filled for a whole-chapter bookmark, outline for paragraph or page ones only. */
+internal enum class ChapterBookmarkMark { None, Page, Chapter }
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
@@ -70,6 +88,9 @@ internal fun ChapterListItem(
     onUndoDelete: () -> Unit = {},
     onClick: () -> Unit,
     onLongPress: () -> Unit = {},
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    bookmark: ChapterBookmarkMark = ChapterBookmarkMark.None,
     onDownload: () -> Unit,
     onExportAudio: () -> Unit,
     onCancelExport: () -> Unit
@@ -84,10 +105,18 @@ internal fun ChapterListItem(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
+            .semantics(mergeDescendants = true) {
+                if (selectionMode) {
+                    this.selected = selected
+                    stateDescription = if (selected) "Selected" else "Not selected"
+                }
+            }
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongPress
-            )
+            ),
+        colors = if (selected) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            else CardDefaults.cardColors()
     ) {
         Row(
             modifier = Modifier
@@ -121,10 +150,26 @@ internal fun ChapterListItem(
                 modifier = Modifier.weight(1f)
             )
 
+            if (bookmark != ChapterBookmarkMark.None) {
+                Icon(
+                    imageVector = if (bookmark == ChapterBookmarkMark.Chapter) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                    contentDescription = if (bookmark == ChapterBookmarkMark.Chapter) "Bookmarked" else "Has bookmarks",
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+
             Spacer(modifier = Modifier.width(8.dp))
 
             // Audio export button
-            if (isExporting) {
+            if (selectionMode) {
+                Icon(
+                    imageVector = if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                )
+            } else if (isExporting) {
                 // Show progress or cancel
                 Box(
                     contentAlignment = Alignment.Center,
@@ -172,7 +217,7 @@ internal fun ChapterListItem(
             }
 
             // Download status / button — only when online sources enabled
-            if (!isLocalNovel && AppConfig.ONLINE_SOURCES_ENABLED) {
+            if (!selectionMode && !isLocalNovel && AppConfig.ONLINE_SOURCES_ENABLED) {
                 when {
                     isDownloading -> {
                         // Downloading spinner
@@ -262,9 +307,11 @@ internal fun BookmarkListItem(
                     shape = MaterialTheme.shapes.small
                 ) {
                     Text(
-                        text = if (isComic) {
+                        text = if (com.abhinavxt.novelforge.data.isChapterBookmark(bookmark) || !isComic) {
+                            com.abhinavxt.novelforge.ui.viewmodel.bookmarkChapterLabel(bookmark.chapterNumber, bookmark.paragraphIndex)
+                        } else {
                             com.abhinavxt.novelforge.data.manga.comicBookmarkLabel(bookmark.chapterNumber, bookmark.paragraphIndex)
-                        } else "Ch. ${bookmark.chapterNumber}",
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
@@ -311,7 +358,7 @@ internal fun BookmarkListItem(
             Spacer(modifier = Modifier.height(6.dp))
 
             // Text snippet preview — helps users recognize which passage they bookmarked
-            if (!isComic) Text(
+            if (!isComic && !com.abhinavxt.novelforge.data.isChapterBookmark(bookmark)) Text(
                 text = "\"${bookmark.textSnippet}\"",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -424,3 +471,79 @@ private fun formatBookmarkDate(timestamp: Long): String {
     return sdf.format(Date(timestamp))
 }
 
+
+/**
+ * Replaces the filter row while chapters are selected: count, selection helpers, then the actions that
+ * apply. Mark read/unread name the chapter they act on so the position semantics are visible.
+ */
+@Composable
+internal fun ChapterSelectionBar(
+    count: Int,
+    selected: List<Chapter>,
+    allChapters: List<Chapter>,
+    canDownload: Boolean,
+    canDeleteDownload: Boolean,
+    chapterBookmarked: Set<String>,
+    currentChapterNumber: Int,
+    hasProgress: Boolean,
+    onClose: () -> Unit,
+    onSelectAll: () -> Unit,
+    onInvert: () -> Unit,
+    onFillRange: () -> Unit,
+    onDownload: (List<Chapter>) -> Unit,
+    onDeleteDownload: (List<Chapter>) -> Unit,
+    onBookmark: (List<Chapter>) -> Unit,
+    onMarkReadUpTo: (Chapter) -> Unit,
+    onMarkUnreadFrom: (Chapter) -> Unit,
+    onStartReading: (Chapter) -> Unit
+) {
+    val (highest, lowest) = com.abhinavxt.novelforge.ui.viewmodel.bulkMarkTargets(allChapters, selected.map { it.id }.toSet())
+    val toDownload = selected.filter { !it.isDownloaded }
+    val toDelete = selected.filter { it.isDownloaded }
+    val allBookmarked = selected.isNotEmpty() && selected.all { it.id in chapterBookmarked }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(Icons.Default.Close, contentDescription = "Clear selection")
+            }
+            Text(
+                text = "$count selected",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }
+            )
+            TextButton(onClick = onSelectAll) { Text("All", style = MaterialTheme.typography.labelMedium) }
+            TextButton(onClick = onInvert) { Text("Invert", style = MaterialTheme.typography.labelMedium) }
+            TextButton(onClick = onFillRange) { Text("Fill range", style = MaterialTheme.typography.labelMedium) }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (canDownload && toDownload.isNotEmpty()) {
+                AssistChip(onClick = { onDownload(toDownload) }, label = { Text("Download") })
+            }
+            if (canDeleteDownload && toDelete.isNotEmpty()) {
+                AssistChip(onClick = { onDeleteDownload(toDelete) }, label = { Text("Delete download") })
+            }
+            if (selected.isNotEmpty()) {
+                AssistChip(
+                    onClick = { onBookmark(selected) },
+                    label = { Text(if (allBookmarked) "Remove bookmark" else "Bookmark") }
+                )
+            }
+            if (highest != null && com.abhinavxt.novelforge.ui.viewmodel.canMarkRead(highest.number, currentChapterNumber, hasProgress)) {
+                AssistChip(onClick = { onMarkReadUpTo(highest) }, label = { Text("Mark read up to Ch. ${highest.number}") })
+            }
+            if (lowest != null && com.abhinavxt.novelforge.ui.viewmodel.canMarkUnread(lowest.number, currentChapterNumber, hasProgress)) {
+                AssistChip(onClick = { onMarkUnreadFrom(lowest) }, label = { Text("Mark unread from Ch. ${lowest.number}") })
+            }
+            if (selected.size == 1) {
+                AssistChip(onClick = { onStartReading(selected.first()) }, label = { Text("Start reading here") })
+            }
+        }
+        HorizontalDivider()
+    }
+}

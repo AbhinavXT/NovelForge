@@ -52,7 +52,10 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
@@ -135,70 +138,57 @@ internal fun NovelDetailContent(
     onGenerateM4B: () -> Unit = {},
     onCancelM4B: () -> Unit = {},
     onResetM4B: () -> Unit = {},
+    viewModel: com.abhinavxt.novelforge.ui.viewmodel.NovelDetailViewModel? = null,
     modifier: Modifier = Modifier
 ) {
     // Audio export, voices and M4B all read chapter text; a comic has none.
     val isComic = novel.contentType == "MANGA"
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by rememberSaveable { mutableStateOf(0) }
-    var showDownloadedOnly by remember { mutableStateOf(false) }
+    // Chapter filters and multi-select live in the view model (remembered per series, survive recomposition).
+    var localFilters by remember { mutableStateOf(com.abhinavxt.novelforge.data.ChapterFilters()) }
+    val vmFilters = viewModel?.filters?.collectAsState()?.value
+    val filters = vmFilters ?: localFilters
+    fun updateFilters(next: com.abhinavxt.novelforge.data.ChapterFilters) {
+        if (viewModel != null) viewModel.setFilters(next) else localFilters = next
+    }
+    val selection = viewModel?.selection?.collectAsState()?.value ?: emptySet()
+    val chapterBookmarkIds = viewModel?.chapterBookmarkIds?.collectAsState()?.value ?: emptySet()
+    val anyBookmarkIds = viewModel?.bookmarkedChapterIds?.collectAsState()?.value ?: emptySet()
+    val selectionMode = selection.isNotEmpty()
+    androidx.activity.compose.BackHandler(enabled = selectionMode) { viewModel?.clearChapterSelection() }
+    LaunchedEffect(novel.chapters) { viewModel?.pruneSelection(novel.chapters.map { it.id }.toSet()) }
     var showDownloadRangeDialog by remember { mutableStateOf(false) }
     var showExportRangeDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    // Auto-scroll to current reading chapter on first load
+    // Filter chapters based on search query and download filter
+    val filteredChapters = remember(
+        novel.chapters, searchQuery, filters, chaptersDescending, pendingDeletes, groupPrefs,
+        chapterBookmarkIds, anyBookmarkIds, currentChapterNumber, hasProgress
+    ) {
+        buildChapterRows(
+            novel.chapters, chaptersDescending, filters, searchQuery, pendingDeletes, groupPrefs,
+            bookmarked = chapterBookmarkIds + anyBookmarkIds,
+            isRead = { com.abhinavxt.novelforge.ui.viewmodel.isChapterRead(it.number, currentChapterNumber, hasProgress) }
+        )
+    }
+    val displayedIds = remember(filteredChapters) { filteredChapters.map { it.chapter.id } }
+
+    // Auto-scroll to current reading chapter on first load (the rows as filtered, not all chapters)
     var hasScrolledToReading by remember { mutableStateOf(false) }
     LaunchedEffect(novel.chapters, currentReadingChapterId) {
         if (!hasScrolledToReading && currentReadingChapterId != null && searchQuery.isBlank()) {
-            val ordered = com.abhinavxt.novelforge.ui.viewmodel.orderChapters(novel.chapters, chaptersDescending)
-            val chapterIndex = ordered.indexOfFirst { it.id == currentReadingChapterId }
+            val chapterIndex = filteredChapters.indexOfFirst { it.chapter.id == currentReadingChapterId }
             if (chapterIndex >= 0) {
                 // Offset: header, description, tabRow, statusCard, stickyHeader(voice+search+filter) = 5
-                val scrollTarget = 5 + chapterIndex
-                listState.scrollToItem(scrollTarget)
+                listState.scrollToItem(5 + chapterIndex)
                 hasScrolledToReading = true
             }
         }
     }
-
-
-    // ── "Start reading from here" (long-press a chapter) ────────
-    var startFromChapter by remember { mutableStateOf<Chapter?>(null) }
-    startFromChapter?.let { target ->
-        val canRead = com.abhinavxt.novelforge.ui.viewmodel.canMarkRead(target.number, currentChapterNumber, hasProgress)
-        val canUnread = com.abhinavxt.novelforge.ui.viewmodel.canMarkUnread(target.number, currentChapterNumber, hasProgress)
-        AlertDialog(
-            onDismissRequest = { startFromChapter = null },
-            title = { Text("Chapter ${target.number}") },
-            text = {
-                Column {
-                    TextButton(onClick = { onSetReadingPosition(target); startFromChapter = null }) {
-                        Text("Start reading here")
-                    }
-                    if (canRead) {
-                        TextButton(onClick = { onMarkReadUpTo(target); startFromChapter = null }) {
-                            Text("Mark read up to here")
-                        }
-                    }
-                    if (canUnread) {
-                        TextButton(onClick = { onMarkUnreadFrom(target); startFromChapter = null }) {
-                            Text("Mark unread from here")
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { startFromChapter = null }) { Text("Cancel") }
-            }
-        )
-    }
-
-    // Filter chapters based on search query and download filter
-    val filteredChapters = remember(novel.chapters, searchQuery, showDownloadedOnly, chaptersDescending, pendingDeletes, groupPrefs) {
-        buildChapterRows(novel.chapters, chaptersDescending, showDownloadedOnly, searchQuery, pendingDeletes, groupPrefs)
-    }
+    LaunchedEffect(selectedTab) { if (selectedTab != 0) viewModel?.clearChapterSelection() }
 
     // ── Scanlator groups (parsed from "[Group]" at the end of chapter titles) ──
     val groups = remember(novel.chapters) { com.abhinavxt.novelforge.data.chapterGroups(novel.chapters) }
@@ -573,26 +563,66 @@ internal fun NovelDetailContent(
                             totalCount = novel.chapters.size
                         )
 
-                        // Filter row
                         val downloadedCount = novel.chapters.count { it.isDownloaded }
-                        Row(
+                        if (selectionMode && viewModel != null) {
+                            val selectedChapters = filteredChapters.map { it.chapter }.filter { it.id in selection }
+                            ChapterSelectionBar(
+                                count = selection.size,
+                                selected = selectedChapters,
+                                allChapters = novel.chapters,
+                                canDownload = !isLocalNovel && AppConfig.ONLINE_SOURCES_ENABLED,
+                                canDeleteDownload = com.abhinavxt.novelforge.data.manga.isRemoteComic(novel.id, novel.contentType),
+                                chapterBookmarked = chapterBookmarkIds,
+                                currentChapterNumber = currentChapterNumber,
+                                hasProgress = hasProgress,
+                                onClose = { viewModel.clearChapterSelection() },
+                                onSelectAll = { viewModel.selectAllChapters(displayedIds) },
+                                onInvert = { viewModel.invertChapterSelection(displayedIds) },
+                                onFillRange = { viewModel.fillChapterRange(displayedIds) },
+                                onDownload = { viewModel.enqueueDownload(it); viewModel.clearChapterSelection() },
+                                onDeleteDownload = { viewModel.deleteChapterDownloads(it); viewModel.clearChapterSelection() },
+                                onBookmark = { viewModel.toggleChapterBookmarks(it); viewModel.clearChapterSelection() },
+                                onMarkReadUpTo = { onMarkReadUpTo(it); viewModel.clearChapterSelection() },
+                                onMarkUnreadFrom = { onMarkUnreadFrom(it); viewModel.clearChapterSelection() },
+                                onStartReading = { onSetReadingPosition(it); viewModel.clearChapterSelection() }
+                            )
+                        } else Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Row(
+                                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                             FilterChip(
-                                selected = !showDownloadedOnly,
-                                onClick = { showDownloadedOnly = false },
+                                selected = !filters.isActive,
+                                onClick = { updateFilters(com.abhinavxt.novelforge.data.ChapterFilters()) },
                                 label = { Text("All", style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.height(28.dp)
                             )
-                            if (downloadedCount > 0) {
+                            FilterChip(
+                                selected = filters.unread,
+                                onClick = { updateFilters(filters.copy(unread = !filters.unread)) },
+                                label = { Text("Unread", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.height(28.dp)
+                            )
+                            if (downloadedCount > 0 || filters.downloaded) {
                                 FilterChip(
-                                    selected = showDownloadedOnly,
-                                    onClick = { showDownloadedOnly = true },
-                                    label = { Text("Offline ($downloadedCount)", style = MaterialTheme.typography.labelSmall) },
+                                    selected = filters.downloaded,
+                                    onClick = { updateFilters(filters.copy(downloaded = !filters.downloaded)) },
+                                    label = { Text("Downloaded ($downloadedCount)", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.height(28.dp)
+                                )
+                            }
+                            if (anyBookmarkIds.isNotEmpty() || chapterBookmarkIds.isNotEmpty() || filters.bookmarked) {
+                                FilterChip(
+                                    selected = filters.bookmarked,
+                                    onClick = { updateFilters(filters.copy(bookmarked = !filters.bookmarked)) },
+                                    label = { Text("Bookmarked", style = MaterialTheme.typography.labelSmall) },
                                     modifier = Modifier.height(28.dp)
                                 )
                             }
@@ -606,7 +636,7 @@ internal fun NovelDetailContent(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.weight(1f))
+                            }
                             IconButton(onClick = onToggleChapterOrder, modifier = Modifier.size(28.dp)) {
                                 Icon(
                                     imageVector = if (chaptersDescending) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
@@ -648,6 +678,22 @@ internal fun NovelDetailContent(
                             )
                         }
                     }
+                } else if (filteredChapters.isEmpty() && filters.isActive && searchQuery.isBlank()) {
+                    item {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "No chapters match these filters",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                            TextButton(onClick = { updateFilters(com.abhinavxt.novelforge.data.ChapterFilters()) }) {
+                                Text("Clear filters")
+                            }
+                        }
+                    }
                 } else if (filteredChapters.isEmpty() && searchQuery.isNotBlank()) {
                     item {
                         Box(
@@ -682,10 +728,18 @@ internal fun NovelDetailContent(
                             isRead = com.abhinavxt.novelforge.ui.viewmodel.isChapterRead(chapter.number, currentChapterNumber, hasProgress),
                             canDeleteDownload = com.abhinavxt.novelforge.data.manga.isRemoteComic(novel.id, novel.contentType),
                             onDeleteDownload = { onDeleteChapterDownload(chapter) },
-                            onClick = {
-                                if (com.abhinavxt.novelforge.data.manga.needsComicReimport(isArchived, novel.contentType, isLocalNovel)) onReimport() else onChapterClick(chapter.id, chapter.url)
+                            selectionMode = selectionMode,
+                            selected = chapter.id in selection,
+                            bookmark = when {
+                                chapter.id in chapterBookmarkIds -> ChapterBookmarkMark.Chapter
+                                chapter.id in anyBookmarkIds -> ChapterBookmarkMark.Page
+                                else -> ChapterBookmarkMark.None
                             },
-                            onLongPress = { startFromChapter = chapter },
+                            onClick = {
+                                if (selectionMode) viewModel?.toggleChapterSelected(chapter.id)
+                                else if (com.abhinavxt.novelforge.data.manga.needsComicReimport(isArchived, novel.contentType, isLocalNovel)) onReimport() else onChapterClick(chapter.id, chapter.url)
+                            },
+                            onLongPress = { viewModel?.longPressChapter(chapter.id, displayedIds) },
                             onDownload = { onDownloadChapter(chapter) },
                             onExportAudio = { onExportChapterAudio(chapter) },
                             onCancelExport = onCancelExport
@@ -738,7 +792,11 @@ internal fun NovelDetailContent(
                         BookmarkListItem(
                             bookmark = bookmark,
                             isComic = isComic,
-                            onClick = { onBookmarkClick(bookmark) },
+                            onClick = {
+                                // A whole-chapter bookmark has no position: open the chapter at its start.
+                                if (com.abhinavxt.novelforge.data.isChapterBookmark(bookmark)) onChapterClick(bookmark.chapterId, bookmark.chapterUrl)
+                                else onBookmarkClick(bookmark)
+                            },
                             onDelete = { onDeleteBookmark(bookmark.id) },
                             onEditNote = { note -> onUpdateBookmarkNote(bookmark.id, note) }
                         )
