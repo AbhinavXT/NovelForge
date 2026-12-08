@@ -101,3 +101,67 @@ data class ComicInfo(
         }
     }
 }
+
+/** Escapes text for XML element content and attribute values; drops characters XML 1.0 forbids. */
+internal fun xmlEscape(text: String): String {
+    val sb = StringBuilder(text.length + 8)
+    var i = 0
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        i += Character.charCount(cp)
+        val legal = cp == 0x9 || cp == 0xA || cp == 0xD || cp in 0x20..0xD7FF ||
+            cp in 0xE000..0xFFFD || cp in 0x10000..0x10FFFF
+        if (!legal) continue
+        when (cp) {
+            '&'.code -> sb.append("&amp;")
+            '<'.code -> sb.append("&lt;")
+            '>'.code -> sb.append("&gt;")
+            '"'.code -> sb.append("&quot;")
+            '\''.code -> sb.append("&apos;")
+            else -> sb.appendCodePoint(cp)
+        }
+    }
+    return sb.toString()
+}
+
+/**
+ * Writes a ComicInfo.xml document. [number] is the chapter number; [pages] are (width, height)
+ * pairs in page order, the first marked as the front cover. Blank optional fields are omitted.
+ */
+fun comicInfoXml(
+    series: String,
+    title: String,
+    number: String?,
+    writer: String? = null,
+    summary: String? = null,
+    pageCount: Int,
+    rtl: Boolean,
+    web: String? = null,
+    pages: List<Pair<Int, Int>> = emptyList()
+): String = buildString {
+    append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n")
+    append("<ComicInfo>\n")
+    fun tag(name: String, value: String?) {
+        if (!value.isNullOrBlank()) {
+            append("  <").append(name).append('>').append(xmlEscape(value)).append("</").append(name).append(">\n")
+        }
+    }
+    tag("Title", title)
+    tag("Series", series)
+    tag("Number", number)
+    tag("Summary", summary)
+    tag("Writer", writer)
+    tag("Web", web)
+    append("  <PageCount>").append(pageCount).append("</PageCount>\n")
+    append("  <Manga>").append(if (rtl) "YesAndRightToLeft" else "Yes").append("</Manga>\n")
+    if (pages.isNotEmpty()) {
+        append("  <Pages>\n")
+        pages.forEachIndexed { i, (w, h) ->
+            append("    <Page Image=\"").append(i).append('"')
+            if (i == 0) append(" Type=\"FrontCover\"")
+            append(" ImageWidth=\"").append(w).append("\" ImageHeight=\"").append(h).append("\" />\n")
+        }
+        append("  </Pages>\n")
+    }
+    append("</ComicInfo>\n")
+}
