@@ -397,6 +397,9 @@ class NovelDetailViewModel(
         }
     }
 
+    /** Brings back one download still waiting out its Undo window. */
+    fun undoDeleteChapterDownload(chapterId: String) = pendingDeletes.restore(chapterId)
+
     /** Brings back every download still waiting out its Undo window. */
     fun undoDeleteChapterDownloads() {
         pendingDeletes.undoAll()

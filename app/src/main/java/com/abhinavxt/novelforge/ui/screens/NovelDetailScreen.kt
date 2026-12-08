@@ -235,7 +235,7 @@ fun NovelDetailScreen(
         )
     }
 
-    // A deleted download vanishes from the list at once; Undo within the window brings it back.
+    // A deleted download counts as gone at once but its row stays in place (dimmed, inline Undo) until the delete commits; Undo within the window brings it back.
     // A change in the count restarts this, which dismisses the old snackbar before the next shows.
     val pendingDeletes by viewModel.pendingDownloadDeletes.collectAsState()
     // It follows the deletes still waiting, so it goes as soon as one starts: Undo is never offered for a delete that cannot be undone.
@@ -423,6 +423,8 @@ fun NovelDetailScreen(
                         onChapterClick = { id, url -> viewModel.chapterOpened(id); scope.launch { viewModel.prepareForRead(); onChapterClick(id, url) } },
                         onDownloadChapter = { chapter -> viewModel.downloadChapter(chapter) },
                         onDeleteChapterDownload = { chapter -> viewModel.deleteChapterDownload(chapter) },
+                        pendingDeletes = pendingDeletes,
+                        onUndoChapterDelete = { chapter -> viewModel.undoDeleteChapterDownload(chapter.id) },
                         onExportChapterAudio = { chapter -> viewModel.exportChapterAudio(chapter) },
                         onExportAllAudio = { viewModel.exportAllChaptersAudio() },
                         onExportRangeAudio = { from, to ->

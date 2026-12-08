@@ -116,6 +116,8 @@ internal fun NovelDetailContent(
     onBookmarkClick: (BookmarkEntity) -> Unit,
     onShowModelDownload: () -> Unit,
     onDeleteChapterDownload: (Chapter) -> Unit = {},
+    pendingDeletes: Set<String> = emptySet(),
+    onUndoChapterDelete: (Chapter) -> Unit = {},
     currentReadingChapterId: String? = null,
     hasProgress: Boolean = false,
     currentChapterNumber: Int = 0,
@@ -182,31 +184,8 @@ internal fun NovelDetailContent(
     }
 
     // Filter chapters based on search query and download filter
-    val filteredChapters = remember(novel.chapters, searchQuery, showDownloadedOnly, chaptersDescending) {
-        var result = com.abhinavxt.novelforge.ui.viewmodel.orderChapters(novel.chapters, chaptersDescending)
-
-        // Apply downloaded-only filter
-        if (showDownloadedOnly) {
-            result = result.filter { it.isDownloaded }
-        }
-
-        // Apply search filter
-        if (searchQuery.isNotBlank()) {
-            val query = searchQuery.trim()
-            val chapterNumber = query.toIntOrNull()
-
-            result = result.filter { chapter ->
-                if (chapterNumber != null) {
-                    chapter.number == chapterNumber ||
-                            chapter.number.toString().contains(query)
-                } else {
-                    chapter.title.contains(query, ignoreCase = true) ||
-                            chapter.number.toString().contains(query)
-                }
-            }
-        }
-
-        result
+    val filteredChapters = remember(novel.chapters, searchQuery, showDownloadedOnly, chaptersDescending, pendingDeletes) {
+        buildChapterRows(novel.chapters, chaptersDescending, showDownloadedOnly, searchQuery, pendingDeletes)
     }
 
     LazyColumn(
@@ -655,9 +634,12 @@ internal fun NovelDetailContent(
                 } else {
                     items(
                         items = filteredChapters,
-                        key = { it.id }
-                    ) { chapter ->
+                        key = { it.chapter.id }
+                    ) { row ->
+                        val chapter = row.chapter
                         ChapterListItem(
+                            pendingDelete = row.pendingDelete,
+                            onUndoDelete = { onUndoChapterDelete(chapter) },
                             chapter = chapter,
                             isDownloading = chapter.id in downloadingChapters,
                             isExporting = chapter.id in exportingChapters,

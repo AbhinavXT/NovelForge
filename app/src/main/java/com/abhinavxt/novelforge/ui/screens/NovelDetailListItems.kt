@@ -30,6 +30,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,8 @@ internal fun ChapterListItem(
     isRead: Boolean = false,
     canDeleteDownload: Boolean = false,
     onDeleteDownload: () -> Unit = {},
+    pendingDelete: Boolean = false,
+    onUndoDelete: () -> Unit = {},
     onClick: () -> Unit,
     onLongPress: () -> Unit = {},
     onDownload: () -> Unit,
@@ -178,9 +181,17 @@ internal fun ChapterListItem(
                             strokeWidth = 2.dp
                         )
                     }
+                    pendingDelete -> {
+                        // The delete waits out its Undo window; the row stays put.
+                        TextButton(onClick = onUndoDelete) { Text("Undo") }
+                    }
                     chapter.isDownloaded && canDeleteDownload -> {
-                        // Remote comic: tap to free the page files.
-                        IconButton(onClick = onDeleteDownload, modifier = Modifier.size(32.dp)) {
+                        // Remote comic: tap to free the page files. Debounced so a double tap cannot fire twice.
+                        var lastTap by remember { mutableStateOf(0L) }
+                        IconButton(onClick = {
+                            val now = System.currentTimeMillis()
+                            if (now - lastTap > 600) { lastTap = now; onDeleteDownload() }
+                        }, modifier = Modifier.size(32.dp)) {
                             Icon(
                                 imageVector = Icons.Default.DownloadDone,
                                 contentDescription = "Delete download",
