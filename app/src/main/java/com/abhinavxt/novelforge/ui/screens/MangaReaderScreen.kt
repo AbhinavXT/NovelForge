@@ -677,8 +677,7 @@ private fun TransitionCard(
 private fun StripCardView(
     card: StripCard,
     titles: Map<Int, String>,
-    previousChapterId: String?,
-    onOpenChapter: (String) -> Unit,
+    onPreviousChapter: () -> Unit,
     onLoadNext: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
@@ -688,7 +687,7 @@ private fun StripCardView(
     if (card.kind == StripCardKind.PREVIOUS) {
         TransitionCard(
             chapterTransition(TransitionSide.PREVIOUS, card.toNumber ?: 0, titles.keys), titles,
-            onGo = { previousChapterId?.let(onOpenChapter) }, modifier = modifier
+            onGo = onPreviousChapter, modifier = modifier
         )
         return
     }
@@ -1003,7 +1002,7 @@ private fun WebtoonReader(
                 val card = item.card
                 if (card != null) {
                     StripCardView(
-                        card, state.chapterTitles, previousChapterId, onOpenChapter, onLoadNext, onRetryTail,
+                        card, state.chapterTitles, onPreviousChapter, onLoadNext, onRetryTail,
                         Modifier.fillMaxWidth().heightIn(min = 240.dp)
                     )
                     return@itemsIndexed

@@ -25,6 +25,7 @@ import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.manga.MangaPageRef
 import com.abhinavxt.novelforge.data.manga.MangaPreferences
+import com.abhinavxt.novelforge.data.manga.TARGET_LAST_PAGE
 import com.abhinavxt.novelforge.data.manga.MangaReaderMode
 import com.abhinavxt.novelforge.data.manga.AutoDetect
 import com.abhinavxt.novelforge.data.manga.autoDetectMode
@@ -543,7 +544,8 @@ class MangaReaderViewModel(
     /** Chapter list pick for remote books; a no-op for local comics (the screen seeks within the strip). */
     fun openChapterById(id: String) = openChapter(id)
 
-    fun previousChapter() = chapterList.getOrNull(idxOf(visibleId) - 1)?.let { openChapter(it.id) }
+    /** Moving back from the start card: the previous chapter opens at its last page, as if you had scrolled back into it. */
+    fun previousChapter() = chapterList.getOrNull(idxOf(visibleId) - 1)?.let { openChapter(it.id, atLastPage = true) }
 
     /** Paged: [id] (already in the window) becomes the shown chapter without a loading screen. */
     private fun swapTo(shown: MangaReaderUiState.Ready, id: String) {
@@ -569,12 +571,13 @@ class MangaReaderViewModel(
      * Remote books only: swaps the reader to [id], downloading it if needed. Ignored unless a chapter is
      * on screen ([force] lets a retry start from the error state), so a double tap cannot skip a chapter.
      */
-    private fun openChapter(id: String, force: Boolean = false) {
+    private fun openChapter(id: String, force: Boolean = false, atLastPage: Boolean = false) {
         if (!remote) return
         val shown = _state.value as? MangaReaderUiState.Ready
         if (shown == null && !force) return
         if (swapPending && !force) return
         swapPending = false
+        if (atLastPage) targetPage = TARGET_LAST_PAGE
         val pending = position.value
         val from = idxOf(visibleId)
         val to = idxOf(id)
