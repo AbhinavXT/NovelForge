@@ -35,6 +35,10 @@ object MangaPageActions {
         return "$clean - ch ${ref.chapterNumber} - p ${ref.pageIndex + 1}.$ext"
     }
 
+    /** Extension kept when a page becomes the cover: the page's own (gif and webp bytes stay as they are), `jpg` when it has none. */
+    fun coverExtension(fileName: String): String =
+        fileName.substringAfterLast('.', "").lowercase().filter { it.isLetterOrDigit() }.ifEmpty { "jpg" }
+
     /** Copies are kept this long, so a copied image's Uri outlives later shares and copies. */
     internal const val KEEP_MS = 60 * 60 * 1000L
 
