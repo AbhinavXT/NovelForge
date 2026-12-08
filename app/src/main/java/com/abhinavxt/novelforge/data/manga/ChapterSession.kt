@@ -77,8 +77,12 @@ open class ChapterSession internal constructor(
     // Guarded by the registry lock in RemoteChapterDownloader.
     internal var holders = 0
     internal var readerSeen = false
-    /** Set once a worker holds the session: the commit is then an explicit download, not reader cache. */
-    @Volatile internal var keep = false
+    /** Workers (explicit holders) currently attached; guarded by the registry lock like [holders]. */
+    @Volatile internal var explicitHolders = 0
+    /** True while a worker is attached at commit time: the commit is then an explicit download, not reader cache. */
+    internal val keep get() = explicitHolders > 0
+    /** Set on a finished session whose open() registered a live-use hold; cleared by [release]. */
+    internal val localHeld = AtomicBoolean()
     internal var closing = false
     internal val closed = CompletableDeferred<Unit>()
     internal var local = false
@@ -437,6 +441,7 @@ open class ChapterSession internal constructor(
     /** Stop reading from this session (reader). Call once per [RemoteChapterDownloader.open]; extra calls on the same object are ignored. */
     open fun release() {
         if (!local) RemoteChapterDownloader.releaseAsync(this)
+        else if (localHeld.compareAndSet(true, false)) RemoteChapterDownloader.dropLocalHold(chapterId)
     }
 
     /** What [RemoteChapterDownloader.open] hands each reader: shares the session, but its own release counts once. */

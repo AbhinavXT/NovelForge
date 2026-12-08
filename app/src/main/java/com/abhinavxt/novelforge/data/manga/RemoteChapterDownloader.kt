@@ -134,9 +134,18 @@ class RemoteChapterDownloader(
         var handle: ChapterSession? = null
         try {
             return withContext(Dispatchers.IO) {
-                if (chapterDao.isDownloaded(chapterId) == true || chapterDao.readerCacheAt(chapterId) != null) {
+                while (chapterDao.isDownloaded(chapterId) == true || chapterDao.readerCacheAt(chapterId) != null) {
+                    if (pageDao.pagesForChapter(chapterId).isEmpty()) break
+                    // Register as a live user before reading the rows, so deleteTransient cannot remove them underneath.
+                    val wait = synchronized(sessions) {
+                        val ex = sessions[chapterId]
+                        if (ex != null && ex.closing) ex else { localHolds.merge(chapterId, 1, Int::plus); null }
+                    }
+                    if (wait != null) { wait.closed.await(); continue }
                     val rows = pageDao.pagesForChapter(chapterId)
-                    if (rows.isNotEmpty()) return@withContext ChapterSession.completed(this@RemoteChapterDownloader, novelId, chapterId, rows)
+                    if (rows.isEmpty()) { dropLocalHold(chapterId); break }
+                    return@withContext ChapterSession.completed(this@RemoteChapterDownloader, novelId, chapterId, rows)
+                        .also { it.localHeld.set(true) }
                 }
                 acquire(this@RemoteChapterDownloader, filesDir, novelId, chapterId, chapterUrl, explicit = false)
                     .newHandle().also { handle = it }
@@ -164,8 +173,19 @@ class RemoteChapterDownloader(
             }
             // A reader-fetched chapter with its pages on disk: promote, no refetch.
             if (chapterDao.readerCacheAt(chapterId) != null && pageDao.pagesForChapter(chapterId).isNotEmpty()) {
-                promote(chapterId)
-                return@withContext Outcome(true)
+                // Under the slot claim, so a concurrent deleteTransient cannot remove the pages mid-promotion.
+                val claimed = claim(novelId, chapterId, blockOnLocal = false)
+                if (claimed != null) {
+                    try {
+                        if (chapterDao.promoteCached(chapterId, System.currentTimeMillis()) == 1 && pageDao.pagesForChapter(chapterId).isNotEmpty()) {
+                            return@withContext Outcome(true)
+                        }
+                        if (chapterDao.isDownloaded(chapterId) == true && pageDao.pagesForChapter(chapterId).isNotEmpty()) return@withContext Outcome(true)
+                    } finally {
+                        unclaim(chapterId, claimed)
+                    }
+                }
+                // Busy or gone: fall through to a real (attaching) download.
             }
             var session: ChapterSession? = null
             val listener: ((Int, Int) -> Unit)? = onProgress?.let { cb -> { done: Int, total: Int -> cb(done, total) } }
@@ -183,7 +203,7 @@ class RemoteChapterDownloader(
             } finally {
                 if (session != null) {
                     listener?.let { session.removeListener(it) }
-                    withContext(NonCancellable) { detach(session) }
+                    withContext(NonCancellable) { detach(session, explicit = true) }
                 }
             }
         }
@@ -229,27 +249,38 @@ class RemoteChapterDownloader(
         }
     }
 
-    private suspend fun deleteTransientOne(novelId: String, chapterId: String): Boolean {
-        val queued = database.downloadQueueDao().getQueuedIds().toSet()
-        if (chapterId in queued) return false
-        var claimed: ChapterSession
+    /**
+     * Claims the chapter's registry slot with a closing placeholder (waiting out any closing session).
+     * Returns null when a live session holds it, or, with [blockOnLocal], when a reader shows it.
+     */
+    private suspend fun claim(novelId: String, chapterId: String, blockOnLocal: Boolean): ChapterSession? {
         while (true) {
             var wait: ChapterSession? = null
             var busy = false
-            claimed = synchronized(sessions) {
+            val claimed = synchronized(sessions) {
                 val ex = sessions[chapterId]
                 when {
                     ex != null && ex.closing -> { wait = ex; ex }
-                    ex != null -> { busy = true; ex }
+                    ex != null || (blockOnLocal && (localHolds[chapterId] ?: 0) > 0) -> { busy = true; ex }
                     else -> ChapterSession(this@RemoteChapterDownloader, novelId, chapterId, "").also { it.closing = true; sessions[chapterId] = it }
                 }
             }
-            if (busy) return false
-            val w = wait ?: break
+            if (busy) return null
+            val w = wait ?: return claimed
             w.closed.await()
         }
+    }
+
+    private fun unclaim(chapterId: String, claimed: ChapterSession) {
+        synchronized(sessions) { sessions.remove(chapterId, claimed) }
+        claimed.closed.complete(Unit)
+    }
+
+    private suspend fun deleteTransientOne(novelId: String, chapterId: String): Boolean {
+        val claimed = claim(novelId, chapterId, blockOnLocal = true) ?: return false
         try {
-            // Re-checked under the claim: a worker may have promoted it meanwhile.
+            // Read under the claim: a worker may have promoted or enqueued it meanwhile.
+            if (chapterId in database.downloadQueueDao().getQueuedIds()) return false
             if (chapterDao.isDownloaded(chapterId) == true || chapterDao.readerCacheAt(chapterId) == null && !hasPartialFiles(novelId, chapterId)) return false
             claimed.stop(removeFiles = true)
             claimed.markDeleted()
@@ -261,8 +292,7 @@ class RemoteChapterDownloader(
             pruneBookDirs(novelId)
             return true
         } finally {
-            synchronized(sessions) { sessions.remove(chapterId, claimed) }
-            claimed.closed.complete(Unit)
+            unclaim(chapterId, claimed)
         }
     }
 
@@ -322,13 +352,15 @@ class RemoteChapterDownloader(
         // Process-wide, so the reader, the worker and delete() share one session per chapter
         // whichever downloader instance they use. Guarded by its own monitor.
         private val sessions = HashMap<String, ChapterSession>()
+        /** Readers showing a chapter from finished (unregistered) sessions; guarded by the [sessions] monitor. */
+        private val localHolds = HashMap<String, Int>()
         private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val sweepLock = Mutex()
         private var swept = false
 
         /** Tests share this static state; a session left running by one test must not leak into the next. */
         internal fun resetLocksForTests() {
-            val live = synchronized(sessions) { sessions.values.toList().also { sessions.clear() } }
+            val live = synchronized(sessions) { localHolds.clear(); sessions.values.toList().also { sessions.clear() } }
             runBlocking { live.forEach { it.stop(removeFiles = false) } }
             swept = false
         }
@@ -355,7 +387,7 @@ class RemoteChapterDownloader(
                         ex == null -> ChapterSession(d, novelId, chapterId, chapterUrl).also { created = it; sessions[chapterId] = it }
                         ex.closing -> { closing = ex; null }
                         else -> ex
-                    }?.also { it.holders++; if (explicit) it.keep = true else it.readerSeen = true }
+                    }?.also { it.holders++; if (explicit) it.explicitHolders++ else it.readerSeen = true }
                 }
                 closing?.let { it.closed.await(); return@let }
                 if (found != null) { created?.start(); return found }
@@ -363,14 +395,21 @@ class RemoteChapterDownloader(
         }
 
         /** Drops one holder; the last one stops the session (a worker-held session continues until the worker leaves). */
-        internal suspend fun detach(s: ChapterSession) {
-            val last = synchronized(sessions) { if (s.closing) false else (--s.holders == 0).also { if (it) s.closing = true } }
+        internal suspend fun detach(s: ChapterSession, explicit: Boolean = false) {
+            val last = synchronized(sessions) {
+                if (explicit && s.explicitHolders > 0) s.explicitHolders--
+                if (s.closing) false else (--s.holders == 0).also { if (it) s.closing = true }
+            }
             if (!last) return
             withContext(NonCancellable) {
                 s.stop(removeFiles = false)
                 synchronized(sessions) { sessions.remove(s.chapterId, s) }
                 s.closed.complete(Unit)
             }
+        }
+
+        internal fun dropLocalHold(chapterId: String) {
+            synchronized(sessions) { localHolds.computeIfPresent(chapterId) { _, n -> if (n <= 1) null else n - 1 } }
         }
 
         internal fun releaseAsync(s: ChapterSession) { cleanupScope.launch { detach(s) } }
