@@ -54,8 +54,11 @@ class UpdateCheckerWorker(
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val autoDownload = prefs.getBoolean(PREF_AUTO_DOWNLOAD, false)
 
-            val novels = novelDao.getAllNovelsOnce()
-                .filter { !it.id.startsWith("local_") }
+            val skipCompleted = prefs.getBoolean(PREF_SKIP_COMPLETED, true)
+            val novels = novelsToCheck(
+                novelDao.getAllNovelsOnce().filter { !it.id.startsWith("local_") },
+                skipCompleted
+            )
             val updatedNovels = mutableListOf<Triple<String, String, Int>>()
 
             // #23: Group by source to throttle per-host
@@ -82,6 +85,12 @@ class UpdateCheckerWorker(
                         val freshNovel = source.getNovelDetails(novelUrl) ?: continue
                         val existingMax = chapterDao.getMaxChapterNumber(novel.id) ?: 0
 
+                        // Keep the source status current so a title that just finished is skipped next run.
+                        val statusChanged = freshNovel.status.isNotBlank() && freshNovel.status != novel.status
+                        val current = if (statusChanged) {
+                            novel.copy(status = freshNovel.status).also { novelDao.updateNovel(it) }
+                        } else novel
+
                         val newChapters = freshNovel.chapters.filter { it.number > existingMax }
                         if (newChapters.isEmpty()) continue
 
@@ -98,7 +107,7 @@ class UpdateCheckerWorker(
                         chapterDao.insertChapters(newEntities)
 
                         novelDao.updateNovel(
-                            novel.copy(
+                            current.copy(
                                 totalChapters = freshNovel.chapters.size,
                                 lastUpdatedAt = System.currentTimeMillis()
                             )
@@ -235,6 +244,7 @@ class UpdateCheckerWorker(
         const val PREF_ENABLED = "update_checker_enabled"
         const val PREF_INTERVAL_HOURS = "update_checker_interval"
         const val PREF_AUTO_DOWNLOAD = "update_checker_auto_download"
+        const val PREF_SKIP_COMPLETED = "update_checker_skip_completed"
         const val PREF_UPDATED_NOVEL_IDS = "updated_novel_ids"
         const val EXTRA_NAVIGATE_NOVEL = "navigate_to_novel"
 
@@ -293,3 +303,15 @@ class UpdateCheckerWorker(
         }
     }
 }
+private val COMPLETED_STATUSES = setOf("completed", "complete", "finished", "ended")
+
+/** True when a source publication status means the series is finished. */
+fun isCompletedStatus(status: String?): Boolean =
+    status != null && status.trim().lowercase() in COMPLETED_STATUSES
+
+/** Library titles the update check should visit. */
+fun novelsToCheck(
+    novels: List<com.abhinavxt.novelforge.data.database.NovelEntity>,
+    skipCompleted: Boolean
+): List<com.abhinavxt.novelforge.data.database.NovelEntity> =
+    if (skipCompleted) novels.filter { !isCompletedStatus(it.status) } else novels

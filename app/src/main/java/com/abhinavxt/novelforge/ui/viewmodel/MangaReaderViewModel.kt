@@ -5,6 +5,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.abhinavxt.novelforge.data.DownloadManager
 import com.abhinavxt.novelforge.data.NovelRepository
+import com.abhinavxt.novelforge.data.GroupPrefs
+import com.abhinavxt.novelforge.data.visibleChapters
+import com.abhinavxt.novelforge.data.manga.visibleNeighbour
 import com.abhinavxt.novelforge.data.manga.ChapterSegment
 import com.abhinavxt.novelforge.data.manga.ChapterSession
 import com.abhinavxt.novelforge.data.manga.ChapterWindow
@@ -124,7 +127,9 @@ class MangaReaderViewModel(
     /** True on an unmetered network; gates the next-chapter prefetch when "Load ahead only on Wi-Fi" is on. */
     private val isUnmetered: () -> Boolean = { true },
     /** Connectivity; when it comes back, failed pages are retried once. Null: no auto-retry. */
-    private val online: Flow<Boolean>? = null
+    private val online: Flow<Boolean>? = null,
+    /** The series' scanlator group choices: hidden groups and hidden duplicates are skipped by next/previous. */
+    private val groupPrefs: GroupPrefs = GroupPrefs()
 ) : ViewModel() {
 
     /** The anchor: set by a hard open or a paged swap, never while a webtoon strip grows (the reader is keyed on it). */
@@ -132,6 +137,8 @@ class MangaReaderViewModel(
     /** The chapter whose page is on screen. */
     private var visibleId = initialChapterId
     private var chapterList: List<Chapter> = emptyList()
+    /** Ids of the chapters the group preference shows; navigation steps between these. */
+    private var visibleSet: Set<String> = emptySet()
     private val remote get() = downloader != null && !novelId.startsWith("local_")
 
     private val _state = MutableStateFlow<MangaReaderUiState>(MangaReaderUiState.Loading)
@@ -211,6 +218,7 @@ class MangaReaderViewModel(
             }
             val chapters = repository.getChapters(novelId).first().sortedBy { it.number }
             chapterList = chapters
+            visibleSet = visibleChapters(chapters, groupPrefs).map { it.id }.toSet()
             val numbers = chapters.associate { it.id to it.number }
             val refs = if (remote) {
                 loadRemoteRefs(chapters, numbers) ?: return
@@ -268,6 +276,8 @@ class MangaReaderViewModel(
     }
 
     private fun idxOf(id: String) = chapterList.indexOfFirst { it.id == id }
+    private fun nextOf(id: String) = visibleNeighbour(chapterList, visibleSet, id, 1)
+    private fun prevOf(id: String) = visibleNeighbour(chapterList, visibleSet, id, -1)
     private fun numberOf(id: String) = chapterList.firstOrNull { it.id == id }?.number
 
     /**
@@ -374,7 +384,6 @@ class MangaReaderViewModel(
         val ids = (if (webtoon) window.ids else listOf(chapterId)).filter { loadsOf[it].orEmpty().isNotEmpty() && numberOf(it) != null }
         val segments = layoutSegments(ids.map { Triple(it, numberOf(it)!!, loadsOf.getValue(it).size) })
         val lastId = ids.lastOrNull() ?: chapterId
-        val at = idxOf(visibleId)
         return r.copy(
             pages = ids.flatMap { refsFromLoads(it, numberOf(it)!!, loadsOf.getValue(it)) },
             pageLoads = ids.flatMap { loadsOf.getValue(it) },
@@ -382,14 +391,13 @@ class MangaReaderViewModel(
             visibleChapterId = visibleId,
             segments = segments,
             tail = tailFor(lastId),
-            hasPrevious = at > 0,
-            hasNext = at in 0 until chapterList.lastIndex
+            hasPrevious = prevOf(visibleId) != null,
+            hasNext = nextOf(visibleId) != null
         )
     }
 
     private fun tailFor(lastId: String): TailState {
-        val i = idxOf(lastId)
-        val next = (if (i < 0) null else chapterList.getOrNull(i + 1)) ?: return TailState.End
+        val next = nextOf(lastId) ?: return TailState.End
         return when (val st = window.chapters.firstOrNull { it.chapterId == next.id }?.status) {
             WindowStatus.Listing -> TailState.Loading(next.number)
             is WindowStatus.Failed -> TailState.Failed(next.id, st.message)
@@ -467,7 +475,7 @@ class MangaReaderViewModel(
         if (!remote || appendJob?.isActive == true) return
         val last = window.chapters.lastOrNull() ?: return
         if (last.status !is WindowStatus.Ready) return
-        val next = chapterList.getOrNull(idxOf(last.chapterId) + 1) ?: return
+        val next = nextOf(last.chapterId) ?: return
         if (window.indexOf(next.id) >= 0) return
         val before = window.ids
         window = window.append(WindowChapter(next.id, next.number, true, WindowStatus.Listing), keepId = visibleId)
@@ -534,7 +542,7 @@ class MangaReaderViewModel(
      */
     fun nextChapter() {
         if (!remote || swapPending) return
-        val next = chapterList.getOrNull(idxOf(visibleId) + 1) ?: return
+        val next = nextOf(visibleId) ?: return
         val ready = _state.value as? MangaReaderUiState.Ready
         val loaded = window.chapters.firstOrNull { it.chapterId == next.id }?.status is WindowStatus.Ready &&
             loadsOf[next.id].orEmpty().isNotEmpty()
@@ -545,7 +553,7 @@ class MangaReaderViewModel(
     fun openChapterById(id: String) = openChapter(id)
 
     /** Moving back from the start card: the previous chapter opens at its last page, as if you had scrolled back into it. */
-    fun previousChapter() = chapterList.getOrNull(idxOf(visibleId) - 1)?.let { openChapter(it.id, atLastPage = true) }
+    fun previousChapter() = prevOf(visibleId)?.let { openChapter(it.id, atLastPage = true) }
 
     /** Paged: [id] (already in the window) becomes the shown chapter without a loading screen. */
     private fun swapTo(shown: MangaReaderUiState.Ready, id: String) {
@@ -579,11 +587,11 @@ class MangaReaderViewModel(
         swapPending = false
         if (atLastPage) targetPage = TARGET_LAST_PAGE
         val pending = position.value
-        val from = idxOf(visibleId)
-        val to = idxOf(id)
+        val prevOfVisible = prevOf(visibleId)
+        val isStep = nextOf(visibleId)?.id == id
         // A hard jump: the window collapses to the target; what falls outside target-1..target+1 is deleted.
         val old = window.ids
-        val keep = listOfNotNull(chapterList.getOrNull(to - 1)?.id, id, chapterList.getOrNull(to + 1)?.id).toSet()
+        val keep = listOfNotNull(prevOf(id)?.id, id, nextOf(id)?.id).toSet()
         releaseAll()
         deleteTransientLater(old.filter { it !in keep })
         position.value = null
@@ -604,8 +612,8 @@ class MangaReaderViewModel(
             // Saved against the chapter that was on screen, not the one being opened.
             if (shown != null) pending?.let { save(it) }
             // Same rule as the text reader: moving on to the next chapter frees the one before the finished one.
-            if (from >= 1 && to == from + 1 && finishedReported.add(chapterList[from - 1].id)) {
-                downloadManager?.onChapterFinished(novelId, chapterList[from - 1].id, readingChapterId = id)
+            if (prevOfVisible != null && isStep && finishedReported.add(prevOfVisible.id)) {
+                downloadManager?.onChapterFinished(novelId, prevOfVisible.id, readingChapterId = id)
             }
             load()
         }
@@ -613,10 +621,9 @@ class MangaReaderViewModel(
 
     /** The visible chapter moved from [from] to [to]: finished-chapter cleanup, unloading, strip bookkeeping. */
     private fun afterVisibleChange(from: String, to: String) {
-        val fromAt = idxOf(from)
-        val toAt = idxOf(to)
-        if (fromAt >= 1 && toAt == fromAt + 1 && finishedReported.add(chapterList[fromAt - 1].id)) {
-            downloadManager?.onChapterFinished(novelId, chapterList[fromAt - 1].id, readingChapterId = to)
+        val before = prevOf(from)
+        if (before != null && nextOf(from)?.id == to && finishedReported.add(before.id)) {
+            downloadManager?.onChapterFinished(novelId, before.id, readingChapterId = to)
         }
         unload(unloadSet(window, to))
         publish()
@@ -790,7 +797,7 @@ class MangaReaderViewModel(
     override fun onCleared() {
         // What the reader leaves behind: the chapter on screen and the one after it; the rest of the cache goes.
         val keep = setOfNotNull(
-            visibleId, chapterList.getOrNull(idxOf(visibleId) + 1)?.id,
+            visibleId, nextOf(visibleId)?.id,
             progressChapterId?.takeIf { idxOf(it) >= 0 }
         )
         releaseAll()
@@ -816,11 +823,12 @@ class MangaReaderViewModel(
             downloader: RemoteChapterDownloader? = null,
             downloadManager: DownloadManager? = null,
             isUnmetered: () -> Boolean = { true },
-            online: Flow<Boolean>? = null
+            online: Flow<Boolean>? = null,
+            groupPrefs: GroupPrefs = GroupPrefs()
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                MangaReaderViewModel(novelId, chapterId, targetPage, repository, statsTracker, preferences, downloader, downloadManager, isUnmetered, online) as T
+                MangaReaderViewModel(novelId, chapterId, targetPage, repository, statsTracker, preferences, downloader, downloadManager, isUnmetered, online, groupPrefs) as T
         }
     }
 }

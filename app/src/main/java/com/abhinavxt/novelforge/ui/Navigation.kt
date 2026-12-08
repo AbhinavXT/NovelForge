@@ -142,10 +142,13 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     )
 
     object History : Screen(
-        route = "history",
+        route = "history?tab={tab}",
         title = "Reading History",
         icon = Icons.Default.MenuBook
-    )
+    ) {
+        /** [tab] is "chapters" or "comics". */
+        fun createRoute(tab: String = "chapters") = "history?tab=$tab"
+    }
 
     object AudioLibrary : Screen(
         route = "audio_library",
@@ -408,9 +411,25 @@ fun NavigationHost(
                     }
 
 
-                    composable(Screen.History.route) {
+                    composable(
+                        route = Screen.History.route,
+                        arguments = listOf(
+                            navArgument("tab") { type = NavType.StringType; defaultValue = "chapters" }
+                        )
+                    ) { backStackEntry ->
                         HistoryScreen(
                             repository = repository,
+                            initialTab = if (backStackEntry.arguments?.getString("tab") == "comics") 1 else 0,
+                            onComicClick = { row ->
+                                navController.navigate(
+                                    Screen.Reader.createRoute(
+                                        novelId = row.novelId,
+                                        chapterId = row.chapterId,
+                                        chapterUrl = row.chapterUrl,
+                                        novelUrl = constructNovelUrl(row.novelId)
+                                    )
+                                )
+                            },
                             onBackClick = { navController.popBackStack() },
                             onNovelClick = { novelId ->
                                 val url = constructNovelUrl(novelId)
@@ -473,6 +492,9 @@ fun NavigationHost(
                             },
                             onCatalogsClick = {
                                 navController.navigate(Screen.Opds.route)
+                            },
+                            onComicHistoryClick = {
+                                navController.navigate(Screen.History.createRoute("comics"))
                             },
                             networkMonitor = networkMonitor
                         )
@@ -549,7 +571,7 @@ fun NavigationHost(
                         readingStatsTracker = readingStatsTracker,
                         repository = repository,
                         onBackClick = { navController.popBackStack() },
-                        onHistoryClick = { navController.navigate(Screen.History.route) }
+                        onHistoryClick = { navController.navigate(Screen.History.createRoute()) }
                     )
                 }
 
@@ -647,6 +669,17 @@ fun NavigationHost(
                                         chapterId = chapterId,
                                         chapterUrl = chapterUrl,
                                         novelUrl = novelUrl
+                                    )
+                                )
+                            },
+                            onOpenChapterAt = { chapterId, chapterUrl, page ->
+                                navController.navigate(
+                                    Screen.Reader.createRoute(
+                                        novelId = novelId,
+                                        chapterId = chapterId,
+                                        chapterUrl = chapterUrl,
+                                        novelUrl = novelUrl,
+                                        targetParagraph = page
                                     )
                                 )
                             },

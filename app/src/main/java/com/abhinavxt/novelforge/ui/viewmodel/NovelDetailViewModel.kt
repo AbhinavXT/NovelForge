@@ -189,6 +189,16 @@ class NovelDetailViewModel(
         chapterSortPrefs.setDescending(novelId, next)
     }
 
+    private val _groupPrefs = MutableStateFlow(chapterSortPrefs.groupPrefs(novelId))
+
+    /** This series' scanlator group choices (hidden groups, preferred groups, hide duplicates). Display only. */
+    val groupPrefs: StateFlow<com.abhinavxt.novelforge.data.GroupPrefs> = _groupPrefs.asStateFlow()
+
+    fun setGroupPrefs(value: com.abhinavxt.novelforge.data.GroupPrefs) {
+        _groupPrefs.value = value
+        chapterSortPrefs.setGroupPrefs(novelId, value)
+    }
+
     /** Saved page within [currentChapterNumber] (0-based) for a comic; 0 for a book. */
     private val _currentPageIndex = MutableStateFlow(0)
     val currentPageIndex: StateFlow<Int> = _currentPageIndex.asStateFlow()
@@ -357,6 +367,28 @@ class NovelDetailViewModel(
     fun chapterOpened(chapterId: String) = pendingDeletes.restore(chapterId)
 
     private val chapterDao by lazy { com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(appContext).chapterDao() }
+
+    /** How many chapters of this comic can be exported as CBZ (downloaded or imported, files on disk, not reader cache). */
+    suspend fun cbzEligibleCount(): Int {
+        val state = _uiState.value as? NovelDetailUiState.Success ?: return 0
+        if (state.novel.contentType != "MANGA") return 0
+        return withContext(Dispatchers.IO) {
+            val dir = com.abhinavxt.novelforge.data.manga.MangaPaths.dirFor(appContext.filesDir, novelId)
+            state.novel.chapters.count { ch ->
+                val pages = repository.getMangaChapterPages(ch.id)
+                val temporary = chapterDao.getChapterById(ch.id)?.readerCacheAt != null
+                val firstExists = pages.firstOrNull()?.let { java.io.File(dir, it.fileName).isFile } == true
+                com.abhinavxt.novelforge.data.manga.eligibleForCbz(
+                    state.isLocalNovel, ch.isDownloaded, temporary, pages.isNotEmpty(), firstExists
+                )
+            }
+        }
+    }
+
+    /** Queues the CBZ export; the caller has already persisted the folder permission. */
+    fun exportCbz(treeUri: android.net.Uri, from: Int = Int.MIN_VALUE, to: Int = Int.MAX_VALUE) {
+        com.abhinavxt.novelforge.worker.CbzExportWorker.enqueue(appContext, novelId, treeUri, from, to)
+    }
 
     /** Read chapters that hold a download or reader cache and may be cleared; empty for imported books. */
     suspend fun deletableReadChapterIds(): List<String> {
@@ -928,6 +960,47 @@ class NovelDetailViewModel(
         }
     }
 
+    /** Moves the position so [chapter] and everything before it counts as read. */
+    fun markReadUpTo(chapter: Chapter) {
+        val state = _uiState.value as? NovelDetailUiState.Success ?: return
+        pendingDeletes.restore(chapter.id)
+        viewModelScope.launch {
+            try {
+                when (val result = markReadTarget(state.novel.chapters, chapter)) {
+                    null -> Unit
+                    is MarkResult.MovePointer -> moveProgressTo(result.chapter)
+                    MarkResult.LastChapter -> {
+                        moveProgressTo(chapter)
+                        repository.setReadingStatus(novelId, com.abhinavxt.novelforge.data.database.ReadingStatus.COMPLETED)
+                    }
+                }
+            } catch (e: Exception) {
+                Logger.e("Failed to mark read", e)
+            }
+        }
+    }
+
+    /** Moves the position back to the start of [chapter], so it and later chapters count as unread. */
+    fun markUnreadFrom(chapter: Chapter) {
+        pendingDeletes.restore(chapter.id)
+        viewModelScope.launch {
+            try {
+                (markUnreadTarget(chapter) as? MarkResult.MovePointer)?.let { moveProgressTo(it.chapter) }
+            } catch (e: Exception) {
+                Logger.e("Failed to mark unread", e)
+            }
+        }
+    }
+
+    private suspend fun moveProgressTo(chapter: Chapter) {
+        repository.movePointerOnly(novelId, chapter.id, chapter.number)
+        // The Continue label and the dimmed read rows come from these flows, so refresh them now.
+        _currentReadingChapterId.value = chapter.id
+        _currentChapterNumber.value = chapter.number
+        _currentPageIndex.value = 0
+        _hasProgress.value = true
+    }
+
     companion object {
         fun provideFactory(
             novelId: String,
@@ -951,14 +1024,14 @@ class NovelDetailViewModel(
 private const val CHARS_PER_WORD = 6L
 
 /**
- * The chapters a "Download next N" press should queue: those after the reading position
- * (from the first chapter when there isn't one) that aren't downloaded, in order.
+ * The chapters a "Download next N" press should queue: the chapter being read and those after it
+ * (from the first chapter when there is no position) that aren't downloaded, in order.
  * A null [count] means all of them.
  */
 internal fun nextUnreadToDownload(chapters: List<Chapter>, currentChapterId: String?, count: Int?): List<Chapter> {
     val after = chapters.firstOrNull { it.id == currentChapterId }?.number
     val unread = chapters
-        .filter { !it.isDownloaded && (after == null || it.number > after) }
+        .filter { !it.isDownloaded && (after == null || it.number >= after) }
         .sortedBy { it.number }
     return if (count == null) unread else unread.take(count)
 }

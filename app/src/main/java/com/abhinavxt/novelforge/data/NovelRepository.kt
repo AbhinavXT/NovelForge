@@ -357,6 +357,30 @@ class NovelRepository(
     }
 
     /**
+     * Moves the saved position to the start of a chapter for "mark read / unread". Unlike
+     * [saveReadingProgress] it leaves lastReadAt, chaptersRead and the shelf status alone, so marking
+     * does not revive a Completed or On-hold book or bring back a History row the user removed.
+     * A book with no saved position gets a row with lastReadAt 0.
+     */
+    suspend fun movePointerOnly(novelId: String, chapterId: String, chapterNumber: Int) {
+        val existing = progressDao.getProgress(novelId)
+        progressDao.saveProgress(
+            (existing ?: ReadingProgressEntity(novelId = novelId, currentChapterId = chapterId, lastReadAt = 0L))
+                .copy(
+                    currentChapterId = chapterId,
+                    currentChapterNumber = chapterNumber,
+                    paragraphIndex = 0,
+                    pageOffset = 0f
+                )
+        )
+        try {
+            onProgressSaved?.invoke(novelId)
+        } catch (e: Exception) {
+            Logger.e("NovelRepository", "widget hook (move) failed", e)
+        }
+    }
+
+    /**
      * Saves reading progress only if it moves the bookmark forward.
      *
      * Two things write this row automatically — the reader's scroll
@@ -410,6 +434,28 @@ class NovelRepository(
 
     suspend fun getTotalChaptersRead(): Int {
         return progressDao.getTotalChaptersRead() ?: 0
+    }
+
+    /** One entry per comic series with reading progress, for the Comics history tab (unfiltered). */
+    fun getComicHistory(): Flow<List<ComicHistoryRow>> {
+        return progressDao.getAllProgress().map { rows ->
+            rows.mapNotNull { p ->
+                val novel = novelDao.getNovelById(p.novelId) ?: return@mapNotNull null
+                if (novel.contentType != com.abhinavxt.novelforge.data.database.ContentType.MANGA) return@mapNotNull null
+                val chapter = chapterDao.getChapterById(p.currentChapterId) ?: return@mapNotNull null
+                ComicHistoryRow(
+                    novelId = novel.id,
+                    title = novel.title,
+                    coverUrl = novel.coverUrl,
+                    chapterId = chapter.id,
+                    chapterUrl = chapter.url,
+                    chapterNumber = chapter.number,
+                    chapterTitle = chapter.title.takeIf { it.isNotBlank() },
+                    page = p.paragraphIndex + 1,
+                    lastReadAt = p.lastReadAt
+                )
+            }
+        }
     }
 
     fun getNovelsWithProgress(): Flow<List<ReadingProgressEntity>> {

@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -81,6 +83,8 @@ internal fun NovelDetailContent(
     novel: Novel,
     isInLibrary: Boolean,
     onSetReadingPosition: (Chapter) -> Unit = {},
+    onMarkReadUpTo: (Chapter) -> Unit = {},
+    onMarkUnreadFrom: (Chapter) -> Unit = {},
     isLocalNovel: Boolean,
     isArchived: Boolean = false,
     downloadState: NovelDownloadState?,
@@ -123,6 +127,8 @@ internal fun NovelDetailContent(
     currentChapterNumber: Int = 0,
     currentPageIndex: Int = 0,
     chaptersDescending: Boolean = false,
+    groupPrefs: com.abhinavxt.novelforge.data.GroupPrefs = com.abhinavxt.novelforge.data.GroupPrefs(),
+    onGroupPrefsChange: (com.abhinavxt.novelforge.data.GroupPrefs) -> Unit = {},
     onToggleChapterOrder: () -> Unit = {},
     estimatedTimeToFinish: String? = null,
     m4bBuildState: M4BAudiobookBuilder.BuildState = M4BAudiobookBuilder.BuildState.Idle,
@@ -160,23 +166,29 @@ internal fun NovelDetailContent(
     // ── "Start reading from here" (long-press a chapter) ────────
     var startFromChapter by remember { mutableStateOf<Chapter?>(null) }
     startFromChapter?.let { target ->
+        val canRead = com.abhinavxt.novelforge.ui.viewmodel.canMarkRead(target.number, currentChapterNumber, hasProgress)
+        val canUnread = com.abhinavxt.novelforge.ui.viewmodel.canMarkUnread(target.number, currentChapterNumber, hasProgress)
         AlertDialog(
             onDismissRequest = { startFromChapter = null },
-            title = { Text("Start reading here?") },
+            title = { Text("Chapter ${target.number}") },
             text = {
-                Text(
-                    "Sets your reading position to Chapter ${target.number}. " +
-                            "Continue Reading will pick up from this chapter."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onSetReadingPosition(target)
-                        startFromChapter = null
+                Column {
+                    TextButton(onClick = { onSetReadingPosition(target); startFromChapter = null }) {
+                        Text("Start reading here")
                     }
-                ) { Text("Set position") }
+                    if (canRead) {
+                        TextButton(onClick = { onMarkReadUpTo(target); startFromChapter = null }) {
+                            Text("Mark read up to here")
+                        }
+                    }
+                    if (canUnread) {
+                        TextButton(onClick = { onMarkUnreadFrom(target); startFromChapter = null }) {
+                            Text("Mark unread from here")
+                        }
+                    }
+                }
             },
+            confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { startFromChapter = null }) { Text("Cancel") }
             }
@@ -184,8 +196,20 @@ internal fun NovelDetailContent(
     }
 
     // Filter chapters based on search query and download filter
-    val filteredChapters = remember(novel.chapters, searchQuery, showDownloadedOnly, chaptersDescending, pendingDeletes) {
-        buildChapterRows(novel.chapters, chaptersDescending, showDownloadedOnly, searchQuery, pendingDeletes)
+    val filteredChapters = remember(novel.chapters, searchQuery, showDownloadedOnly, chaptersDescending, pendingDeletes, groupPrefs) {
+        buildChapterRows(novel.chapters, chaptersDescending, showDownloadedOnly, searchQuery, pendingDeletes, groupPrefs)
+    }
+
+    // ── Scanlator groups (parsed from "[Group]" at the end of chapter titles) ──
+    val groups = remember(novel.chapters) { com.abhinavxt.novelforge.data.chapterGroups(novel.chapters) }
+    var showGroupsDialog by remember { mutableStateOf(false) }
+    if (showGroupsDialog) {
+        GroupsDialog(
+            groups = groups,
+            prefs = groupPrefs,
+            onChange = onGroupPrefsChange,
+            onDismiss = { showGroupsDialog = false }
+        )
     }
 
     LazyColumn(
@@ -289,8 +313,7 @@ internal fun NovelDetailContent(
                     }
                 )
 
-                // Comics have no bookmarks; the reader just remembers the page.
-                if (!isComic) {
+                run {
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
@@ -574,6 +597,15 @@ internal fun NovelDetailContent(
                                 )
                             }
 
+                            if (groups.size >= 2) {
+                                FilterChip(
+                                    selected = !groupPrefs.isDefault,
+                                    onClick = { showGroupsDialog = true },
+                                    label = { Text("Groups", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.height(28.dp)
+                                )
+                            }
+
                             Spacer(modifier = Modifier.weight(1f))
                             IconButton(onClick = onToggleChapterOrder, modifier = Modifier.size(28.dp)) {
                                 Icon(
@@ -689,7 +721,8 @@ internal fun NovelDetailContent(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Long-press any paragraph while reading to bookmark it",
+                                    text = if (isComic) "Press and hold a page while reading to bookmark it"
+                                    else "Long-press any paragraph while reading to bookmark it",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.outline,
                                     textAlign = TextAlign.Center
@@ -704,6 +737,7 @@ internal fun NovelDetailContent(
                     ) { bookmark ->
                         BookmarkListItem(
                             bookmark = bookmark,
+                            isComic = isComic,
                             onClick = { onBookmarkClick(bookmark) },
                             onDelete = { onDeleteBookmark(bookmark.id) },
                             onEditNote = { note -> onUpdateBookmarkNote(bookmark.id, note) }
@@ -777,6 +811,63 @@ private fun ChapterSearchBar(
         supportingText = if (query.isNotBlank()) {
             { Text("$resultCount of $totalCount chapters") }
         } else null
+    )
+}
+
+/** Per-series scanlator group choices: show or hide each group, star preferred ones, hide duplicate numbers. */
+@Composable
+private fun GroupsDialog(
+    groups: List<Pair<String, Int>>,
+    prefs: com.abhinavxt.novelforge.data.GroupPrefs,
+    onChange: (com.abhinavxt.novelforge.data.GroupPrefs) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Scanlation groups") },
+        text = {
+            Column {
+                LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
+                    items(groups.size) { i ->
+                        val (name, count) = groups[i]
+                        val preferred = name in prefs.preferred
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.Checkbox(
+                                checked = name !in prefs.hidden,
+                                onCheckedChange = { show ->
+                                    onChange(prefs.copy(hidden = if (show) prefs.hidden - name else prefs.hidden + name))
+                                }
+                            )
+                            Text(
+                                "$name ($count)", modifier = Modifier.weight(1f), maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                            IconButton(onClick = {
+                                onChange(prefs.copy(preferred = if (preferred) prefs.preferred - name else prefs.preferred + name))
+                            }) {
+                                Icon(
+                                    imageVector = if (preferred) Icons.Default.Star else Icons.Default.StarBorder,
+                                    contentDescription = if (preferred) "Remove $name from preferred" else "Prefer $name"
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Hide duplicate chapter numbers", modifier = Modifier.weight(1f))
+                    androidx.compose.material3.Switch(
+                        checked = prefs.dedupe,
+                        onCheckedChange = { onChange(prefs.copy(dedupe = it)) }
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        dismissButton = {
+            if (!prefs.isDefault) {
+                TextButton(onClick = { onChange(com.abhinavxt.novelforge.data.GroupPrefs()) }) { Text("Reset") }
+            }
+        }
     )
 }
 

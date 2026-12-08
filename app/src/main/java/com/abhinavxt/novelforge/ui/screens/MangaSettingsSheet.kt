@@ -68,10 +68,12 @@ fun MangaSettingsSheet(
     onSpreadOptions: (rtl: Boolean?, coverAlone: Boolean?, shift: Boolean?) -> Unit,
     onOrientation: (MangaOrientation) -> Unit,
     onView: (MangaViewSettings) -> Unit,
-    autoRunning: Boolean,
+    seriesActive: Boolean,
+    onSeriesActive: (Boolean) -> Unit,
+    autoEnabled: Boolean,
     autoLevel: Int,
     autoAdvance: Boolean,
-    onAutoRunning: (Boolean) -> Unit,
+    onAutoEnabled: (Boolean) -> Unit,
     onAutoLevel: (Int) -> Unit,
     onAutoAdvance: (Boolean) -> Unit
 ) {
@@ -86,8 +88,8 @@ fun MangaSettingsSheet(
                 0 -> {
                     AutoScrollSection(
                         paged = state.mode != MangaReaderMode.WEBTOON,
-                        running = autoRunning, level = autoLevel, advance = autoAdvance,
-                        onRunning = onAutoRunning, onLevel = onAutoLevel, onAdvance = onAutoAdvance
+                        enabled = autoEnabled, level = autoLevel, advance = autoAdvance,
+                        onEnabled = onAutoEnabled, onLevel = onAutoLevel, onAdvance = onAutoAdvance
                     )
                     ReadingMode(state, onSetMode, onSpreadOptions)
                     Label("Rotation (this series)")
@@ -99,10 +101,6 @@ fun MangaSettingsSheet(
                             MangaOrientation.LOCKED_PORTRAIT -> "Locked portrait"
                             MangaOrientation.LOCKED_LANDSCAPE -> "Locked landscape"
                         }
-                    }
-                    Label("Paged scale")
-                    Choices(MangaScale.entries, view.scale, { onView(view.copy(scale = it)) }) {
-                        if (it == MangaScale.FIT_SCREEN) "Fit screen" else "Fit width"
                     }
                 }
                 1 -> {
@@ -127,7 +125,10 @@ fun MangaSettingsSheet(
                     Choices(PRELOAD_CHOICES, view.preloadAhead, { onView(view.copy(preloadAhead = it)) }) { "$it pages" }
                 }
                 else -> {
-                    Label("Background")
+                    Label("Apply to")
+                    Choices(listOf(false, true), seriesActive, onSeriesActive) { if (it) "This series" else "All comics" }
+                    val tag = if (seriesActive) " (this series)" else ""
+                    Label("Background$tag")
                     Choices(MangaBackground.entries, view.background, { onView(view.copy(background = it)) }) {
                         when (it) {
                             MangaBackground.BLACK -> "Black"
@@ -136,10 +137,18 @@ fun MangaSettingsSheet(
                             MangaBackground.THEME -> "Theme"
                         }
                     }
-                    Label("Webtoon page gap")
+                    Label("Webtoon page gap$tag")
                     Choices(WEBTOON_GAP_CHOICES, view.webtoonGapDp, { onView(view.copy(webtoonGapDp = it)) }) { if (it == 0) "None" else "$it dp" }
-                    Label("Webtoon side padding")
+                    Label("Webtoon side padding$tag")
                     Choices(WEBTOON_SIDE_CHOICES, view.webtoonSidePct, { onView(view.copy(webtoonSidePct = it)) }) { if (it == 0) "None" else "$it%" }
+                    Label("Paged scale$tag")
+                    Choices(MangaScale.entries, view.scale, { onView(view.copy(scale = it)) }) {
+                        if (it == MangaScale.FIT_SCREEN) "Fit screen" else "Fit width"
+                    }
+                    Label("Page layout$tag")
+                    SheetSwitch("Crop borders", view.cropBorders) { onView(view.copy(cropBorders = it)) }
+                    SheetSwitch("Split double pages", view.splitWide) { onView(view.copy(splitWide = it)) }
+                    Text("Single-page paged modes only", style = MaterialTheme.typography.bodySmall)
                     SheetSwitch("Show page number", view.showPageNumber) { onView(view.copy(showPageNumber = it)) }
                     SheetSwitch("Fullscreen", view.fullscreen) { onView(view.copy(fullscreen = it)) }
                     SheetSwitch("Draw under cutout", view.drawUnderCutout) { onView(view.copy(drawUnderCutout = it)) }
@@ -159,6 +168,7 @@ fun MangaSettingsSheet(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
+                    Label("Filters$tag")
                     SheetSwitch("Grayscale", view.grayscale) { onView(view.copy(grayscale = it)) }
                     SheetSwitch("Invert colours", view.invertColors) { onView(view.copy(invertColors = it)) }
                     SheetSwitch("Warm filter", view.warmth > 0) { onView(view.copy(warmth = if (it) WARMTH_DEFAULT else 0)) }
@@ -179,19 +189,19 @@ fun MangaSettingsSheet(
     }
 }
 
-/** Auto-scroll switch, speed and next-chapter switch. Turning it on starts when the sheet closes. */
+/** Auto-scroll switch (shows the play button; remembered), speed and next-chapter switch. */
 @Composable
 private fun AutoScrollSection(
     paged: Boolean,
-    running: Boolean,
+    enabled: Boolean,
     level: Int,
     advance: Boolean,
-    onRunning: (Boolean) -> Unit,
+    onEnabled: (Boolean) -> Unit,
     onLevel: (Int) -> Unit,
     onAdvance: (Boolean) -> Unit
 ) {
     Label("Auto-scroll")
-    SheetSwitch("Enabled", running, onRunning)
+    SheetSwitch("Enabled", enabled, onEnabled)
     // Local value while dragging so preferences are written once, on release.
     var drag by remember(level) { mutableFloatStateOf(level.toFloat()) }
     Slider(

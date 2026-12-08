@@ -54,6 +54,34 @@ class NovelRepositoryShelfTest {
     fun tearDown() = db.close()
 
     @Test
+    fun movePointerOnlyKeepsStatusAndLastReadAt() = runBlocking {
+        repo.addToLibrary(novel("m_1", 1..4))
+        repo.saveReadingProgress("m_1", "m_1_c1", 1)
+        repo.setReadingStatus("m_1", ReadingStatus.ON_HOLD)
+        val before = db.readingProgressDao().getProgress("m_1")!!
+
+        repo.movePointerOnly("m_1", "m_1_c3", 3)
+
+        val after = db.readingProgressDao().getProgress("m_1")!!
+        assertEquals("m_1_c3", after.currentChapterId)
+        assertEquals(3, after.currentChapterNumber)
+        assertEquals(before.lastReadAt, after.lastReadAt)
+        assertEquals(before.chaptersRead, after.chaptersRead)
+        assertEquals(ReadingStatus.ON_HOLD, repo.getReadingStatuses().first()["m_1"])
+    }
+
+    @Test
+    fun movePointerOnlyOnAnUnopenedBookLeavesItPlanToRead() = runBlocking {
+        repo.addToLibrary(novel("n_1", 1..4))
+        repo.setReadingStatus("n_1", ReadingStatus.PLAN_TO_READ)
+
+        repo.movePointerOnly("n_1", "n_1_c2", 2)
+
+        assertEquals(0L, db.readingProgressDao().getProgress("n_1")!!.lastReadAt)
+        assertEquals(ReadingStatus.PLAN_TO_READ, repo.getReadingStatuses().first()["n_1"])
+    }
+
+    @Test
     fun startingABookMarksItReadingButKeepsAChosenStatus() = runBlocking {
         repo.addToLibrary(novel("a_1", 1..3))
         repo.addToLibrary(novel("b_1", 1..3))

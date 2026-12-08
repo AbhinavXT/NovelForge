@@ -30,6 +30,14 @@ class MangaPreferencesTest {
         assertEquals(false, prefs.autoScrollAdvance)
     }
 
+    @Test fun autoScrollEnabledPersistsAndDefaultsOff() {
+        assertEquals(false, prefs.autoScrollEnabled)
+        prefs.autoScrollEnabled = true
+        assertEquals(true, prefs.autoScrollEnabled)
+        val again = MangaPreferences(ApplicationProvider.getApplicationContext<Context>())
+        assertEquals(true, again.autoScrollEnabled)
+    }
+
     @Test fun defaultsWhenNothingStored() {
         assertEquals(MangaViewSettings(), prefs.view)
         assertEquals(MangaOrientation.FREE, prefs.orientationFor("a"))

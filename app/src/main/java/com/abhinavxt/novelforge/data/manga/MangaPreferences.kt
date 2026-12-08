@@ -46,7 +46,9 @@ class MangaPreferences(context: Context) {
             webtoonGapDp = prefs.getInt(KEY_WEBTOON_GAP, 0).let { if (it in WEBTOON_GAP_CHOICES) it else 0 },
             webtoonSidePct = prefs.getInt(KEY_WEBTOON_SIDE, 0).let { if (it in WEBTOON_SIDE_CHOICES) it else 0 },
             warmth = prefs.getInt(KEY_WARMTH, 0).coerceIn(0, WARMTH_MAX),
-            preloadAhead = prefs.getInt(KEY_PRELOAD, PREFETCH_LAST_PAGES).let { if (it in PRELOAD_CHOICES) it else PREFETCH_LAST_PAGES }
+            preloadAhead = prefs.getInt(KEY_PRELOAD, PREFETCH_LAST_PAGES).let { if (it in PRELOAD_CHOICES) it else PREFETCH_LAST_PAGES },
+            cropBorders = prefs.getBoolean(KEY_CROP, false),
+            splitWide = prefs.getBoolean(KEY_SPLIT, false)
         )
         set(v) = prefs.edit()
             .putString(KEY_BG, v.background.name).putString(KEY_SCALE, v.scale.name)
@@ -58,6 +60,7 @@ class MangaPreferences(context: Context) {
             .putInt(KEY_WEBTOON_GAP, if (v.webtoonGapDp in WEBTOON_GAP_CHOICES) v.webtoonGapDp else 0)
             .putInt(KEY_WEBTOON_SIDE, if (v.webtoonSidePct in WEBTOON_SIDE_CHOICES) v.webtoonSidePct else 0)
             .putInt(KEY_WARMTH, v.warmth.coerceIn(0, WARMTH_MAX))
+            .putBoolean(KEY_CROP, v.cropBorders).putBoolean(KEY_SPLIT, v.splitWide)
             .putInt(KEY_PRELOAD, if (v.preloadAhead in PRELOAD_CHOICES) v.preloadAhead else PREFETCH_LAST_PAGES)
             .apply {
                 if (v.brightness == null) remove(KEY_BRIGHTNESS)
@@ -73,6 +76,45 @@ class MangaPreferences(context: Context) {
         if (!legacyTapZonesOff || prefs.contains(KEY_TAP_LAYOUT)) return false
         prefs.edit().putString(KEY_TAP_LAYOUT, MangaTapLayout.OFF.name).apply()
         return true
+    }
+
+    /** This series' own display settings, or null when it follows the "All comics" defaults. */
+    fun seriesView(novelId: String): MangaSeriesView? {
+        if (!prefs.getBoolean("sv_$novelId", false)) return null
+        val d = MangaViewSettings()
+        fun k(f: String) = "sv_${novelId}_$f"
+        return MangaSeriesView(
+            background = enumOr(k("bg"), d.background),
+            scale = enumOr(k("scale"), d.scale),
+            webtoonGapDp = prefs.getInt(k("gap"), 0).let { if (it in WEBTOON_GAP_CHOICES) it else 0 },
+            webtoonSidePct = prefs.getInt(k("side"), 0).let { if (it in WEBTOON_SIDE_CHOICES) it else 0 },
+            grayscale = prefs.getBoolean(k("gray"), false),
+            invertColors = prefs.getBoolean(k("invert"), false),
+            warmth = prefs.getInt(k("warmth"), 0).coerceIn(0, WARMTH_MAX),
+            cropBorders = prefs.getBoolean(k("crop"), false),
+            splitWide = prefs.getBoolean(k("split"), false)
+        )
+    }
+
+    fun setSeriesView(novelId: String, v: MangaSeriesView) {
+        fun k(f: String) = "sv_${novelId}_$f"
+        prefs.edit()
+            .putBoolean("sv_$novelId", true)
+            .putString(k("bg"), v.background.name).putString(k("scale"), v.scale.name)
+            .putInt(k("gap"), if (v.webtoonGapDp in WEBTOON_GAP_CHOICES) v.webtoonGapDp else 0)
+            .putInt(k("side"), if (v.webtoonSidePct in WEBTOON_SIDE_CHOICES) v.webtoonSidePct else 0)
+            .putBoolean(k("gray"), v.grayscale).putBoolean(k("invert"), v.invertColors)
+            .putInt(k("warmth"), v.warmth.coerceIn(0, WARMTH_MAX))
+            .putBoolean(k("crop"), v.cropBorders).putBoolean(k("split"), v.splitWide)
+            .apply()
+    }
+
+    /** Back to "All comics": removes every stored override key of the series. */
+    fun clearSeriesView(novelId: String) {
+        val prefix = "sv_$novelId"
+        prefs.edit().apply {
+            prefs.all.keys.filter { it == prefix || it.startsWith("${prefix}_") }.forEach { remove(it) }
+        }.apply()
     }
 
     /** Per-series rotation; [MangaOrientation.FREE] when the series has no choice stored. */
@@ -106,6 +148,11 @@ class MangaPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_ADVANCE, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_ADVANCE, value).apply()
 
+    /** The sheet's auto-scroll "Enabled" switch: shows the play button. Never starts scrolling by itself. */
+    var autoScrollEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_ENABLED, value).apply()
+
     private inline fun <reified E : Enum<E>> enumOr(key: String, default: E): E =
         prefs.getString(key, null)?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default
 
@@ -126,11 +173,14 @@ class MangaPreferences(context: Context) {
         const val KEY_WEBTOON_GAP = "view_webtoon_gap"
         const val KEY_WEBTOON_SIDE = "view_webtoon_side"
         const val KEY_WARMTH = "view_warmth"
+        const val KEY_CROP = "view_crop"
+        const val KEY_SPLIT = "view_split"
         const val KEY_PRELOAD = "view_preload_ahead"
         const val KEY_TAP_HINT = "tap_hint_key"
         const val KEY_SPREAD_RTL = "spread_rtl"
         const val KEY_COVER_ALONE = "spread_cover_alone"
         const val KEY_AUTO_LEVEL = "auto_scroll_level"
+        const val KEY_AUTO_ENABLED = "auto_scroll_enabled"
         const val KEY_AUTO_ADVANCE = "auto_scroll_advance"
         const val KEY_DEFAULT_MODE = "default_reader_mode"
     }
@@ -165,8 +215,54 @@ data class MangaViewSettings(
     /** Warm (sepia-like) tint strength, 0 (off) to [WARMTH_MAX]. */
     val warmth: Int = 0,
     /** Load the next chapter when this many pages from the end; one of [PRELOAD_CHOICES]. */
-    val preloadAhead: Int = PREFETCH_LAST_PAGES
+    val preloadAhead: Int = PREFETCH_LAST_PAGES,
+    /** Trim blank page margins. Stored now; the reader applies it in a later change. */
+    val cropBorders: Boolean = false,
+    /** Show each wide page as two halves in single-page paged modes. Stored now; applied later. */
+    val splitWide: Boolean = false
 )
+
+/** The display fields a series can override; always a full snapshot, never partial. Everything else stays global. */
+data class MangaSeriesView(
+    val background: MangaBackground,
+    val scale: MangaScale,
+    val webtoonGapDp: Int,
+    val webtoonSidePct: Int,
+    val grayscale: Boolean,
+    val invertColors: Boolean,
+    val warmth: Int,
+    val cropBorders: Boolean,
+    val splitWide: Boolean
+) {
+    companion object {
+        fun of(v: MangaViewSettings) = MangaSeriesView(
+            v.background, v.scale, v.webtoonGapDp, v.webtoonSidePct, v.grayscale, v.invertColors, v.warmth,
+            v.cropBorders, v.splitWide
+        )
+    }
+}
+
+/** The view to render with: the series override's fields on top of [global]. */
+fun effectiveView(global: MangaViewSettings, series: MangaSeriesView?): MangaViewSettings =
+    if (series == null) global else global.copy(
+        background = series.background, scale = series.scale, webtoonGapDp = series.webtoonGapDp,
+        webtoonSidePct = series.webtoonSidePct, grayscale = series.grayscale, invertColors = series.invertColors,
+        warmth = series.warmth, cropBorders = series.cropBorders, splitWide = series.splitWide
+    )
+
+/**
+ * Where an edited view goes. Returns the new global and the new override. With the series scope active the
+ * covered fields go to the override only (global keeps its values); uncovered fields always go to the global.
+ */
+fun routeViewEdit(
+    edited: MangaViewSettings,
+    global: MangaViewSettings,
+    seriesActive: Boolean
+): Pair<MangaViewSettings, MangaSeriesView?> {
+    if (!seriesActive) return edited to null
+    val newGlobal = effectiveView(edited, MangaSeriesView.of(global))
+    return newGlobal to MangaSeriesView.of(edited)
+}
 
 val WEBTOON_GAP_CHOICES = listOf(0, 4, 8, 16, 32)
 val WEBTOON_SIDE_CHOICES = listOf(0, 5, 10, 15, 20)

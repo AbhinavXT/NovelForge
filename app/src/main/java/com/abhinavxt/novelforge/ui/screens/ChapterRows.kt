@@ -1,6 +1,8 @@
 package com.abhinavxt.novelforge.ui.screens
 
+import com.abhinavxt.novelforge.data.GroupPrefs
 import com.abhinavxt.novelforge.data.model.Chapter
+import com.abhinavxt.novelforge.data.visibleChapters
 import com.abhinavxt.novelforge.ui.viewmodel.orderChapters
 
 /** One row of the chapter list; [pendingDelete] while its download delete waits out the Undo window. */
@@ -16,9 +18,10 @@ internal fun buildChapterRows(
     descending: Boolean,
     downloadedOnly: Boolean,
     query: String,
-    pending: Set<String>
+    pending: Set<String>,
+    groupPrefs: GroupPrefs = GroupPrefs()
 ): List<ChapterRow> {
-    var result = orderChapters(chapters, descending)
+    var result = orderChapters(visibleChapters(chapters, groupPrefs), descending)
     if (downloadedOnly) result = result.filter { it.isDownloaded || it.id in pending }
     if (query.isNotBlank()) {
         val q = query.trim()

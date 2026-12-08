@@ -416,8 +416,7 @@ internal fun NovelHeader(
                         listOf<Pair<String, Int?>>(
                             "Next 5 unread" to 5,
                             "Next 10 unread" to 10,
-                            "Next 25 unread" to 25,
-                            "All remaining" to null
+                            "All unread" to null
                         ).forEach { (label, count) ->
                             DropdownMenuItem(
                                 text = { Text(label) },

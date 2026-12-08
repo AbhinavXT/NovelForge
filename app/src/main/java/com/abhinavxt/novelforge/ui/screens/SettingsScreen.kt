@@ -923,6 +923,11 @@ fun SettingsScreen(
                     updatePrefs.getBoolean(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_AUTO_DOWNLOAD, false)
                 )
             }
+            var skipCompleted by remember {
+                mutableStateOf(
+                    updatePrefs.getBoolean(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_SKIP_COMPLETED, true)
+                )
+            }
             var checkInterval by remember {
                 mutableStateOf(
                     updatePrefs.getLong(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_INTERVAL_HOURS, 12)
@@ -1017,6 +1022,38 @@ fun SettingsScreen(
                             autoDownloadEnabled = enabled
                             updatePrefs.edit()
                                 .putBoolean(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_AUTO_DOWNLOAD, enabled)
+                                .apply()
+                        }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Skip completed series toggle
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Skip completed series",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Don't check titles the source marks Completed",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = skipCompleted,
+                        onCheckedChange = { enabled ->
+                            skipCompleted = enabled
+                            updatePrefs.edit()
+                                .putBoolean(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_SKIP_COMPLETED, enabled)
                                 .apply()
                         }
                     )

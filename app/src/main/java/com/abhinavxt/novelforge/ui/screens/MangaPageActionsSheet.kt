@@ -13,6 +13,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -22,8 +24,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.novelforge.data.manga.MangaPageActions
 import com.abhinavxt.novelforge.data.manga.MangaPageRef
+import com.abhinavxt.novelforge.data.manga.comicBookmarkSnippet
 import com.abhinavxt.novelforge.data.manga.mangaPageFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -65,6 +69,41 @@ internal class MangaPageActionsController(
         }
     }
 
+    private val repository
+        get() = (context.applicationContext as com.abhinavxt.novelforge.NovelReaderApplication).repository
+
+    suspend fun isBookmarked(page: MangaPageRef): Boolean =
+        runCatching { repository.isPositionBookmarked(page.chapterId, page.pageIndex) }.getOrDefault(false)
+
+    /** Adds the bookmark, or removes it when the page is already bookmarked. */
+    fun toggleBookmark(page: MangaPageRef, currentlyBookmarked: Boolean) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (currentlyBookmarked) {
+                        repository.getBookmarksForChapter(page.chapterId).first()
+                            .filter { it.paragraphIndex == page.pageIndex }
+                            .forEach { repository.deleteBookmark(it.id) }
+                        "Bookmark removed"
+                    } else {
+                        val chapter = repository.getChaptersOnce(novelId()).firstOrNull { it.id == page.chapterId }
+                        repository.addBookmark(
+                            novelId = novelId(),
+                            chapterId = page.chapterId,
+                            chapterUrl = chapter?.url.orEmpty(),
+                            chapterNumber = page.chapterNumber,
+                            chapterTitle = chapter?.title ?: "Chapter ${page.chapterNumber}",
+                            paragraphIndex = page.pageIndex,
+                            textSnippet = comicBookmarkSnippet(page.pageIndex)
+                        )
+                        "Page bookmarked"
+                    }
+                }.getOrNull()
+            }
+            toast(result ?: "Could not complete that action")
+        }
+    }
+
     fun copy(page: MangaPageRef) {
         val source = sourceOf(page)
         val name = nameOf(page)
@@ -98,12 +137,16 @@ internal fun rememberMangaPageActions(novelId: String, title: String): MangaPage
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MangaPageActionsSheet(actions: MangaPageActionsController, page: MangaPageRef, onDismiss: () -> Unit) {
+    val bookmarked by produceState<Boolean?>(null, page.chapterId, page.pageIndex) { value = actions.isBookmarked(page) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
             Text("Page actions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).semantics { heading() })
             ActionRow("Share") { actions.share(page); onDismiss() }
             ActionRow("Save to device") { actions.save(page); onDismiss() }
             ActionRow("Copy image") { actions.copy(page); onDismiss() }
+            bookmarked?.let { marked ->
+                ActionRow(if (marked) "Remove bookmark" else "Bookmark page") { actions.toggleBookmark(page, marked); onDismiss() }
+            }
         }
     }
 }

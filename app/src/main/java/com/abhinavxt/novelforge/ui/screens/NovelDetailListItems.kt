@@ -232,6 +232,7 @@ internal fun ChapterListItem(
 @Composable
 internal fun BookmarkListItem(
     bookmark: BookmarkEntity,
+    isComic: Boolean = false,
     onClick: () -> Unit,
     onDelete: () -> Unit,
     onEditNote: (String?) -> Unit
@@ -261,7 +262,9 @@ internal fun BookmarkListItem(
                     shape = MaterialTheme.shapes.small
                 ) {
                     Text(
-                        text = "Ch. ${bookmark.chapterNumber}",
+                        text = if (isComic) {
+                            com.abhinavxt.novelforge.data.manga.comicBookmarkLabel(bookmark.chapterNumber, bookmark.paragraphIndex)
+                        } else "Ch. ${bookmark.chapterNumber}",
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
@@ -308,7 +311,7 @@ internal fun BookmarkListItem(
             Spacer(modifier = Modifier.height(6.dp))
 
             // Text snippet preview — helps users recognize which passage they bookmarked
-            Text(
+            if (!isComic) Text(
                 text = "\"${bookmark.textSnippet}\"",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

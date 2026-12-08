@@ -23,14 +23,14 @@ import kotlin.math.max
  * A horizontal band [top, bottom) of a manga page image, in source pixels. Very tall webtoon pages
  * are requested as several of these so no single decode is larger than about 1.5 screens.
  */
-data class PageSlice(val file: File, val top: Int, val bottom: Int)
+data class PageSlice(val file: File, val top: Int, val bottom: Int, val left: Int = 0, val right: Int = -1)
 
 /** Memory-cache key. Page files are immutable once imported, so path, bounds and size are enough (no disk access). */
 class PageSliceKeyer : Keyer<PageSlice> {
     override fun key(data: PageSlice, options: Options): String {
         val w = (options.size.width as? Dimension.Pixels)?.px ?: -1
         val h = (options.size.height as? Dimension.Pixels)?.px ?: -1
-        return "manga:${data.file.path}:${data.top}:${data.bottom}:${w}x$h"
+        return "manga:${data.file.path}:${data.left}:${data.right}:${data.top}:${data.bottom}:${w}x$h"
     }
 }
 
@@ -75,11 +75,13 @@ class MangaPageFetcher(
                 try {
                     val top = slice.top.coerceIn(0, max(0, decoder.height - 1))
                     val bottom = slice.bottom.coerceIn(top + 1, decoder.height)
+                    val left = slice.left.coerceIn(0, max(0, decoder.width - 1))
+                    val right = (if (slice.right < 0) decoder.width else slice.right).coerceIn(left + 1, decoder.width)
                     val opts = BitmapFactory.Options().apply {
-                        inSampleSize = decodeSampleSize(decoder.width, bottom - top, targetWidth, screenW, screenH)
+                        inSampleSize = decodeSampleSize(right - left, bottom - top, targetWidth, screenW, screenH)
                         inPreferredConfig = config
                     }
-                    return decoder.decodeRegion(Rect(0, top, decoder.width, bottom), opts)
+                    return decoder.decodeRegion(Rect(left, top, right, bottom), opts)
                         ?: throw java.io.IOException("Could not decode ${slice.file.name}")
                 } finally {
                     decoder.recycle()
@@ -92,7 +94,8 @@ class MangaPageFetcher(
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(slice.file.path, bounds)
             // The whole image is decoded here, so the cap applies to its full size.
-            val sample = decodeSampleSize(bounds.outWidth, bounds.outHeight, targetWidth, screenW, screenH)
+            val regionW = (if (slice.right < 0) bounds.outWidth else slice.right) - slice.left
+            val sample = decodeSampleSize(regionW, bounds.outHeight, targetWidth, screenW, screenH)
             val full = BitmapFactory.decodeFile(
                 slice.file.path,
                 BitmapFactory.Options().apply {
@@ -102,8 +105,10 @@ class MangaPageFetcher(
             ) ?: throw java.io.IOException("Could not decode ${slice.file.name}")
             val top = (slice.top / sample).coerceIn(0, full.height - 1)
             val bottom = (slice.bottom / sample).coerceIn(top + 1, full.height)
-            if (top == 0 && bottom == full.height) return full
-            val cropped = Bitmap.createBitmap(full, 0, top, full.width, bottom - top)
+            val left = (slice.left / sample).coerceIn(0, full.width - 1)
+            val right = ((if (slice.right < 0) bounds.outWidth else slice.right) / sample).coerceIn(left + 1, full.width)
+            if (top == 0 && bottom == full.height && left == 0 && right == full.width) return full
+            val cropped = Bitmap.createBitmap(full, left, top, right - left, bottom - top)
             if (cropped !== full) full.recycle()
             return cropped
         }
