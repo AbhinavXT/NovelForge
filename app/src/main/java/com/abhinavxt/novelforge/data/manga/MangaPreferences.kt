@@ -43,6 +43,8 @@ class MangaPreferences(context: Context) {
             brightness = if (prefs.contains(KEY_BRIGHTNESS)) prefs.getInt(KEY_BRIGHTNESS, 0).coerceIn(BRIGHTNESS_MIN, BRIGHTNESS_MAX) else null,
             grayscale = prefs.getBoolean(KEY_GRAYSCALE, false),
             invertColors = prefs.getBoolean(KEY_INVERT, false),
+            webtoonGapDp = prefs.getInt(KEY_WEBTOON_GAP, 0).let { if (it in WEBTOON_GAP_CHOICES) it else 0 },
+            webtoonSidePct = prefs.getInt(KEY_WEBTOON_SIDE, 0).let { if (it in WEBTOON_SIDE_CHOICES) it else 0 },
             warmth = prefs.getInt(KEY_WARMTH, 0).coerceIn(0, WARMTH_MAX),
             preloadAhead = prefs.getInt(KEY_PRELOAD, PREFETCH_LAST_PAGES).let { if (it in PRELOAD_CHOICES) it else PREFETCH_LAST_PAGES }
         )
@@ -53,6 +55,8 @@ class MangaPreferences(context: Context) {
             .putString(KEY_TAP_LAYOUT, v.tapLayout.name).putString(KEY_TAP_INVERT, v.tapInvert.name)
             .putBoolean(KEY_VOLUME_INVERT, v.volumeInvert).putBoolean(KEY_WIFI_ONLY, v.loadAheadWifiOnly)
             .putBoolean(KEY_GRAYSCALE, v.grayscale).putBoolean(KEY_INVERT, v.invertColors)
+            .putInt(KEY_WEBTOON_GAP, if (v.webtoonGapDp in WEBTOON_GAP_CHOICES) v.webtoonGapDp else 0)
+            .putInt(KEY_WEBTOON_SIDE, if (v.webtoonSidePct in WEBTOON_SIDE_CHOICES) v.webtoonSidePct else 0)
             .putInt(KEY_WARMTH, v.warmth.coerceIn(0, WARMTH_MAX))
             .putInt(KEY_PRELOAD, if (v.preloadAhead in PRELOAD_CHOICES) v.preloadAhead else PREFETCH_LAST_PAGES)
             .apply {
@@ -119,6 +123,8 @@ class MangaPreferences(context: Context) {
         const val KEY_BRIGHTNESS = "view_brightness"
         const val KEY_GRAYSCALE = "view_grayscale"
         const val KEY_INVERT = "view_invert"
+        const val KEY_WEBTOON_GAP = "view_webtoon_gap"
+        const val KEY_WEBTOON_SIDE = "view_webtoon_side"
         const val KEY_WARMTH = "view_warmth"
         const val KEY_PRELOAD = "view_preload_ahead"
         const val KEY_TAP_HINT = "tap_hint_key"
@@ -152,11 +158,18 @@ data class MangaViewSettings(
     val brightness: Int? = null,
     val grayscale: Boolean = false,
     val invertColors: Boolean = false,
+    /** Webtoon scroll: space below each page in dp, one of [WEBTOON_GAP_CHOICES]. */
+    val webtoonGapDp: Int = 0,
+    /** Webtoon scroll: side padding as a percentage of the width on each side, one of [WEBTOON_SIDE_CHOICES]. */
+    val webtoonSidePct: Int = 0,
     /** Warm (sepia-like) tint strength, 0 (off) to [WARMTH_MAX]. */
     val warmth: Int = 0,
     /** Load the next chapter when this many pages from the end; one of [PRELOAD_CHOICES]. */
     val preloadAhead: Int = PREFETCH_LAST_PAGES
 )
+
+val WEBTOON_GAP_CHOICES = listOf(0, 4, 8, 16, 32)
+val WEBTOON_SIDE_CHOICES = listOf(0, 5, 10, 15, 20)
 
 /** Offered values for "load next chapter when N pages from the end". */
 val PRELOAD_CHOICES = listOf(3, 5, 10, 20)

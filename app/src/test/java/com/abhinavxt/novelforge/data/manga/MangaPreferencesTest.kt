@@ -79,6 +79,15 @@ class MangaPreferencesTest {
         assertEquals(-0.299f, both[0]); assertEquals(255f, both[4]); assertEquals(-0.114f, both[12]); assertEquals(1f, both[18])
     }
 
+    @Test fun webtoonGapAndSideRoundTripAndInvalidFallsBack() {
+        prefs.view = MangaViewSettings(webtoonGapDp = 16, webtoonSidePct = 15)
+        assertEquals(16, prefs.view.webtoonGapDp)
+        assertEquals(15, prefs.view.webtoonSidePct)
+        prefs.view = MangaViewSettings(webtoonGapDp = 5, webtoonSidePct = 99)
+        assertEquals(0, prefs.view.webtoonGapDp)
+        assertEquals(0, prefs.view.webtoonSidePct)
+    }
+
     @Test fun warmthRoundTripAndMatrix() {
         prefs.view = MangaViewSettings(warmth = 60)
         assertEquals(60, prefs.view.warmth)

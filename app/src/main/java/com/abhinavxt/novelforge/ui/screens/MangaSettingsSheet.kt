@@ -46,6 +46,8 @@ import com.abhinavxt.novelforge.data.manga.MangaTapLayout
 import com.abhinavxt.novelforge.data.manga.MangaViewSettings
 import com.abhinavxt.novelforge.data.manga.PRELOAD_CHOICES
 import com.abhinavxt.novelforge.data.manga.WARMTH_MAX
+import com.abhinavxt.novelforge.data.manga.WEBTOON_GAP_CHOICES
+import com.abhinavxt.novelforge.data.manga.WEBTOON_SIDE_CHOICES
 import com.abhinavxt.novelforge.ui.viewmodel.MangaReaderUiState
 import kotlin.math.roundToInt
 
@@ -134,6 +136,10 @@ fun MangaSettingsSheet(
                             MangaBackground.THEME -> "Theme"
                         }
                     }
+                    Label("Webtoon page gap")
+                    Choices(WEBTOON_GAP_CHOICES, view.webtoonGapDp, { onView(view.copy(webtoonGapDp = it)) }) { if (it == 0) "None" else "$it dp" }
+                    Label("Webtoon side padding")
+                    Choices(WEBTOON_SIDE_CHOICES, view.webtoonSidePct, { onView(view.copy(webtoonSidePct = it)) }) { if (it == 0) "None" else "$it%" }
                     SheetSwitch("Show page number", view.showPageNumber) { onView(view.copy(showPageNumber = it)) }
                     SheetSwitch("Fullscreen", view.fullscreen) { onView(view.copy(fullscreen = it)) }
                     SheetSwitch("Draw under cutout", view.drawUnderCutout) { onView(view.copy(drawUnderCutout = it)) }

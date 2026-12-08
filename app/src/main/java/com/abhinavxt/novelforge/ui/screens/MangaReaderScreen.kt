@@ -133,6 +133,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.collectAsState
@@ -497,7 +498,7 @@ private fun MangaReaderContent(
                 settings = settings.copy(volumeKeyNavigation = settings.volumeKeyNavigation && !chromeVisible),
                 vs = vs,
                 onLongPressPage = { pageMenu = it },
-                widthPx = widthPx,
+                fullWidthPx = widthPx,
                 heightPx = heightPx,
                 onPosition = { r, i, o, e, t -> reportPosition.value(r, i, o, e, t) },
                 onPageShown = { currentIndex = it },
@@ -776,7 +777,7 @@ private fun WebtoonReader(
     settings: ReaderSettings,
     vs: MangaViewSettings,
     onLongPressPage: (MangaPageRef) -> Unit,
-    widthPx: Int,
+    fullWidthPx: Int,
     heightPx: Int,
     onPosition: (MangaPageRef, Int, Float, Boolean, Boolean) -> Unit,
     onPageShown: (Int) -> Unit,
@@ -794,6 +795,11 @@ private fun WebtoonReader(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val zoom = remember { MangaZoomState() }
+    // Side padding narrows the pages; all sizing below works from the page width, not the screen width.
+    val sidePx = webtoonSidePx(fullWidthPx, vs.webtoonSidePct)
+    val widthPx = fullWidthPx - 2 * sidePx
+    val sideDp = with(LocalDensity.current) { sidePx.toDp() }
+    val gapDp = vs.webtoonGapDp.dp
     val pageCount = state.pages.size
 
     // One list item per slice (a page of normal proportions is a single slice), plus a card at each end.
@@ -989,8 +995,10 @@ private fun WebtoonReader(
             items,
             // Stable across loads: a placeholder and the first slice of its page share a key, so the list keeps the visible item still.
             key = { _, it -> it.card?.key ?: if (it.ref == null) "card:${it.transition}" else "${it.ref.chapterId}:${it.ref.pageIndex}:${it.sliceIndex}" }
-        ) { _, item ->
+        ) { itemIndex, item ->
             val ref = item.ref
+            // The gap sits under a page's last slice only, so a tall page split into slices stays seamless.
+            val bottomGap = if (ref != null && !isSliceOfSamePage(item, items.getOrNull(itemIndex + 1))) gapDp else 0.dp
             if (ref == null) {
                 val card = item.card
                 if (card != null) {
@@ -1016,7 +1024,8 @@ private fun WebtoonReader(
                 PagePlaceholder(
                     ref.pageIndex + 1, state.pageLoads[pi], failedCount,
                     retryThis, onRetryFailed,
-                    Modifier.fillMaxWidth().aspectRatio(widthPx.toFloat() / heightPx)
+                    Modifier.fillMaxWidth().padding(start = sideDp, end = sideDp, bottom = bottomGap)
+                        .aspectRatio(widthPx.toFloat() / heightPx)
                 )
                 return@itemsIndexed
             }
@@ -1025,13 +1034,19 @@ private fun WebtoonReader(
                 contentDescription = null,
                 colorFilter = mangaImageFilter(vs),
                 contentScale = ContentScale.FillBounds,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().padding(start = sideDp, end = sideDp, bottom = bottomGap)
                     .aspectRatio(ref.width.toFloat() / item.slice.height)
             )
         }
     }
     }
 }
+
+/** Pixels of padding on each side of a webtoon page for [pct] percent of [fullWidthPx]. */
+internal fun webtoonSidePx(fullWidthPx: Int, pct: Int): Int = fullWidthPx * pct.coerceIn(0, 20) / 100
+
+private fun isSliceOfSamePage(item: WebtoonItem, next: WebtoonItem?): Boolean =
+    next?.ref != null && item.ref != null && next.ref.chapterId == item.ref.chapterId && next.pageIndex == item.pageIndex
 
 private fun webtoonHeight(ref: MangaPageRef, slice: SliceRange, widthPx: Int): Int =
     max(1, sliceDisplayHeight(ref.width, slice, widthPx).roundToInt())
