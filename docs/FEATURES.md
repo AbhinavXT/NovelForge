@@ -453,7 +453,11 @@ The library is your collection of novels you've added. Find it in the bottom nav
 
 **Adding a novel:** browse a source (Search tab → pick a source → search/browse), tap a novel, tap "Add to Library". Or import an EPUB (see below).
 
-**Sorting:** sort by last read, title, chapters, or recently added. The control is in the library top bar.
+**Sorting:** sort by last read, recently added, title, chapters, unread count (most unread first) or latest chapter (the book whose source last gained chapters first). The sort chips sit under the filters.
+
+**Filters:** besides the reading-status chips, **Unread** keeps books with chapters past your reading position (a book marked Completed counts as fully read) and **Downloaded** keeps books with chapters you downloaded on purpose. Chapters kept only as a temporary reader cache do not count.
+
+**Count badges:** a small pill on the top-left of each cover shows how many chapters you have left to read. A second pill, off by default, shows how many chapters are downloaded. Turn either on or off under **Badges** in the library display options; both settings are remembered.
 
 **Searching inside books:** the search-in-books icon in the header opens [full-text search](#full-text-library-search) across everything you've downloaded. The filter field below it matches titles only.
 

@@ -119,6 +119,7 @@ import com.abhinavxt.novelforge.ui.viewmodel.LibraryFilter
 import com.abhinavxt.novelforge.ui.viewmodel.LibraryTypeFilter
 import com.abhinavxt.novelforge.ui.viewmodel.isComic
 import com.abhinavxt.novelforge.ui.viewmodel.LibrarySort
+import com.abhinavxt.novelforge.ui.viewmodel.unreadFor
 import com.abhinavxt.novelforge.ui.viewmodel.LibraryViewModel
 import com.abhinavxt.novelforge.util.NetworkMonitor
 import java.io.File
@@ -151,6 +152,9 @@ fun LibraryScreen(
     val searchQuery by viewModel.searchQuery.collectAsState()
     val viewMode by themePreferences.libraryViewMode.collectAsState()
     val coverSize by themePreferences.libraryCoverSize.collectAsState()
+    val showUnread by themePreferences.libraryShowUnread.collectAsState()
+    val showDownloaded by themePreferences.libraryShowDownloaded.collectAsState()
+    val bookCounts by viewModel.bookCounts.collectAsState()
     val bookProgress by viewModel.bookProgress.collectAsState()
     val categories by viewModel.categories.collectAsState()
     val selectedCategoryId by viewModel.selectedCategoryId.collectAsState()
@@ -860,6 +864,33 @@ fun LibraryScreen(
                         }
                     }
 
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Badges:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilterChip(
+                            selected = showUnread,
+                            onClick = { themePreferences.setLibraryShowUnread(!showUnread) },
+                            label = { Text("Show unread count", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.height(28.dp)
+                        )
+                        FilterChip(
+                            selected = showDownloaded,
+                            onClick = { themePreferences.setLibraryShowDownloaded(!showDownloaded) },
+                            label = { Text("Show downloaded count", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.height(28.dp)
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(8.dp))
 
                     if (novels.isEmpty()) {
@@ -931,6 +962,8 @@ fun LibraryScreen(
                                     compactTitle = coverSize == LibraryCoverSize.SMALL,
                                     hasUpdate = novel.id in novelsWithUpdates,
                                     isArchived = novel.id in archivedIds,
+                                    unreadCount = if (showUnread) unreadFor(bookCounts[novel.id], readingStatuses[novel.id]) else 0,
+                                    downloadedCount = if (showDownloaded) bookCounts[novel.id]?.downloaded ?: 0 else 0,
                                     onClick = {
                                         viewModel.clearUpdateBadge(novel.id)
                                         onNovelClick(novel.id)
@@ -959,6 +992,8 @@ fun LibraryScreen(
                                     progress = bookProgress[novel.id],
                                     hasUpdate = novel.id in novelsWithUpdates,
                                     isArchived = novel.id in archivedIds,
+                                    unreadCount = if (showUnread) unreadFor(bookCounts[novel.id], readingStatuses[novel.id]) else 0,
+                                    downloadedCount = if (showDownloaded) bookCounts[novel.id]?.downloaded ?: 0 else 0,
                                     onClick = {
                                         viewModel.clearUpdateBadge(novel.id)
                                         onNovelClick(novel.id)
@@ -1106,6 +1141,8 @@ private fun LibraryGridItem(
     compactTitle: Boolean = false,
     hasUpdate: Boolean,
     isArchived: Boolean = false,
+    unreadCount: Int = 0,
+    downloadedCount: Int = 0,
     onClick: () -> Unit,
     onLongPress: () -> Unit
 ) {
@@ -1139,12 +1176,16 @@ private fun LibraryGridItem(
                         .padding(4.dp)
                 )
             }
-            if (novel.isComic) {
-                ComicBadge(
+            if (novel.isComic || unreadCount > 0 || downloadedCount > 0) {
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(4.dp)
-                )
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (novel.isComic) ComicBadge()
+                    CountPills(unreadCount, downloadedCount)
+                }
             }
             if (hasUpdate) {
                 Box(
@@ -1186,6 +1227,8 @@ private fun LibraryNovelItem(
     progress: BookProgress? = null,
     hasUpdate: Boolean = false,
     isArchived: Boolean = false,
+    unreadCount: Int = 0,
+    downloadedCount: Int = 0,
     onClick: () -> Unit,
     onLongPress: () -> Unit = {},
     onRemove: () -> Unit
@@ -1237,6 +1280,17 @@ private fun LibraryNovelItem(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
+                    }
+                }
+
+                if (unreadCount > 0 || downloadedCount > 0) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        CountPills(unreadCount, downloadedCount)
                     }
                 }
 
@@ -1352,6 +1406,30 @@ private fun LibraryNovelItem(
  * Marks a book whose text is set aside. Not a warning: the book opens as
  * usual, a moment slower while its text comes back from the file.
  */
+/** Small Mihon-style pills for the unread and downloaded counts; a zero count draws nothing. */
+@Composable
+private fun CountPills(unread: Int, downloaded: Int) {
+    if (unread > 0) {
+        CountPill(unread, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+    }
+    if (downloaded > 0) {
+        CountPill(downloaded, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.onTertiary)
+    }
+}
+
+@Composable
+private fun CountPill(count: Int, container: androidx.compose.ui.graphics.Color, content: androidx.compose.ui.graphics.Color) {
+    Surface(color = container, shape = MaterialTheme.shapes.extraSmall) {
+        Text(
+            text = if (count > 999) "999+" else count.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+            color = content,
+            maxLines = 1
+        )
+    }
+}
+
 @Composable
 private fun ArchivedBadge(modifier: Modifier = Modifier) {
     Surface(

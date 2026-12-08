@@ -109,6 +109,7 @@ sealed interface ArchiveEvent {
 
 enum class LibraryFilter(val displayName: String, val status: ReadingStatus? = null) {
     ALL("All"),
+    UNREAD("Unread"),
     DOWNLOADED("Downloaded"),
     READING("Reading", ReadingStatus.READING),
     PLAN_TO_READ("Plan to read", ReadingStatus.PLAN_TO_READ),
@@ -137,7 +138,44 @@ enum class LibrarySort(val displayName: String) {
     LAST_READ("Last Read"),
     RECENTLY_ADDED("Recently Added"),
     TITLE("Title"),
-    CHAPTER_COUNT("Chapters")
+    CHAPTER_COUNT("Chapters"),
+    UNREAD_COUNT("Unread count"),
+    LATEST_CHAPTER("Latest chapter")
+}
+
+/** What the Library shows and sorts by for one book; absent for a book with no chapters. */
+data class BookCounts(
+    val unread: Int = 0,
+    val downloaded: Int = 0,
+    val addedAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+/** A book marked Completed has nothing left to read, whatever its position says. */
+fun unreadFor(counts: BookCounts?, status: ReadingStatus?): Int =
+    if (status == ReadingStatus.COMPLETED) 0 else counts?.unread ?: 0
+
+/** Pure so the filter and sort rules can be tested without a ViewModel. */
+fun List<Novel>.filterByCounts(
+    filter: LibraryFilter,
+    counts: Map<String, BookCounts>,
+    statuses: Map<String, ReadingStatus>
+): List<Novel> = when (filter) {
+    LibraryFilter.UNREAD -> filter { unreadFor(counts[it.id], statuses[it.id]) > 0 }
+    LibraryFilter.DOWNLOADED -> filter { (counts[it.id]?.downloaded ?: 0) > 0 }
+    else -> this
+}
+
+/** Sorts that depend on the grouped counts; the others stay in the ViewModel. Stable, so ties keep list order. */
+fun List<Novel>.sortedByCounts(
+    sort: LibrarySort,
+    counts: Map<String, BookCounts>,
+    statuses: Map<String, ReadingStatus>
+): List<Novel> = when (sort) {
+    LibrarySort.UNREAD_COUNT -> sortedByDescending { unreadFor(counts[it.id], statuses[it.id]) }
+    LibrarySort.LATEST_CHAPTER -> sortedByDescending { counts[it.id]?.updatedAt ?: 0L }
+    LibrarySort.RECENTLY_ADDED -> sortedByDescending { counts[it.id]?.addedAt ?: 0L }
+    else -> this
 }
 
 class LibraryViewModel(
@@ -181,6 +219,10 @@ class LibraryViewModel(
     // null = "All" (no category filter)
     private val _selectedCategoryId = MutableStateFlow<Long?>(null)
     val selectedCategoryId: StateFlow<Long?> = _selectedCategoryId.asStateFlow()
+
+    // novelId to unread/downloaded counts, from one grouped query
+    private val _bookCounts = MutableStateFlow<Map<String, BookCounts>>(emptyMap())
+    val bookCounts: StateFlow<Map<String, BookCounts>> = _bookCounts.asStateFlow()
 
     // Track which novels have downloads
     private val _novelsWithDownloads = MutableStateFlow<Set<String>>(emptySet())
@@ -241,6 +283,14 @@ class LibraryViewModel(
             repository.getReadingStatuses().collect {
                 _readingStatuses.value = it
                 updateBookProgress()
+                applyFilterAndSort()
+            }
+        }
+        viewModelScope.launch {
+            repository.getLibraryCounts().collect { rows ->
+                _bookCounts.value = rows.mapValues { (_, r) ->
+                    BookCounts(r.unread, r.downloaded, r.addedAt, r.updatedAt)
+                }
                 applyFilterAndSort()
             }
         }
@@ -458,7 +508,10 @@ class LibraryViewModel(
         // Filter
         val filtered = when (filter) {
             LibraryFilter.ALL -> categorized
-            LibraryFilter.DOWNLOADED -> categorized.filter { it.id in withDownloads }
+            LibraryFilter.UNREAD -> categorized.filterByCounts(filter, _bookCounts.value, _readingStatuses.value)
+            LibraryFilter.DOWNLOADED -> categorized.filter {
+                it.id in withDownloads || (_bookCounts.value[it.id]?.downloaded ?: 0) > 0
+            }
             // Books read before statuses existed have progress but no status yet: they count as Reading.
             LibraryFilter.READING -> categorized.filter {
                 val st = _readingStatuses.value[it.id]
@@ -474,7 +527,8 @@ class LibraryViewModel(
                     progressMap[novel.id]?.lastReadAt ?: 0L
                 }
             }
-            LibrarySort.RECENTLY_ADDED -> filtered // Already sorted by lastUpdatedAt DESC from DAO
+            LibrarySort.RECENTLY_ADDED, LibrarySort.UNREAD_COUNT, LibrarySort.LATEST_CHAPTER ->
+                filtered.sortedByCounts(sort, _bookCounts.value, _readingStatuses.value)
             LibrarySort.TITLE -> filtered.sortedBy { it.title.lowercase() }
             LibrarySort.CHAPTER_COUNT -> filtered.sortedByDescending { it.chapters.size }
         }
