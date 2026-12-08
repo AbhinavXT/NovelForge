@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.ui.viewmodel
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -84,6 +85,12 @@ class ChapterListLogicTest {
     fun markReadOnFirstAndMiddleChapterMovesToTheNext() {
         assertEquals(MarkResult.MovePointer(list[1]), markReadTarget(list, list[0]))
         assertEquals(MarkResult.MovePointer(list[3]), markReadTarget(list, list[2]))
+    }
+
+    @Test
+    fun markReadOnAChapterNotInTheListIsNoOp() {
+        val stranger = list[0].copy(id = "nope")
+        assertNull(markReadTarget(list, stranger))
     }
 
     @Test

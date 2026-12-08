@@ -73,13 +73,14 @@ internal sealed interface MarkResult {
 
 /**
  * Where the position goes so [target] counts as read: the first chapter after it (in stored order) with a
- * greater number, or [MarkResult.LastChapter] when there is none.
+ * greater number, or [MarkResult.LastChapter] when there is none. Null when [target] is not in [chapters].
  */
 internal fun markReadTarget(
     chapters: List<com.abhinavxt.novelforge.data.model.Chapter>,
     target: com.abhinavxt.novelforge.data.model.Chapter
-): MarkResult {
+): MarkResult? {
     val index = chapters.indexOfFirst { it.id == target.id }
+    if (index < 0) return null
     val next = chapters.drop(index + 1).firstOrNull { it.number > target.number }
     return if (next == null) MarkResult.LastChapter else MarkResult.MovePointer(next)
 }

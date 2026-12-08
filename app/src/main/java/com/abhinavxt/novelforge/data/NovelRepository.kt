@@ -357,6 +357,30 @@ class NovelRepository(
     }
 
     /**
+     * Moves the saved position to the start of a chapter for "mark read / unread". Unlike
+     * [saveReadingProgress] it leaves lastReadAt, chaptersRead and the shelf status alone, so marking
+     * does not revive a Completed or On-hold book or bring back a History row the user removed.
+     * A book with no saved position gets a row with lastReadAt 0.
+     */
+    suspend fun movePointerOnly(novelId: String, chapterId: String, chapterNumber: Int) {
+        val existing = progressDao.getProgress(novelId)
+        progressDao.saveProgress(
+            (existing ?: ReadingProgressEntity(novelId = novelId, currentChapterId = chapterId, lastReadAt = 0L))
+                .copy(
+                    currentChapterId = chapterId,
+                    currentChapterNumber = chapterNumber,
+                    paragraphIndex = 0,
+                    pageOffset = 0f
+                )
+        )
+        try {
+            onProgressSaved?.invoke(novelId)
+        } catch (e: Exception) {
+            Logger.e("NovelRepository", "widget hook (move) failed", e)
+        }
+    }
+
+    /**
      * Saves reading progress only if it moves the bookmark forward.
      *
      * Two things write this row automatically — the reader's scroll

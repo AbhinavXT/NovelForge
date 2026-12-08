@@ -967,6 +967,7 @@ class NovelDetailViewModel(
         viewModelScope.launch {
             try {
                 when (val result = markReadTarget(state.novel.chapters, chapter)) {
+                    null -> Unit
                     is MarkResult.MovePointer -> moveProgressTo(result.chapter)
                     MarkResult.LastChapter -> {
                         moveProgressTo(chapter)
@@ -992,14 +993,7 @@ class NovelDetailViewModel(
     }
 
     private suspend fun moveProgressTo(chapter: Chapter) {
-        repository.saveReadingProgress(
-            novelId = novelId,
-            chapterId = chapter.id,
-            chapterNumber = chapter.number,
-            paragraphIndex = 0,
-            pageOffset = 0f,
-            countRead = false
-        )
+        repository.movePointerOnly(novelId, chapter.id, chapter.number)
     }
 
     companion object {
