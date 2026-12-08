@@ -928,6 +928,48 @@ class NovelDetailViewModel(
         }
     }
 
+    /** Moves the position so [chapter] and everything before it counts as read. */
+    fun markReadUpTo(chapter: Chapter) {
+        val state = _uiState.value as? NovelDetailUiState.Success ?: return
+        pendingDeletes.restore(chapter.id)
+        viewModelScope.launch {
+            try {
+                when (val result = markReadTarget(state.novel.chapters, chapter)) {
+                    is MarkResult.MovePointer -> moveProgressTo(result.chapter)
+                    MarkResult.LastChapter -> {
+                        moveProgressTo(chapter)
+                        repository.setReadingStatus(novelId, com.abhinavxt.novelforge.data.database.ReadingStatus.COMPLETED)
+                    }
+                }
+            } catch (e: Exception) {
+                Logger.e("Failed to mark read", e)
+            }
+        }
+    }
+
+    /** Moves the position back to the start of [chapter], so it and later chapters count as unread. */
+    fun markUnreadFrom(chapter: Chapter) {
+        pendingDeletes.restore(chapter.id)
+        viewModelScope.launch {
+            try {
+                (markUnreadTarget(chapter) as? MarkResult.MovePointer)?.let { moveProgressTo(it.chapter) }
+            } catch (e: Exception) {
+                Logger.e("Failed to mark unread", e)
+            }
+        }
+    }
+
+    private suspend fun moveProgressTo(chapter: Chapter) {
+        repository.saveReadingProgress(
+            novelId = novelId,
+            chapterId = chapter.id,
+            chapterNumber = chapter.number,
+            paragraphIndex = 0,
+            pageOffset = 0f,
+            countRead = false
+        )
+    }
+
     companion object {
         fun provideFactory(
             novelId: String,

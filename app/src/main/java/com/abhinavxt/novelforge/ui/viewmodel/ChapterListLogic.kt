@@ -61,3 +61,35 @@ internal fun withDownloadedFlags(
     if (chapters.none { (it.id in downloadedIds) != it.isDownloaded }) return null
     return chapters.map { it.copy(isDownloaded = it.id in downloadedIds) }
 }
+
+/** What "Mark read up to here" does to the saved position. */
+internal sealed interface MarkResult {
+    /** Move the position to the start of [chapter]. */
+    data class MovePointer(val chapter: com.abhinavxt.novelforge.data.model.Chapter) : MarkResult
+
+    /** The target is the last chapter: everything is read, so the position goes to it and the shelf says Completed. */
+    data object LastChapter : MarkResult
+}
+
+/**
+ * Where the position goes so [target] counts as read: the first chapter after it (in stored order) with a
+ * greater number, or [MarkResult.LastChapter] when there is none.
+ */
+internal fun markReadTarget(
+    chapters: List<com.abhinavxt.novelforge.data.model.Chapter>,
+    target: com.abhinavxt.novelforge.data.model.Chapter
+): MarkResult {
+    val index = chapters.indexOfFirst { it.id == target.id }
+    val next = chapters.drop(index + 1).firstOrNull { it.number > target.number }
+    return if (next == null) MarkResult.LastChapter else MarkResult.MovePointer(next)
+}
+
+/** "Mark unread from here" puts the position at the start of [target]. */
+internal fun markUnreadTarget(target: com.abhinavxt.novelforge.data.model.Chapter): MarkResult =
+    MarkResult.MovePointer(target)
+
+internal fun canMarkRead(targetNumber: Int, currentChapterNumber: Int, hasProgress: Boolean): Boolean =
+    !isChapterRead(targetNumber, currentChapterNumber, hasProgress)
+
+internal fun canMarkUnread(targetNumber: Int, currentChapterNumber: Int, hasProgress: Boolean): Boolean =
+    hasProgress && targetNumber <= currentChapterNumber

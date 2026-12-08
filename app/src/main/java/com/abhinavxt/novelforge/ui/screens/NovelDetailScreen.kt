@@ -394,6 +394,8 @@ fun NovelDetailScreen(
                         onSetReadingPosition = { chapter ->
                             viewModel.startReadingFrom(chapter)
                         },
+                        onMarkReadUpTo = { chapter -> viewModel.markReadUpTo(chapter) },
+                        onMarkUnreadFrom = { chapter -> viewModel.markUnreadFrom(chapter) },
                         isLocalNovel = state.isLocalNovel,
                         isArchived = isArchived,
                         reimporting = reimporting,

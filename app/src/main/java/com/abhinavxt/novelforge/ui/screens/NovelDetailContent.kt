@@ -81,6 +81,8 @@ internal fun NovelDetailContent(
     novel: Novel,
     isInLibrary: Boolean,
     onSetReadingPosition: (Chapter) -> Unit = {},
+    onMarkReadUpTo: (Chapter) -> Unit = {},
+    onMarkUnreadFrom: (Chapter) -> Unit = {},
     isLocalNovel: Boolean,
     isArchived: Boolean = false,
     downloadState: NovelDownloadState?,
@@ -160,23 +162,29 @@ internal fun NovelDetailContent(
     // ── "Start reading from here" (long-press a chapter) ────────
     var startFromChapter by remember { mutableStateOf<Chapter?>(null) }
     startFromChapter?.let { target ->
+        val canRead = com.abhinavxt.novelforge.ui.viewmodel.canMarkRead(target.number, currentChapterNumber, hasProgress)
+        val canUnread = com.abhinavxt.novelforge.ui.viewmodel.canMarkUnread(target.number, currentChapterNumber, hasProgress)
         AlertDialog(
             onDismissRequest = { startFromChapter = null },
-            title = { Text("Start reading here?") },
+            title = { Text("Chapter ${target.number}") },
             text = {
-                Text(
-                    "Sets your reading position to Chapter ${target.number}. " +
-                            "Continue Reading will pick up from this chapter."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onSetReadingPosition(target)
-                        startFromChapter = null
+                Column {
+                    TextButton(onClick = { onSetReadingPosition(target); startFromChapter = null }) {
+                        Text("Start reading here")
                     }
-                ) { Text("Set position") }
+                    if (canRead) {
+                        TextButton(onClick = { onMarkReadUpTo(target); startFromChapter = null }) {
+                            Text("Mark read up to here")
+                        }
+                    }
+                    if (canUnread) {
+                        TextButton(onClick = { onMarkUnreadFrom(target); startFromChapter = null }) {
+                            Text("Mark unread from here")
+                        }
+                    }
+                }
             },
+            confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { startFromChapter = null }) { Text("Cancel") }
             }

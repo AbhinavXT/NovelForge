@@ -77,4 +77,39 @@ class ChapterListLogicTest {
         assertTrue(isChapterRead(0, 1, true))
         assertEquals("Continue Ch. 0 \u00B7 p. 3", readButtonLabel(true, true, 0, 2, 0))
     }
+
+    private val list = (1..5).map { com.abhinavxt.novelforge.data.model.Chapter("c$it", it, "Ch $it", "u$it", false) }
+
+    @Test
+    fun markReadOnFirstAndMiddleChapterMovesToTheNext() {
+        assertEquals(MarkResult.MovePointer(list[1]), markReadTarget(list, list[0]))
+        assertEquals(MarkResult.MovePointer(list[3]), markReadTarget(list, list[2]))
+    }
+
+    @Test
+    fun markReadOnLastChapterIsLastChapter() {
+        assertEquals(MarkResult.LastChapter, markReadTarget(list, list[4]))
+    }
+
+    @Test
+    fun markReadSkipsDuplicateNumbers() {
+        val dup = listOf(list[0], list[1].copy(id = "x"), list[1], list[2])
+        assertEquals(MarkResult.MovePointer(list[2]), markReadTarget(dup, dup[1]))
+    }
+
+    @Test
+    fun markUnreadMovesPointerToTarget() {
+        assertEquals(MarkResult.MovePointer(list[0]), markUnreadTarget(list[0]))
+        assertEquals(MarkResult.MovePointer(list[4]), markUnreadTarget(list[4]))
+    }
+
+    @Test
+    fun markMenuAvailability() {
+        assertTrue(canMarkRead(3, 3, true))
+        assertFalse(canMarkRead(2, 3, true))
+        assertTrue(canMarkRead(1, 0, false))
+        assertFalse(canMarkUnread(1, 0, false))
+        assertTrue(canMarkUnread(3, 3, true))
+        assertFalse(canMarkUnread(4, 3, true))
+    }
 }
