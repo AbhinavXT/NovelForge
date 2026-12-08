@@ -296,4 +296,33 @@ class MangaAutoScrollTest {
         // Cannot scroll further with nothing to wait for (the end card): END.
         assertEquals(AutoDecision.END, webtoonTick(0f, 16_000_000L, 5, 2000, WebtoonAutoStep.SCROLL, canScrollForward = false).decision)
     }
+
+    /** Drifts a divider up the screen with [step] px per frame and returns (frames, final bottom - viewport end). */
+    private fun driftToDivider(step: Int, startBottom: Int, viewportEnd: Int): Pair<Int, Int> {
+        var bottom = startBottom
+        var frames = 0
+        while (frames < 10_000) {
+            frames++
+            val b = dividerBrake(bottom, viewportEnd, step)
+            assertTrue("never scrolls past the divider", bottom - b.scrollPx >= viewportEnd)
+            bottom -= b.scrollPx
+            if (b.stop) return frames to bottom - viewportEnd
+        }
+        throw AssertionError("did not stop")
+    }
+
+    @Test fun dividerBrakeStopsExactlyAtTheEdgeForRealisticSteps() {
+        for (step in listOf(1, 4, 13, 37)) {
+            for (start in listOf(2203, 2200, 2201, 3001)) {
+                val (_, over) = driftToDivider(step, start, 2200)
+                assertEquals("step $step start $start", 0, over)
+            }
+        }
+    }
+
+    @Test fun dividerBrakeStopsAtOnceWhenTheDividerIsAlreadyPast() {
+        assertEquals(DividerBrake(0, true), dividerBrake(2199, 2200, 13))
+        assertEquals(DividerBrake(0, true), dividerBrake(2200, 2200, 13))
+        assertEquals(DividerBrake(13, false), dividerBrake(2300, 2200, 13))
+    }
 }

@@ -87,6 +87,23 @@ internal fun autoCardAction(kind: StripCardKind?, advance: Boolean, cardEndsInVi
     else -> AutoCardAction.NONE
 }
 
+/** [scrollPx] to apply this frame, then stop auto-scroll when [stop]. */
+internal data class DividerBrake(val scrollPx: Int, val stop: Boolean)
+
+/**
+ * "Continue into the next chapter" is off and a chapter divider is on screen: let the drift carry on only until the
+ * divider's bottom reaches the viewport's bottom edge (the next chapter's first page starts right below it, with no
+ * spacing), clamping the frame's step so it can never overshoot, and stop there.
+ */
+internal fun dividerBrake(dividerBottomPx: Int, viewportEndPx: Int, scrollPx: Int): DividerBrake {
+    val remaining = dividerBottomPx - viewportEndPx
+    return when {
+        remaining <= 0 -> DividerBrake(0, true)
+        scrollPx >= remaining -> DividerBrake(remaining, true)
+        else -> DividerBrake(scrollPx, false)
+    }
+}
+
 /** Paged: what to do once the timer fires on [currentPage]. */
 internal enum class PagedAutoStep { WAIT, TURN, END, STOP }
 
@@ -381,7 +398,24 @@ internal fun WebtoonAutoScroll(
                         // Still active means the end handler did nothing (no next chapter ready yet): look again shortly.
                         delay(1000); last = withFrameNanos { it }
                     }
-                    else -> if (tick.scrollPx >= 1) scrollOrYield(listState, tick.scrollPx.toFloat())
+                    else -> {
+                        var px = tick.scrollPx
+                        var stopAtDivider: StripCard? = null
+                        if (!auto.advance) {
+                            val d = info.visibleItemsInfo.firstOrNull { v -> card(v.index)?.let { it.kind == StripCardKind.DIVIDER && it.key != auto.stoppedAtCard } == true }
+                            if (d != null) {
+                                val brake = dividerBrake(d.offset + d.size, info.viewportEndOffset, px)
+                                px = brake.scrollPx
+                                if (brake.stop) stopAtDivider = card(d.index)
+                            }
+                        }
+                        if (px >= 1) scrollOrYield(listState, px.toFloat())
+                        if (stopAtDivider != null) {
+                            auto.stoppedAtCard = stopAtDivider.key
+                            auto.stopWith(CHAPTER_END_NOTICE)
+                            return@LaunchedEffect
+                        }
+                    }
                 }
             }
         } finally {

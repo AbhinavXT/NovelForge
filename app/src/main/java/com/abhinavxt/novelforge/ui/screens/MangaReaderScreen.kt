@@ -161,6 +161,7 @@ import com.abhinavxt.novelforge.data.manga.sliceDisplayHeight
 import com.abhinavxt.novelforge.data.manga.webtoonScrollTarget
 import com.abhinavxt.novelforge.data.model.ReaderSettings
 import com.abhinavxt.novelforge.ui.components.PageSlice
+import com.abhinavxt.novelforge.ui.viewmodel.MangaPosition
 import com.abhinavxt.novelforge.ui.viewmodel.MangaReaderUiState
 import com.abhinavxt.novelforge.ui.viewmodel.MangaReaderViewModel
 import kotlinx.coroutines.launch
@@ -278,6 +279,7 @@ fun MangaReaderScreen(
                     if (s.segments.isNotEmpty()) viewModel.onPosition(ref.chapterId, ref.pageIndex, off, end, tail)
                     else viewModel.onPosition(idx, off, end)
                 },
+                resumeAt = viewModel::resumePosition,
                 onLoadNext = viewModel::loadNext,
                 onRetryTail = viewModel::retryTail,
                 onSetMode = viewModel::setMode,
@@ -308,6 +310,8 @@ private fun MangaReaderContent(
     onView: (MangaViewSettings) -> Unit,
     onOrientation: (MangaOrientation) -> Unit,
     onPosition: (page: MangaPageRef, index: Int, offset: Float, atEnd: Boolean, tailVisible: Boolean) -> Unit,
+    /** Where a rebuilt reader (rotation) resumes, mapped by chapter and page onto the current strip; null: use the state's start. */
+    resumeAt: () -> MangaPosition? = { null },
     onLoadNext: () -> Unit,
     onRetryTail: () -> Unit,
     onSetMode: (MangaReaderMode, Boolean, Boolean) -> Unit,
@@ -355,7 +359,8 @@ private fun MangaReaderContent(
         auto.notice?.let { android.widget.Toast.makeText(noticeContext, it, android.widget.Toast.LENGTH_SHORT).show(); auto.notice = null }
     }
     LaunchedEffect(showHint) { if (showHint) { kotlinx.coroutines.delay(3000); showHint = false } }
-    var currentIndex by remember { mutableIntStateOf(state.startIndex) }
+    val resume = remember { resumeAt() }
+    var currentIndex by remember { mutableIntStateOf(resume?.index ?: state.startIndex) }
     // The page on screen by chapter and page: unloading an earlier chapter shifts the flat index under it.
     var currentKey by remember { mutableStateOf<PageKey?>(null) }
     LaunchedEffect(state.segments) {
@@ -364,7 +369,8 @@ private fun MangaReaderContent(
     }
     // Where a (re)built reader opens: follows the reader, but a mode change from the view model wins.
     var start by remember(state.startIndex, state.startOffset, state.mode) {
-        mutableStateOf(state.startIndex to state.startOffset)
+        val r = resumeAt()
+        mutableStateOf(if (r != null && r.index in state.pages.indices) r.index to r.offset else state.startIndex to state.startOffset)
     }
     val view = LocalView.current
 

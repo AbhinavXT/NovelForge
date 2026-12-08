@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 sealed interface MangaReaderUiState {
     data object Loading : MangaReaderUiState
@@ -158,6 +159,14 @@ class MangaReaderViewModel(
     private var currentKey: PageKey? = null
     private var tailVisibleNow = false
     private var loadJob: Job? = null
+    /** Highest chapter number counted as read in this reader session; a move to a lower or equal one is never counted. */
+    private var maxCountedNumber = Int.MIN_VALUE
+    /** Chapters already reported to the finished-chapter cleanup, so scrolling back and forth across a divider reports once. */
+    private val finishedReported = HashSet<String>()
+    /** The chapter reading progress points at (saved or loaded), kept on exit even when it is not the visible one. */
+    private var progressChapterId: String? = null
+    /** Chapters whose append was abandoned (hard jump, exit) and may hold partial files. */
+    private val abandonedAppends = HashSet<String>()
 
     /** The chapters held (previous, current, next) and their sessions; each session is released exactly once by [unload]. */
     private var window = ChapterWindow()
@@ -181,7 +190,7 @@ class MangaReaderViewModel(
                 flow.collect { now ->
                     val loads = (_state.value as? MangaReaderUiState.Ready)?.pageLoads.orEmpty()
                     if (shouldRetryOnReconnect(was, now, loads)) retryFailedPages()
-                    if (was == false && now) retryTail()
+                    if (was == false && now && !(preferences.view.loadAheadWifiOnly && !isUnmetered())) retryTail()
                     was = now
                 }
             }
@@ -214,6 +223,7 @@ class MangaReaderViewModel(
             }
             val chapterNumber = numbers[chapterId] ?: refs.first().chapterNumber
             val progress = repository.getReadingProgress(novelId)
+            progressChapterId = progress?.currentChapterId
             val start = resolveStart(
                 refs = refs,
                 chapterNumber = chapterNumber,
@@ -424,9 +434,16 @@ class MangaReaderViewModel(
         val d = downloader ?: return
         if (ids.isEmpty() && except == null) return
         flushScope.launch {
+            var pending = ids.toSet()
             repeat(3) { attempt ->
-                if (attempt > 0) delay(250)
-                runCatching { if (except != null) d.deleteTransientExcept(novelId, except) else d.deleteTransient(novelId, ids) }
+                if (attempt > 0) {
+                    if (pending.isEmpty() && except == null) return@launch
+                    delay(250)
+                }
+                runCatching {
+                    if (pending.isNotEmpty()) pending = pending - d.deleteTransient(novelId, pending).toSet()
+                    if (except != null) d.deleteTransientExcept(novelId, except)
+                }
             }
         }
     }
@@ -457,17 +474,32 @@ class MangaReaderViewModel(
         unload(before - window.ids.toSet())
         publish()
         appendJob = viewModelScope.launch {
+            var opened: ChapterSession? = null
+            var kept = false
             try {
-                // Not cancellable, like the first open: an acquired holder must reach release().
-                val s = withContext(NonCancellable) { d.open(novelId, next.id, next.url) }
-                if (!currentCoroutineContext().isActive || window.indexOf(next.id) < 0) { s.release(); return@launch }
+                // Not cancellable, like the first open: an acquired holder must reach release() even if this job is
+                // cancelled meanwhile, so the session is captured inside the block.
+                withContext(NonCancellable) { opened = d.open(novelId, next.id, next.url) }
+                val s = opened ?: return@launch
+                if (!currentCoroutineContext().isActive || window.indexOf(next.id) < 0) return@launch
                 sessions.put(next.id, s)?.release()
                 observeSession(next.id, s)
+                kept = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Logger.e("MangaReaderViewModel", "append failed", e)
                 fail(next.id, "Could not load the next chapter")
+            } finally {
+                if (!kept) {
+                    // An abandoned append: let go of the session, then clear what it started unless it is next to the reader.
+                    opened?.release()
+                    if (opened != null && window.indexOf(next.id) < 0) {
+                        abandonedAppends += next.id
+                        val at = idxOf(visibleId)
+                        if (idxOf(next.id) !in (at - 1)..(at + 1)) deleteTransientLater(listOf(next.id))
+                    }
+                }
             }
         }
     }
@@ -559,6 +591,7 @@ class MangaReaderViewModel(
         openingPosition = null
         // Choosing a chapter is itself a move: Continue Reading must resume here, not at the previous chapter.
         moved = !force
+        maxCountedNumber = Int.MIN_VALUE
         finishedMarked = false
         tailVisibleNow = false
         chapterId = id
@@ -569,7 +602,7 @@ class MangaReaderViewModel(
             // Saved against the chapter that was on screen, not the one being opened.
             if (shown != null) pending?.let { save(it) }
             // Same rule as the text reader: moving on to the next chapter frees the one before the finished one.
-            if (from >= 1 && to == from + 1) {
+            if (from >= 1 && to == from + 1 && finishedReported.add(chapterList[from - 1].id)) {
                 downloadManager?.onChapterFinished(novelId, chapterList[from - 1].id, readingChapterId = id)
             }
             load()
@@ -580,7 +613,7 @@ class MangaReaderViewModel(
     private fun afterVisibleChange(from: String, to: String) {
         val fromAt = idxOf(from)
         val toAt = idxOf(to)
-        if (fromAt >= 1 && toAt == fromAt + 1) {
+        if (fromAt >= 1 && toAt == fromAt + 1 && finishedReported.add(chapterList[fromAt - 1].id)) {
             downloadManager?.onChapterFinished(novelId, chapterList[fromAt - 1].id, readingChapterId = to)
         }
         unload(unloadSet(window, to))
@@ -632,7 +665,9 @@ class MangaReaderViewModel(
                 viewModelScope.launch { save(saved) }
             }
         }
-        if (sessionChapterId != page.chapterId) {
+        val sessionNumber = sessionChapterId?.let { numberOf(it) }
+        // Only a forward move starts a new stats session: jitter back across a divider keeps the current one.
+        if (sessionChapterId == null || (sessionChapterId != page.chapterId && (sessionNumber == null || page.chapterNumber > sessionNumber))) {
             sessionChapterId = page.chapterId
             // A manga session counts time only: there are no words to credit.
             viewModelScope.launch { statsTracker?.startSession(novelId, page.chapterId, "") }
@@ -708,21 +743,40 @@ class MangaReaderViewModel(
         onPosition(index, offset)
     }
 
-    private suspend fun save(p: SavedPosition) {
-        if (p == lastSaved) return
+    /** Serialises saves: two in flight at once could land out of order and leave [lastSaved] disagreeing with the row. */
+    private val saveLock = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun save(p: SavedPosition) = saveLock.withLock {
+        if (p == lastSaved) return@withLock
         try {
-            // saveReadingProgress also counts a chapter as read when the chapter changes.
+            // saveReadingProgress counts a chapter as read when the chapter changes, so only forward moves ask for it.
             repository.saveReadingProgress(
                 novelId = novelId,
                 chapterId = p.chapterId,
                 chapterNumber = p.chapterNumber,
                 paragraphIndex = p.pageIndex,
-                pageOffset = p.offset
+                pageOffset = p.offset,
+                countRead = p.chapterNumber > maxCountedNumber
             )
+            maxCountedNumber = maxOf(maxCountedNumber, p.chapterNumber)
+            progressChapterId = p.chapterId
             lastSaved = p
         } catch (e: Exception) {
             Logger.e("MangaReaderViewModel", "save progress failed", e)
         }
+    }
+
+    /**
+     * Where a rebuilt reader (rotation) should open: the page the reader last reported, mapped by chapter and page
+     * onto the current strip, because unloading earlier chapters shifts flat indices. Null before any position.
+     */
+    fun resumePosition(): MangaPosition? {
+        val ready = _state.value as? MangaReaderUiState.Ready ?: return null
+        val cur = current ?: return null
+        val key = currentKey ?: return cur
+        if (ready.segments.isEmpty()) return cur
+        val index = flatIndexOf(ready.segments, key.chapterId, key.pageIndex)
+        return if (index >= 0) MangaPosition(index, cur.offset) else null
     }
 
     /** Writes the latest position now (screen stopped, rotation) instead of waiting for the debounce. */
@@ -733,9 +787,13 @@ class MangaReaderViewModel(
 
     override fun onCleared() {
         // What the reader leaves behind: the chapter on screen and the one after it; the rest of the cache goes.
-        val keep = setOfNotNull(visibleId, chapterList.getOrNull(idxOf(visibleId) + 1)?.id)
+        val keep = setOfNotNull(
+            visibleId, chapterList.getOrNull(idxOf(visibleId) + 1)?.id,
+            progressChapterId?.takeIf { idxOf(it) >= 0 }
+        )
         releaseAll()
-        if (remote) deleteTransientLater(emptyList(), except = keep)
+        // Abandoned appends may be partial folders without a cache row, which the "except" sweep does not list.
+        if (remote) deleteTransientLater((abandonedAppends - keep).toList(), except = keep)
         flush()
         statsTracker?.endSessionDetached()
         super.onCleared()
