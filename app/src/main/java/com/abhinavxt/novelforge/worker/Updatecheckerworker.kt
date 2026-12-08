@@ -72,10 +72,24 @@ class UpdateCheckerWorker(
             val queuedIds = mutableSetOf<String>()
 
             val skipCompleted = prefs.getBoolean(PREF_SKIP_COMPLETED, true)
+            val smart = context.getSharedPreferences(SMART_PREFS_NAME, Context.MODE_PRIVATE)
+            val smartUpdate = prefs.getBoolean(PREF_SMART_UPDATE, false) && !inputData.getBoolean(INPUT_FORCE, false)
+            val checkEveryMs = prefs.getLong(PREF_INTERVAL_HOURS, 12) * 60 * 60 * 1000
+            val checkNow = System.currentTimeMillis()
+            val fetchTimes: Map<String, List<Long>> = if (smartUpdate) {
+                chapterDao.allFetchTimes().groupBy({ it.novelId }, { it.fetchedAt })
+            } else emptyMap()
             val novels = novelsToCheck(
                 novelDao.getAllNovelsOnce().filter { !it.id.startsWith("local_") },
                 skipCompleted
-            )
+            ).filter { n ->
+                !smartUpdate || isDue(
+                    checkNow,
+                    fetchTimes[n.id].orEmpty().take(12),
+                    smart.getLong("checked_${n.id}", 0L).takeIf { it > 0 },
+                    checkEveryMs
+                )
+            }
             val updatedNovels = mutableListOf<Triple<String, String, Int>>()
 
             // #23: Group by source to throttle per-host
@@ -95,6 +109,7 @@ class UpdateCheckerWorker(
                             kotlinx.coroutines.delay(2000)
                         }
                         requestCount++
+                        smart.edit().putLong("checked_${novel.id}", System.currentTimeMillis()).apply()
 
                         val novelUrl = SourceManager.constructNovelUrl(novel.id)
                         if (novelUrl.isBlank() || novelUrl.startsWith("local://")) continue
@@ -272,6 +287,9 @@ class UpdateCheckerWorker(
         const val PREF_INTERVAL_HOURS = "update_checker_interval"
         const val PREF_AUTO_DOWNLOAD = "update_checker_auto_download"
         const val PREF_SKIP_COMPLETED = "update_checker_skip_completed"
+        const val PREF_SMART_UPDATE = "update_checker_smart"
+        const val SMART_PREFS_NAME = "smart_update"
+        private const val INPUT_FORCE = "force"
         const val PREF_AUTO_DL_INCLUDE = "auto_dl_include"
         const val PREF_AUTO_DL_EXCLUDE = "auto_dl_exclude"
         const val PREF_AUTO_DL_MAX = "auto_dl_max"
@@ -327,6 +345,7 @@ class UpdateCheckerWorker(
 
             val request = androidx.work.OneTimeWorkRequestBuilder<UpdateCheckerWorker>()
                 .setConstraints(constraints)
+                .setInputData(androidx.work.workDataOf(INPUT_FORCE to true))
                 .build()
 
             WorkManager.getInstance(context).enqueue(request)
