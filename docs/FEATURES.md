@@ -50,6 +50,15 @@ If you just want a quick summary, see the [README](../README.md).
     - [Extensions](#extensions)
     - [Downloading chapters for offline](#downloading-chapters-for-offline)
     - [Update checking](#update-checking)
+    - [Search within a source](#search-within-a-source)
+    - [In-app WebView](#in-app-webview)
+    - [Komga and Kavita servers](#komga-and-kavita-servers)
+    - [Import from another app](#import-from-another-app)
+    - [Chapter list](#chapter-list)
+    - [Search within a source](#search-within-a-source)
+    - [In-app WebView](#in-app-webview)
+    - [Komga and Kavita servers](#komga-and-kavita-servers)
+    - [Import from another app](#import-from-another-app)
   - [Importing and exporting books](#epub-import-and-export)
     - [Import](#import)
     - [Library folder](#library-folder)
@@ -321,6 +330,8 @@ Long-press any paragraph in the reader → "Bookmark" in the menu. A bookmark re
 
 Open the bookmark list from the novel detail screen. Tap a bookmark to jump to that paragraph in the reader.
 
+**Chapter bookmarks.** In the chapter list, select chapters (see [Chapter list](#chapter-list)) and tap **Bookmark** to bookmark whole chapters. They show in the Bookmarks tab as **Ch. N (whole chapter)** and open the chapter at its start. Tap Bookmark again on bookmarked chapters to remove them.
+
 Bookmarks are stored in the local database and included in [backup/restore](#backup-and-restore).
 
 ### Highlights
@@ -329,7 +340,7 @@ Select text the normal way (long-press → drag handles), then tap "Highlight" i
 
 Highlights are tied to the paragraph + offset within it. If a source updates a chapter and the text changes, highlights on changed paragraphs are preserved but may shift visually - the underlying offsets don't auto-correct because we can't tell whether the change is meaningful or cosmetic.
 
-Highlights are included in backup/restore. To take them elsewhere, Library → long-press a novel → **Export highlights & notes** shares a Markdown file with your highlights, their notes and your bookmark notes, in reading order under each chapter. They're also cross-referenced by [the codex](#the-codex) - open a character and see every line you've marked about them.
+Highlights are included in backup/restore. To take them elsewhere, Library → long-press a novel → ⋮ → **Options** → **Export highlights & notes** shares a Markdown file with your highlights, their notes and your bookmark notes, in reading order under each chapter. They're also cross-referenced by [the codex](#the-codex) - open a character and see every line you've marked about them.
 
 **All highlights.** The quote icon at the top of the Library opens every highlight in your library, newest first, with chips to narrow it to one book. Tap one to open the reader at it. On the home screen, **From Your Highlights** shows one past highlight a day, a different one each day.
 
@@ -457,6 +468,8 @@ The library is your collection of novels you've added. Find it in the bottom nav
 
 **Filters:** besides the reading-status chips, **Unread** keeps books with chapters past your reading position (a book marked Completed counts as fully read) and **Downloaded** keeps books with chapters you downloaded on purpose. Chapters kept only as a temporary reader cache do not count.
 
+**Selecting several books.** Long-press a book to start selecting; tap more to add or remove. The selection bar offers select all, invert, **Categories** (a checkbox per category, with a mixed state when only some of the selected books are in it), **Status**, **Mark read** and **Mark unread** (both ask first), **Download unread** (skips imported and archived books) and **Remove from library** (asks first). The single-book actions (Set status, Move to another source, Export, Archive and the rest of the old long-press menu) are under **Options** in the bar's menu when exactly one book is selected. Back or the X ends selection.
+
 **Count badges:** a small pill on the top-left of each cover shows how many chapters you have left to read. A second pill, off by default, shows how many chapters are downloaded. Turn either on or off under **Badges** in the library display options; both settings are remembered.
 
 **Searching inside books:** the search-in-books icon in the header opens [full-text search](#full-text-library-search) across everything you've downloaded. The filter field below it matches titles only.
@@ -465,9 +478,9 @@ The library is your collection of novels you've added. Find it in the bottom nav
 
 **Continue reading card:** the home screen shows the most-recently-read novel at the top with a single tap to resume. Below it, a 3-cover strip of your library.
 
-**Status:** every book can have a status: Reading, Plan to read, On hold, Completed or Dropped. The filter chips under the search field show one status at a time. Long-press a novel → **Set status** to change it. The app also sets a few for you: opening a book that has no status, or is Plan to read, makes it Reading; reaching the end of the last chapter makes it Completed, but only for an imported book or one its source calls complete, never an ongoing web novel. A status you chose yourself (On hold, Dropped) is never changed. Books you read before statuses existed show under Reading.
+**Status:** every book can have a status: Reading, Plan to read, On hold, Completed or Dropped. The filter chips under the search field show one status at a time. Long-press a novel to select it, then use **Status** in the selection bar to change it (or **Options** → **Set status** with one book selected). The app also sets a few for you: opening a book that has no status, or is Plan to read, makes it Reading; reaching the end of the last chapter makes it Completed, but only for an imported book or one its source calls complete, never an ongoing web novel. A status you chose yourself (On hold, Dropped) is never changed. Books you read before statuses existed show under Reading.
 
-**Moving to another source:** when a source dies or falls behind, long-press the novel → **Move to another source**. NovelForge searches your other sources for the title (you can edit the search), you pick the match, and it shows what will happen before anything changes: how many of your chapters exist there, matched by chapter number, and where you'll continue. Your place, bookmarks, highlights, categories, stats, status, the book's own look and its text replacements move with it. Downloaded chapters don't: the new source's text is different, so download them again. The codex is cleared and rebuilds on the next scan. A bookmark in a chapter the new source doesn't have moves to the nearest chapter, the same way your place does, and opens at its top. Bookmarks left behind by a move in 2.3.0 are fixed the same way when you update. A highlight in such a chapter keeps its old chapter, since it marks words in that chapter's text: it still shows in lists, but can't open the reader. Only shown for books from an installed source.
+**Moving to another source:** when a source dies or falls behind, select the novel (long-press) → ⋮ → **Options** → **Move to another source**. NovelForge searches your other sources for the title (you can edit the search), you pick the match, and it shows what will happen before anything changes: how many of your chapters exist there, matched by chapter number, and where you'll continue. Your place, bookmarks, highlights, categories, stats, status, the book's own look and its text replacements move with it. Downloaded chapters don't: the new source's text is different, so download them again. The codex is cleared and rebuilds on the next scan. A bookmark in a chapter the new source doesn't have moves to the nearest chapter, the same way your place does, and opens at its top. Bookmarks left behind by a move in 2.3.0 are fixed the same way when you update. A highlight in such a chapter keeps its old chapter, since it marks words in that chapter's text: it still shows in lists, but can't open the reader. Only shown for books from an installed source.
 
 
 ---
@@ -525,9 +538,21 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 
 **Comic resume button.** On a comic, the button under the cover says where it will open: **Continue Ch. 12 · p. 7** from your saved position, or **Start Ch. 1** before you have read anything. Books keep Read and Continue.
 
+### Chapter list
+
+**Selecting chapters.** Long-press a chapter to start selecting; long-press another to select the range between. The bar offers **Download**, **Delete download** (with Undo), **Bookmark**, **Mark read up to here**, **Mark unread from here** and **Start reading here**.
+
+**Filters.** Unread, Downloaded and Bookmarked narrow the list. They are remembered per series.
+
 **Mark read and unread.** Long-press a chapter for **Mark read up to here** or **Mark unread from here**. This moves only your reading position, not downloads. Marking the last chapter read sets the book to Completed. A series you only marked, and never opened, does not appear in History or Continue reading.
 
 **Download next unread** (the ⋮ menu and the download button on a book's or comic's detail screen): download the next 5, 10 or all unread chapters, counting the chapter you are in.
+
+**Duplicate warning.** Adding a title whose name matches one already in your library asks first: **Open it**, **Move it here** (migrates the existing book to this source) or **Add anyway**. Only the title is compared.
+
+**Change cover.** ⋮ → **Change cover** picks your own image (JPEG, PNG, WebP or GIF, up to 15 MB); **Reset cover** returns to the source's. A custom cover is included in backups. In a manga reader, long-press a page → **Set as cover** uses that page (only for pages stored on the phone).
+
+**Open in WebView.** ⋮ → **Open in WebView** opens the title's page on its site in the [in-app WebView](#in-app-webview). Not offered for Komga and Kavita servers.
 
 **Delete read chapters** (the ⋮ menu on a book's or comic's detail screen). Removes the downloads and the temporary reader cache of every chapter before the one you are in, after a confirmation that shows how many. Chapters with highlights, bookmarks or a saved translation are kept. Your reading progress stays, and the chapters can be downloaded again. Imported books and comics are never touched, because their stored text or pages are the only copy.
 
@@ -536,6 +561,28 @@ Downloading also feeds the rest of the app: downloaded chapters are what full-te
 ### Update checking
 
 Quietly checks for new chapters in the background when you're on wifi. Off by default. Turn it on in Settings → Updates. Updates show up as badges in the library and as a banner on the novel detail screen. **Skip completed series** (on by default) leaves out titles their source marks Completed.
+
+**Smart update** (Settings → Updates, off by default) checks a title less often when it releases slowly, based on how often it has gained chapters recently, so quiet series cost fewer requests.
+
+**Auto-download new chapters** (Settings → Updates): when a check finds new chapters, they are downloaded through the normal download queue, oldest first. Choose which categories are included or excluded, how many new chapters to take per title, and a limit on unread chapters so a series you have stopped reading does not fill your storage. Imported books are not affected.
+
+**Updates feed.** Each new chapter found is recorded in the Updates feed, newest first, and kept for 90 days. Chapters found before 2.20.0 are not listed.
+
+### Search within a source
+
+On Browse, the search icon searches the selected source for a title. It sends the query as typed: no filters and no paging, so you get that source's first page of results. Filters are hidden while you search, your place in the browse list is kept, and Back closes the search. For all sources at once use [Search all sources](#search-all-sources).
+
+### In-app WebView
+
+Some sources sit behind a browser check or a login. Where a source fails with a check (Browse's ⋮ menu, the error button on a Cloudflare error, a Cloudflare error in Search, or ⋮ → **Open in WebView** in a source's settings) the in-app WebView opens the site so you can pass the check or sign in; the cookies are then used by the source. **Settings → Privacy → Clear all cookies** removes every saved site cookie, and a source's settings menu has **Clear cookies** for that site alone. WebView cookies and data are excluded from backups.
+
+### Komga and Kavita servers
+
+Read from your own Komga or Kavita server. In **Settings → Extensions**, the storage icon in the top bar opens **Servers**: add, edit or remove a server, with a name, address, and an API key or username and password, then **Test connection**. Addresses must be https. Komga takes an API key (leave the username empty) or a username and password; Kavita takes an API key, which Kavita's own API requires be sent as a query parameter when signing in. Credentials stay on the device and are not included in backups, and they are never sent to any other host, including after a redirect. Editing a server asks for the secret again. A server's titles appear as a source and read like other comics. Open in WebView is not offered for them.
+
+### Import from another app
+
+**Settings → Import from another app** (below the Restore card) brings your library over from a Mihon, Tachiyomi, Kotatsu or LNReader backup. Pick the file (LNReader: the zip). Only library titles are imported, matched through the sources you have installed. It carries over reading position, bookmarked chapters and categories. A preview shows how each source is mapped before anything is added, and a summary lists titles that were not found or failed. Kotatsu backups carry progress as a percentage only, with no chapter list. Requests to the same source are spaced 2 seconds apart, so a big library takes time; if the app is closed, the summary arrives as a notification. There is no retry for titles that were not found; install the missing source and run the import again.
 
 ---
 
@@ -603,7 +650,7 @@ An imported book is stored in full: its text, plus a search index over it, comes
 
 **What changes:** the first time you open an archived book, it takes a moment longer while the text is read back from the file. Until then, [full-text search](#full-text-library-search) doesn't find words in it. Books from online sources can't be archived; deleting their downloads does the same job.
 
-**Archive one book:** Library → long-press the book → **Archive (free up space)**. Archived books show a small badge on their cover. **Restore from file** in the same menu brings the text back without opening the book, and opening it, exporting it, or listening to it with TTS restores it automatically.
+**Archive one book:** Library → long-press the book → ⋮ → **Options** → **Archive (free up space)**. Archived books show a small badge on their cover. **Restore from file** in the same menu brings the text back without opening the book, and opening it, exporting it, or listening to it with TTS restores it automatically.
 
 **Archive all imported books:** Settings → Storage → **Archive all imported books**. Works through every imported book still holding its text, one at a time, then [compacts the database](#giving-the-space-back). You can leave the screen while it runs; **Stop** ends it after the current book. Each book is archived completely or not at all, so stopping — or the app being closed — leaves nothing half-done, and running it again carries on with what's left. At the end, a summary says how many books were archived and why any were left alone.
 
@@ -631,7 +678,7 @@ Compacting a large library takes a minute or two. It needs free storage about th
 
 ### Export
 
-Any novel can leave the same way it came in. Library → long-press a novel → **Export as EPUB** → share sheet. What you get:
+Any novel can leave the same way it came in. Library → long-press a novel → ⋮ → **Options** → **Export as EPUB** → share sheet. What you get:
 
 - A standard **EPUB 3** package with an EPUB 2 table of contents included, so it opens correctly in old and new readers alike (tested against Moon+ Reader, KOReader, and Calibre's expectations).
 - The cover image embedded, when the novel has a local one.
@@ -946,10 +993,11 @@ The widget refreshes itself when you save reading position, finish a reading ses
 - Translation glossaries and which books translate (API keys are not included)
 - Vocabulary, with each word's review progress
 - Reading stats history
+- Categories and custom covers (backup format v3)
 
 The file can be saved to Drive, Dropbox, anywhere.
 
-**Automatic backups:** Settings → Backup → Automatic backups. Pick a folder, how often (12 hours, daily, 3 days, weekly) and how many copies to keep (3, 5, 10, 20), or tap **Back up now**. Automatic files are named `novel_forge_auto_*.json` and only those are pruned; manual backups in the same folder are never deleted. If the folder permission is lost, the card says to choose the folder again. Files from before 2.20 named `novel_forge_backup_*` are left alone.
+**Automatic backups:** Settings → Backup → Automatic backups. Pick a folder, how often (12 hours, daily, 3 days, weekly) and how many copies to keep (3, 5, 10, 20), or tap **Back up now**. Automatic files are named `novel_forge_auto_*.json` and only those are pruned; manual backups in the same folder are never deleted. If the folder permission is lost, the card says to choose the folder again. Files from before 2.20 named `novel_forge_backup_*` are left alone. Backups made before 2.20 do not contain categories.
 
 **Restore:** Settings → Backup → Import. Pick the JSON file. Confirms before overwriting current data. Restore is destructive - it replaces your current library and settings, doesn't merge.
 
@@ -1040,6 +1088,8 @@ Whatever's set here is the starting point for new novels; per-novel changes are 
 - **Update check interval** - daily / every 3 days / weekly
 - **Update notifications** - toggle (default on if check is on)
 - **Skip completed series** - toggle (default on); titles the source marks Completed are not checked
+- **Smart update** - toggle (off by default); checks slow-releasing titles less often
+- **Auto-download new chapters** - categories to include or exclude, chapters per title, unread limit
 
 ### TTS
 
@@ -1057,6 +1107,8 @@ Whatever's set here is the starting point for new novels; per-novel changes are 
 
 - **Export backup** - generate a JSON file, see [Backup and restore](#backup-and-restore)
 - **Import backup** - pick a JSON file
+- **Automatic backups** - folder, interval, copies to keep, Back up now
+- **Import from another app** - see [Import from another app](#import-from-another-app)
 
 ### About
 
