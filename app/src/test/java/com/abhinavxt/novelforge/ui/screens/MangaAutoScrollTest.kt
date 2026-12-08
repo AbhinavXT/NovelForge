@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.ui.screens
 
 import com.abhinavxt.novelforge.data.manga.PageLoad
+import com.abhinavxt.novelforge.data.manga.webtoonScrollTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -126,6 +127,14 @@ class MangaAutoScrollTest {
         assertEquals(1_000L + AUTO_RESUME_DELAY_MS, closed.resumeAtMs)
         assertFalse(run(AutoEvent.Tick(1_000L + AUTO_RESUME_DELAY_MS - 1), from = closed).active)
         assertTrue(run(AutoEvent.Tick(1_000L + AUTO_RESUME_DELAY_MS), from = closed).active)
+    }
+
+    @Test fun resumeAfterSheetIsDueOnlyTheDelayAfterTheCloseWhateverOpenedItAndHowLongItStayedOpen() {
+        // Opened long before, bars shown on top: the delay counts from the close, not the open.
+        val m = run(AutoEvent.Start, AutoEvent.BarsShown, AutoEvent.SheetOpened, AutoEvent.Tick(50_000L))
+        val closed = run(AutoEvent.SheetClosed(resume = true, nowMs = 60_000L), from = m)
+        assertEquals(setOf<PauseReason>(), closed.reasons)
+        assertTrue(run(AutoEvent.Tick(60_000L + AUTO_RESUME_DELAY_MS), from = closed).active)
     }
 
     @Test fun closingASheetWithoutResumeJustReleasesIt() {
@@ -324,5 +333,26 @@ class MangaAutoScrollTest {
         assertEquals(DividerBrake(0, true), dividerBrake(2199, 2200, 13))
         assertEquals(DividerBrake(0, true), dividerBrake(2200, 2200, 13))
         assertEquals(DividerBrake(13, false), dividerBrake(2300, 2200, 13))
+    }
+}
+
+class WebtoonTargetTest {
+    private val first = intArrayOf(1, 3, 5)
+    private val heights = listOf(listOf(100f, 100f), listOf(100f, 100f), listOf(100f))
+
+    @org.junit.Test fun aPageIndexPastTheStripIsClampedNotThrown() {
+        // 3 pages, index 3 (the stale-position crash shape: index == size).
+        val t = safeWebtoonTarget(first, heights, 3, 0.5f)
+        org.junit.Assert.assertEquals(5, t.first)
+        org.junit.Assert.assertEquals(0, t.second)
+        org.junit.Assert.assertEquals(1 to 0, safeWebtoonTarget(first, heights, -4, 0.5f))
+    }
+
+    @org.junit.Test fun anEmptyStripOpensAtTheTop() {
+        org.junit.Assert.assertEquals(0 to 0, safeWebtoonTarget(IntArray(0), emptyList(), 40, 0.3f))
+    }
+
+    @org.junit.Test fun aPageInRangeKeepsItsOffset() {
+        org.junit.Assert.assertEquals(safeWebtoonTarget(first, heights, 1, 0.5f), webtoonScrollTarget(3, heights[1], 0.5f))
     }
 }
