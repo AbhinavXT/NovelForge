@@ -641,7 +641,7 @@ interface ReadingProgressDao {
     @Query("SELECT * FROM reading_progress ORDER BY lastReadAt DESC")
     fun getAllProgress(): Flow<List<ReadingProgressEntity>>
 
-    @Query("SELECT * FROM reading_progress ORDER BY lastReadAt DESC LIMIT 1")
+    @Query("SELECT * FROM reading_progress WHERE lastReadAt > 0 ORDER BY lastReadAt DESC LIMIT 1")
     suspend fun getMostRecentProgress(): ReadingProgressEntity?
 
     @Query("SELECT SUM(chaptersRead) FROM reading_progress")

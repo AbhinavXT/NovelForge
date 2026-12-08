@@ -21,6 +21,12 @@ class HistoryHiddenTest {
     }
 
     @Test
+    fun neverOpenedRowsAreLeftOut() {
+        val out = visibleHistory(listOf(row("a", 0), row("b", 2)), emptyMap())
+        assertEquals(listOf("b"), out.map { it.novelId })
+    }
+
+    @Test
     fun hidingOneSeriesLeavesOthers() {
         val out = visibleHistory(listOf(row("a", 5), row("b", 2)), mapOf("a" to 5L))
         assertEquals(listOf("b"), out.map { it.novelId })

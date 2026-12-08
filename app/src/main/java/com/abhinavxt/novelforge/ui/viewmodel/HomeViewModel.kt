@@ -97,6 +97,7 @@ class HomeViewModel(
             val continueReadingDataList = mutableListOf<ContinueReadingData>()
 
             for (progress in progressList) {
+                if (progress.lastReadAt <= 0L) continue // only marked read/unread, never opened
                 val novel = repository.getNovelById(progress.novelId) ?: continue
 
                 // Get chapters from database to find the URL and title

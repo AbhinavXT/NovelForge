@@ -18,10 +18,11 @@ data class ComicHistoryRow(
 
 /**
  * Rows still shown, newest first. A row is hidden while its lastReadAt is not newer than the
- * time stored when the user removed it, so reading again brings it back.
+ * time stored when the user removed it, so reading again brings it back. Rows with no read time (marked
+ * read or unread but never opened) are left out.
  */
 fun visibleHistory(rows: List<ComicHistoryRow>, hidden: Map<String, Long>): List<ComicHistoryRow> =
-    rows.filter { row -> hidden[row.novelId]?.let { row.lastReadAt > it } ?: true }
+    rows.filter { it.lastReadAt > 0 }.filter { row -> hidden[row.novelId]?.let { row.lastReadAt > it } ?: true }
         .sortedByDescending { it.lastReadAt }
 
 /** Removal marks for the history list; reading progress and stats are never touched. */
