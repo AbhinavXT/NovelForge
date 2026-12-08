@@ -42,6 +42,8 @@ object WebCookies {
      */
     fun siteUrlFor(source: Source?): String? {
         if (source == null) return null
+        // A Komga/Kavita server's baseUrl is its API root, not a website to browse.
+        if (source is com.abhinavxt.novelforge.data.server.ServerSource) return null
         val custom = (source as? JsPluginSource)?.let { js ->
             runCatching { siteAddress(js.preferences()) }.getOrNull()
         }

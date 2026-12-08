@@ -436,7 +436,9 @@ fun NovelDetailScreen(
                 val isLocalBook = (uiState as? NovelDetailUiState.Success)?.isLocalNovel == true
                 val showCbzExport = isComic && cbzEligible > 0
                 val detailState = uiState as? NovelDetailUiState.Success
-                val webViewUrl = if (detailState != null && !isLocalBook) {
+                val isServerBook = com.abhinavxt.novelforge.data.source.SourceManager.getSourceFromNovelId(novelId) is
+                    com.abhinavxt.novelforge.data.server.ServerSource
+                val webViewUrl = if (detailState != null && !isLocalBook && !isServerBook) {
                     com.abhinavxt.novelforge.data.source.SourceManager.constructNovelUrl(novelId)
                         .takeIf { com.abhinavxt.novelforge.data.source.net.WebCookies.isHttps(it) }
                 } else null
