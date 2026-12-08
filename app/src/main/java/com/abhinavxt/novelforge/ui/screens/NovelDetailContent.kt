@@ -313,8 +313,7 @@ internal fun NovelDetailContent(
                     }
                 )
 
-                // Comics have no bookmarks; the reader just remembers the page.
-                if (!isComic) {
+                run {
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
@@ -722,7 +721,8 @@ internal fun NovelDetailContent(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Long-press any paragraph while reading to bookmark it",
+                                    text = if (isComic) "Press and hold a page while reading to bookmark it"
+                                    else "Long-press any paragraph while reading to bookmark it",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.outline,
                                     textAlign = TextAlign.Center
@@ -737,6 +737,7 @@ internal fun NovelDetailContent(
                     ) { bookmark ->
                         BookmarkListItem(
                             bookmark = bookmark,
+                            isComic = isComic,
                             onClick = { onBookmarkClick(bookmark) },
                             onDelete = { onDeleteBookmark(bookmark.id) },
                             onEditNote = { note -> onUpdateBookmarkNote(bookmark.id, note) }

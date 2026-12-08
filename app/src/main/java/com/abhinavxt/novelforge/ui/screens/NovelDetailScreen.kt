@@ -68,6 +68,7 @@ fun NovelDetailScreen(
     onBackClick: () -> Unit,
     onChapterClick: (chapterId: String, chapterUrl: String) -> Unit,
     onCodexClick: () -> Unit = {},
+    onOpenChapterAt: (chapterId: String, chapterUrl: String, page: Int) -> Unit = { id, url, _ -> onChapterClick(id, url) },
     viewModel: NovelDetailViewModel = viewModel(
         factory = NovelDetailViewModel.provideFactory(
             novelId, novelUrl, repository, ttsManager,
@@ -459,7 +460,11 @@ fun NovelDetailScreen(
                         onBookmarkClick = { bookmark ->
                             // Navigate to the bookmarked chapter using the stored URL
                             viewModel.chapterOpened(bookmark.chapterId)
-                            onChapterClick(bookmark.chapterId, bookmark.chapterUrl)
+                            if (state.novel.contentType == "MANGA") {
+                                onOpenChapterAt(bookmark.chapterId, bookmark.chapterUrl, bookmark.paragraphIndex)
+                            } else {
+                                onChapterClick(bookmark.chapterId, bookmark.chapterUrl)
+                            }
                         },
                         onShowModelDownload = { showModelDownloadDialog = true },
                         currentReadingChapterId = currentReadingChapterId,

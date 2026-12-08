@@ -672,6 +672,17 @@ fun NavigationHost(
                                     )
                                 )
                             },
+                            onOpenChapterAt = { chapterId, chapterUrl, page ->
+                                navController.navigate(
+                                    Screen.Reader.createRoute(
+                                        novelId = novelId,
+                                        chapterId = chapterId,
+                                        chapterUrl = chapterUrl,
+                                        novelUrl = novelUrl,
+                                        targetParagraph = page
+                                    )
+                                )
+                            },
                             onCodexClick = {
                                 navController.navigate(Screen.Codex.createRoute(novelId))
                             }
