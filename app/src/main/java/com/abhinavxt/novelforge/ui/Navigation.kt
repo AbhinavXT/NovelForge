@@ -235,6 +235,16 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.MenuBook
     )
 
+    object WebView : Screen(
+        route = "webview?url={url}&title={title}",
+        title = "Browser",
+        icon = Icons.Default.MenuBook
+    ) {
+        /** Opens [url] (https only) in the in-app browser; [title] shows until the page names itself. */
+        fun createRoute(url: String, title: String = ""): String =
+            "webview?url=${Uri.encode(url)}&title=${Uri.encode(title)}"
+    }
+
     object Browse : Screen(
         route = "browse",
         title = "Browse",
@@ -393,6 +403,9 @@ fun NavigationHost(
                             },
                             onCatalogsClick = {
                                 navController.navigate(Screen.Opds.route)
+                            },
+                            onOpenWebView = { url, title ->
+                                navController.navigate(Screen.WebView.createRoute(url, title))
                             }
                         )
                     }
@@ -406,6 +419,9 @@ fun NavigationHost(
                                 navController.navigate(
                                     Screen.Detail.createRoute(novelPreview.id, url)
                                 )
+                            },
+                            onOpenWebView = { url, title ->
+                                navController.navigate(Screen.WebView.createRoute(url, title))
                             }
                         )
                     }
@@ -634,6 +650,23 @@ fun NavigationHost(
                     SourceSettingsScreen(
                         // Navigation already percent-decodes path arguments (matching Uri.encode above).
                         sourceId = backStackEntry.arguments?.getString("sourceId").orEmpty(),
+                        onBackClick = { navController.popBackStack() },
+                        onOpenWebView = { url, title ->
+                            navController.navigate(Screen.WebView.createRoute(url, title))
+                        }
+                    )
+                }
+
+                composable(
+                    route = Screen.WebView.route,
+                    arguments = listOf(
+                        navArgument("url") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                    )
+                ) { backStackEntry ->
+                    com.abhinavxt.novelforge.ui.screens.WebViewScreen(
+                        url = backStackEntry.arguments?.getString("url").orEmpty(),
+                        title = backStackEntry.arguments?.getString("title").orEmpty(),
                         onBackClick = { navController.popBackStack() }
                     )
                 }

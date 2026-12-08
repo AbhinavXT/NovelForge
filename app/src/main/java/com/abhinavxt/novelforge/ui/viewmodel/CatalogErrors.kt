@@ -6,7 +6,13 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
-private val URL_RE = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+/** Shown when Cloudflare blocks a request; screens offer "Open in WebView" for it. */
+const val BROWSER_CHECK_MESSAGE =
+    "The site is asking for a browser check (Cloudflare). Open the site to pass the check."
+
+fun isBrowserCheckMessage(message: String?): Boolean = message == BROWSER_CHECK_MESSAGE
+
+private val URL_RE =Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 private val HTTP_STATUS_RE = Regex("""\bHTTP[ /]?(\d{3})\b""", RegexOption.IGNORE_CASE)
 private const val MAX_DETAIL = 120
 // Plugin (JS) errors reach us as text only, e.g. `NetworkError: fetch Unable to resolve host "x.com": ...`.
@@ -41,7 +47,7 @@ fun friendlyCatalogError(e: Throwable): String {
     val status = HTTP_STATUS_RE.find(text)?.groupValues?.get(1)
     val cloudflare = text.contains("cloudflare", ignoreCase = true) ||
         text.contains("just a moment", ignoreCase = true) || text.contains("cf-mitigated", ignoreCase = true)
-    if (cloudflare) return "The site is asking for a browser check (Cloudflare). Try again later."
+    if (cloudflare) return BROWSER_CHECK_MESSAGE
     if (status != null) return "The site returned an error ($status)."
 
     val detail = e.message?.let(::cleanDetail).orEmpty()

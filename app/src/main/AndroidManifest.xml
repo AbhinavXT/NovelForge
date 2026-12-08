@@ -34,6 +34,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.NovelReader">
 
+        <!-- No WebView usage metrics to Google. -->
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -26,7 +26,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -60,7 +64,9 @@ import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.source.FilterOption
 import com.abhinavxt.novelforge.data.source.health.SourceHealthStore
 import com.abhinavxt.novelforge.ui.components.SourcePickerSheet
+import com.abhinavxt.novelforge.data.source.net.WebCookies
 import com.abhinavxt.novelforge.ui.viewmodel.BrowseViewModel
+import com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckMessage
 
 /**
  * Per-source catalog browsing with category / sort / genre filters (where the
@@ -72,6 +78,7 @@ import com.abhinavxt.novelforge.ui.viewmodel.BrowseViewModel
 fun BrowseScreen(
     onBackClick: () -> Unit,
     onNovelClick: (NovelPreview) -> Unit,
+    onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
     viewModel: BrowseViewModel = viewModel(
         factory = BrowseViewModel.provideFactory(
             LocalContext.current.applicationContext
@@ -92,6 +99,9 @@ fun BrowseScreen(
     // Which filter sheet is open: null / "category" / "orderBy" / "tag"
     var openFilter by rememberSaveable { mutableStateOf<String?>(null) }
 
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val siteUrl = WebCookies.siteUrlFor(selectedSource)
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -102,6 +112,24 @@ fun BrowseScreen(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back"
                         )
+                    }
+                },
+                actions = {
+                    if (siteUrl != null) {
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More options")
+                            }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Open site in WebView") },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenWebView(siteUrl, selectedSource.name)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             )
@@ -181,7 +209,14 @@ fun BrowseScreen(
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(onClick = { viewModel.reload() }) { Text("Retry") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (isBrowserCheckMessage(catalog.error) && siteUrl != null) {
+                                Button(onClick = { onOpenWebView(siteUrl, selectedSource.name) }) {
+                                    Text("Open in WebView")
+                                }
+                            }
+                            OutlinedButton(onClick = { viewModel.reload() }) { Text("Retry") }
+                        }
                     }
                 }
 

@@ -50,7 +50,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.model.NovelPreview
+import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.data.source.health.SourceHealthStore
+import com.abhinavxt.novelforge.data.source.net.WebCookies
+import com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckMessage
 import com.abhinavxt.novelforge.ui.components.OfflineBanner
 import com.abhinavxt.novelforge.ui.components.SourcePickerSheet
 import com.abhinavxt.novelforge.ui.viewmodel.PopularStatus
@@ -66,6 +69,7 @@ fun SearchScreen(
     onBrowseClick: () -> Unit = {},
     onAnnasArchiveClick: (query: String) -> Unit = {},
     onCatalogsClick: () -> Unit = {},
+    onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
     viewModel: SearchViewModel = viewModel(
         factory = SearchViewModel.provideFactory(
             repository,
@@ -324,14 +328,18 @@ fun SearchScreen(
                             state = state,
                             onNovelClick = onNovelClick,
                             onRetrySource = viewModel::retryGlobalSource,
-                            onOpenSource = viewModel::openSourceWithQuery
+                            onOpenSource = viewModel::openSourceWithQuery,
+                            onOpenWebView = onOpenWebView
                         )
                     }
                 }
 
                 is SearchUiState.Error -> ErrorWithRetry(
                     message = state.message,
-                    onRetry = { viewModel.searchNow() }
+                    onRetry = { viewModel.searchNow() },
+                    onOpenWebView = WebCookies.siteUrlFor(selectedSource)
+                        ?.takeIf { isBrowserCheckMessage(state.message) }
+                        ?.let { site -> { onOpenWebView(site, selectedSource.name) } }
                 )
             }
         }
@@ -339,7 +347,7 @@ fun SearchScreen(
 }
 
 @Composable
-private fun ErrorWithRetry(message: String, onRetry: () -> Unit) {
+private fun ErrorWithRetry(message: String, onRetry: () -> Unit, onOpenWebView: (() -> Unit)? = null) {
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -361,7 +369,12 @@ private fun ErrorWithRetry(message: String, onRetry: () -> Unit) {
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(onClick = onRetry) { Text("Retry") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onOpenWebView != null) {
+                    androidx.compose.material3.Button(onClick = onOpenWebView) { Text("Open in WebView") }
+                }
+                OutlinedButton(onClick = onRetry) { Text("Retry") }
+            }
         }
     }
 }
@@ -479,7 +492,8 @@ private fun GroupedNovelList(
     state: SearchUiState.SuccessGrouped,
     onNovelClick: (NovelPreview) -> Unit,
     onRetrySource: (String) -> Unit,
-    onOpenSource: (String) -> Unit
+    onOpenSource: (String) -> Unit,
+    onOpenWebView: (url: String, title: String) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (state.searching > 0) {
@@ -542,7 +556,12 @@ private fun GroupedNovelList(
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         if (problem.needsBrowser) {
-                            OutlinedButton(onClick = { onOpenSource(problem.sourceId) }) { Text("Open") }
+                            val site = WebCookies.siteUrlFor(SourceManager.getSource(problem.sourceId))
+                            if (site != null) {
+                                OutlinedButton(onClick = { onOpenWebView(site, problem.sourceName) }) { Text("Open in WebView") }
+                            } else {
+                                OutlinedButton(onClick = { onOpenSource(problem.sourceId) }) { Text("Open") }
+                            }
                         } else {
                             OutlinedButton(onClick = { onRetrySource(problem.sourceId) }) { Text("Retry") }
                         }
