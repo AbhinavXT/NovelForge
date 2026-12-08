@@ -548,6 +548,15 @@ private fun MangaReaderContent(
         }
 
         val page = state.pages.getOrNull(currentIndex)
+        // Announce a chapter change to TalkBack (not the chapter the reader opened on).
+        var announcedChapter by remember { mutableStateOf(page?.chapterNumber) }
+        LaunchedEffect(page?.chapterNumber) {
+            val n = page?.chapterNumber ?: return@LaunchedEffect
+            if (n != announcedChapter) {
+                announcedChapter = n
+                view.announceForAccessibility(mangaChapterAnnouncement(state.chapterTitles[n], n))
+            }
+        }
         val range = page?.let { chapterPageRange(state.pages, it.chapterNumber) } ?: IntRange.EMPTY
         val rtl = mode == MangaReaderMode.PAGED_RTL || (mode.isSpread && state.spreadRtl)
         val jump = { index: Int -> baseline = null; seek = MangaSeek(index, (seek?.nonce ?: 0) + 1) }
@@ -799,6 +808,7 @@ private fun WebtoonReader(
     val widthPx = fullWidthPx - 2 * sidePx
     val sideDp = with(LocalDensity.current) { sidePx.toDp() }
     val gapDp = vs.webtoonGapDp.dp
+    val pageCounts = remember(state.pages) { pageCountsByChapter(state.pages) }
     val pageCount = state.pages.size
 
     // One list item per slice (a page of normal proportions is a single slice), plus a card at each end.
@@ -1030,7 +1040,8 @@ private fun WebtoonReader(
             }
             AsyncImage(
                 model = pageRequest(context, novelId, ref, item.slice, widthPx, webtoonHeight(ref, item.slice, widthPx)),
-                contentDescription = null,
+                // Only a page's first slice is described; the rest of a tall page is the same image.
+                contentDescription = if (item.sliceIndex == 0) pageDescription(pageCounts, ref) else null,
                 colorFilter = mangaImageFilter(vs),
                 contentScale = ContentScale.FillBounds,
                 modifier = Modifier.fillMaxWidth().padding(start = sideDp, end = sideDp, bottom = bottomGap)
@@ -1040,6 +1051,9 @@ private fun WebtoonReader(
     }
     }
 }
+
+private fun pageDescription(counts: Map<Int, Int>, ref: MangaPageRef): String =
+    mangaPageDescription(ref.pageIndex + 1, counts[ref.chapterNumber] ?: (ref.pageIndex + 1), ref.chapterNumber)
 
 /** Pixels of padding on each side of a webtoon page for [pct] percent of [fullWidthPx]. */
 internal fun webtoonSidePx(fullWidthPx: Int, pct: Int): Int = fullWidthPx * pct.coerceIn(0, 20) / 100
@@ -1256,6 +1270,7 @@ private fun PagedSpread(
     onTap: (MangaTap) -> Unit
 ) {
     val context = LocalContext.current
+    val pageCounts = remember(state.pages) { pageCountsByChapter(state.pages) }
     val indices = (sp.first..sp.last).toList().let { if (rtl) it.reversed() else it }
     val single = sp.count == 1 && !state.isPlaceholder(sp.first)
     val first = state.pages[sp.first]
@@ -1305,7 +1320,7 @@ private fun PagedSpread(
                     val (w, h) = fitWidthDecodeSize(first.width, slice.height, widthPx)
                     AsyncImage(
                         model = pageRequest(context, novelId, first, slice, w, h),
-                        contentDescription = null,
+                        contentDescription = if (slice == slices.first()) pageDescription(pageCounts, first) else null,
                         colorFilter = mangaImageFilter(vs),
                         contentScale = ContentScale.FillWidth,
                         modifier = Modifier.fillMaxWidth().aspectRatio(first.width.toFloat() / slice.height)
@@ -1325,7 +1340,7 @@ private fun PagedSpread(
                 val (w, h) = pagedDecodeSize(ref, widthPx / sp.count, heightPx)
                 AsyncImage(
                     model = pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h),
-                    contentDescription = null,
+                    contentDescription = pageDescription(pageCounts, ref),
                     colorFilter = mangaImageFilter(vs),
                     contentScale = ContentScale.Fit,
                     // In a pair the two pages meet at the gutter.

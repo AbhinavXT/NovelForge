@@ -35,6 +35,16 @@ class MangaReaderChromeTest {
         assertTrue(scrolledAway(3, 0.2f, 4, 0.2f))
     }
 
+    @Test fun pageDescriptionAndAnnouncement() {
+        assertEquals("Page 3 of 20, Chapter 5", mangaPageDescription(3, 20, 5))
+        assertEquals("Now reading Ch. 5", mangaChapterAnnouncement(null, 5))
+        assertEquals("Now reading The Fall", mangaChapterAnnouncement("The Fall", 5))
+        val pages = listOf(
+            MangaPageRef("a", 1, 0, "0", 1, 1), MangaPageRef("a", 1, 1, "1", 1, 1), MangaPageRef("b", 2, 0, "0", 1, 1)
+        )
+        assertEquals(mapOf(1 to 2, 2 to 1), pageCountsByChapter(pages))
+    }
+
     @Test fun chapterLabelFallsBackToNumber() {
         assertEquals("Ch. 7", mangaChapterLabel(" ", 7))
         assertEquals("Ch. 7", mangaChapterLabel(null, 7))

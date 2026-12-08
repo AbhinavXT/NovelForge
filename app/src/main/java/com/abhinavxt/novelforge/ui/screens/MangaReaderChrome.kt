@@ -57,6 +57,18 @@ import kotlin.math.roundToInt
 internal fun mangaChapterLabel(title: String?, number: Int): String =
     title?.takeIf { it.isNotBlank() } ?: "Ch. $number"
 
+/** TalkBack description of a page image: "Page 3 of 20, Chapter 5". [page] is 1-based within its chapter. */
+internal fun mangaPageDescription(page: Int, pageCount: Int, chapterNumber: Int): String =
+    "Page $page of $pageCount, Chapter $chapterNumber"
+
+/** Spoken when the chapter on screen changes. */
+internal fun mangaChapterAnnouncement(title: String?, number: Int): String =
+    "Now reading ${mangaChapterLabel(title, number)}"
+
+/** Page count per chapter number, for [mangaPageDescription]. */
+internal fun pageCountsByChapter(pages: List<MangaPageRef>): Map<Int, Int> =
+    pages.groupingBy { it.chapterNumber }.eachCount()
+
 /** Flat page indices of [chapterNumber] in [pages] (empty when absent); pages are ordered by chapter. */
 internal fun chapterPageRange(pages: List<MangaPageRef>, chapterNumber: Int): IntRange {
     val first = pages.indexOfFirst { it.chapterNumber == chapterNumber }
