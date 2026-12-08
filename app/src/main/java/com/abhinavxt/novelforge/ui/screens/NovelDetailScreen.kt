@@ -656,11 +656,9 @@ fun NovelDetailScreen(
                         onBookmarkClick = { bookmark ->
                             // Navigate to the bookmarked chapter using the stored URL
                             viewModel.chapterOpened(bookmark.chapterId)
-                            if (state.novel.contentType == "MANGA") {
-                                onOpenChapterAt(bookmark.chapterId, bookmark.chapterUrl, bookmark.paragraphIndex)
-                            } else {
-                                onChapterClick(bookmark.chapterId, bookmark.chapterUrl)
-                            }
+                            // Whole-chapter bookmarks store -1; the reader treats -1 as "no target" and resumes
+                            // the saved position, so open those at the start explicitly.
+                            onOpenChapterAt(bookmark.chapterId, bookmark.chapterUrl, maxOf(0, bookmark.paragraphIndex))
                         },
                         onShowModelDownload = { showModelDownloadDialog = true },
                         currentReadingChapterId = currentReadingChapterId,
