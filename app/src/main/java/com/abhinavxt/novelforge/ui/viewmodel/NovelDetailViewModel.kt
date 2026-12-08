@@ -333,9 +333,8 @@ class NovelDetailViewModel(
     }
 
     // Deletes wait for an Undo. Their own scope, not viewModelScope: leaving the screen must not cancel them.
-    private val pendingDeletes = PendingDownloadDeletes(
-        scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
-    ) { chapterId ->
+    private val deleteScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private val pendingDeletes = PendingDownloadDeletes(scope = deleteScope) { chapterId ->
         com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(appContext).delete(novelId, chapterId)
     }
 
@@ -346,6 +345,35 @@ class NovelDetailViewModel(
     fun deleteChapterDownload(chapter: Chapter) {
         if (!com.abhinavxt.novelforge.data.manga.isRemoteComic(novelId, (_uiState.value as? NovelDetailUiState.Success)?.novel?.contentType)) return
         pendingDeletes.request(chapter.id)
+    }
+
+    private val chapterDao by lazy { com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(appContext).chapterDao() }
+
+    /** Read chapters that hold a download or reader cache and may be cleared; empty for imported books. */
+    suspend fun deletableReadChapterIds(): List<String> {
+        val state = _uiState.value as? NovelDetailUiState.Success ?: return emptyList()
+        if (state.isLocalNovel) return emptyList()
+        return withContext(Dispatchers.IO) {
+            readChaptersToDelete(novelId, state.novel.chapters, chapterDao.getCachedChapterIds(novelId).toSet(), _currentChapterNumber.value)
+        }
+    }
+
+    /** Clears the downloads and reader cache of [chapterIds] (from [deletableReadChapterIds]); runs on past the screen. */
+    fun deleteReadChapters(chapterIds: List<String>) {
+        val state = _uiState.value as? NovelDetailUiState.Success ?: return
+        if (state.isLocalNovel || chapterIds.isEmpty()) return
+        val comic = com.abhinavxt.novelforge.data.manga.isRemoteComic(novelId, state.novel.contentType)
+        val downloaded = state.novel.chapters.filter { it.isDownloaded }.map { it.id }.toSet()
+        deleteScope.launch {
+            if (comic) {
+                val downloader = com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(appContext)
+                val (explicit, cached) = chapterIds.partition { it in downloaded }
+                explicit.forEach { downloader.delete(novelId, it) }
+                if (cached.isNotEmpty()) downloader.deleteTransient(novelId, cached)
+            } else {
+                chapterIds.forEach { chapterDao.deleteDownload(it) }
+            }
+        }
     }
 
     /** Brings back every download still waiting out its Undo window. */

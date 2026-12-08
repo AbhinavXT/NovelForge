@@ -28,3 +28,20 @@ internal fun readButtonLabel(
     firstChapterNumber != null -> "Start Ch. $firstChapterNumber"
     else -> "Read"
 }
+
+/**
+ * Ids of the chapters "Delete read chapters" clears: read ones that hold a download or a reader cache.
+ * Imported books ("local_" ids) are never touched, since their stored pages and text are the only copy
+ * (the same rule as delete-after-reading).
+ */
+internal fun readChaptersToDelete(
+    novelId: String,
+    chapters: List<com.abhinavxt.novelforge.data.model.Chapter>,
+    cachedIds: Set<String>,
+    currentChapterNumber: Int
+): List<String> {
+    if (novelId.startsWith("local_")) return emptyList()
+    return chapters
+        .filter { isChapterRead(it.number, currentChapterNumber) && (it.isDownloaded || it.id in cachedIds) }
+        .map { it.id }
+}

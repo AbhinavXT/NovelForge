@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.animation.animateColorAsState
@@ -211,6 +212,29 @@ fun NovelDetailScreen(
         }
     }
 
+    var deleteReadIds by remember { mutableStateOf<List<String>?>(null) }
+    deleteReadIds?.let { ids ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deleteReadIds = null },
+            title = { Text("Delete read chapters?") },
+            text = {
+                Text(
+                    "${ids.size} read chapter${if (ids.size == 1) "" else "s"} will be removed from this phone. " +
+                        "Your reading progress stays, and you can download them again."
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    viewModel.deleteReadChapters(ids)
+                    deleteReadIds = null
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { deleteReadIds = null }) { Text("Cancel") }
+            }
+        )
+    }
+
     // A deleted download vanishes from the list at once; Undo within the window brings it back.
     // A change in the count restarts this, which dismisses the old snackbar before the next shows.
     val pendingDeletes by viewModel.pendingDownloadDeletes.collectAsState()
@@ -288,6 +312,32 @@ fun NovelDetailScreen(
                             imageVector = Icons.Default.Groups,
                             contentDescription = "Character codex"
                         )
+                    }
+                }
+
+                // Imported books keep their only copy of the text or pages, so they get no clean-up menu.
+                if ((uiState as? NovelDetailUiState.Success)?.isLocalNovel == false) {
+                    var menuOpen by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More options"
+                            )
+                        }
+                        androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Delete read chapters") },
+                                onClick = {
+                                    menuOpen = false
+                                    scope.launch {
+                                        val ids = viewModel.deletableReadChapterIds()
+                                        if (ids.isEmpty()) snackbarHostState.showSnackbar("No read chapters to delete")
+                                        else deleteReadIds = ids
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }

@@ -525,6 +525,8 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 
 **Comic resume button.** On a comic, the button under the cover says where it will open: **Continue Ch. 12 · p. 7** from your saved position, or **Start Ch. 1** before you have read anything. Books keep Read and Continue.
 
+**Delete read chapters** (the ⋮ menu on a book's or comic's detail screen). Removes the downloads and the temporary reader cache of every chapter before the one you are in, after a confirmation that shows how many. Your reading progress stays, and the chapters can be downloaded again. Imported books and comics are never touched, because their stored text or pages are the only copy.
+
 Downloading also feeds the rest of the app: downloaded chapters are what full-text search indexes and what the codex scans. More downloads, smarter app.
 
 ### Update checking

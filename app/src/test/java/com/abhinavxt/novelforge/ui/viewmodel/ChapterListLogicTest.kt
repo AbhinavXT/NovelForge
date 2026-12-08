@@ -42,4 +42,30 @@ class ChapterListLogicTest {
         assertEquals("Continue", readButtonLabel(false, true, 12, 6, 1))
         assertEquals("Read", readButtonLabel(false, false, 0, 0, 1))
     }
+
+    private fun ch(n: Int, downloaded: Boolean = false) =
+        com.abhinavxt.novelforge.data.model.Chapter("c$n", n, "Chapter $n", "u$n", downloaded)
+
+    @Test
+    fun deleteReadTakesReadDownloadsAndReaderCacheOnly() {
+        val chapters = listOf(ch(1, true), ch(2), ch(3, true), ch(4, true), ch(5))
+        // Reading chapter 4: 1-3 are read. 1 and 3 are downloads, 2 is only cached, 4 is current, 5 is unread.
+        assertEquals(listOf("c1", "c2", "c3"), readChaptersToDelete("book", chapters, setOf("c2", "c5"), 4))
+    }
+
+    @Test
+    fun deleteReadNeverTouchesImportedBooks() {
+        val chapters = listOf(ch(1, true), ch(2, true), ch(3, true))
+        assertTrue(readChaptersToDelete("local_abc", chapters, emptySet(), 3).isEmpty())
+    }
+
+    @Test
+    fun deleteReadWithoutProgressDeletesNothing() {
+        assertTrue(readChaptersToDelete("book", listOf(ch(1, true)), emptySet(), 0).isEmpty())
+    }
+
+    @Test
+    fun deleteReadSkipsReadChaptersThatHoldNothing() {
+        assertTrue(readChaptersToDelete("book", listOf(ch(1), ch(2)), emptySet(), 3).isEmpty())
+    }
 }
