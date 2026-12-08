@@ -134,11 +134,11 @@ class RemoteChapterDownloader(
         var handle: ChapterSession? = null
         try {
             return withContext(Dispatchers.IO) {
-                if (chapterDao.isDownloaded(chapterId) == true) {
+                if (chapterDao.isDownloaded(chapterId) == true || chapterDao.readerCacheAt(chapterId) != null) {
                     val rows = pageDao.pagesForChapter(chapterId)
                     if (rows.isNotEmpty()) return@withContext ChapterSession.completed(this@RemoteChapterDownloader, novelId, chapterId, rows)
                 }
-                acquire(this@RemoteChapterDownloader, filesDir, novelId, chapterId, chapterUrl, reader = true)
+                acquire(this@RemoteChapterDownloader, filesDir, novelId, chapterId, chapterUrl, explicit = false)
                     .newHandle().also { handle = it }
             }
         } catch (e: CancellationException) {
@@ -162,14 +162,19 @@ class RemoteChapterDownloader(
             if (chapterDao.isDownloaded(chapterId) == true && pageDao.pagesForChapter(chapterId).isNotEmpty()) {
                 return@withContext Outcome(true)
             }
+            // A reader-fetched chapter with its pages on disk: promote, no refetch.
+            if (chapterDao.readerCacheAt(chapterId) != null && pageDao.pagesForChapter(chapterId).isNotEmpty()) {
+                promote(chapterId)
+                return@withContext Outcome(true)
+            }
             var session: ChapterSession? = null
             val listener: ((Int, Int) -> Unit)? = onProgress?.let { cb -> { done: Int, total: Int -> cb(done, total) } }
             try {
-                session = acquire(this@RemoteChapterDownloader, filesDir, novelId, chapterId, chapterUrl, reader = false)
+                session = acquire(this@RemoteChapterDownloader, filesDir, novelId, chapterId, chapterUrl, explicit = true)
                 if (session.status.value == SessionStatus.INCOMPLETE || session.status.value == SessionStatus.FAILED) session.retry()
                 listener?.let { session.addListener(it) }
                 val status = session.await()
-                if (status == SessionStatus.COMPLETE) Outcome(true) else Outcome(false, session.error ?: "Download failed")
+                if (status == SessionStatus.COMPLETE) { promote(chapterId); Outcome(true) } else Outcome(false, session.error ?: "Download failed")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -182,6 +187,86 @@ class RemoteChapterDownloader(
                 }
             }
         }
+
+    /** Makes a reader-cached chapter an explicit download. Idempotent; no network. */
+    suspend fun promote(chapterId: String) {
+        withContext(Dispatchers.IO) { chapterDao.promoteCached(chapterId, System.currentTimeMillis()) }
+    }
+
+    /**
+     * Deletes reader-cached chapters of [novelId] among [chapterIds] (rows, files). Skips explicit downloads,
+     * queued chapters and chapters a live session holds. Returns the ids actually removed.
+     */
+    suspend fun deleteTransient(novelId: String, chapterIds: Collection<String>): List<String> {
+        val removed = ArrayList<String>()
+        withContext(Dispatchers.IO + NonCancellable) {
+            for (chapterId in chapterIds.distinct()) {
+                if (deleteTransientOne(novelId, chapterId)) removed += chapterId
+            }
+        }
+        return removed
+    }
+
+    /** Deletes every reader-cached chapter of [novelId] except [keep]. */
+    suspend fun deleteTransientExcept(novelId: String, keep: Set<String>): List<String> =
+        deleteTransient(novelId, chapterDao.getCachedChapterIds(novelId).filter { it !in keep })
+
+    /**
+     * Startup cleanup: per book with cached chapters, keeps the reading-progress chapter and the one after,
+     * deletes the rest.
+     */
+    suspend fun sweepTransient() {
+        withContext(Dispatchers.IO) {
+            for (novelId in chapterDao.novelIdsWithCachedChapters()) {
+                val progress = database.readingProgressDao().getProgress(novelId)
+                val keep = HashSet<String>()
+                if (progress != null) {
+                    keep += progress.currentChapterId
+                    chapterDao.getNextChapterId(novelId, progress.currentChapterNumber)?.let { keep += it }
+                }
+                deleteTransientExcept(novelId, keep)
+            }
+        }
+    }
+
+    private suspend fun deleteTransientOne(novelId: String, chapterId: String): Boolean {
+        val queued = database.downloadQueueDao().getQueuedIds().toSet()
+        if (chapterId in queued) return false
+        var claimed: ChapterSession
+        while (true) {
+            var wait: ChapterSession? = null
+            var busy = false
+            claimed = synchronized(sessions) {
+                val ex = sessions[chapterId]
+                when {
+                    ex != null && ex.closing -> { wait = ex; ex }
+                    ex != null -> { busy = true; ex }
+                    else -> ChapterSession(this@RemoteChapterDownloader, novelId, chapterId, "").also { it.closing = true; sessions[chapterId] = it }
+                }
+            }
+            if (busy) return false
+            val w = wait ?: break
+            w.closed.await()
+        }
+        try {
+            // Re-checked under the claim: a worker may have promoted it meanwhile.
+            if (chapterDao.isDownloaded(chapterId) == true || chapterDao.readerCacheAt(chapterId) == null && !hasPartialFiles(novelId, chapterId)) return false
+            claimed.stop(removeFiles = true)
+            claimed.markDeleted()
+            database.withTransaction {
+                pageDao.deleteForChapter(chapterId)
+                chapterDao.deleteDownload(chapterId)
+            }
+            chapterDir(novelId, chapterId).deleteRecursively()
+            pruneBookDirs(novelId)
+            return true
+        } finally {
+            synchronized(sessions) { sessions.remove(chapterId, claimed) }
+            claimed.closed.complete(Unit)
+        }
+    }
+
+    private fun hasPartialFiles(novelId: String, chapterId: String) = chapterDir(novelId, chapterId).exists()
 
     /** Cancels and joins any live session, then removes rows, files and the downloaded flag of one chapter. */
     suspend fun delete(novelId: String, chapterId: String) {
@@ -252,7 +337,7 @@ class RemoteChapterDownloader(
         internal fun holdersForTests(chapterId: String): Int = synchronized(sessions) { sessions[chapterId]?.holders ?: 0 }
 
         private suspend fun acquire(
-            d: RemoteChapterDownloader, filesDir: File, novelId: String, chapterId: String, chapterUrl: String, reader: Boolean
+            d: RemoteChapterDownloader, filesDir: File, novelId: String, chapterId: String, chapterUrl: String, explicit: Boolean
         ): ChapterSession {
             sweepLock.withLock {
                 // Leftovers of a killed process are swept once, before the first session of this one writes.
@@ -270,7 +355,7 @@ class RemoteChapterDownloader(
                         ex == null -> ChapterSession(d, novelId, chapterId, chapterUrl).also { created = it; sessions[chapterId] = it }
                         ex.closing -> { closing = ex; null }
                         else -> ex
-                    }?.also { it.holders++; if (reader) it.readerSeen = true }
+                    }?.also { it.holders++; if (explicit) it.keep = true else it.readerSeen = true }
                 }
                 closing?.let { it.closed.await(); return@let }
                 if (found != null) { created?.start(); return found }

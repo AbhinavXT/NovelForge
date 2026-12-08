@@ -20,6 +20,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -140,7 +141,9 @@ class ChapterSessionTest {
         s.retry(1)
         until("complete") { s.status.value == SessionStatus.COMPLETE }
         assertEquals(12, db.mangaPageDao().pagesForChapter("c1").size)
-        assertTrue(db.chapterDao().isDownloaded("c1")!!)
+        // Fetched by a reader: temporary, not a download.
+        assertFalse(db.chapterDao().isDownloaded("c1")!!)
+        assertNotNull(db.chapterDao().readerCacheAt("c1"))
         s.release()
     }
 
