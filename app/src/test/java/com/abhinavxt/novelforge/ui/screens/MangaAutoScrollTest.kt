@@ -102,8 +102,12 @@ class MangaAutoScrollTest {
         val m = run(AutoEvent.Start, AutoEvent.BarsShown, AutoEvent.Touch(true))
         assertFalse(run(AutoEvent.BarsHidden, from = m).active)
         assertTrue(run(AutoEvent.BarsHidden, AutoEvent.Touch(false), from = m).active)
-        assertTrue(run(AutoEvent.LifecyclePaused, AutoEvent.LifecycleResumed).let { !it.running })
-        assertTrue(run(AutoEvent.Start, AutoEvent.LifecyclePaused, AutoEvent.LifecycleResumed).active)
+        val paused = run(AutoEvent.Start, AutoEvent.LifecyclePaused)
+        assertTrue(paused.running)
+        assertFalse(paused.active)
+        assertTrue(run(AutoEvent.LifecycleResumed, from = paused).active)
+        // Lifecycle events alone never start auto-scroll.
+        assertFalse(run(AutoEvent.LifecyclePaused, AutoEvent.LifecycleResumed).running)
     }
 
     @Test fun pageMenuStopsAndOffMachineNeverMoves() {
@@ -207,5 +211,89 @@ class MangaAutoScrollTest {
     @Test fun captionsFollowMode() {
         assertEquals("8 s per page", autoScrollCaption(4, paged = true))
         assertEquals("\u2248 1 screen / 10 s", autoScrollCaption(4, paged = false))
+    }
+
+    @Test fun tickWithoutAPendingResumeChangesNothing() {
+        val m = run(AutoEvent.Start, AutoEvent.BarsShown)
+        assertEquals(m, run(AutoEvent.Tick(99_999L), from = m))
+        val live = run(AutoEvent.Start)
+        assertEquals(live, run(AutoEvent.Tick(1L), from = live))
+    }
+
+    @Test fun closingTheSheetWhileTouchedKeepsTheTouchReason() {
+        val m = run(AutoEvent.Start, AutoEvent.SheetOpened, AutoEvent.Touch(true))
+        val closed = run(AutoEvent.SheetClosed(resume = true, nowMs = 0L), from = m)
+        assertTrue(PauseReason.TOUCH in closed.reasons)
+        assertFalse(PauseReason.SHEET in closed.reasons)
+        val later = run(AutoEvent.Tick(AUTO_RESUME_DELAY_MS), from = closed)
+        assertFalse(later.active)
+        assertTrue(run(AutoEvent.Touch(false), from = later).active)
+    }
+
+    private fun autoState() = MangaAutoScrollState(5, true, {}, {})
+
+    @Test fun startAndChapterChangeResetThePagedDwellClock() {
+        val a = autoState()
+        a.dwellPage = 3; a.dwellMs = 7_900L
+        a.start()
+        assertEquals(-1, a.dwellPage); assertEquals(0L, a.dwellMs)
+        a.dwellPage = 0; a.dwellMs = 5_000L
+        a.chapterShown()
+        assertEquals(-1, a.dwellPage); assertEquals(0L, a.dwellMs)
+        a.dwellPage = 0; a.dwellMs = 5_000L
+        a.resetDwell()
+        assertEquals(0L, a.dwellMs)
+    }
+
+    @Test fun chapterEndRetriesDoNotCountAsEmptyHopsWhileAnAdvanceIsInFlight() {
+        val a = autoState()
+        assertEquals(AutoEndAction.ADVANCE, a.onChapterEnd(hasNext = true, chapterEmpty = true))
+        assertEquals(1, a.emptyHops)
+        // The 1 s retries while the next chapter is still opening are ignored: no hop counted, no stop.
+        assertNull(a.onChapterEnd(hasNext = true, chapterEmpty = true))
+        assertNull(a.onChapterEnd(hasNext = true, chapterEmpty = true))
+        assertEquals(1, a.emptyHops)
+        a.chapterShown()
+        // The next chapter is empty as well: a second hop in a row stops.
+        assertEquals(AutoEndAction.STOP, a.onChapterEnd(hasNext = true, chapterEmpty = true))
+        assertEquals(0, a.emptyHops)
+    }
+
+    @Test fun chapterEndStopsWithoutNextOrAdvance() {
+        val a = autoState()
+        assertEquals(AutoEndAction.STOP, a.onChapterEnd(hasNext = false, chapterEmpty = false))
+        a.changeAdvance(false)
+        assertEquals(AutoEndAction.STOP, a.onChapterEnd(hasNext = true, chapterEmpty = false))
+    }
+
+    @Test fun tailCardsDecideWhetherTheStripWaitsStopsOrScrolls() {
+        val k = com.abhinavxt.novelforge.data.manga.StripCardKind.values().associateBy { it.name }
+        fun act(kind: String?, advance: Boolean = true, ends: Boolean = true) = autoCardAction(kind?.let { k.getValue(it) }, advance, ends)
+        // A loading or not yet appended tail waits; a failed one stops; the end card is left to the end handler.
+        assertEquals(AutoCardAction.WAIT, act("TAIL_LOADING"))
+        assertEquals(AutoCardAction.WAIT, act("TAIL_NEXT"))
+        assertEquals(AutoCardAction.STOP_TAIL_FAILED, act("TAIL_FAILED"))
+        assertEquals(AutoCardAction.NONE, act("TAIL_END"))
+        assertEquals(AutoCardAction.NONE, act("PREVIOUS"))
+        assertEquals(AutoCardAction.NONE, act(null))
+        // Only once the card has fully come into view; before that the drift carries on.
+        assertEquals(AutoCardAction.NONE, act("TAIL_LOADING", ends = false))
+        assertEquals(AutoCardAction.NONE, act("TAIL_FAILED", ends = false))
+    }
+
+    @Test fun dividerStopsOnlyWhenContinuingIntoTheNextChapterIsOff() {
+        val divider = com.abhinavxt.novelforge.data.manga.StripCardKind.DIVIDER
+        assertEquals(AutoCardAction.NONE, autoCardAction(divider, advance = true, cardEndsInViewport = true))
+        assertEquals(AutoCardAction.STOP_CHAPTER_END, autoCardAction(divider, advance = false, cardEndsInViewport = true))
+        assertEquals(AutoCardAction.NONE, autoCardAction(divider, advance = false, cardEndsInViewport = false))
+    }
+
+    @Test fun waitingOnATailCardFreezesTheTickAndAStoppedStepEndsIt() {
+        // WAIT from the card action is the step the drift sees; a WAIT tick scrolls nothing and keeps no carry.
+        val wait = webtoonTick(0.5f, 16_000_000L, 5, 2000, WebtoonAutoStep.WAIT, canScrollForward = false)
+        assertEquals(AutoDecision.WAIT, wait.decision)
+        assertEquals(0, wait.scrollPx)
+        // Cannot scroll further with nothing to wait for (the end card): END.
+        assertEquals(AutoDecision.END, webtoonTick(0f, 16_000_000L, 5, 2000, WebtoonAutoStep.SCROLL, canScrollForward = false).decision)
     }
 }
