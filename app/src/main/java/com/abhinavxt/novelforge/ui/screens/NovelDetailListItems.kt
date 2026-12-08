@@ -62,6 +62,7 @@ internal fun ChapterListItem(
     exportState: com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState,
     isLocalNovel: Boolean,
     isComic: Boolean = false,
+    isRead: Boolean = false,
     canDeleteDownload: Boolean = false,
     onDeleteDownload: () -> Unit = {},
     onClick: () -> Unit,
@@ -109,6 +110,9 @@ internal fun ChapterListItem(
             Text(
                 text = chapter.title,
                 style = MaterialTheme.typography.bodyMedium,
+                // Read chapters recede, so the unread ones stand out.
+                color = if (isRead) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                    else androidx.compose.ui.graphics.Color.Unspecified,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)

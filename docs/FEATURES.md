@@ -519,6 +519,8 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 
 **Deleting one chapter's download** (manga from a source: tap the green downloaded tick). The tick disappears at once and a snackbar offers **Undo** for about 5 seconds; the pages are only deleted when it runs out. Deleting several in a row shows one Undo that restores all of them. Leaving the screen does not cancel the delete.
 
+**Read chapters are dimmed** in the chapter list: every chapter before the one you are in shows its title in a fainter colour, so the unread ones stand out. This applies to books and comics.
+
 Downloading also feeds the rest of the app: downloaded chapters are what full-text search indexes and what the codex scans. More downloads, smarter app.
 
 ### Update checking

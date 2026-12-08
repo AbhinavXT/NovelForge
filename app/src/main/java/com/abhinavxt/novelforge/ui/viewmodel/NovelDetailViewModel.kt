@@ -171,6 +171,10 @@ class NovelDetailViewModel(
     private val _newChapterCount = MutableStateFlow(0)
     val newChapterCount: StateFlow<Int> = _newChapterCount.asStateFlow()
 
+    /** Number of the chapter the saved position is in; lower-numbered chapters count as read. 0 = no progress. */
+    private val _currentChapterNumber = MutableStateFlow(0)
+    val currentChapterNumber: StateFlow<Int> = _currentChapterNumber.asStateFlow()
+
     /** True once the book has saved reading progress; the Read button then says Continue. */
     private val _hasProgress = MutableStateFlow(false)
     val hasProgress: StateFlow<Boolean> = _hasProgress.asStateFlow()
@@ -402,6 +406,7 @@ class NovelDetailViewModel(
                 val progress = repository.getReadingProgress(novelId)
                 if (progress != null) {
                     _currentReadingChapterId.value = progress.currentChapterId
+                    _currentChapterNumber.value = progress.currentChapterNumber
                     _hasProgress.value = true
                     Logger.d("NovelDetailVM", "Reading progress: chapter=${progress.currentChapterId}")
                 }

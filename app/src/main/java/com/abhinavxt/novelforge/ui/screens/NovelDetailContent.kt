@@ -116,6 +116,7 @@ internal fun NovelDetailContent(
     onDeleteChapterDownload: (Chapter) -> Unit = {},
     currentReadingChapterId: String? = null,
     hasProgress: Boolean = false,
+    currentChapterNumber: Int = 0,
     estimatedTimeToFinish: String? = null,
     m4bBuildState: M4BAudiobookBuilder.BuildState = M4BAudiobookBuilder.BuildState.Idle,
     onGenerateM4B: () -> Unit = {},
@@ -649,6 +650,7 @@ internal fun NovelDetailContent(
                             exportState = exportState,
                             isLocalNovel = isLocalNovel,
                             isComic = isComic,
+                            isRead = com.abhinavxt.novelforge.ui.viewmodel.isChapterRead(chapter.number, currentChapterNumber),
                             canDeleteDownload = com.abhinavxt.novelforge.data.manga.isRemoteComic(novel.id, novel.contentType),
                             onDeleteDownload = { onDeleteChapterDownload(chapter) },
                             onClick = {
