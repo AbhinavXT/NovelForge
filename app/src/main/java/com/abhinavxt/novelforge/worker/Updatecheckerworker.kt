@@ -26,6 +26,7 @@ import com.abhinavxt.novelforge.data.effectiveCover
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
@@ -56,6 +57,19 @@ class UpdateCheckerWorker(
 
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val autoDownload = prefs.getBoolean(PREF_AUTO_DOWNLOAD, false)
+            val autoDownloadSettings = AutoDownloadSettings(
+                enabled = autoDownload,
+                include = prefs.getStringSet(PREF_AUTO_DL_INCLUDE, emptySet()).toIdSet(),
+                exclude = prefs.getStringSet(PREF_AUTO_DL_EXCLUDE, emptySet()).toIdSet(),
+                maxPerTitle = prefs.getInt(PREF_AUTO_DL_MAX, 0),
+                unreadLimit = prefs.getInt(PREF_AUTO_DL_UNREAD_LIMIT, 0)
+            )
+            val categoryDao = db.categoryDao()
+            // Unread counts as they were before this run adds chapters.
+            val unreadBefore = if (autoDownload) {
+                chapterDao.getLibraryCounts().first().associate { it.novelId to it.unread }
+            } else emptyMap()
+            val queuedIds = mutableSetOf<String>()
 
             val skipCompleted = prefs.getBoolean(PREF_SKIP_COMPLETED, true)
             val novels = novelsToCheck(
@@ -133,25 +147,18 @@ class UpdateCheckerWorker(
                         updatedNovels.add(Triple(novel.id, novel.title, newChapters.size))
                         Logger.d(TAG, "${novel.title}: ${newChapters.size} new chapters")
 
-                        // Auto-download if enabled
-                        if (autoDownload && novel.contentType == ContentType.MANGA) {
-                            // Pages go through the download queue, which retries and reports like any other download.
-                            app.downloadManager.enqueue(novel.id, novel.title, newChapters)
-                        } else if (autoDownload) {
-                            for (ch in newChapters) {
-                                try {
-                                    kotlinx.coroutines.delay(2000) // Throttle downloads too
-                                    val content = source.getChapterContent(ch.url)
-                                    if (content != null) {
-                                        chapterDao.markChapterDownloaded(
-                                            chapterId = ch.id,
-                                            content = content,
-                                            downloadedAt = System.currentTimeMillis()
-                                        )
-                                    }
-                                } catch (e: Exception) {
-                                    Logger.e(TAG, "Auto-download failed for ${ch.title}", e)
-                                }
+                        // Auto-download: every title goes through the download queue, which honours
+                        // Wi-Fi only, retries and shows progress.
+                        if (autoDownloadSettings.enabled) {
+                            val toQueue = autoDownloadChapters(
+                                autoDownloadSettings,
+                                categoryDao.getCategoryIdsForNovel(novel.id).toSet(),
+                                unreadBefore[novel.id] ?: 0,
+                                newChapters
+                            )
+                            if (toQueue.isNotEmpty()) {
+                                app.downloadManager.enqueue(novel.id, novel.title, toQueue)
+                                queuedIds.add(novel.id)
                             }
                         }
                     } catch (e: Exception) {
@@ -165,7 +172,8 @@ class UpdateCheckerWorker(
                 sendUpdateNotification(
                     updates = updatedNovels.map { it.second to it.third },
                     novelIds = updatedNovels.map { it.first },
-                    autoDownloaded = autoDownload
+                    autoDownloaded = autoDownload,
+                    queuedNovelIds = queuedIds
                 )
 
                 // Store updated novel IDs for badge display in library
@@ -186,7 +194,8 @@ class UpdateCheckerWorker(
     private fun sendUpdateNotification(
         updates: List<Pair<String, Int>>,
         novelIds: List<String>,
-        autoDownloaded: Boolean
+        autoDownloaded: Boolean,
+        queuedNovelIds: Set<String>
     ) {
         createNotificationChannel()
 
@@ -205,10 +214,10 @@ class UpdateCheckerWorker(
             "$totalNew new chapters across ${updates.size} novels"
         }
 
-        val body = if (autoDownloaded) {
-            updates.joinToString("\n") { "${it.first} — ${it.second} queued to download" }
-        } else {
-            updates.joinToString("\n") { "${it.first} — ${it.second} new" }
+        val body = updates.indices.joinToString("\n") { i ->
+            val (name, count) = updates[i]
+            if (autoDownloaded && novelIds[i] in queuedNovelIds) "$name — $count new, queued to download"
+            else "$name — $count new"
         }
 
         // Deep-link: tapping the notification opens the novel detail screen
@@ -263,6 +272,10 @@ class UpdateCheckerWorker(
         const val PREF_INTERVAL_HOURS = "update_checker_interval"
         const val PREF_AUTO_DOWNLOAD = "update_checker_auto_download"
         const val PREF_SKIP_COMPLETED = "update_checker_skip_completed"
+        const val PREF_AUTO_DL_INCLUDE = "auto_dl_include"
+        const val PREF_AUTO_DL_EXCLUDE = "auto_dl_exclude"
+        const val PREF_AUTO_DL_MAX = "auto_dl_max"
+        const val PREF_AUTO_DL_UNREAD_LIMIT = "auto_dl_unread_limit"
         const val PREF_UPDATED_NOVEL_IDS = "updated_novel_ids"
         const val EXTRA_NAVIGATE_NOVEL = "navigate_to_novel"
 
@@ -321,6 +334,8 @@ class UpdateCheckerWorker(
         }
     }
 }
+private fun Set<String>?.toIdSet(): Set<Long> = this?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet()
+
 private val COMPLETED_STATUSES = setOf("completed", "complete", "finished", "ended")
 
 /** True when a source publication status means the series is finished. */
