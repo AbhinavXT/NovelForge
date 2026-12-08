@@ -993,14 +993,14 @@ class NovelDetailViewModel(
 private const val CHARS_PER_WORD = 6L
 
 /**
- * The chapters a "Download next N" press should queue: those after the reading position
- * (from the first chapter when there isn't one) that aren't downloaded, in order.
+ * The chapters a "Download next N" press should queue: the chapter being read and those after it
+ * (from the first chapter when there is no position) that aren't downloaded, in order.
  * A null [count] means all of them.
  */
 internal fun nextUnreadToDownload(chapters: List<Chapter>, currentChapterId: String?, count: Int?): List<Chapter> {
     val after = chapters.firstOrNull { it.id == currentChapterId }?.number
     val unread = chapters
-        .filter { !it.isDownloaded && (after == null || it.number > after) }
+        .filter { !it.isDownloaded && (after == null || it.number >= after) }
         .sortedBy { it.number }
     return if (count == null) unread else unread.take(count)
 }

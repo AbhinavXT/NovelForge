@@ -159,12 +159,12 @@ class DownloadQueueTest {
     }
 
     @Test
-    fun nextUnreadStartsAfterTheReadingPositionAndSkipsDownloaded() {
+    fun nextUnreadStartsAtTheReadingChapterAndSkipsDownloaded() {
         val all = chapters(10).map { if (it.number == 5) it.copy(isDownloaded = true) else it }
-        assertEquals(listOf("c4", "c6", "c7"), nextUnreadToDownload(all, "c3", 3).map { it.id })
+        assertEquals(listOf("c3", "c4", "c6"), nextUnreadToDownload(all, "c3", 3).map { it.id })
         assertEquals(listOf("c1", "c2"), nextUnreadToDownload(all, null, 2).map { it.id })
         assertEquals(5, nextUnreadToDownload(all, "c5", null).size)
-        assertEquals(emptyList<Chapter>(), nextUnreadToDownload(all, "c10", 5))
+        assertEquals(listOf("c10"), nextUnreadToDownload(all, "c10", 5).map { it.id })
     }
 
     /** The upgrade's hand-written table must be exactly what Room builds, or Room refuses the database. */

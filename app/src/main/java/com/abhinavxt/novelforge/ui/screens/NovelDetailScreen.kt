@@ -328,6 +328,16 @@ fun NovelDetailScreen(
                             )
                         }
                         androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            listOf<Pair<String, Int?>>("Download next 5" to 5, "Download next 10" to 10, "Download all unread" to null)
+                                .forEach { (label, count) ->
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text(label) },
+                                        onClick = {
+                                            menuOpen = false
+                                            viewModel.downloadNextUnread(count)
+                                        }
+                                    )
+                                }
                             androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("Delete read chapters") },
                                 onClick = {
