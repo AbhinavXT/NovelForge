@@ -312,12 +312,25 @@ class NovelDetailViewModel(
         enqueueDownload(listOf(chapter))
     }
 
-    /** Frees one downloaded remote comic chapter (pages, rows, flag). */
+    // Deletes wait for an Undo. Their own scope, not viewModelScope: leaving the screen must not cancel them.
+    private val pendingDeletes = PendingDownloadDeletes(
+        scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    ) { chapterId ->
+        com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(appContext).delete(novelId, chapterId)
+    }
+
+    /** Chapters whose download the list should show as gone while the Undo is on offer. */
+    val pendingDownloadDeletes: StateFlow<Set<String>> = pendingDeletes.pending
+
+    /** Hides one downloaded remote comic chapter's download; the delete happens after the Undo window. */
     fun deleteChapterDownload(chapter: Chapter) {
         if (!com.abhinavxt.novelforge.data.manga.isRemoteComic(novelId, (_uiState.value as? NovelDetailUiState.Success)?.novel?.contentType)) return
-        viewModelScope.launch {
-            com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(appContext).delete(novelId, chapter.id)
-        }
+        pendingDeletes.request(chapter.id)
+    }
+
+    /** Brings back every download still waiting out its Undo window. */
+    fun undoDeleteChapterDownloads() {
+        pendingDeletes.undoAll()
     }
 
     /** The next [count] undownloaded chapters after the reading position, or every one when [count] is null. */

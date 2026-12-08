@@ -208,6 +208,19 @@ fun NovelDetailScreen(
         }
     }
 
+    // A deleted download vanishes from the list at once; Undo within the window brings it back.
+    // A change in the count restarts this, which dismisses the old snackbar before the next shows.
+    val pendingDeletes by viewModel.pendingDownloadDeletes.collectAsState()
+    LaunchedEffect(pendingDeletes.size) {
+        if (pendingDeletes.isEmpty()) return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = if (pendingDeletes.size == 1) "Download deleted" else "${pendingDeletes.size} downloads deleted",
+            actionLabel = "Undo",
+            duration = androidx.compose.material3.SnackbarDuration.Indefinite
+        )
+        if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) viewModel.undoDeleteChapterDownloads()
+    }
+
     CoverTheme(coverUrl = (uiState as? NovelDetailUiState.Success)?.novel?.coverUrl) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -317,7 +330,11 @@ fun NovelDetailScreen(
 
                 is NovelDetailUiState.Success -> {
                     NovelDetailContent(
-                        novel = state.novel,
+                        novel = remember(state.novel, pendingDeletes) {
+                            if (pendingDeletes.isEmpty()) state.novel else state.novel.copy(
+                                chapters = state.novel.chapters.map { if (it.id in pendingDeletes) it.copy(isDownloaded = false) else it }
+                            )
+                        },
                         isInLibrary = state.isInLibrary,
                         onSetReadingPosition = { chapter ->
                             viewModel.startReadingFrom(chapter)
