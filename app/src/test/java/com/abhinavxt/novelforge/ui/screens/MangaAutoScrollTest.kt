@@ -3,6 +3,7 @@ package com.abhinavxt.novelforge.ui.screens
 import com.abhinavxt.novelforge.data.manga.PageLoad
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,13 +29,6 @@ class MangaAutoScrollTest {
         // a 2 second hitch counts as 100 ms
         assertEquals(10f, autoScrollAccumulate(0f, 100f, 2_000_000_000L), 0.001f)
         assertEquals(3f, autoScrollAccumulate(3f, 100f, -5L), 0f)
-    }
-
-    @Test fun pausedByTouchBarsOrSheet() {
-        assertFalse(autoScrollPaused(false, false, false))
-        assertTrue(autoScrollPaused(true, false, false))
-        assertTrue(autoScrollPaused(false, true, false))
-        assertTrue(autoScrollPaused(false, false, true))
     }
 
     @Test fun webtoonStepSeparatesLoadingFromFailed() {
@@ -86,5 +80,132 @@ class MangaAutoScrollTest {
         assertEquals(PagedAutoStep.STOP, pagedAutoStep(2, 10, AutoPageState.FAILED))
         assertEquals(PagedAutoStep.END, pagedAutoStep(9, 10, AutoPageState.READY))
         assertEquals(PagedAutoStep.END, pagedAutoStep(9, 10, AutoPageState.FAILED))
+    }
+
+    // ── Pause model ──
+
+    private fun run(vararg events: AutoEvent, from: AutoScrollMachine = AutoScrollMachine()) =
+        events.fold(from) { m, e -> reduceAutoScroll(m, e) }
+
+    @Test fun startedMachineMovesUntilAReasonHolds() {
+        val running = run(AutoEvent.Start)
+        assertTrue(running.active)
+        for (e in listOf(AutoEvent.BarsShown, AutoEvent.SheetOpened, AutoEvent.Touch(true), AutoEvent.LifecyclePaused)) {
+            val held = run(e, from = running)
+            assertFalse("$e", held.active)
+            assertTrue("$e keeps running", held.running)
+            assertTrue(held.paused)
+        }
+    }
+
+    @Test fun eachReasonReleasesOnItsOwnAndAllMustClear() {
+        val m = run(AutoEvent.Start, AutoEvent.BarsShown, AutoEvent.Touch(true))
+        assertFalse(run(AutoEvent.BarsHidden, from = m).active)
+        assertTrue(run(AutoEvent.BarsHidden, AutoEvent.Touch(false), from = m).active)
+        assertTrue(run(AutoEvent.LifecyclePaused, AutoEvent.LifecycleResumed).let { !it.running })
+        assertTrue(run(AutoEvent.Start, AutoEvent.LifecyclePaused, AutoEvent.LifecycleResumed).active)
+    }
+
+    @Test fun pageMenuStopsAndOffMachineNeverMoves() {
+        val m = run(AutoEvent.Start, AutoEvent.PageMenuOpened)
+        assertFalse(m.running)
+        assertFalse(run(AutoEvent.BarsHidden, AutoEvent.PageMenuClosed, from = m).active)
+        assertFalse(run(AutoEvent.BarsHidden).active)
+    }
+
+    @Test fun closingSettingsSheetHidesBarsAndResumesAfterTheDelay() {
+        val m = run(AutoEvent.Start, AutoEvent.BarsShown, AutoEvent.SheetOpened)
+        val closed = run(AutoEvent.SheetClosed(resume = true, nowMs = 1_000L), from = m)
+        assertTrue(closed.running)
+        assertFalse(PauseReason.BARS in closed.reasons)
+        assertFalse(closed.active)
+        assertEquals(1_000L + AUTO_RESUME_DELAY_MS, closed.resumeAtMs)
+        assertFalse(run(AutoEvent.Tick(1_000L + AUTO_RESUME_DELAY_MS - 1), from = closed).active)
+        assertTrue(run(AutoEvent.Tick(1_000L + AUTO_RESUME_DELAY_MS), from = closed).active)
+    }
+
+    @Test fun closingASheetWithoutResumeJustReleasesIt() {
+        val m = run(AutoEvent.Start, AutoEvent.BarsShown, AutoEvent.SheetOpened)
+        val closed = run(AutoEvent.SheetClosed(resume = false, nowMs = 0L), from = m)
+        assertEquals(setOf(PauseReason.BARS), closed.reasons)
+        assertNull(closed.resumeAtMs)
+        // Settings closed while off: nothing starts.
+        assertFalse(run(AutoEvent.SheetOpened, AutoEvent.SheetClosed(true, 0L)).running)
+    }
+
+    @Test fun configChangeKeepsRunningButBackgroundingStops() {
+        val m = run(AutoEvent.Start)
+        assertTrue(run(AutoEvent.Stopped(changingConfigurations = true), from = m).running)
+        assertFalse(run(AutoEvent.Stopped(changingConfigurations = false), from = m).running)
+    }
+
+    @Test fun readerLeftClearsReasonsButKeepsRunning() {
+        val m = run(AutoEvent.Start, AutoEvent.BarsShown, AutoEvent.Touch(true), AutoEvent.ReaderLeft)
+        assertTrue(m.running)
+        assertTrue(m.reasons.isEmpty())
+    }
+
+    @Test fun buttonStateIsStartResumeOrStop() {
+        assertEquals(AutoButtonState.START, autoButtonState(AutoScrollMachine()))
+        assertEquals(AutoButtonState.RESUME, autoButtonState(run(AutoEvent.Start, AutoEvent.BarsShown)))
+        assertEquals(AutoButtonState.STOP, autoButtonState(run(AutoEvent.Start)))
+        assertEquals(AutoButtonState.START, autoButtonState(run(AutoEvent.Start, AutoEvent.Stop)))
+    }
+
+    // ── Ticks ──
+
+    @Test fun pagedElapsedIsKeptAcrossAPause() {
+        // 3 s of dwell at level 4 (8 s), a pause, then the next ticks carry on from 3 s.
+        var elapsed = 0L
+        repeat(30) { elapsed = pagedTick(elapsed, 100, false, 4, PagedAutoStep.TURN).elapsedMs }
+        assertEquals(3_000L, elapsed)
+        val resumed = pagedTick(elapsed, 100, false, 4, PagedAutoStep.TURN)
+        assertEquals(3_100L, resumed.elapsedMs)
+        assertEquals(AutoDecision.CONTINUE, resumed.decision)
+    }
+
+    @Test fun pagedTurnsOnceTheIntervalHasPassed() {
+        val interval = autoScrollPageIntervalMs(4)
+        assertEquals(AutoDecision.CONTINUE, pagedTick(interval - 200, 100, false, 4, PagedAutoStep.TURN).decision)
+        assertEquals(AutoDecision.TURN, pagedTick(interval - 100, 100, false, 4, PagedAutoStep.TURN).decision)
+        assertEquals(AutoDecision.WAIT, pagedTick(interval, 100, false, 4, PagedAutoStep.WAIT).decision)
+        assertEquals(AutoDecision.END, pagedTick(interval, 100, false, 4, PagedAutoStep.END).decision)
+        assertEquals(AutoDecision.STOP, pagedTick(interval, 100, false, 4, PagedAutoStep.STOP).decision)
+    }
+
+    @Test fun pagedKeepsTurningAfterAnInterruptedTurn() {
+        val interval = autoScrollPageIntervalMs(4)
+        val first = pagedTick(interval - 100, 100, false, 4, PagedAutoStep.TURN)
+        assertEquals(AutoDecision.TURN, first.decision)
+        // The turn was cancelled and the page did not change: the clock is still full, so the next tick turns again.
+        val again = pagedTick(first.elapsedMs, 100, false, 4, PagedAutoStep.TURN)
+        assertEquals(AutoDecision.TURN, again.decision)
+        assertEquals(interval, again.elapsedMs)
+    }
+
+    @Test fun pagedHoldsWhileATallPageScrolls() {
+        assertEquals(0L, pagedTick(5_000L, 100, true, 4, PagedAutoStep.TURN).elapsedMs)
+    }
+
+    @Test fun webtoonTickAccumulatesWholePixelsAndCarriesTheRest() {
+        val t = webtoonTick(0.5f, 16_666_667L, 4, 2000, WebtoonAutoStep.SCROLL, true)
+        assertEquals(AutoDecision.CONTINUE, t.decision)
+        // 200 px/s over one 60 Hz frame is 3.33 px, plus the 0.5 carried
+        assertEquals(3, t.scrollPx)
+        assertEquals(0.83f, t.carry, 0.01f)
+    }
+
+    @Test fun webtoonTickDecisionsAtTheEdges() {
+        assertEquals(AutoDecision.STOP, webtoonTick(1f, 1_000_000L, 4, 2000, WebtoonAutoStep.STOP, true).decision)
+        assertEquals(AutoDecision.WAIT, webtoonTick(1f, 1_000_000L, 4, 2000, WebtoonAutoStep.WAIT, true).decision)
+        assertEquals(0f, webtoonTick(1f, 1_000_000L, 4, 2000, WebtoonAutoStep.WAIT, true).carry, 0f)
+        assertEquals(AutoDecision.END, webtoonTick(1f, 1_000_000L, 4, 2000, WebtoonAutoStep.SCROLL, false).decision)
+        // a failed page wins over reaching the end
+        assertEquals(AutoDecision.STOP, webtoonTick(0f, 1L, 4, 2000, WebtoonAutoStep.STOP, false).decision)
+    }
+
+    @Test fun captionsFollowMode() {
+        assertEquals("8 s per page", autoScrollCaption(4, paged = true))
+        assertEquals("\u2248 1 screen / 10 s", autoScrollCaption(4, paged = false))
     }
 }

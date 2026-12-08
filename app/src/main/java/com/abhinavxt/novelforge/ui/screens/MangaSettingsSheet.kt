@@ -32,6 +32,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.novelforge.data.manga.BRIGHTNESS_MAX
 import com.abhinavxt.novelforge.data.manga.BRIGHTNESS_MIN
@@ -59,7 +61,13 @@ fun MangaSettingsSheet(
     onSetMode: (MangaReaderMode, Boolean) -> Unit,
     onSpreadOptions: (rtl: Boolean?, coverAlone: Boolean?, shift: Boolean?) -> Unit,
     onOrientation: (MangaOrientation) -> Unit,
-    onView: (MangaViewSettings) -> Unit
+    onView: (MangaViewSettings) -> Unit,
+    autoRunning: Boolean,
+    autoLevel: Int,
+    autoAdvance: Boolean,
+    onAutoRunning: (Boolean) -> Unit,
+    onAutoLevel: (Int) -> Unit,
+    onAutoAdvance: (Boolean) -> Unit
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Reading", "Navigation", "Display")
@@ -70,6 +78,11 @@ fun MangaSettingsSheet(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             when (tab) {
                 0 -> {
+                    AutoScrollSection(
+                        paged = state.mode != MangaReaderMode.WEBTOON,
+                        running = autoRunning, level = autoLevel, advance = autoAdvance,
+                        onRunning = onAutoRunning, onLevel = onAutoLevel, onAdvance = onAutoAdvance
+                    )
                     ReadingMode(state, onSetMode, onSpreadOptions)
                     Label("Rotation (this series)")
                     Choices(MangaOrientation.entries, orientation, onOrientation) {
@@ -140,6 +153,33 @@ fun MangaSettingsSheet(
             }
         }
     }
+}
+
+/** Auto-scroll switch, speed and next-chapter switch. Turning it on starts when the sheet closes. */
+@Composable
+private fun AutoScrollSection(
+    paged: Boolean,
+    running: Boolean,
+    level: Int,
+    advance: Boolean,
+    onRunning: (Boolean) -> Unit,
+    onLevel: (Int) -> Unit,
+    onAdvance: (Boolean) -> Unit
+) {
+    Label("Auto-scroll")
+    SheetSwitch("Auto-scroll", running, onRunning)
+    // Local value while dragging so preferences are written once, on release.
+    var drag by remember(level) { mutableFloatStateOf(level.toFloat()) }
+    Slider(
+        value = drag,
+        onValueChange = { drag = it },
+        onValueChangeFinished = { onLevel(drag.roundToInt()) },
+        valueRange = AUTO_SCROLL_MIN_LEVEL.toFloat()..AUTO_SCROLL_MAX_LEVEL.toFloat(),
+        steps = AUTO_SCROLL_MAX_LEVEL - AUTO_SCROLL_MIN_LEVEL - 1,
+        modifier = Modifier.semantics { stateDescription = "Speed ${drag.roundToInt()} of $AUTO_SCROLL_MAX_LEVEL" }
+    )
+    Text("Speed ${drag.roundToInt()}: ${autoScrollCaption(drag.roundToInt(), paged)}", style = MaterialTheme.typography.bodySmall)
+    SheetSwitch("Continue into next chapter", advance, onAdvance)
 }
 
 @Composable

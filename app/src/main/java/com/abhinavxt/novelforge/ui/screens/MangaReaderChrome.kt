@@ -21,17 +21,18 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -112,9 +113,9 @@ internal fun BoxScope.MangaReaderChrome(
     onReadingMode: () -> Unit,
     onFullscreen: () -> Unit,
     onSettings: () -> Unit,
-    autoScrollRunning: Boolean = false,
+    autoButton: AutoButtonState = AutoButtonState.START,
     onAutoScroll: (() -> Unit)? = null,
-    autoScrollPanel: @Composable () -> Unit = {}
+    onAutoStop: () -> Unit = {}
 ) {
     val barColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
     val content = MaterialTheme.colorScheme.onSurface
@@ -124,8 +125,9 @@ internal fun BoxScope.MangaReaderChrome(
         exit = slideOutVertically { -it } + fadeOut(),
         modifier = Modifier.align(Alignment.TopCenter)
     ) {
+        Column(Modifier.fillMaxWidth().background(barColor).statusBarsPadding()) {
         Row(
-            Modifier.fillMaxWidth().background(barColor).statusBarsPadding().padding(horizontal = 4.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
@@ -143,8 +145,12 @@ internal fun BoxScope.MangaReaderChrome(
             if (onAutoScroll != null) {
                 IconButton(onClick = onAutoScroll) {
                     Icon(
-                        if (autoScrollRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (autoScrollRunning) "Stop auto-scroll" else "Start auto-scroll",
+                        if (autoButton == AutoButtonState.STOP) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                        contentDescription = when (autoButton) {
+                            AutoButtonState.START -> "Start auto-scroll"
+                            AutoButtonState.RESUME -> "Resume auto-scroll"
+                            AutoButtonState.STOP -> "Stop auto-scroll"
+                        },
                         tint = content
                     )
                 }
@@ -152,6 +158,13 @@ internal fun BoxScope.MangaReaderChrome(
             IconButton(onClick = onChapters) {
                 Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Chapters", tint = content)
             }
+        }
+        if (autoButton == AutoButtonState.RESUME) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Text("Auto-scroll paused", color = content.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = onAutoStop) { Text("Stop") }
+            }
+        }
         }
     }
     AnimatedVisibility(
@@ -188,7 +201,6 @@ internal fun BoxScope.MangaReaderChrome(
                     }
                 }
             }
-            autoScrollPanel()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 IconButton(onClick = onReadingMode) {
                     Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Reading mode", tint = content)
@@ -230,6 +242,19 @@ internal fun BoxScope.MangaMenuHint(visible: Boolean) {
     ) {
         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)) {
             Text("Tap the centre for the menu", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+/** Pill at the top while auto-scroll waits for the next page and the bars are hidden. */
+@Composable
+internal fun BoxScope.MangaWaitingPill(visible: Boolean) {
+    AnimatedVisibility(
+        visible = visible, enter = fadeIn(), exit = fadeOut(),
+        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp)
+    ) {
+        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)) {
+            Text("Waiting for page\u2026", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
         }
     }
 }

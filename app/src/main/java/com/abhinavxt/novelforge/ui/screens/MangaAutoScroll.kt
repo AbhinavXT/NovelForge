@@ -2,34 +2,23 @@ package com.abhinavxt.novelforge.ui.screens
 
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.MaterialTheme
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
+import com.abhinavxt.novelforge.util.Logger
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.stateDescription
 import com.abhinavxt.novelforge.data.manga.PageLoad
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -54,10 +43,6 @@ internal fun autoScrollPageIntervalMs(level: Int): Long =
 /** Pixels to carry after a frame: [carry] plus the drift for [dtNanos], with one long frame (a hitch) capped at 100 ms. */
 internal fun autoScrollAccumulate(carry: Float, pxPerSecond: Float, dtNanos: Long): Float =
     carry + pxPerSecond * (dtNanos.coerceIn(0L, 100_000_000L) / 1_000_000_000f)
-
-/** Auto-scroll stands still while the user touches the page or any bar or sheet is open. */
-internal fun autoScrollPaused(touching: Boolean, barsVisible: Boolean, sheetOpen: Boolean): Boolean =
-    touching || barsVisible || sheetOpen
 
 /** What auto-scroll needs to know about a page: usable, still on its way, or given up. */
 internal enum class AutoPageState { READY, LOADING, FAILED }
@@ -110,36 +95,169 @@ internal fun autoEndAction(advance: Boolean, hasNext: Boolean, chapterEmpty: Boo
 /** True once a pointer has travelled past [slop]: a drag, not a tap. */
 internal fun touchIsDrag(dx: Float, dy: Float, slop: Float): Boolean = dx * dx + dy * dy > slop * slop
 
+// ── Pause model (pure, unit-tested) ────────────────────────────────────
+
+/** Why auto-scroll is standing still while it is on. Several can hold at once; it moves only when none does. */
+internal enum class PauseReason { BARS, SHEET, TOUCH, PAGE_MENU, LIFECYCLE }
+
+/** Pause between closing the settings sheet and the first movement, so the sheet is gone before the page drifts. */
+internal const val AUTO_RESUME_DELAY_MS = 600L
+
+/** [running] is the user's intent; [reasons] are what currently holds it still; [resumeAtMs] is a pending post-sheet delay. */
+internal data class AutoScrollMachine(
+    val running: Boolean = false,
+    val reasons: Set<PauseReason> = emptySet(),
+    val resumeAtMs: Long? = null
+) {
+    val active: Boolean get() = running && reasons.isEmpty() && resumeAtMs == null
+    val paused: Boolean get() = running && !active
+}
+
+internal sealed interface AutoEvent {
+    data object Start : AutoEvent
+    data object Stop : AutoEvent
+    data object BarsShown : AutoEvent
+    data object BarsHidden : AutoEvent
+    data object SheetOpened : AutoEvent
+    /** [resume] is true for the settings sheet: bars go away and movement restarts after [AUTO_RESUME_DELAY_MS]. */
+    data class SheetClosed(val resume: Boolean, val nowMs: Long) : AutoEvent
+    data class Touch(val down: Boolean) : AutoEvent
+    data object PageMenuOpened : AutoEvent
+    data object PageMenuClosed : AutoEvent
+    data object LifecyclePaused : AutoEvent
+    data object LifecycleResumed : AutoEvent
+    /** ON_STOP: a configuration change (rotation) keeps running, real backgrounding stops. */
+    data class Stopped(val changingConfigurations: Boolean) : AutoEvent
+    data class Tick(val nowMs: Long) : AutoEvent
+    /** The reader that raised the reasons is gone; its reasons go with it, the run flag stays. */
+    data object ReaderLeft : AutoEvent
+}
+
+internal fun reduceAutoScroll(m: AutoScrollMachine, e: AutoEvent): AutoScrollMachine = when (e) {
+    AutoEvent.Start -> m.copy(running = true, resumeAtMs = null)
+    AutoEvent.Stop -> m.copy(running = false, resumeAtMs = null)
+    AutoEvent.BarsShown -> m.copy(reasons = m.reasons + PauseReason.BARS)
+    AutoEvent.BarsHidden -> m.copy(reasons = m.reasons - PauseReason.BARS)
+    AutoEvent.SheetOpened -> m.copy(reasons = m.reasons + PauseReason.SHEET, resumeAtMs = null)
+    is AutoEvent.SheetClosed ->
+        if (e.resume && m.running) m.copy(reasons = m.reasons - PauseReason.SHEET - PauseReason.BARS, resumeAtMs = e.nowMs + AUTO_RESUME_DELAY_MS)
+        else m.copy(reasons = m.reasons - PauseReason.SHEET)
+    is AutoEvent.Touch -> m.copy(reasons = if (e.down) m.reasons + PauseReason.TOUCH else m.reasons - PauseReason.TOUCH)
+    AutoEvent.PageMenuOpened -> m.copy(running = false, reasons = m.reasons + PauseReason.PAGE_MENU, resumeAtMs = null)
+    AutoEvent.PageMenuClosed -> m.copy(reasons = m.reasons - PauseReason.PAGE_MENU)
+    AutoEvent.LifecyclePaused -> m.copy(reasons = m.reasons + PauseReason.LIFECYCLE)
+    AutoEvent.LifecycleResumed -> m.copy(reasons = m.reasons - PauseReason.LIFECYCLE)
+    is AutoEvent.Stopped -> if (e.changingConfigurations) m else m.copy(running = false, resumeAtMs = null)
+    is AutoEvent.Tick -> if (m.resumeAtMs != null && e.nowMs >= m.resumeAtMs) m.copy(resumeAtMs = null) else m
+    AutoEvent.ReaderLeft -> m.copy(reasons = emptySet(), resumeAtMs = null)
+}
+
+/** Top-bar button: Start when off, Resume when on but held still (tap hides the bars), Stop while moving. */
+internal enum class AutoButtonState { START, RESUME, STOP }
+
+internal fun autoButtonState(m: AutoScrollMachine): AutoButtonState = when {
+    !m.running -> AutoButtonState.START
+    m.paused -> AutoButtonState.RESUME
+    else -> AutoButtonState.STOP
+}
+
+/** What a tick of either driver asks its caller to do. */
+internal enum class AutoDecision { CONTINUE, WAIT, TURN, END, STOP }
+
+internal data class WebtoonTick(val scrollPx: Int, val carry: Float, val decision: AutoDecision)
+
+/** One webtoon frame: the whole pixels to scroll now, the fraction to carry, and what to do at the edges. */
+internal fun webtoonTick(
+    carry: Float, dtNanos: Long, level: Int, viewportHeightPx: Int, step: WebtoonAutoStep, canScrollForward: Boolean
+): WebtoonTick = when {
+    step == WebtoonAutoStep.STOP -> WebtoonTick(0, 0f, AutoDecision.STOP)
+    step == WebtoonAutoStep.WAIT -> WebtoonTick(0, 0f, AutoDecision.WAIT)
+    !canScrollForward -> WebtoonTick(0, 0f, AutoDecision.END)
+    else -> {
+        val total = autoScrollAccumulate(carry, autoScrollPxPerSecond(level, viewportHeightPx), dtNanos)
+        val whole = total.toInt()
+        WebtoonTick(whole, total - whole, AutoDecision.CONTINUE)
+    }
+}
+
+internal data class PagedTick(val elapsedMs: Long, val decision: AutoDecision)
+
+/**
+ * One paged timer step. The dwell time is kept by the caller per page, so a pause does not restart it; it is not reset
+ * by a turn either (the page change does that), so a turn that was interrupted is simply tried again.
+ */
+internal fun pagedTick(elapsedMs: Long, dtMs: Long, tallBusy: Boolean, level: Int, step: PagedAutoStep): PagedTick {
+    val interval = autoScrollPageIntervalMs(level)
+    val elapsed = autoDwellElapsed(elapsedMs, tallBusy, dtMs).coerceAtMost(interval)
+    if (elapsed < interval) return PagedTick(elapsed, AutoDecision.CONTINUE)
+    val decision = when (step) {
+        PagedAutoStep.WAIT -> AutoDecision.WAIT
+        PagedAutoStep.TURN -> AutoDecision.TURN
+        PagedAutoStep.END -> AutoDecision.END
+        PagedAutoStep.STOP -> AutoDecision.STOP
+    }
+    return PagedTick(elapsed, decision)
+}
+
+/** Caption under the speed slider. */
+internal fun autoScrollCaption(level: Int, paged: Boolean): String =
+    if (paged) "${autoScrollPageIntervalMs(level) / 1000} s per page"
+    else "≈ 1 screen / ${(40f / level.coerceIn(AUTO_SCROLL_MIN_LEVEL, AUTO_SCROLL_MAX_LEVEL)).roundToInt()} s"
+
 // ── State ──────────────────────────────────────────────────────────────
 
-/** Auto-scroll settings and run flag. Lives above the per-chapter reader so it survives a chapter change. */
+/** Auto-scroll settings and run state. Lives above the per-chapter reader so it survives a chapter change. */
 internal class MangaAutoScrollState(
     level: Int,
     advance: Boolean,
     private val saveLevel: (Int) -> Unit,
-    private val saveAdvance: (Boolean) -> Unit
+    private val saveAdvance: (Boolean) -> Unit,
+    running: Boolean = false
 ) {
-    var running by mutableStateOf(false)
+    var machine by mutableStateOf(AutoScrollMachine(running = running))
+        private set
+    val running: Boolean get() = machine.running
+    val active: Boolean get() = machine.active
     var level by mutableStateOf(level)
         private set
     var advance by mutableStateOf(advance)
         private set
     /** True while the current tall fit-width page is still scrolling; the paged timer waits for it. */
     var tallBusy by mutableStateOf(false)
+    /** True while the drivers wait for the next page to load; the screen shows a pill. */
+    var waiting by mutableStateOf(false)
     /** Consecutive empty chapters entered by auto-advance. */
     var emptyHops = 0
+    /** A fresh Start waits a moment before the first movement; a resume does not. */
+    var startDelayPending = false
+    /** Paged dwell time on [dwellPage]; kept here so a pause or a rebuilt effect does not restart the interval. */
+    var dwellPage = -1
+    var dwellMs = 0L
     /** A short message for the screen to show once (auto-scroll stopped on a failed page). */
     var notice by mutableStateOf<String?>(null)
 
-    fun stopWith(message: String) { running = false; notice = message }
+    fun dispatch(event: AutoEvent) {
+        val before = machine
+        val after = reduceAutoScroll(before, event)
+        if (after == before) return
+        machine = after
+        if (after.running != before.running || after.active != before.active) {
+            Logger.d("MangaAuto", "$event -> running=${after.running} active=${after.active} reasons=${after.reasons} resumeAt=${after.resumeAtMs}")
+        }
+    }
+
+    fun start() { startDelayPending = true; dispatch(AutoEvent.Start) }
+    fun stop() { dispatch(AutoEvent.Stop); waiting = false }
+    fun stopWith(message: String) { stop(); notice = message }
 
     fun changeLevel(v: Int) { level = v.coerceIn(AUTO_SCROLL_MIN_LEVEL, AUTO_SCROLL_MAX_LEVEL); saveLevel(level) }
     fun changeAdvance(v: Boolean) { advance = v; saveAdvance(v) }
 }
 
-// ── Effects and UI ─────────────────────────────────────────────────────
+// ── Effects ────────────────────────────────────────────────────────────
 
 private const val START_DELAY_MS = 1500L
+private const val PAGED_TICK_MS = 100L
 private const val PAGE_FAILED_NOTICE = "Auto-scroll stopped: a page failed to load"
 
 /** Reports whether a finger is dragging inside (a tap or a still press is not), without consuming anything. */
@@ -158,46 +276,61 @@ internal fun Modifier.trackTouch(onTouch: (Boolean) -> Unit): Modifier = pointer
     }
 }
 
-/** Frame-by-frame drift of the webtoon list; calls [onEnd] when the list can scroll no further. */
+/** Clears the post-sheet delay once it is due. */
+@Composable
+internal fun AutoScrollResumeEffect(auto: MangaAutoScrollState) {
+    val resumeAt = auto.machine.resumeAtMs
+    LaunchedEffect(resumeAt) {
+        if (resumeAt == null) return@LaunchedEffect
+        delay((resumeAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        auto.dispatch(AutoEvent.Tick(SystemClock.elapsedRealtime()))
+    }
+}
+
+/** Frame-by-frame drift of the webtoon list; calls [onEnd] when the list can scroll no further. Runs for as long as it is active. */
 @Composable
 internal fun WebtoonAutoScroll(
     auto: MangaAutoScrollState,
-    paused: Boolean,
     listState: LazyListState,
     viewportHeightPx: Int,
     itemState: (Int) -> AutoPageState,
     onEnd: () -> Unit
 ) {
-    val active = auto.running && !paused
-    val level by rememberUpdatedState(auto.level)
+    val active = auto.active
+    val height by rememberUpdatedState(viewportHeightPx)
     val pageState by rememberUpdatedState(itemState)
     val end by rememberUpdatedState(onEnd)
-    LaunchedEffect(active, viewportHeightPx) {
+    LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
-        delay(START_DELAY_MS)
-        var last = withFrameNanos { it }
-        var carry = 0f
-        while (true) {
-            val now = withFrameNanos { it }
-            val dt = now - last
-            last = now
-            val info = listState.layoutInfo
-            val tail = info.visibleItemsInfo.lastOrNull()
-            if (tail != null) {
-                when (webtoonAutoStep(pageState(tail.index), pageState(tail.index + 1), tail.offset + tail.size <= info.viewportEndOffset)) {
-                    WebtoonAutoStep.STOP -> { auto.stopWith(PAGE_FAILED_NOTICE); return@LaunchedEffect }
-                    WebtoonAutoStep.WAIT -> { delay(200); last = withFrameNanos { it }; carry = 0f; continue }
-                    WebtoonAutoStep.SCROLL -> {}
+        try {
+            if (auto.startDelayPending) { delay(START_DELAY_MS); auto.startDelayPending = false }
+            var last = withFrameNanos { it }
+            var carry = 0f
+            while (true) {
+                val now = withFrameNanos { it }
+                val dt = now - last
+                last = now
+                if (listState.isScrollInProgress) continue
+                val info = listState.layoutInfo
+                val tail = info.visibleItemsInfo.lastOrNull()
+                val step = if (tail == null) WebtoonAutoStep.SCROLL
+                else webtoonAutoStep(pageState(tail.index), pageState(tail.index + 1), tail.offset + tail.size <= info.viewportEndOffset)
+                val tick = webtoonTick(carry, dt, auto.level, height, step, listState.canScrollForward)
+                carry = tick.carry
+                auto.waiting = tick.decision == AutoDecision.WAIT
+                when (tick.decision) {
+                    AutoDecision.STOP -> { auto.stopWith(PAGE_FAILED_NOTICE); return@LaunchedEffect }
+                    AutoDecision.WAIT -> { delay(200); last = withFrameNanos { it } }
+                    AutoDecision.END -> {
+                        end()
+                        // Still active means the end handler did nothing (no next chapter ready yet): look again shortly.
+                        delay(1000); last = withFrameNanos { it }
+                    }
+                    else -> if (tick.scrollPx >= 1) scrollOrYield(listState, tick.scrollPx.toFloat())
                 }
             }
-            if (listState.isScrollInProgress) continue
-            if (!listState.canScrollForward) { end(); return@LaunchedEffect }
-            carry = autoScrollAccumulate(carry, autoScrollPxPerSecond(level, viewportHeightPx), dt)
-            val whole = carry.toInt()
-            if (whole >= 1) {
-                carry -= whole
-                scrollOrYield(listState, whole.toFloat())
-            }
+        } finally {
+            auto.waiting = false
         }
     }
 }
@@ -211,35 +344,40 @@ private suspend fun scrollOrYield(state: ScrollableState, px: Float) {
 @Composable
 internal fun PagedAutoScroll(
     auto: MangaAutoScrollState,
-    paused: Boolean,
     pagerState: PagerState,
     pageTotal: Int,
     pageState: (Int) -> AutoPageState,
     onEnd: () -> Unit
 ) {
-    val active = auto.running && !paused
-    val level by rememberUpdatedState(auto.level)
+    val active = auto.active
+    val total by rememberUpdatedState(pageTotal)
     val stateOf by rememberUpdatedState(pageState)
     val end by rememberUpdatedState(onEnd)
-    // Keyed on the settled page, not the moving one: a turn flips currentPage mid-animation, and relaunching then
-    // would cancel the animation and leave the pager between two pages.
-    LaunchedEffect(active, pagerState.settledPage, pageTotal) {
+    // Keyed on `active` only; the dwell clock lives in [auto], keyed by the settled page (a turn flips currentPage
+    // mid-animation, so the settled one is the page the reader is actually on).
+    LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
-        var elapsed = 0L
-        while (elapsed < autoScrollPageIntervalMs(level)) { delay(100); elapsed = autoDwellElapsed(elapsed, auto.tallBusy, 100) }
-        while (true) {
-            val page = pagerState.settledPage
-            when (pagedAutoStep(page, pageTotal, stateOf(page + 1))) {
-                PagedAutoStep.WAIT -> delay(250)
-                PagedAutoStep.END -> { end(); return@LaunchedEffect }
-                PagedAutoStep.STOP -> { auto.stopWith(PAGE_FAILED_NOTICE); return@LaunchedEffect }
-                PagedAutoStep.TURN -> {
-                    // Let a started turn finish even if auto-scroll is paused meanwhile; a user drag still preempts it.
-                    try { withContext(NonCancellable) { pagerState.animateScrollToPage(page + 1) } }
-                    catch (e: CancellationException) { currentCoroutineContext().ensureActive() }
-                    return@LaunchedEffect
+        try {
+            while (true) {
+                delay(PAGED_TICK_MS)
+                val page = pagerState.settledPage
+                if (auto.dwellPage != page) { auto.dwellPage = page; auto.dwellMs = 0L }
+                val tick = pagedTick(auto.dwellMs, PAGED_TICK_MS, auto.tallBusy, auto.level, pagedAutoStep(page, total, stateOf(page + 1)))
+                auto.dwellMs = tick.elapsedMs
+                auto.waiting = tick.decision == AutoDecision.WAIT
+                when (tick.decision) {
+                    AutoDecision.TURN -> {
+                        // Let a started turn finish even if auto-scroll is paused meanwhile; a user drag still preempts it.
+                        try { withContext(NonCancellable) { pagerState.animateScrollToPage(page + 1) } }
+                        catch (e: CancellationException) { currentCoroutineContext().ensureActive() }
+                    }
+                    AutoDecision.END -> { end(); delay(1000) }
+                    AutoDecision.STOP -> { auto.stopWith(PAGE_FAILED_NOTICE); return@LaunchedEffect }
+                    else -> {}
                 }
             }
+        } finally {
+            auto.waiting = false
         }
     }
 }
@@ -247,12 +385,13 @@ internal fun PagedAutoScroll(
 /** Scrolls a tall fit-width page through before the pager timer is allowed to turn it. */
 @Composable
 internal fun TallPageAutoScroll(auto: MangaAutoScrollState, active: Boolean, scrollState: androidx.compose.foundation.ScrollState, viewportHeightPx: Int) {
-    val level by rememberUpdatedState(auto.level)
-    LaunchedEffect(active, viewportHeightPx) {
+    val height by rememberUpdatedState(viewportHeightPx)
+    LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
         auto.tallBusy = true
         try {
-            delay(START_DELAY_MS)
+            // Wait before the first movement on a page, not again on every resume part-way down.
+            if (scrollState.value == 0) delay(START_DELAY_MS)
             var last = withFrameNanos { it }
             var carry = 0f
             while (scrollState.value < scrollState.maxValue) {
@@ -260,38 +399,12 @@ internal fun TallPageAutoScroll(auto: MangaAutoScrollState, active: Boolean, scr
                 val dt = now - last
                 last = now
                 if (scrollState.isScrollInProgress) continue
-                carry = autoScrollAccumulate(carry, autoScrollPxPerSecond(level, viewportHeightPx), dt)
+                carry = autoScrollAccumulate(carry, autoScrollPxPerSecond(auto.level, height), dt)
                 val whole = carry.toInt()
                 if (whole >= 1) { carry -= whole; scrollOrYield(scrollState, whole.toFloat()) }
             }
         } finally {
             auto.tallBusy = false
         }
-    }
-}
-
-/** Speed slider and next-chapter switch, shown in the bottom bar. */
-@Composable
-internal fun MangaAutoScrollPanel(auto: MangaAutoScrollState) {
-    val content = MaterialTheme.colorScheme.onSurface
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text("Auto-scroll", color = content, style = MaterialTheme.typography.labelMedium)
-        Slider(
-            value = auto.level.toFloat(),
-            onValueChange = { auto.changeLevel(it.roundToInt()) },
-            valueRange = AUTO_SCROLL_MIN_LEVEL.toFloat()..AUTO_SCROLL_MAX_LEVEL.toFloat(),
-            steps = AUTO_SCROLL_MAX_LEVEL - AUTO_SCROLL_MIN_LEVEL - 1,
-            modifier = Modifier.weight(1f).semantics { stateDescription = "Speed ${auto.level} of $AUTO_SCROLL_MAX_LEVEL" }
-        )
-        Text("Next ch.", color = content, style = MaterialTheme.typography.labelMedium)
-        Switch(
-            checked = auto.advance,
-            onCheckedChange = { auto.changeAdvance(it) },
-            modifier = Modifier.semantics { contentDescription = "Continue into the next chapter" }
-        )
     }
 }
