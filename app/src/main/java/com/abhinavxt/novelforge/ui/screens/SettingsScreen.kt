@@ -567,88 +567,7 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // ── Automatic backups (Phase 7) ──────────────────────
-            // UI state mirrors AutoBackupWorker's prefs; the worker
-            // companion owns persistence AND (re)scheduling.
-            var autoBackupEnabled by remember {
-                mutableStateOf(AutoBackupWorker.isEnabled(context))
-            }
-            var autoBackupFolder by remember {
-                mutableStateOf(AutoBackupWorker.getFolderUri(context))
-            }
-            val folderPickerLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.OpenDocumentTree()
-            ) { uri ->
-                if (uri != null) {
-                    // Persist access across reboots — without this the
-                    // worker loses the folder after the device restarts
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                    )
-                    AutoBackupWorker.setFolderUri(context, uri.toString())
-                    autoBackupFolder = uri.toString()
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                )
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Automatic daily backups",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = if (autoBackupFolder != null) {
-                                    val last = AutoBackupWorker.getLastBackupTime(context)
-                                    if (last > 0L) {
-                                        "Keeps the 5 newest · last: " +
-                                                android.text.format.DateUtils.getRelativeTimeSpanString(last)
-                                    } else {
-                                        "Keeps the 5 newest backups"
-                                    }
-                                } else {
-                                    "Choose a folder to enable"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = autoBackupEnabled,
-                            onCheckedChange = { checked ->
-                                if (checked && autoBackupFolder == null) {
-                                    // Need a destination first
-                                    folderPickerLauncher.launch(null)
-                                } else {
-                                    AutoBackupWorker.setEnabled(context, checked)
-                                    autoBackupEnabled = checked
-                                }
-                            }
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    TextButton(onClick = { folderPickerLauncher.launch(null) }) {
-                        Text(
-                            text = if (autoBackupFolder == null) "Choose backup folder"
-                            else "Change backup folder"
-                        )
-                    }
-                }
-            }
+            com.abhinavxt.novelforge.ui.components.AutoBackupSection()
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -1303,6 +1222,31 @@ fun SettingsScreen(
                 checked = incognitoOn,
                 onCheckedChange = themePreferences::setIncognito
             )
+            var confirmClearCookies by remember { mutableStateOf(false) }
+            TextButton(onClick = { confirmClearCookies = true }) {
+                Text("Clear all cookies")
+            }
+            Text(
+                text = "Signs you out of sites and removes Cloudflare passes stored by the in-app browser.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (confirmClearCookies) {
+                AlertDialog(
+                    onDismissRequest = { confirmClearCookies = false },
+                    title = { Text("Clear all cookies?") },
+                    text = { Text("You will be signed out of sites you logged in to.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                            confirmClearCookies = false
+                        }) { Text("Clear") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmClearCookies = false }) { Text("Cancel") }
+                    }
+                )
+            }
 
             Spacer(modifier = Modifier.height(24.dp))
             HorizontalDivider()

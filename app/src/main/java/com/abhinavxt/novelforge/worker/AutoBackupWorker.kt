@@ -7,6 +7,8 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -16,7 +18,7 @@ import com.abhinavxt.novelforge.util.Logger
 import java.util.concurrent.TimeUnit
 
 /**
- * Automatic daily backup (Phase 7).
+ * Scheduled automatic backup (Phase 7, interval and keep count configurable).
  *
  * Writes a timestamped backup file (BackupManager's existing JSON
  * format) into a user-chosen SAF folder, then prunes to the newest
@@ -35,6 +37,7 @@ class AutoBackupWorker(
         val context = applicationContext
         if (!isEnabled(context)) return Result.success()
         val folderUriString = getFolderUri(context) ?: return Result.success()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
         return try {
             val treeUri = Uri.parse(folderUriString)
@@ -47,6 +50,7 @@ class AutoBackupWorker(
             }
             if (!stillGranted) {
                 Logger.w(TAG, "Backup folder permission revoked — skipping")
+                prefs.edit().putString(PREF_LAST_ERROR, "Choose the folder again").apply()
                 return Result.success()
             }
 
@@ -54,7 +58,7 @@ class AutoBackupWorker(
             val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
 
             val app = context as NovelReaderApplication
-            val fileName = app.backupManager.generateBackupFilename()
+            val fileName = autoBackupFileName()
 
             val fileUri = DocumentsContract.createDocument(
                 context.contentResolver,
@@ -63,6 +67,7 @@ class AutoBackupWorker(
                 fileName
             ) ?: run {
                 Logger.e(TAG, "Could not create backup file in folder")
+                prefs.edit().putString(PREF_LAST_ERROR, "Could not create a file in the folder").apply()
                 return Result.retry()
             }
 
@@ -70,11 +75,13 @@ class AutoBackupWorker(
                 is BackupResult.Success -> {
                     pruneOldBackups(context, treeUri)
                     setLastBackupTime(context, System.currentTimeMillis())
+                    prefs.edit().remove(PREF_LAST_ERROR).apply()
                     Logger.d(TAG, "Auto-backup written: $fileName")
                     Result.success()
                 }
                 is BackupResult.Error -> {
                     Logger.e(TAG, "Auto-backup failed: ${result.message}")
+                    prefs.edit().putString(PREF_LAST_ERROR, result.message).apply()
                     Result.retry()
                 }
             }
@@ -82,12 +89,13 @@ class AutoBackupWorker(
             throw e
         } catch (e: Exception) {
             Logger.e(TAG, "Auto-backup crashed", e)
+            prefs.edit().putString(PREF_LAST_ERROR, e.message ?: "Backup failed").apply()
             Result.retry()
         }
     }
 
     /**
-     * Keep only the newest [KEEP_COUNT] auto-backup files. Timestamped
+     * Keep only the newest keep-count auto-backup files (manual backups are never touched). Timestamped
      * filenames (yyyy-MM-dd_HHmmss) sort chronologically as strings, so
      * name-descending order == newest first.
      */
@@ -108,15 +116,13 @@ class AutoBackupWorker(
                 while (cursor.moveToNext()) {
                     val docId = cursor.getString(0)
                     val name = cursor.getString(1) ?: continue
-                    if (name.startsWith("novel_forge_backup_") && name.endsWith(".json")) {
-                        backups.add(docId to name)
-                    }
+                    backups.add(docId to name)
                 }
             }
 
+            val doomed = autoBackupsToDelete(backups.map { it.second }, getKeepCount(context)).toSet()
             backups
-                .sortedByDescending { it.second }
-                .drop(KEEP_COUNT)
+                .filter { it.second in doomed }
                 .forEach { (docId, name) ->
                     val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                     try {
@@ -135,7 +141,13 @@ class AutoBackupWorker(
     companion object {
         private const val TAG = "AutoBackupWorker"
         private const val WORK_NAME = "auto_backup_work"
-        private const val KEEP_COUNT = 5
+        const val AUTO_PREFIX = "novel_forge_auto_"
+        const val DEFAULT_INTERVAL_HOURS = 24
+        const val DEFAULT_KEEP = 5
+        private const val RUN_NOW_WORK_NAME = "auto_backup_now"
+        private const val PREF_INTERVAL = "interval_hours"
+        private const val PREF_KEEP = "keep_count"
+        private const val PREF_LAST_ERROR = "last_error"
 
         const val PREFS_NAME = "auto_backup_prefs"
         private const val PREF_ENABLED = "enabled"
@@ -171,6 +183,43 @@ class AutoBackupWorker(
                 .edit().putLong(PREF_LAST_BACKUP, time).apply()
         }
 
+        fun getIntervalHours(context: Context): Int =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(PREF_INTERVAL, DEFAULT_INTERVAL_HOURS)
+
+        /** Persists the interval and, when enabled, updates the one unique periodic work. */
+        fun setIntervalHours(context: Context, hours: Int) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putInt(PREF_INTERVAL, hours).apply()
+            if (isEnabled(context)) schedule(context, true)
+        }
+
+        fun getKeepCount(context: Context): Int =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(PREF_KEEP, DEFAULT_KEEP)
+
+        fun setKeepCount(context: Context, keep: Int) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putInt(PREF_KEEP, keep).apply()
+        }
+
+        fun getLastError(context: Context): String? =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(PREF_LAST_ERROR, null)
+
+        /** One-time backup right now (unique, KEEP: a second tap while running is a no-op). */
+        fun runNow(context: Context) {
+            val request = OneTimeWorkRequestBuilder<AutoBackupWorker>().build()
+            WorkManager.getInstance(context)
+                .enqueueUniqueWork(RUN_NOW_WORK_NAME, ExistingWorkPolicy.KEEP, request)
+        }
+
+        private fun autoBackupFileName(): String {
+            val ts = java.text.SimpleDateFormat("yyyy-MM-dd_HHmmss", java.util.Locale.US)
+                .format(java.util.Date())
+            return "${AUTO_PREFIX}$ts.json"
+        }
+
         fun schedule(context: Context, enabled: Boolean) {
             val workManager = WorkManager.getInstance(context)
             if (!enabled) {
@@ -179,16 +228,30 @@ class AutoBackupWorker(
             }
             val constraints = Constraints.Builder()
                 .setRequiresBatteryNotLow(true)
+                .setRequiresStorageNotLow(true)
                 .build()
-            val request = PeriodicWorkRequestBuilder<AutoBackupWorker>(24, TimeUnit.HOURS)
+            val request = PeriodicWorkRequestBuilder<AutoBackupWorker>(
+                getIntervalHours(context).toLong(), TimeUnit.HOURS
+            )
                 .setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.HOURS)
                 .build()
             workManager.enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 request
             )
         }
     }
 }
+
+/**
+ * Names to delete so only the newest [keep] auto-backup files remain.
+ * Only `novel_forge_auto_*.json` is considered; everything else (manual
+ * backups, other files) is ignored. Timestamps in the name sort as strings.
+ */
+fun autoBackupsToDelete(names: List<String>, keep: Int): List<String> =
+    names
+        .filter { it.startsWith(AutoBackupWorker.AUTO_PREFIX) && it.endsWith(".json") }
+        .sortedDescending()
+        .drop(keep.coerceAtLeast(1))

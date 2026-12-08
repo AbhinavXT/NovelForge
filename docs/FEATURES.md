@@ -934,7 +934,7 @@ The widget refreshes itself when you save reading position, finish a reading ses
 
 ## Backup and restore
 
-**Backup:** Settings → Backup → Export. Produces a single ZIP containing:
+**Backup:** Settings → Backup → Export. Produces a single JSON file containing:
 
 - Reader settings (theme, font, sizes, modes, tap zones, toggles)
 - TTS settings (per-engine: speed, pitch, voice, pauses)
@@ -947,9 +947,11 @@ The widget refreshes itself when you save reading position, finish a reading ses
 - Vocabulary, with each word's review progress
 - Reading stats history
 
-The ZIP can be saved to Drive, Dropbox, anywhere.
+The file can be saved to Drive, Dropbox, anywhere.
 
-**Restore:** Settings → Backup → Import. Pick the ZIP. Confirms before overwriting current data. Restore is destructive - it replaces your current library and settings, doesn't merge.
+**Automatic backups:** Settings → Backup → Automatic backups. Pick a folder, how often (12 hours, daily, 3 days, weekly) and how many copies to keep (3, 5, 10, 20), or tap **Back up now**. Automatic files are named `novel_forge_auto_*.json` and only those are pruned; manual backups in the same folder are never deleted. If the folder permission is lost, the card says to choose the folder again. Files from before 2.20 named `novel_forge_backup_*` are left alone.
+
+**Restore:** Settings → Backup → Import. Pick the JSON file. Confirms before overwriting current data. Restore is destructive - it replaces your current library and settings, doesn't merge.
 
 **What's not in the backup:**
 
@@ -959,9 +961,9 @@ The ZIP can be saved to Drive, Dropbox, anywhere.
 - Voice models (re-download from Settings → Voice models)
 - Generated audiobooks (regenerate if needed)
 
-These are excluded because they're large and re-derivable. Including voice models would push backup ZIPs to 500 MB+.
+These are excluded because they're large and re-derivable. Including voice models would push backups to 500 MB+.
 
-**Cross-device:** backup ZIPs are platform-portable across Android versions. The internal schema is versioned, so restoring a v1.6 backup on v1.8 works (forward-compatible). Backwards compatibility (v1.8 backup on v1.6) is not guaranteed; downgrades are not a supported flow.
+**Cross-device:** backup files are platform-portable across Android versions. The internal schema is versioned, so restoring a v1.6 backup on v1.8 works (forward-compatible). Backwards compatibility (v1.8 backup on v1.6) is not guaranteed; downgrades are not a supported flow.
 
 ---
 
@@ -1053,8 +1055,8 @@ Whatever's set here is the starting point for new novels; per-novel changes are 
 
 ### Backup
 
-- **Export backup** - generate a ZIP, see [Backup and restore](#backup-and-restore)
-- **Import backup** - pick a ZIP
+- **Export backup** - generate a JSON file, see [Backup and restore](#backup-and-restore)
+- **Import backup** - pick a JSON file
 
 ### About
 
