@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import com.abhinavxt.novelforge.data.manga.PageLoad
+import com.abhinavxt.novelforge.data.manga.StripCard
+import com.abhinavxt.novelforge.data.manga.StripCardKind
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
@@ -67,6 +69,22 @@ internal fun webtoonAutoStep(last: AutoPageState, next: AutoPageState, lastEndsI
     last == AutoPageState.FAILED || (next == AutoPageState.FAILED && lastEndsInViewport) -> WebtoonAutoStep.STOP
     last == AutoPageState.LOADING || (next == AutoPageState.LOADING && lastEndsInViewport) -> WebtoonAutoStep.WAIT
     else -> WebtoonAutoStep.SCROLL
+}
+
+/** What a chapter-boundary card at the bottom of the strip asks of the webtoon drift. */
+internal enum class AutoCardAction { NONE, WAIT, STOP_TAIL_FAILED, STOP_CHAPTER_END }
+
+/**
+ * [kind] is the card that is the last visible item (null for a page), [cardEndsInViewport] whether its bottom is on
+ * screen. A loading or not yet appended tail waits; a failed tail stops; a divider stops when "continue into the next
+ * chapter" is off. The end card needs no entry: the list cannot scroll further, so the end handler stops.
+ */
+internal fun autoCardAction(kind: StripCardKind?, advance: Boolean, cardEndsInViewport: Boolean): AutoCardAction = when {
+    kind == null || !cardEndsInViewport -> AutoCardAction.NONE
+    kind == StripCardKind.TAIL_LOADING || kind == StripCardKind.TAIL_NEXT -> AutoCardAction.WAIT
+    kind == StripCardKind.TAIL_FAILED -> AutoCardAction.STOP_TAIL_FAILED
+    kind == StripCardKind.DIVIDER && !advance -> AutoCardAction.STOP_CHAPTER_END
+    else -> AutoCardAction.NONE
 }
 
 /** Paged: what to do once the timer fires on [currentPage]. */
@@ -233,6 +251,8 @@ internal class MangaAutoScrollState(
     /** Paged dwell time on [dwellPage]; kept here so a pause or a rebuilt effect does not restart the interval. */
     var dwellPage = -1
     var dwellMs = 0L
+    /** Key of the divider card auto-scroll last stopped at, so starting again there carries on instead of stopping at once. */
+    var stoppedAtCard: String? = null
     /** A short message for the screen to show once (auto-scroll stopped on a failed page). */
     var notice by mutableStateOf<String?>(null)
 
@@ -280,6 +300,8 @@ internal class MangaAutoScrollState(
 private const val START_DELAY_MS = 1500L
 private const val PAGED_TICK_MS = 100L
 private const val PAGE_FAILED_NOTICE = "Auto-scroll stopped: a page failed to load"
+internal const val NEXT_FAILED_NOTICE = "Auto-scroll stopped: the next chapter failed to load"
+internal const val CHAPTER_END_NOTICE = "Auto-scroll stopped at chapter end"
 
 /** Reports whether a finger is dragging inside (a tap or a still press is not), without consuming anything. */
 internal fun Modifier.trackTouch(onTouch: (Boolean) -> Unit): Modifier = pointerInput(Unit) {
@@ -315,11 +337,13 @@ internal fun WebtoonAutoScroll(
     listState: LazyListState,
     viewportHeightPx: Int,
     itemState: (Int) -> AutoPageState,
+    cardAt: (Int) -> StripCard? = { null },
     onEnd: () -> Unit
 ) {
     val active = auto.active
     val height by rememberUpdatedState(viewportHeightPx)
     val pageState by rememberUpdatedState(itemState)
+    val card by rememberUpdatedState(cardAt)
     val end by rememberUpdatedState(onEnd)
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
@@ -334,7 +358,17 @@ internal fun WebtoonAutoScroll(
                 if (listState.isScrollInProgress) continue
                 val info = listState.layoutInfo
                 val tail = info.visibleItemsInfo.lastOrNull()
+                val lastCard = tail?.let { card(it.index) }
+                val cardAction = if (tail == null) AutoCardAction.NONE
+                else autoCardAction(lastCard?.kind, auto.advance, tail.offset + tail.size <= info.viewportEndOffset)
+                if (cardAction == AutoCardAction.STOP_TAIL_FAILED) { auto.stopWith(NEXT_FAILED_NOTICE); return@LaunchedEffect }
+                if (cardAction == AutoCardAction.STOP_CHAPTER_END && lastCard != null && auto.stoppedAtCard != lastCard.key) {
+                    auto.stoppedAtCard = lastCard.key
+                    auto.stopWith(CHAPTER_END_NOTICE)
+                    return@LaunchedEffect
+                }
                 val step = if (tail == null) WebtoonAutoStep.SCROLL
+                else if (cardAction == AutoCardAction.WAIT) WebtoonAutoStep.WAIT
                 else webtoonAutoStep(pageState(tail.index), pageState(tail.index + 1), tail.offset + tail.size <= info.viewportEndOffset)
                 val tick = webtoonTick(carry, dt, auto.level, height, step, listState.canScrollForward)
                 carry = tick.carry

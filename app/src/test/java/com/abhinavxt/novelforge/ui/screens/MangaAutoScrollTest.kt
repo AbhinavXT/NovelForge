@@ -265,4 +265,35 @@ class MangaAutoScrollTest {
         a.changeAdvance(false)
         assertEquals(AutoEndAction.STOP, a.onChapterEnd(hasNext = true, chapterEmpty = false))
     }
+
+    @Test fun tailCardsDecideWhetherTheStripWaitsStopsOrScrolls() {
+        val k = com.abhinavxt.novelforge.data.manga.StripCardKind.values().associateBy { it.name }
+        fun act(kind: String?, advance: Boolean = true, ends: Boolean = true) = autoCardAction(kind?.let { k.getValue(it) }, advance, ends)
+        // A loading or not yet appended tail waits; a failed one stops; the end card is left to the end handler.
+        assertEquals(AutoCardAction.WAIT, act("TAIL_LOADING"))
+        assertEquals(AutoCardAction.WAIT, act("TAIL_NEXT"))
+        assertEquals(AutoCardAction.STOP_TAIL_FAILED, act("TAIL_FAILED"))
+        assertEquals(AutoCardAction.NONE, act("TAIL_END"))
+        assertEquals(AutoCardAction.NONE, act("PREVIOUS"))
+        assertEquals(AutoCardAction.NONE, act(null))
+        // Only once the card has fully come into view; before that the drift carries on.
+        assertEquals(AutoCardAction.NONE, act("TAIL_LOADING", ends = false))
+        assertEquals(AutoCardAction.NONE, act("TAIL_FAILED", ends = false))
+    }
+
+    @Test fun dividerStopsOnlyWhenContinuingIntoTheNextChapterIsOff() {
+        val divider = com.abhinavxt.novelforge.data.manga.StripCardKind.DIVIDER
+        assertEquals(AutoCardAction.NONE, autoCardAction(divider, advance = true, cardEndsInViewport = true))
+        assertEquals(AutoCardAction.STOP_CHAPTER_END, autoCardAction(divider, advance = false, cardEndsInViewport = true))
+        assertEquals(AutoCardAction.NONE, autoCardAction(divider, advance = false, cardEndsInViewport = false))
+    }
+
+    @Test fun waitingOnATailCardFreezesTheTickAndAStoppedStepEndsIt() {
+        // WAIT from the card action is the step the drift sees; a WAIT tick scrolls nothing and keeps no carry.
+        val wait = webtoonTick(0.5f, 16_000_000L, 5, 2000, WebtoonAutoStep.WAIT, canScrollForward = false)
+        assertEquals(AutoDecision.WAIT, wait.decision)
+        assertEquals(0, wait.scrollPx)
+        // Cannot scroll further with nothing to wait for (the end card): END.
+        assertEquals(AutoDecision.END, webtoonTick(0f, 16_000_000L, 5, 2000, WebtoonAutoStep.SCROLL, canScrollForward = false).decision)
+    }
 }

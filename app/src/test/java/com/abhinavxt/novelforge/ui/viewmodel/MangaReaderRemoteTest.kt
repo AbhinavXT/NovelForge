@@ -13,7 +13,9 @@ import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.data.manga.ImageHttp
 import com.abhinavxt.novelforge.data.manga.ImageResult
 import com.abhinavxt.novelforge.data.manga.MangaPreferences
+import com.abhinavxt.novelforge.data.manga.MangaReaderMode
 import com.abhinavxt.novelforge.data.manga.PageLoad
+import com.abhinavxt.novelforge.data.manga.TailState
 import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
 import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.data.model.NovelPreview
@@ -319,5 +321,187 @@ class MangaReaderRemoteTest {
         assertTrue(db.mangaPageDao().pagesForChapter("c1").isEmpty())
         assertFalse(db.chapterDao().isDownloaded("c1") == true)
         assertFalse(File(filesDir, "manga/p_1/r/${RemoteChapterDownloader.chapterKey("c1")}").exists())
+    }
+
+    // ── Infinite scroll: the chapter window ─────────────────────────────
+
+    private fun ready(vm: MangaReaderViewModel) = vm.state.value as? MangaReaderUiState.Ready
+    private fun stripIds(vm: MangaReaderViewModel) = ready(vm)?.segments?.map { it.chapterId }
+    private fun cached(id: String) = runBlocking { db.chapterDao().readerCacheAt(id) } != null
+
+    @Test
+    fun nextChapterIsAppendedToTheStripNearTheEnd() {
+        pageCount.set(10)
+        val vm = vm()
+        await("c1 complete") { ready(vm)?.pageLoads?.let { l -> l.isNotEmpty() && l.all { it is PageLoad.Ready } } == true }
+        shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(200)
+        shadowOf(Looper.getMainLooper()).idle()
+        // Page 0 of 10 is far from the end: nothing is appended, the tail card offers the next chapter.
+        assertEquals(listOf("c1"), stripIds(vm))
+        assertEquals(TailState.Next("c2", 2), ready(vm)!!.tail)
+        assertTrue(requested.none { it.contains("ch2") })
+        vm.onPosition("c1", 5, 0.2f)
+        await("c2 appended") { stripIds(vm) == listOf("c1", "c2") }
+        val r = ready(vm)!!
+        assertEquals(20, r.pages.size)
+        assertEquals("c2", r.pages[10].chapterId)
+        // The reader is not rebuilt: the anchor stays, and the visible chapter is still c1.
+        assertEquals("c1", r.chapterId)
+        assertEquals("c1", r.visibleChapterId)
+        assertEquals(TailState.Next("c3", 3), r.tail)
+        assertTrue(r.hasNext)
+    }
+
+    @Test
+    fun visibleChapterChangeSavesProgressAndUnloadsAndDeletesTwoBack() {
+        runBlocking { db.chapterDao().insertChapters(listOf(ChapterEntity("c4", "p_1", 4, "Ch 4", "ch4"))) }
+        val vm = vm()
+        await("c2 appended") { stripIds(vm) == listOf("c1", "c2") }
+        await("c1 cached") { cached("c1") }
+        vm.onPosition("c2", 0, 0f)
+        assertEquals("c2", ready(vm)!!.visibleChapterId)
+        await("c3 appended") { stripIds(vm) == listOf("c1", "c2", "c3") }
+        await("c2 cached") { cached("c2") }
+        vm.onPosition("c3", 0, 0f)
+        // c1 is two behind c3: gone from the strip, its sessions released, its rows and files deleted.
+        await("c1 unloaded") { stripIds(vm)?.contains("c1") == false }
+        assertEquals("c3", ready(vm)!!.visibleChapterId)
+        assertEquals("c1", ready(vm)!!.chapterId)
+        await("c1 deleted") { !cached("c1") && runBlocking { db.mangaPageDao().pagesForChapter("c1").isEmpty() } }
+        assertFalse(File(filesDir, "manga/p_1/r/${RemoteChapterDownloader.chapterKey("c1")}").exists())
+        assertTrue(cached("c2"))
+        vm.flush()
+        await("progress follows the visible chapter") { runBlocking { repo.getReadingProgress("p_1") }?.currentChapterId == "c3" }
+        await("c4 appended after c3") { stripIds(vm)?.contains("c4") == true }
+        assertEquals(3, ready(vm)!!.segments.size)
+    }
+
+    @Test
+    fun movingForwardAChapterRunsFinishedChapterCleanup() {
+        val manager = com.abhinavxt.novelforge.data.DownloadManager(
+            context, db, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()), downloader
+        )
+        manager.setDeleteAfterReading(true)
+        assertTrue(runBlocking { downloader.download("p_1", "c1", "ch1").ok })
+        val vm = MangaReaderViewModel("p_1", "c1", -1, repo, null, MangaPreferences(context), downloader, manager)
+        await("c2 appended") { stripIds(vm) == listOf("c1", "c2") }
+        vm.onPosition("c2", 0, 0f)
+        await("c3 appended") { stripIds(vm) == listOf("c1", "c2", "c3") }
+        assertTrue(runBlocking { db.chapterDao().isDownloaded("c1") } == true)
+        // Reading on into c3 finishes c2's predecessor c1, which the cleanup removes (explicit download).
+        vm.onPosition("c3", 0, 0f)
+        await("c1 cleaned") { runBlocking { db.chapterDao().isDownloaded("c1") } != true }
+    }
+
+    @Test
+    fun failedAppendShowsTheTailAndRetrySucceeds() {
+        gate[0] = CountDownLatch(1)
+        val vm = vm()
+        await("c1 on placeholders") { ready(vm) != null }
+        listFails = true
+        gate[0].countDown()
+        await("tail failed") { ready(vm)?.tail is TailState.Failed }
+        val failed = ready(vm)!!.tail as TailState.Failed
+        assertEquals("c2", failed.chapterId)
+        assertEquals(listOf("c1"), stripIds(vm))
+        listFails = false
+        vm.retryTail()
+        await("c2 appended") { stripIds(vm) == listOf("c1", "c2") }
+    }
+
+    @Test
+    fun failedTailIsRetriedWhenConnectivityComesBack() {
+        val online = kotlinx.coroutines.flow.MutableStateFlow(true)
+        gate[0] = CountDownLatch(1)
+        val vm = MangaReaderViewModel("p_1", "c1", -1, repo, null, MangaPreferences(context), downloader, null, { true }, online)
+        await("c1 on placeholders") { ready(vm) != null }
+        listFails = true
+        gate[0].countDown()
+        await("tail failed") { ready(vm)?.tail is TailState.Failed }
+        listFails = false
+        online.value = false
+        shadowOf(Looper.getMainLooper()).idle()
+        online.value = true
+        await("c2 appended without a tap") { stripIds(vm) == listOf("c1", "c2") }
+    }
+
+    @Test
+    fun lastChapterEndsTheSeries() {
+        val vm = vm("c3")
+        await("Ready") { ready(vm)?.pageLoads?.all { it is PageLoad.Ready } == true }
+        assertEquals(TailState.End, ready(vm)!!.tail)
+        assertFalse(ready(vm)!!.hasNext)
+        vm.onPosition("c3", 2, 1f, atEnd = true, tailVisible = true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("c3"), stripIds(vm))
+        assertTrue(requested.none { it.contains("ch4") })
+    }
+
+    @Test
+    fun meteredWifiOnlyAppendsOnlyWhenTheTailCardIsVisible() {
+        val prefs = MangaPreferences(context)
+        prefs.view = prefs.view.copy(loadAheadWifiOnly = true)
+        val vm = vm(unmetered = { false })
+        await("c1 complete") { ready(vm)?.pageLoads?.all { it is PageLoad.Ready } == true }
+        vm.onPosition("c1", 2, 0f)
+        shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(200)
+        assertTrue(requested.none { it.contains("ch2") })
+        vm.onPosition("c1", 2, 1f, atEnd = true, tailVisible = true)
+        await("c2 appended") { stripIds(vm) == listOf("c1", "c2") }
+    }
+
+    @Test
+    fun pagedSwapToTheLoadedNextChapterNeverShowsALoadingState() {
+        runBlocking { repo.setMangaReaderMode("p_1", "PAGED_LTR") }
+        val vm = vm()
+        await("Ready") { ready(vm)?.pageLoads?.all { it is PageLoad.Ready } == true }
+        await("c2 loaded early") { cached("c2") }
+        // The next chapter is held in the window, not shown: a paged reader shows one chapter.
+        assertTrue(ready(vm)!!.pages.all { it.chapterId == "c1" })
+        vm.onPosition("c1", 2, 0f)
+        vm.nextChapter()
+        val swapped = vm.state.value
+        assertTrue("no Loading or Downloading in between: $swapped", swapped is MangaReaderUiState.Ready)
+        swapped as MangaReaderUiState.Ready
+        assertEquals("c2", swapped.chapterId)
+        assertEquals("c2", swapped.visibleChapterId)
+        assertEquals(0, swapped.startIndex)
+        assertTrue(swapped.pages.all { it.chapterId == "c2" })
+        assertTrue(swapped.hasPrevious)
+        // A second tap before the new reader reports a position does not skip a chapter.
+        vm.nextChapter()
+        assertEquals("c2", (vm.state.value as MangaReaderUiState.Ready).chapterId)
+        vm.onPosition("c2", 0, 0f)
+        vm.flush()
+        await("progress at c2") { runBlocking { repo.getReadingProgress("p_1") }?.currentChapterId == "c2" }
+    }
+
+    @Test
+    fun switchingToAPagedModeKeepsTheVisibleChapterByKey() {
+        val vm = vm()
+        await("c2 appended") { stripIds(vm) == listOf("c1", "c2") }
+        vm.onPosition("c2", 1, 0f)
+        vm.setMode(MangaReaderMode.PAGED_LTR, makeDefault = false)
+        val r = ready(vm)!!
+        assertEquals("c2", r.chapterId)
+        assertTrue(r.pages.all { it.chapterId == "c2" })
+        assertEquals(1, r.startIndex)
+        // And back: the strip is rebuilt around the same anchor.
+        vm.setMode(MangaReaderMode.WEBTOON, makeDefault = false)
+        assertTrue(ready(vm)!!.segments.map { it.chapterId }.contains("c2"))
+    }
+
+    @Test
+    fun leavingTheReaderKeepsOnlyTheVisibleAndNextChapterCached() {
+        for (n in 1..3) runBlocking { downloader.open("p_1", "c$n", "ch$n").let { s -> s.await(); s.release() } }
+        await("all cached") { cached("c1") && cached("c2") && cached("c3") }
+        val vm = vm("c2")
+        await("Ready") { ready(vm) != null }
+        vm.javaClass.getDeclaredMethod("onCleared").apply { isAccessible = true }.invoke(vm)
+        await("c1 deleted") { !cached("c1") }
+        assertTrue(cached("c2"))
+        assertTrue(cached("c3"))
     }
 }
