@@ -7,6 +7,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import com.abhinavxt.novelforge.data.manga.volumeKeyForward
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.selection.selectable
@@ -25,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.abhinavxt.novelforge.data.manga.Spread
+import com.abhinavxt.novelforge.data.manga.edgeSwipeTarget
 import com.abhinavxt.novelforge.data.manga.mangaBrightness
 import com.abhinavxt.novelforge.data.manga.mangaColorMatrix
 import androidx.compose.foundation.interaction.DragInteraction
@@ -1161,10 +1166,36 @@ private fun PagedReader(
         if (slot.transition != null) "card:${slot.transition}"
         else spreads[slot.spread].let { sp -> state.pages[sp.first].let { p -> "${p.chapterId}:${p.pageIndex}:${sp.count}" } }
     }
+    // A swipe the pager cannot take (it rests on an end card) opens the neighbouring chapter, like the card's button.
+    val onNextChapterState = rememberUpdatedState(onNextChapter)
+    val onPreviousChapterState = rememberUpdatedState(onPreviousChapter)
+    val currentGo by rememberUpdatedState(Triple(cards, prevCard, spreads.size))
+    val edgeSwipe = remember(pagerState, rtl, vertical) {
+        object : NestedScrollConnection {
+            var drag = 0f
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) drag += if (vertical) available.y else available.x
+                return Offset.Zero
+            }
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                val (c, hasPrev, count) = currentGo
+                val side = pagerSlot(pagerState.currentPage, count, hasPrev).transition
+                val extent = (if (vertical) pagerState.layoutInfo.viewportSize.height else pagerState.layoutInfo.viewportSize.width).toFloat()
+                val speed = if (vertical) available.y else available.x
+                val target = edgeSwipeTarget(side, drag, speed, extent, rtl, vertical)
+                drag = 0f
+                val t = if (side == TransitionSide.PREVIOUS) c.previous else c.next
+                if (target != null && t?.toNumber != null) {
+                    if (target == TransitionSide.PREVIOUS) onPreviousChapterState.value() else onNextChapterState.value()
+                }
+                return Velocity.Zero
+            }
+        }
+    }
     if (vertical) {
         VerticalPager(
             state = pagerState, userScrollEnabled = scrollEnabled,
-            modifier = Modifier.fillMaxSize().trackTouch { auto.dispatch(AutoEvent.Touch(it)) }, key = pageKey
+            modifier = Modifier.fillMaxSize().nestedScroll(edgeSwipe).trackTouch { auto.dispatch(AutoEvent.Touch(it)) }, key = pageKey
         ) { pageContent(it) }
     } else {
         HorizontalPager(
@@ -1172,7 +1203,7 @@ private fun PagedReader(
             reverseLayout = rtl,
             // Swiping between pages only at 1x; zoomed, a drag pans the page instead.
             userScrollEnabled = scrollEnabled,
-            modifier = Modifier.fillMaxSize().trackTouch { auto.dispatch(AutoEvent.Touch(it)) },
+            modifier = Modifier.fillMaxSize().nestedScroll(edgeSwipe).trackTouch { auto.dispatch(AutoEvent.Touch(it)) },
             key = pageKey
         ) { pageContent(it) }
     }

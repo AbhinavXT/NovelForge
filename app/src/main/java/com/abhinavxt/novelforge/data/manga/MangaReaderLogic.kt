@@ -694,3 +694,34 @@ fun fitWidthOverflows(srcWidth: Int, srcHeight: Int, screenWidthPx: Int, screenH
 /** True when connectivity has just come back ([wasOnline] false, now true) and some page failed: retry them once. */
 fun shouldRetryOnReconnect(wasOnline: Boolean?, online: Boolean, loads: List<PageLoad>): Boolean =
     wasOnline == false && online && loads.any { it is PageLoad.Failed }
+
+/** Share of the pager's extent a drag past the last card must cover to count as a swipe into the next chapter. */
+const val EDGE_SWIPE_FRACTION = 0.2f
+
+/** Leftover fling speed (px/s) past a card that counts as a swipe by itself. */
+const val EDGE_SWIPE_VELOCITY = 1200f
+
+/**
+ * Which neighbouring chapter a release on a transition card should open, or null for none.
+ * [onSide] is the card the pager rests on; [drag] and [velocity] are what the pager could not consume,
+ * signed in screen axes (x for horizontal, y for vertical). Forward is negative, except in right-to-left
+ * where it is positive. A card only leads in its own direction, so a backward drag on the end card does nothing.
+ */
+fun edgeSwipeTarget(
+    onSide: TransitionSide?,
+    drag: Float,
+    velocity: Float,
+    extentPx: Float,
+    rtl: Boolean,
+    vertical: Boolean
+): TransitionSide? {
+    onSide ?: return null
+    val flip = if (rtl && !vertical) -1f else 1f
+    // Positive = reading forward.
+    val forwardDrag = -drag * flip
+    val forwardVelocity = -velocity * flip
+    val threshold = extentPx * EDGE_SWIPE_FRACTION
+    val travelled = if (onSide == TransitionSide.NEXT) forwardDrag else -forwardDrag
+    val speed = if (onSide == TransitionSide.NEXT) forwardVelocity else -forwardVelocity
+    return if (travelled >= threshold || (travelled > 0f && speed >= EDGE_SWIPE_VELOCITY)) onSide else null
+}

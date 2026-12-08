@@ -198,3 +198,44 @@ class MangaTransitionLogicTest {
         assertFalse(MangaReaderMode.PAGED_VERTICAL.isSpread)
     }
 }
+
+class EdgeSwipeTargetTest {
+    private val n = TransitionSide.NEXT
+    private val p = TransitionSide.PREVIOUS
+
+    @Test fun ltrLeftDragOnEndCardGoesNext() =
+        org.junit.Assert.assertEquals(n, edgeSwipeTarget(n, -250f, 0f, 1000f, rtl = false, vertical = false))
+
+    @Test fun ltrRightDragOnEndCardDoesNothing() =
+        org.junit.Assert.assertNull(edgeSwipeTarget(n, 250f, 0f, 1000f, rtl = false, vertical = false))
+
+    @Test fun rtlRightDragOnEndCardGoesNext() =
+        org.junit.Assert.assertEquals(n, edgeSwipeTarget(n, 250f, 0f, 1000f, rtl = true, vertical = false))
+
+    @Test fun rtlLeftDragOnEndCardDoesNothing() =
+        org.junit.Assert.assertNull(edgeSwipeTarget(n, -250f, 0f, 1000f, rtl = true, vertical = false))
+
+    @Test fun verticalIgnoresRtlFlag() =
+        org.junit.Assert.assertEquals(n, edgeSwipeTarget(n, -250f, 0f, 1000f, rtl = true, vertical = true))
+
+    @Test fun tinyDragIgnored() =
+        org.junit.Assert.assertNull(edgeSwipeTarget(n, -50f, 0f, 1000f, rtl = false, vertical = false))
+
+    @Test fun fastFlingWithSmallDragCounts() =
+        org.junit.Assert.assertEquals(n, edgeSwipeTarget(n, -40f, -3000f, 1000f, rtl = false, vertical = false))
+
+    @Test fun flingWithoutAnyDragIgnored() =
+        org.junit.Assert.assertNull(edgeSwipeTarget(n, 0f, -3000f, 1000f, rtl = false, vertical = false))
+
+    @Test fun previousCardGoesBackOnRightDragLtr() =
+        org.junit.Assert.assertEquals(p, edgeSwipeTarget(p, 250f, 0f, 1000f, rtl = false, vertical = false))
+
+    @Test fun previousCardForwardDragDoesNothing() =
+        org.junit.Assert.assertNull(edgeSwipeTarget(p, -250f, 0f, 1000f, rtl = false, vertical = false))
+
+    @Test fun previousCardRtlGoesBackOnLeftDrag() =
+        org.junit.Assert.assertEquals(p, edgeSwipeTarget(p, -250f, 0f, 1000f, rtl = true, vertical = false))
+
+    @Test fun noCardNoTarget() =
+        org.junit.Assert.assertNull(edgeSwipeTarget(null, -900f, -5000f, 1000f, rtl = false, vertical = false))
+}
