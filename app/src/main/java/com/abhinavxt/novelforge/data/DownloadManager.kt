@@ -107,8 +107,9 @@ class DownloadQueue(
 
         // Saving the text is an UPDATE, so each chapter needs its row. Rows that exist are kept:
         // replacing one would throw away the text it already holds.
+        val now = System.currentTimeMillis()
         chapterDao.insertChaptersIfAbsent(
-            fresh.map { ChapterEntity(id = it.id, novelId = novelId, number = it.number, title = it.title, url = it.url) }
+            fresh.map { ChapterEntity(id = it.id, novelId = novelId, number = it.number, title = it.title, url = it.url, fetchedAt = now) }
         )
         return queueDao.insertAll(
             fresh.map {

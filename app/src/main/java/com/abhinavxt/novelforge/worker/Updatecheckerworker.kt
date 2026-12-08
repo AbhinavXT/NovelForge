@@ -22,6 +22,7 @@ import androidx.work.WorkerParameters
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.ContentType
+import com.abhinavxt.novelforge.data.effectiveCover
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,8 @@ class UpdateCheckerWorker(
             val db = AppDatabase.getDatabase(context)
             val novelDao = db.novelDao()
             val chapterDao = db.chapterDao()
+            val updateDao = db.updateDao()
+            updateDao.pruneOlderThan(System.currentTimeMillis() - FEED_RETENTION_MS)
 
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val autoDownload = prefs.getBoolean(PREF_AUTO_DOWNLOAD, false)
@@ -94,6 +97,7 @@ class UpdateCheckerWorker(
                         val newChapters = freshNovel.chapters.filter { it.number > existingMax }
                         if (newChapters.isEmpty()) continue
 
+                        val now = System.currentTimeMillis()
                         val newEntities = newChapters.map { ch ->
                             ChapterEntity(
                                 id = ch.id,
@@ -101,7 +105,8 @@ class UpdateCheckerWorker(
                                 number = ch.number,
                                 title = ch.title,
                                 url = ch.url,
-                                isDownloaded = false
+                                isDownloaded = false,
+                                fetchedAt = now
                             )
                         }
                         chapterDao.insertChapters(newEntities)
@@ -109,7 +114,19 @@ class UpdateCheckerWorker(
                         novelDao.updateNovel(
                             current.copy(
                                 totalChapters = freshNovel.chapters.size,
-                                lastUpdatedAt = System.currentTimeMillis()
+                                lastUpdatedAt = now
+                            )
+                        )
+
+                        // Feed row for the Updates screen.
+                        updateDao.insertUpdate(
+                            updateEntityFor(
+                                novelId = novel.id,
+                                title = novel.title,
+                                cover = effectiveCover(novel.customCover, novel.coverUrl),
+                                newChapters = newChapters.size,
+                                latestChapterNumber = newChapters.maxOf { it.number },
+                                now = now
                             )
                         )
 
@@ -236,6 +253,7 @@ class UpdateCheckerWorker(
 
     companion object {
         private const val TAG = "UpdateChecker"
+        private const val FEED_RETENTION_MS = 90L * 24 * 60 * 60 * 1000
         private const val CHANNEL_ID = "chapter_updates"
         private const val NOTIFICATION_ID = 9001
         private const val WORK_NAME = "novel_update_checker"
