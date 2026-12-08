@@ -29,6 +29,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.abhinavxt.novelforge.data.manga.Spread
+import com.abhinavxt.novelforge.data.manga.MangaSeriesView
+import com.abhinavxt.novelforge.data.manga.effectiveView
+import com.abhinavxt.novelforge.data.manga.routeViewEdit
 import com.abhinavxt.novelforge.data.manga.edgeSwipeTarget
 import com.abhinavxt.novelforge.data.manga.mangaBrightness
 import com.abhinavxt.novelforge.data.manga.mangaColorMatrix
@@ -202,7 +205,9 @@ fun MangaReaderScreen(
     val state by viewModel.state.collectAsState()
     val settings by viewModel.settings.collectAsState()
 
-    var view by remember { mutableStateOf(preferences.view) }
+    var global by remember { mutableStateOf(preferences.view) }
+    var series by remember(novelId) { mutableStateOf(preferences.seriesView(novelId)) }
+    val view = effectiveView(global, series)
     // `running` is saved so a rotation keeps auto-scroll going.
     val newAuto = { running: Boolean ->
         MangaAutoScrollState(preferences.autoScrollLevel, preferences.autoScrollAdvance,
@@ -215,7 +220,7 @@ fun MangaReaderScreen(
     var tapHintKey by remember { mutableStateOf(preferences.tapHintKey) }
     LaunchedEffect(settings.tapZoneLayout) {
         if (preferences.adoptLegacyTapOff(settings.tapZoneLayout == com.abhinavxt.novelforge.data.model.TapZoneLayout.DISABLED)) {
-            view = preferences.view
+            global = preferences.view
         }
     }
     LaunchedEffect(viewModel) {
@@ -281,7 +286,16 @@ fun MangaReaderScreen(
                 tapHintSeen = tapHintKey,
                 onTapHintSeen = { tapHintKey = it; preferences.tapHintKey = it },
                 orientation = orientation,
-                onView = { view = it; preferences.view = it },
+                onView = { edited ->
+                    val (g, sv) = routeViewEdit(edited, global, series != null)
+                    global = g; preferences.view = g
+                    if (sv != null) { series = sv; preferences.setSeriesView(novelId, sv) }
+                },
+                seriesActive = series != null,
+                onSeriesActive = { on ->
+                    if (on) MangaSeriesView.of(view).let { series = it; preferences.setSeriesView(novelId, it) }
+                    else { series = null; preferences.clearSeriesView(novelId) }
+                },
                 onOrientation = { orientation = it; preferences.setOrientation(novelId, it) },
                 onPosition = { ref, idx, off, end, tail ->
                     // A remote strip reports by chapter and page: unloading earlier chapters shifts the flat indices.
@@ -319,6 +333,8 @@ private fun MangaReaderContent(
     onTapHintSeen: (String) -> Unit,
     orientation: MangaOrientation,
     onView: (MangaViewSettings) -> Unit,
+    seriesActive: Boolean,
+    onSeriesActive: (Boolean) -> Unit,
     onOrientation: (MangaOrientation) -> Unit,
     onPosition: (page: MangaPageRef, index: Int, offset: Float, atEnd: Boolean, tailVisible: Boolean) -> Unit,
     /** Where a rebuilt reader (rotation) resumes, mapped by chapter and page onto the current strip; null: use the state's start. */
@@ -639,6 +655,8 @@ private fun MangaReaderContent(
                 onSpreadOptions = { r, c, sh -> onSpreadOptions(r, c, sh, fits) },
                 onOrientation = onOrientation,
                 onView = onView,
+                seriesActive = seriesActive,
+                onSeriesActive = onSeriesActive,
                 autoEnabled = autoEnabled,
                 autoLevel = auto.level,
                 autoAdvance = auto.advance,
