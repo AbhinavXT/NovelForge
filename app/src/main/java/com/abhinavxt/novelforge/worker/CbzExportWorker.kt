@@ -31,6 +31,9 @@ import com.abhinavxt.novelforge.data.manga.writeCbz
 import com.abhinavxt.novelforge.util.Logger
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -102,7 +105,9 @@ class CbzExportWorker(
                     continue
                 }
                 try {
-                    val result = resolver.openOutputStream(doc)!!.buffered().use { out ->
+                    val job = currentCoroutineContext()[Job]
+                    val result = withContext(Dispatchers.IO) {
+                        resolver.openOutputStream(doc)!!.let { CancellableOutputStream(it, job) }.buffered().use { out ->
                         writeCbz(out, pages.map { CbzPage(File(bookDir, it.fileName), it.width, it.height) }) { sizes ->
                             comicInfoXml(
                                 series = novel.title,
@@ -114,6 +119,7 @@ class CbzExportWorker(
                                 rtl = rtl,
                                 pages = sizes
                             )
+                        }
                         }
                     }
                     if (result.written == 0) {
@@ -277,5 +283,19 @@ class CbzExportWorker(
                     .apply { description = "Progress of comics exported as CBZ" }
             )
         }
+    }
+}
+
+/** Checks [job] on every write, so a cancel stops the export within a page instead of after the chapter. */
+private class CancellableOutputStream(out: java.io.OutputStream, private val job: Job?) :
+    java.io.FilterOutputStream(out) {
+    override fun write(b: Int) {
+        job?.ensureActive()
+        out.write(b)
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        job?.ensureActive()
+        out.write(b, off, len)
     }
 }
