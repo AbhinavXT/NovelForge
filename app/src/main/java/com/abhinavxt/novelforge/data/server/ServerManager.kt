@@ -107,6 +107,14 @@ object ServerRedirectGuard {
     fun headersToStrip(url: String, serverOrigins: Set<String>): List<String> =
         if (originOf(url) in serverOrigins) emptyList() else authHeaders
 
+    /** Strips credentials from any request (every hop when installed as a network interceptor) off a server origin. */
+    fun interceptor(origins: () -> Set<String> = ::serverOrigins): okhttp3.Interceptor = okhttp3.Interceptor { chain ->
+        val request = chain.request()
+        val strip = headersToStrip(request.url.toString(), origins()).filter { request.header(it) != null }
+        if (strip.isEmpty()) chain.proceed(request)
+        else chain.proceed(request.newBuilder().apply { strip.forEach { removeHeader(it) } }.build())
+    }
+
     fun serverOrigins(): Set<String> = SourceManager.getAllSources().filterIsInstance<ServerSource>()
         .mapNotNull { originOf(it.baseUrl) }.toSet()
 }

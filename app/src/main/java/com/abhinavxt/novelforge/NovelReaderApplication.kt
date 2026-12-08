@@ -338,14 +338,7 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader {
         val client = OkHttpClient.Builder()
             // Runs on every hop, redirects included: no server credentials to a host that is not a server.
-            .addNetworkInterceptor { chain ->
-                val request = chain.request()
-                val guard = com.abhinavxt.novelforge.data.server.ServerRedirectGuard
-                val strip = guard.headersToStrip(request.url.toString(), guard.serverOrigins())
-                    .filter { request.header(it) != null }
-                if (strip.isEmpty()) chain.proceed(request)
-                else chain.proceed(request.newBuilder().apply { strip.forEach { removeHeader(it) } }.build())
-            }
+            .addNetworkInterceptor(com.abhinavxt.novelforge.data.server.ServerRedirectGuard.interceptor())
             .addInterceptor { chain ->
                 val request = chain.request()
                 // Komga/Kavita covers: auth only for the configured server's own origin.
