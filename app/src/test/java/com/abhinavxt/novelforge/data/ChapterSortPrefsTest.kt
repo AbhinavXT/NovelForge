@@ -45,4 +45,28 @@ class ChapterSortPrefsTest {
         assertEquals(listOf(0, 3, 3, 1), orderChapters(chapters, descending = false))
         assertEquals(listOf(1, 3, 3, 0), orderChapters(chapters, descending = true))
     }
+
+    @Test
+    fun groupPrefsRoundTripPerSeries() {
+        val prefs = ChapterSortPrefs(context)
+        assertTrue(prefs.groupPrefs("a").isDefault)
+        val value = GroupPrefs(hidden = setOf("X", "Y Z"), preferred = listOf("B", "A"), dedupe = true)
+        prefs.setGroupPrefs("a", value)
+        assertEquals(value, ChapterSortPrefs(context).groupPrefs("a"))
+        assertTrue(prefs.groupPrefs("b").isDefault)
+        prefs.setGroupPrefs("a", GroupPrefs())
+        assertTrue(ChapterSortPrefs(context).groupPrefs("a").isDefault)
+    }
+
+    @Test
+    fun buildChapterRowsAppliesGroupPrefs() {
+        val list = listOf(
+            com.abhinavxt.novelforge.data.model.Chapter("a", 1, "Ch. 1 [A]", "u", false),
+            com.abhinavxt.novelforge.data.model.Chapter("b", 2, "Ch. 1 [B]", "u", false)
+        )
+        val rows = com.abhinavxt.novelforge.ui.screens.buildChapterRows(
+            list, false, false, "", emptySet(), GroupPrefs(preferred = listOf("B"), dedupe = true)
+        )
+        assertEquals(listOf("b"), rows.map { it.chapter.id })
+    }
 }

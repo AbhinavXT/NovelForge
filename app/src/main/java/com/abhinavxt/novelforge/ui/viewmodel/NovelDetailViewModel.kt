@@ -189,6 +189,16 @@ class NovelDetailViewModel(
         chapterSortPrefs.setDescending(novelId, next)
     }
 
+    private val _groupPrefs = MutableStateFlow(chapterSortPrefs.groupPrefs(novelId))
+
+    /** This series' scanlator group choices (hidden groups, preferred groups, hide duplicates). Display only. */
+    val groupPrefs: StateFlow<com.abhinavxt.novelforge.data.GroupPrefs> = _groupPrefs.asStateFlow()
+
+    fun setGroupPrefs(value: com.abhinavxt.novelforge.data.GroupPrefs) {
+        _groupPrefs.value = value
+        chapterSortPrefs.setGroupPrefs(novelId, value)
+    }
+
     /** Saved page within [currentChapterNumber] (0-based) for a comic; 0 for a book. */
     private val _currentPageIndex = MutableStateFlow(0)
     val currentPageIndex: StateFlow<Int> = _currentPageIndex.asStateFlow()

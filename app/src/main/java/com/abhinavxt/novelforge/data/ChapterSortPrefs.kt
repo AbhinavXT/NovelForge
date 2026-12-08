@@ -3,7 +3,7 @@ package com.abhinavxt.novelforge.data
 import android.content.Context
 import android.content.SharedPreferences
 
-/** Which way each book's chapter list is ordered. Ascending (chapter 1 first) unless the reader flipped it. */
+/** Per book: which way the chapter list is ordered (ascending unless flipped) and the scanlator group choices. */
 class ChapterSortPrefs(private val prefs: SharedPreferences) {
 
     constructor(context: Context) : this(context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
@@ -14,9 +14,24 @@ class ChapterSortPrefs(private val prefs: SharedPreferences) {
         prefs.edit().apply { if (descending) putBoolean(key(novelId), true) else remove(key(novelId)) }.apply()
     }
 
+    fun groupPrefs(novelId: String): GroupPrefs = GroupPrefs(
+        hidden = prefs.getString("hidden_$novelId", null)?.split(SEP)?.filter { it.isNotEmpty() }?.toSet().orEmpty(),
+        preferred = prefs.getString("pref_$novelId", null)?.split(SEP)?.filter { it.isNotEmpty() }.orEmpty(),
+        dedupe = prefs.getBoolean("dedupe_$novelId", false)
+    )
+
+    fun setGroupPrefs(novelId: String, value: GroupPrefs) {
+        prefs.edit().apply {
+            if (value.hidden.isEmpty()) remove("hidden_$novelId") else putString("hidden_$novelId", value.hidden.joinToString(SEP))
+            if (value.preferred.isEmpty()) remove("pref_$novelId") else putString("pref_$novelId", value.preferred.joinToString(SEP))
+            if (value.dedupe) putBoolean("dedupe_$novelId", true) else remove("dedupe_$novelId")
+        }.apply()
+    }
+
     private fun key(novelId: String) = "desc_$novelId"
 
     companion object {
         const val PREFS_NAME = "chapter_sort"
+        private const val SEP = "\n"
     }
 }
