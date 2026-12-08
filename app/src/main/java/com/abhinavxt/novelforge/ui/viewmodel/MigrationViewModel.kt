@@ -41,7 +41,9 @@ sealed interface MigrationState {
 class MigrationViewModel(
     private val repository: NovelRepository,
     private val novelId: String,
-    title: String
+    private val title: String,
+    private val initialTarget: Novel? = null,
+    private val initialSourceName: String = ""
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<MigrationState>(MigrationState.Searching)
@@ -50,7 +52,9 @@ class MigrationViewModel(
     private val currentSourceId = SourceManager.getSourceFromNovelId(novelId)?.id
     private var job: Job? = null
 
-    init { search(title) }
+    init {
+        if (initialTarget != null) preview(initialTarget, initialSourceName) else search(title)
+    }
 
     fun search(query: String) {
         if (query.isBlank()) return
@@ -87,25 +91,43 @@ class MigrationViewModel(
             _state.value = try {
                 val target = repository.fetchNovelDetails(preview.id, SourceManager.constructNovelUrl(preview.id))
                     ?: throw UserFacingException("Couldn't load that book from $sourceName.")
-                val old = repository.getChaptersOnce(novelId)
-                val newNumbers = target.chapters.map { it.number }.toSet()
-                val progress = repository.getReadingProgress(novelId)
-                MigrationState.Preview(
-                    target = target,
-                    sourceName = sourceName,
-                    oldChapters = old.size,
-                    matchedChapters = old.count { it.number in newNumbers },
-                    progressFrom = progress?.currentChapterNumber,
-                    progressTo = progress?.let { p ->
-                        com.abhinavxt.novelforge.data.closestChapter(target.chapters, p.currentChapterNumber)?.number
-                    }
-                )
+                previewFor(target, sourceName)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 MigrationState.Failed(failure(e))
             }
         }
+    }
+
+    /** Goes straight to the Preview for a target that is already loaded (no search). */
+    private fun preview(target: Novel, sourceName: String) {
+        _state.value = MigrationState.LoadingTarget
+        job = viewModelScope.launch {
+            _state.value = try {
+                previewFor(target, sourceName)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                MigrationState.Failed(failure(e))
+            }
+        }
+    }
+
+    private suspend fun previewFor(target: Novel, sourceName: String): MigrationState.Preview {
+        val old = repository.getChaptersOnce(novelId)
+        val newNumbers = target.chapters.map { it.number }.toSet()
+        val progress = repository.getReadingProgress(novelId)
+        return MigrationState.Preview(
+            target = target,
+            sourceName = sourceName,
+            oldChapters = old.size,
+            matchedChapters = old.count { it.number in newNumbers },
+            progressFrom = progress?.currentChapterNumber,
+            progressTo = progress?.let { p ->
+                com.abhinavxt.novelforge.data.closestChapter(target.chapters, p.currentChapterNumber)?.number
+            }
+        )
     }
 
     fun migrate(target: Novel) {
@@ -128,10 +150,12 @@ class MigrationViewModel(
     class Factory(
         private val repository: NovelRepository,
         private val novelId: String,
-        private val title: String
+        private val title: String,
+        private val initialTarget: Novel? = null,
+        private val initialSourceName: String = ""
     ) : androidx.lifecycle.ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            MigrationViewModel(repository, novelId, title) as T
+            MigrationViewModel(repository, novelId, title, initialTarget, initialSourceName) as T
     }
 }
