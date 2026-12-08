@@ -587,6 +587,7 @@ fun NovelDetailScreen(
 
                 is NovelDetailUiState.Success -> {
                     NovelDetailContent(
+                        viewModel = viewModel,
                         novel = remember(state.novel, pendingDeletes, coverOverride) {
                             val shown = coverOverride?.let { state.novel.copy(coverUrl = it) } ?: state.novel
                             if (pendingDeletes.isEmpty()) shown else shown.copy(
