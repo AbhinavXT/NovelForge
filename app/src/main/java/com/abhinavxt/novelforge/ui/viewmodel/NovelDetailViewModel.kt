@@ -994,6 +994,11 @@ class NovelDetailViewModel(
 
     private suspend fun moveProgressTo(chapter: Chapter) {
         repository.movePointerOnly(novelId, chapter.id, chapter.number)
+        // The Continue label and the dimmed read rows come from these flows, so refresh them now.
+        _currentReadingChapterId.value = chapter.id
+        _currentChapterNumber.value = chapter.number
+        _currentPageIndex.value = 0
+        _hasProgress.value = true
     }
 
     companion object {
