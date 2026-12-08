@@ -119,9 +119,8 @@ class UpdateCheckerWorker(
 
                         // Keep the source status current so a title that just finished is skipped next run.
                         val statusChanged = freshNovel.status.isNotBlank() && freshNovel.status != novel.status
-                        val current = if (statusChanged) {
-                            novel.copy(status = freshNovel.status).also { novelDao.updateNovel(it) }
-                        } else novel
+                        // Targeted UPDATEs: the row in hand is a snapshot from the start of the run.
+                        if (statusChanged) novelDao.setSourceStatus(novel.id, freshNovel.status)
 
                         val newChapters = freshNovel.chapters.filter { it.number > existingMax }
                         if (newChapters.isEmpty()) continue
@@ -140,12 +139,7 @@ class UpdateCheckerWorker(
                         }
                         chapterDao.insertChapters(newEntities)
 
-                        novelDao.updateNovel(
-                            current.copy(
-                                totalChapters = freshNovel.chapters.size,
-                                lastUpdatedAt = now
-                            )
-                        )
+                        novelDao.setChapterCount(novel.id, freshNovel.chapters.size, now)
 
                         // Feed row for the Updates screen.
                         updateDao.insertUpdate(

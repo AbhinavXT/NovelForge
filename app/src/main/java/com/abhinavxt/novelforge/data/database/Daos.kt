@@ -66,6 +66,14 @@ interface NovelDao {
     @Query("UPDATE novels SET readerMode = :mode WHERE id = :novelId")
     suspend fun setReaderMode(novelId: String, mode: String?)
 
+    /** Update checker: only the source's status, so a cover or shelf change made meanwhile survives. */
+    @Query("UPDATE novels SET status = :status WHERE id = :novelId")
+    suspend fun setSourceStatus(novelId: String, status: String)
+
+    /** Update checker: only the chapter count and timestamp. */
+    @Query("UPDATE novels SET totalChapters = :total, lastUpdatedAt = :now WHERE id = :novelId")
+    suspend fun setChapterCount(novelId: String, total: Int, now: Long)
+
     @Query("UPDATE novels SET customCover = :path WHERE id = :novelId")
     suspend fun setCustomCover(novelId: String, path: String?)
 
