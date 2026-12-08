@@ -1,0 +1,5 @@
+{"content":[
+{"id":"B1","name":"book one","metadata":{"title":"Chapter 1"},"media":{"mediaProfile":"DIVINA","pagesCount":3}},
+{"id":"B2","name":"book two","metadata":{"title":"Chapter 12.5"},"media":{"mediaProfile":"DIVINA","pagesCount":2}},
+{"id":"B3","name":"novel","metadata":{"title":"Prose Volume"},"media":{"mediaProfile":"EPUB","pagesCount":1}}
+]}

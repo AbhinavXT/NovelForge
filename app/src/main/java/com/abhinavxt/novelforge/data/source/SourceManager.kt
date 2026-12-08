@@ -1,6 +1,5 @@
 package com.abhinavxt.novelforge.data.source
 
-import com.abhinavxt.novelforge.data.source.plugin.JsPluginSource
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -107,7 +106,7 @@ object SourceManager {
             else -> {
                 // Every other source encodes the full novel URL into the id
                 // ("<sourceId>_<base64url>"), so the plugin source reverses it.
-                (getSourceFromNovelId(novelId) as? JsPluginSource)?.novelUrlFromId(novelId) ?: ""
+                (getSourceFromNovelId(novelId) as? NovelIdCodec)?.novelUrlFromId(novelId) ?: ""
             }
         }
     }
