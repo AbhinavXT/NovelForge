@@ -293,6 +293,19 @@ data class NovelChapterCount(
     val total: Int
 )
 
+/**
+ * Per-book numbers for the Library's badges, filters and sorts. [unread] counts
+ * chapters past the reading position; [downloaded] counts explicit downloads
+ * only (a temporary reader cache is not one).
+ */
+data class NovelLibraryCounts(
+    val novelId: String,
+    val unread: Int,
+    val downloaded: Int,
+    val addedAt: Long,
+    val updatedAt: Long
+)
+
 /** Downloaded chapters and their total text length, for reading-time estimates. */
 data class ChapterLengths(
     val chapters: Int,
@@ -459,6 +472,24 @@ interface ChapterDao {
     // progress without a query per book. Counts rows, as Home does.
     @Query("SELECT novelId, COUNT(*) AS total FROM chapters GROUP BY novelId")
     fun getChapterCounts(): Flow<List<NovelChapterCount>>
+
+    // Unread and downloaded counts for every book in one grouped query. Starts from novels, so a book
+    // with no chapters yet still gets a row (zero counts, its own dates). With a saved position the
+    // chapter being read counts as unread; with none every chapter does.
+    @Query("""
+        SELECT n.id AS novelId,
+               COALESCE(SUM(CASE WHEN c.id IS NULL THEN 0
+                                 WHEN p.novelId IS NULL OR c.number >= p.currentChapterNumber THEN 1
+                                 ELSE 0 END), 0) AS unread,
+               COALESCE(SUM(CASE WHEN c.isDownloaded = 1 THEN 1 ELSE 0 END), 0) AS downloaded,
+               n.addedToLibraryAt AS addedAt,
+               n.lastUpdatedAt AS updatedAt
+        FROM novels n
+        LEFT JOIN chapters c ON c.novelId = n.id
+        LEFT JOIN reading_progress p ON p.novelId = n.id
+        GROUP BY n.id
+    """)
+    fun getLibraryCounts(): Flow<List<NovelLibraryCounts>>
 
     @Delete
     suspend fun deleteChapter(chapter: ChapterEntity)

@@ -133,6 +133,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.collectAsState
@@ -337,6 +338,7 @@ private fun MangaReaderContent(
     var showHint by remember { mutableStateOf(false) }
     var showContents by remember { mutableStateOf(false) }
     var showModeSheet by remember { mutableStateOf(false) }
+    var showThumbs by remember { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf<MangaPageRef?>(null) }
     val pageActions = rememberMangaPageActions(novelId, state.title)
     // Each thing that holds auto-scroll still is a pause reason; the page sheet is a stop.
@@ -497,7 +499,7 @@ private fun MangaReaderContent(
                 settings = settings.copy(volumeKeyNavigation = settings.volumeKeyNavigation && !chromeVisible),
                 vs = vs,
                 onLongPressPage = { pageMenu = it },
-                widthPx = widthPx,
+                fullWidthPx = widthPx,
                 heightPx = heightPx,
                 onPosition = { r, i, o, e, t -> reportPosition.value(r, i, o, e, t) },
                 onPageShown = { currentIndex = it },
@@ -547,6 +549,18 @@ private fun MangaReaderContent(
         }
 
         val page = state.pages.getOrNull(currentIndex)
+        // Announce a chapter change to TalkBack (not the chapter the reader opened on).
+        var announcedChapter by remember { mutableStateOf(page?.chapterNumber) }
+        LaunchedEffect(page?.chapterNumber) {
+            val n = page?.chapterNumber ?: return@LaunchedEffect
+            if (n == announcedChapter) return@LaunchedEffect
+            // Debounce: a jitter across a webtoon divider restarts this effect before it fires.
+            kotlinx.coroutines.delay(500)
+            run {
+                announcedChapter = n
+                view.announceForAccessibility(mangaChapterAnnouncement(state.chapterTitles[n], n))
+            }
+        }
         val range = page?.let { chapterPageRange(state.pages, it.chapterNumber) } ?: IntRange.EMPTY
         val rtl = mode == MangaReaderMode.PAGED_RTL || (mode.isSpread && state.spreadRtl)
         val jump = { index: Int -> baseline = null; seek = MangaSeek(index, (seek?.nonce ?: 0) + 1) }
@@ -570,6 +584,7 @@ private fun MangaReaderContent(
             onReadingMode = { showModeSheet = true },
             onFullscreen = { chromeVisible = false; autoHidden = true; showHint = true },
             onSettings = { showModeSheet = true },
+            onThumbnails = if (range.isEmpty()) null else ({ showThumbs = true }),
             autoButton = autoButtonState(auto.machine),
             onAutoScroll = {
                 when (autoButtonState(auto.machine)) {
@@ -601,6 +616,12 @@ private fun MangaReaderContent(
                     if (first >= 0) jump(first) else onOpenChapter(e.chapterId)
                 },
                 onDismiss = { showContents = false }
+            )
+        }
+        if (showThumbs && !range.isEmpty()) {
+            MangaThumbnailGrid(
+                novelId = novelId, pages = state.pages, range = range, currentIndex = currentIndex,
+                isPlaceholder = state::isPlaceholder, onPick = jump, onDismiss = { showThumbs = false }
             )
         }
         if (showModeSheet) {
@@ -676,8 +697,7 @@ private fun TransitionCard(
 private fun StripCardView(
     card: StripCard,
     titles: Map<Int, String>,
-    previousChapterId: String?,
-    onOpenChapter: (String) -> Unit,
+    onPreviousChapter: () -> Unit,
     onLoadNext: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
@@ -687,7 +707,7 @@ private fun StripCardView(
     if (card.kind == StripCardKind.PREVIOUS) {
         TransitionCard(
             chapterTransition(TransitionSide.PREVIOUS, card.toNumber ?: 0, titles.keys), titles,
-            onGo = { previousChapterId?.let(onOpenChapter) }, modifier = modifier
+            onGo = onPreviousChapter, modifier = modifier
         )
         return
     }
@@ -776,7 +796,7 @@ private fun WebtoonReader(
     settings: ReaderSettings,
     vs: MangaViewSettings,
     onLongPressPage: (MangaPageRef) -> Unit,
-    widthPx: Int,
+    fullWidthPx: Int,
     heightPx: Int,
     onPosition: (MangaPageRef, Int, Float, Boolean, Boolean) -> Unit,
     onPageShown: (Int) -> Unit,
@@ -794,6 +814,12 @@ private fun WebtoonReader(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val zoom = remember { MangaZoomState() }
+    // Side padding narrows the pages; all sizing below works from the page width, not the screen width.
+    val sidePx = webtoonSidePx(fullWidthPx, vs.webtoonSidePct)
+    val widthPx = fullWidthPx - 2 * sidePx
+    val sideDp = with(LocalDensity.current) { sidePx.toDp() }
+    val gapDp = vs.webtoonGapDp.dp
+    val pageCounts = remember(state.pages) { pageCountsByChapter(state.pages) }
     val pageCount = state.pages.size
 
     // One list item per slice (a page of normal proportions is a single slice), plus a card at each end.
@@ -989,13 +1015,15 @@ private fun WebtoonReader(
             items,
             // Stable across loads: a placeholder and the first slice of its page share a key, so the list keeps the visible item still.
             key = { _, it -> it.card?.key ?: if (it.ref == null) "card:${it.transition}" else "${it.ref.chapterId}:${it.ref.pageIndex}:${it.sliceIndex}" }
-        ) { _, item ->
+        ) { itemIndex, item ->
             val ref = item.ref
+            // The gap sits under a page's last slice only, so a tall page split into slices stays seamless.
+            val bottomGap = if (ref != null && !isSliceOfSamePage(item, items.getOrNull(itemIndex + 1))) gapDp else 0.dp
             if (ref == null) {
                 val card = item.card
                 if (card != null) {
                     StripCardView(
-                        card, state.chapterTitles, previousChapterId, onOpenChapter, onLoadNext, onRetryTail,
+                        card, state.chapterTitles, onPreviousChapter, onLoadNext, onRetryTail,
                         Modifier.fillMaxWidth().heightIn(min = 240.dp)
                     )
                     return@itemsIndexed
@@ -1016,22 +1044,33 @@ private fun WebtoonReader(
                 PagePlaceholder(
                     ref.pageIndex + 1, state.pageLoads[pi], failedCount,
                     retryThis, onRetryFailed,
-                    Modifier.fillMaxWidth().aspectRatio(widthPx.toFloat() / heightPx)
+                    Modifier.fillMaxWidth().padding(start = sideDp, end = sideDp, bottom = bottomGap)
+                        .aspectRatio(widthPx.toFloat() / heightPx)
                 )
                 return@itemsIndexed
             }
             AsyncImage(
                 model = pageRequest(context, novelId, ref, item.slice, widthPx, webtoonHeight(ref, item.slice, widthPx)),
-                contentDescription = null,
+                // Only a page's first slice is described; the rest of a tall page is the same image.
+                contentDescription = if (item.sliceIndex == 0) pageDescription(pageCounts, ref) else null,
                 colorFilter = mangaImageFilter(vs),
                 contentScale = ContentScale.FillBounds,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().padding(start = sideDp, end = sideDp, bottom = bottomGap)
                     .aspectRatio(ref.width.toFloat() / item.slice.height)
             )
         }
     }
     }
 }
+
+private fun pageDescription(counts: Map<Int, Int>, ref: MangaPageRef): String =
+    mangaPageDescription(ref.pageIndex + 1, counts[ref.chapterNumber] ?: (ref.pageIndex + 1), ref.chapterNumber)
+
+/** Pixels of padding on each side of a webtoon page for [pct] percent of [fullWidthPx]. */
+internal fun webtoonSidePx(fullWidthPx: Int, pct: Int): Int = fullWidthPx * pct.coerceIn(0, 20) / 100
+
+private fun isSliceOfSamePage(item: WebtoonItem, next: WebtoonItem?): Boolean =
+    next?.ref != null && item.ref != null && next.ref.chapterId == item.ref.chapterId && next.pageIndex == item.pageIndex
 
 private fun webtoonHeight(ref: MangaPageRef, slice: SliceRange, widthPx: Int): Int =
     max(1, sliceDisplayHeight(ref.width, slice, widthPx).roundToInt())
@@ -1209,11 +1248,11 @@ private fun PagedReader(
     }
 }
 
-/** Grayscale / invert filter for page images only; null when both are off. */
+/** Grayscale / invert / warm filter for page images only; null when both are off. */
 @Composable
 private fun mangaImageFilter(vs: MangaViewSettings): androidx.compose.ui.graphics.ColorFilter? =
-    remember(vs.grayscale, vs.invertColors) {
-        mangaColorMatrix(vs.grayscale, vs.invertColors)?.let {
+    remember(vs.grayscale, vs.invertColors, vs.warmth) {
+        mangaColorMatrix(vs.grayscale, vs.invertColors, vs.warmth)?.let {
             androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(it))
         }
     }
@@ -1242,6 +1281,7 @@ private fun PagedSpread(
     onTap: (MangaTap) -> Unit
 ) {
     val context = LocalContext.current
+    val pageCounts = remember(state.pages) { pageCountsByChapter(state.pages) }
     val indices = (sp.first..sp.last).toList().let { if (rtl) it.reversed() else it }
     val single = sp.count == 1 && !state.isPlaceholder(sp.first)
     val first = state.pages[sp.first]
@@ -1291,7 +1331,7 @@ private fun PagedSpread(
                     val (w, h) = fitWidthDecodeSize(first.width, slice.height, widthPx)
                     AsyncImage(
                         model = pageRequest(context, novelId, first, slice, w, h),
-                        contentDescription = null,
+                        contentDescription = if (slice == slices.first()) pageDescription(pageCounts, first) else null,
                         colorFilter = mangaImageFilter(vs),
                         contentScale = ContentScale.FillWidth,
                         modifier = Modifier.fillMaxWidth().aspectRatio(first.width.toFloat() / slice.height)
@@ -1311,7 +1351,7 @@ private fun PagedSpread(
                 val (w, h) = pagedDecodeSize(ref, widthPx / sp.count, heightPx)
                 AsyncImage(
                     model = pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h),
-                    contentDescription = null,
+                    contentDescription = pageDescription(pageCounts, ref),
                     colorFilter = mangaImageFilter(vs),
                     contentScale = ContentScale.Fit,
                     // In a pair the two pages meet at the gutter.
@@ -1373,7 +1413,7 @@ private fun pagedDecodeSize(ref: MangaPageRef, widthPx: Int, heightPx: Int): Pai
 
 // ───────────────────────────── Shared ─────────────────────────────
 
-private fun pageRequest(
+internal fun pageRequest(
     context: Context,
     novelId: String,
     ref: MangaPageRef,

@@ -329,6 +329,16 @@ class MangaAutoScrollTest {
         }
     }
 
+    @Test fun dividerBrakeIsUnaffectedByAPageGapBakedIntoThePageAbove() {
+        // The gap is padding inside the last page item above the divider, so it only moves the divider's offset.
+        for (gap in listOf(0, 4, 16, 32)) {
+            val (_, over) = driftToDivider(13, 2200 + gap + 500, 2200)
+            assertEquals("gap $gap", 0, over)
+        }
+        assertEquals(webtoonSidePx(1000, 20), 200)
+        assertEquals(webtoonSidePx(1000, 0), 0)
+    }
+
     @Test fun dividerBrakeStopsAtOnceWhenTheDividerIsAlreadyPast() {
         assertEquals(DividerBrake(0, true), dividerBrake(2199, 2200, 13))
         assertEquals(DividerBrake(0, true), dividerBrake(2200, 2200, 13))

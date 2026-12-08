@@ -27,6 +27,12 @@ class ChapterWindowTest {
         assertTrue(shouldAppend(visiblePage = 5, lastSegmentSize = 10, hasNext = true, wifiOnlyAndMetered = false, tailCardVisible = false))
         assertFalse(shouldAppend(visiblePage = 4, lastSegmentSize = 10, hasNext = true, wifiOnlyAndMetered = false, tailCardVisible = false))
     }
+    @Test fun customThresholds() {
+        assertFalse(shouldAppend(26, 30, 3, true, false, false))
+        assertTrue(shouldAppend(27, 30, 3, true, false, false))
+        assertTrue(shouldAppend(10, 30, 20, true, false, false))
+        assertFalse(shouldAppend(9, 30, 20, true, false, false))
+    }
     @Test fun tailCardVisibleAppends() {
         assertTrue(shouldAppend(0, 100, 5, true, false, true))
     }

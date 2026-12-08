@@ -174,6 +174,25 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.18.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Manga reader: a page thumbnail grid from the bottom bar lets you jump to any page of the chapter on screen. Pages not downloaded yet show their number, and opening the grid never downloads anything",
+            "Webtoon page gap (0 to 32 dp) and side padding (0 to 20%) in the reader settings, and a warm colour filter with adjustable strength next to grayscale and invert",
+            "TalkBack reads pages as Page X of Y, Chapter N, and announces chapter changes",
+            "Going back into the previous chapter, from the start card button or by swiping, opens it at its last page",
+            "New setting to start loading the next chapter 3, 5, 10 or 20 pages before the end",
+            "Chapter list: deleting a downloaded chapter can be undone for 5 seconds, from the row or the snackbar. The row stays in place so nothing moves under your finger",
+            "Chapter list: chapters before the one you are reading are dimmed, and an oldest or newest first toggle is remembered per book",
+            "Comics: the resume button shows Continue Ch. N - p. M",
+            "Delete read chapters in a book's menu removes them but keeps chapters with highlights, bookmarks or translations. It is not shown for imported books",
+            "Library: an unread-count badge on covers (on by default) and an optional downloaded-count badge, under Badges in the library options. The chapter you are on counts as unread",
+            "Library: an Unread filter, sorting by Unread count and Latest chapter, and Recently Added now sorts by the date you added the book",
+            "Fixed: the downloaded tick and counts update right away after a download or delete",
+            "Fixed: removing a manga from the library frees the storage of its downloaded pages"
+        )
+    ),
+    VersionEntry(
         version = "v2.17.0",
         date = "Dec 2026",
         changes = listOf(

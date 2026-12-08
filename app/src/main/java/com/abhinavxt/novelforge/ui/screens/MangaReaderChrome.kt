@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
@@ -56,6 +57,18 @@ import kotlin.math.roundToInt
 /** Chapter label for the top bar; source titles often carry the number already, so one label only. */
 internal fun mangaChapterLabel(title: String?, number: Int): String =
     title?.takeIf { it.isNotBlank() } ?: "Ch. $number"
+
+/** TalkBack description of a page image: "Page 3 of 20, Chapter 5". [page] is 1-based within its chapter. */
+internal fun mangaPageDescription(page: Int, pageCount: Int, chapterNumber: Int): String =
+    "Page $page of $pageCount, Chapter $chapterNumber"
+
+/** Spoken when the chapter on screen changes. */
+internal fun mangaChapterAnnouncement(title: String?, number: Int): String =
+    "Now reading ${mangaChapterLabel(title, number)}"
+
+/** Page count per chapter number, for [mangaPageDescription]. */
+internal fun pageCountsByChapter(pages: List<MangaPageRef>): Map<Int, Int> =
+    pages.groupingBy { it.chapterNumber }.eachCount()
 
 /** Flat page indices of [chapterNumber] in [pages] (empty when absent); pages are ordered by chapter. */
 internal fun chapterPageRange(pages: List<MangaPageRef>, chapterNumber: Int): IntRange {
@@ -113,6 +126,7 @@ internal fun BoxScope.MangaReaderChrome(
     onReadingMode: () -> Unit,
     onFullscreen: () -> Unit,
     onSettings: () -> Unit,
+    onThumbnails: (() -> Unit)? = null,
     autoButton: AutoButtonState = AutoButtonState.START,
     onAutoScroll: (() -> Unit)? = null,
     onAutoStop: () -> Unit = {}
@@ -207,6 +221,11 @@ internal fun BoxScope.MangaReaderChrome(
                 }
                 IconButton(onClick = onFullscreen) {
                     Icon(Icons.Filled.Fullscreen, contentDescription = "Hide bars", tint = content)
+                }
+                if (onThumbnails != null) {
+                    IconButton(onClick = onThumbnails) {
+                        Icon(Icons.Filled.GridView, contentDescription = "Page thumbnails", tint = content)
+                    }
                 }
                 IconButton(onClick = onSettings) {
                     Icon(Icons.Default.Settings, contentDescription = "Settings", tint = content)

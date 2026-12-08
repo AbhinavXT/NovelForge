@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -171,6 +173,26 @@ class NovelDetailViewModel(
     private val _newChapterCount = MutableStateFlow(0)
     val newChapterCount: StateFlow<Int> = _newChapterCount.asStateFlow()
 
+    /** Number of the chapter the saved position is in; lower-numbered chapters count as read. 0 = no progress. */
+    private val _currentChapterNumber = MutableStateFlow(0)
+    val currentChapterNumber: StateFlow<Int> = _currentChapterNumber.asStateFlow()
+
+    private val chapterSortPrefs = com.abhinavxt.novelforge.data.ChapterSortPrefs(appContext)
+    private val _chaptersDescending = MutableStateFlow(chapterSortPrefs.isDescending(novelId))
+
+    /** Whether the chapter list shows the highest number first. Display only: Continue ignores it. */
+    val chaptersDescending: StateFlow<Boolean> = _chaptersDescending.asStateFlow()
+
+    fun toggleChapterOrder() {
+        val next = !_chaptersDescending.value
+        _chaptersDescending.value = next
+        chapterSortPrefs.setDescending(novelId, next)
+    }
+
+    /** Saved page within [currentChapterNumber] (0-based) for a comic; 0 for a book. */
+    private val _currentPageIndex = MutableStateFlow(0)
+    val currentPageIndex: StateFlow<Int> = _currentPageIndex.asStateFlow()
+
     /** True once the book has saved reading progress; the Read button then says Continue. */
     private val _hasProgress = MutableStateFlow(false)
     val hasProgress: StateFlow<Boolean> = _hasProgress.asStateFlow()
@@ -276,9 +298,7 @@ class NovelDetailViewModel(
         val state = _uiState.value as? NovelDetailUiState.Success ?: return
         if (state.isLocalNovel) return
         if (repository.prepareForDownload(state.novel)) {
-            (_uiState.value as? NovelDetailUiState.Success)?.let {
-                _uiState.value = it.copy(isInLibrary = true)
-            }
+            _uiState.update { if (it is NovelDetailUiState.Success) it.copy(isInLibrary = true) else it }
         }
     }
 
@@ -294,6 +314,8 @@ class NovelDetailViewModel(
     /** Queues [chapters] to download in the background; they keep downloading if the screen is left. */
     fun enqueueDownload(chapters: List<Chapter>) {
         if (!AppConfig.ONLINE_SOURCES_ENABLED) return
+        // A download asked for while its delete waits out the Undo window wins.
+        chapters.forEach { pendingDeletes.restore(it.id) }
         val state = _uiState.value as? NovelDetailUiState.Success ?: return
         if (state.isLocalNovel) return
         val title = state.novel.title
@@ -308,16 +330,79 @@ class NovelDetailViewModel(
 
     /** Download a single chapter */
     fun downloadChapter(chapter: Chapter) {
+        pendingDeletes.restore(chapter.id)
         if (chapter.isDownloaded) return
         enqueueDownload(listOf(chapter))
     }
 
-    /** Frees one downloaded remote comic chapter (pages, rows, flag). */
+    // Deletes wait for an Undo. Their own scope, not viewModelScope: leaving the screen must not cancel them.
+    private val deleteScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private val pendingDeletes = PendingDownloadDeletes(scope = deleteScope) { chapterId ->
+        com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(appContext).delete(novelId, chapterId)
+    }
+
+    /** Chapters whose download the list should show as gone while the Undo is on offer. */
+    val pendingDownloadDeletes: StateFlow<Set<String>> = pendingDeletes.pending
+
+    /** Deletes the Undo still covers; 0 once they have started. */
+    val undoableDownloadDeletes: StateFlow<Int> = pendingDeletes.undoable
+
+    /** Hides one downloaded remote comic chapter's download; the delete happens after the Undo window. */
     fun deleteChapterDownload(chapter: Chapter) {
         if (!com.abhinavxt.novelforge.data.manga.isRemoteComic(novelId, (_uiState.value as? NovelDetailUiState.Success)?.novel?.contentType)) return
-        viewModelScope.launch {
-            com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(appContext).delete(novelId, chapter.id)
+        pendingDeletes.request(chapter.id)
+    }
+
+    /** The reader is opening [chapterId]: a download of it waiting to be deleted is kept. */
+    fun chapterOpened(chapterId: String) = pendingDeletes.restore(chapterId)
+
+    private val chapterDao by lazy { com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(appContext).chapterDao() }
+
+    /** Read chapters that hold a download or reader cache and may be cleared; empty for imported books. */
+    suspend fun deletableReadChapterIds(): List<String> {
+        val state = _uiState.value as? NovelDetailUiState.Success ?: return emptyList()
+        if (state.isLocalNovel) return emptyList()
+        return withContext(Dispatchers.IO) {
+            val cleanup = com.abhinavxt.novelforge.data.ReadChapterCleanup(
+                com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(appContext)
+            )
+            readChaptersToDelete(
+                novelId, state.novel.chapters, chapterDao.getCachedChapterIds(novelId).toSet(),
+                _currentChapterNumber.value, _hasProgress.value
+            ).filterNot { cleanup.isProtected(it) } // chapters with a translation, highlight or bookmark stay
         }
+    }
+
+    /** Clears the downloads and reader cache of [chapterIds] (from [deletableReadChapterIds]); runs on past the screen. */
+    fun deleteReadChapters(chapterIds: List<String>) {
+        val state = _uiState.value as? NovelDetailUiState.Success ?: return
+        if (state.isLocalNovel || chapterIds.isEmpty()) return
+        val comic = com.abhinavxt.novelforge.data.manga.isRemoteComic(novelId, state.novel.contentType)
+        val downloaded = state.novel.chapters.filter { it.isDownloaded }.map { it.id }.toSet()
+        deleteScope.launch {
+            try {
+                if (comic) {
+                    val downloader = com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(appContext)
+                    val (explicit, cached) = chapterIds.partition { it in downloaded }
+                    explicit.forEach { downloader.delete(novelId, it) }
+                    if (cached.isNotEmpty()) downloader.deleteTransient(novelId, cached)
+                } else {
+                    chapterIds.forEach { chapterDao.deleteDownload(it) }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e("Failed to delete read chapters", e)
+            }
+        }
+    }
+
+    /** Brings back one download still waiting out its Undo window. */
+    fun undoDeleteChapterDownload(chapterId: String) = pendingDeletes.restore(chapterId)
+
+    /** Brings back every download still waiting out its Undo window. */
+    fun undoDeleteChapterDownloads() {
+        pendingDeletes.undoAll()
     }
 
     /** The next [count] undownloaded chapters after the reading position, or every one when [count] is null. */
@@ -326,17 +411,20 @@ class NovelDetailViewModel(
         enqueueDownload(nextUnreadToDownload(state.novel.chapters, _currentReadingChapterId.value, count))
     }
 
+    /**
+     * Keeps each chapter's downloaded flag equal to the database. The list is re-synced whenever either the ids
+     * or the screen state change: other writers copy the state they read earlier, and one that lands after a
+     * download or delete would otherwise bring a stale flag back until the next database change.
+     */
     private fun observeDownloadedChapters() {
         if (isLocalNovel) return
         viewModelScope.launch {
-            downloadManager.downloadedChapterIds(novelId).collect { ids ->
-                val state = _uiState.value as? NovelDetailUiState.Success ?: return@collect
-                if (state.novel.chapters.none { (it.id in ids) != it.isDownloaded }) return@collect
-                _uiState.value = state.copy(
-                    novel = state.novel.copy(
-                        chapters = state.novel.chapters.map { it.copy(isDownloaded = it.id in ids) }
-                    )
-                )
+            combine(downloadManager.downloadedChapterIds(novelId), _uiState) { ids, _ -> ids }.collect { ids ->
+                _uiState.update { state ->
+                    if (state !is NovelDetailUiState.Success) return@update state
+                    val synced = withDownloadedFlags(state.novel.chapters, ids) ?: return@update state
+                    state.copy(novel = state.novel.copy(chapters = synced))
+                }
             }
         }
     }
@@ -344,11 +432,13 @@ class NovelDetailViewModel(
     /** Picks up chapter titles that translating or restoring just changed. */
     fun refreshChapterTitles() {
         viewModelScope.launch {
-            val state = _uiState.value as? NovelDetailUiState.Success ?: return@launch
             val stored = repository.getStoredChapterTitles(novelId)
             if (stored.isEmpty()) return@launch
-            val chapters = state.novel.chapters.map { c -> stored[c.id]?.let { c.copy(title = it) } ?: c }
-            _uiState.value = state.copy(novel = state.novel.copy(chapters = chapters))
+            _uiState.update { state ->
+                if (state !is NovelDetailUiState.Success) return@update state
+                val chapters = state.novel.chapters.map { c -> stored[c.id]?.let { c.copy(title = it) } ?: c }
+                state.copy(novel = state.novel.copy(chapters = chapters))
+            }
         }
     }
 
@@ -359,14 +449,13 @@ class NovelDetailViewModel(
 
         viewModelScope.launch {
             if (currentState.isInLibrary) {
-                repository.removeFromLibrary(novelId)
+                // Same path as the Library screen: rows, covers and remote comic page files.
+                com.abhinavxt.novelforge.data.LibraryRemover(repository, appContext).remove(novelId)
             } else {
                 repository.addToLibrary(currentState.novel)
             }
 
-            _uiState.value = currentState.copy(
-                isInLibrary = !currentState.isInLibrary
-            )
+            _uiState.update { if (it is NovelDetailUiState.Success) it.copy(isInLibrary = !currentState.isInLibrary) else it }
         }
     }
 
@@ -389,6 +478,8 @@ class NovelDetailViewModel(
                 val progress = repository.getReadingProgress(novelId)
                 if (progress != null) {
                     _currentReadingChapterId.value = progress.currentChapterId
+                    _currentChapterNumber.value = progress.currentChapterNumber
+                    _currentPageIndex.value = progress.paragraphIndex
                     _hasProgress.value = true
                     Logger.d("NovelDetailVM", "Reading progress: chapter=${progress.currentChapterId}")
                 }
@@ -822,6 +913,7 @@ class NovelDetailViewModel(
      * path as the reader itself.
      */
     fun startReadingFrom(chapter: Chapter) {
+        pendingDeletes.restore(chapter.id)
         viewModelScope.launch {
             try {
                 repository.saveReadingProgress(

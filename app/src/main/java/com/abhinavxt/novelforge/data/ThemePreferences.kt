@@ -159,6 +159,22 @@ class ThemePreferences(context: Context) {
     private val _libraryCoverSize = MutableStateFlow(loadLibraryCoverSize())
     val libraryCoverSize: StateFlow<LibraryCoverSize> = _libraryCoverSize.asStateFlow()
 
+    private val _libraryShowUnread = MutableStateFlow(prefs.getBoolean(KEY_LIBRARY_SHOW_UNREAD, true))
+    val libraryShowUnread: StateFlow<Boolean> = _libraryShowUnread.asStateFlow()
+
+    private val _libraryShowDownloaded = MutableStateFlow(prefs.getBoolean(KEY_LIBRARY_SHOW_DOWNLOADED, false))
+    val libraryShowDownloaded: StateFlow<Boolean> = _libraryShowDownloaded.asStateFlow()
+
+    fun setLibraryShowUnread(show: Boolean) {
+        prefs.edit().putBoolean(KEY_LIBRARY_SHOW_UNREAD, show).apply()
+        _libraryShowUnread.value = show
+    }
+
+    fun setLibraryShowDownloaded(show: Boolean) {
+        prefs.edit().putBoolean(KEY_LIBRARY_SHOW_DOWNLOADED, show).apply()
+        _libraryShowDownloaded.value = show
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
         _themeMode.value = mode
@@ -346,6 +362,8 @@ class ThemePreferences(context: Context) {
         private const val KEY_DICTIONARY_LANGUAGE = "dictionary_language"
         private const val KEY_LIBRARY_VIEW_MODE = "library_view_mode"
         private const val KEY_LIBRARY_COVER_SIZE = "library_cover_size"
+        private const val KEY_LIBRARY_SHOW_UNREAD = "library_show_unread"
+        private const val KEY_LIBRARY_SHOW_DOWNLOADED = "library_show_downloaded"
         private const val KEY_DAILY_GOAL_MINUTES = "daily_goal_minutes"
         private const val KEY_APP_LOCK = "app_lock"
         private const val KEY_EINK_MODE = "eink_mode"

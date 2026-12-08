@@ -46,6 +46,13 @@ class MangaPreferencesTest {
         assertEquals(v, prefs.view)
     }
 
+    @Test fun preloadAheadRoundTripAndInvalidFallsBack() {
+        prefs.view = MangaViewSettings(preloadAhead = 20)
+        assertEquals(20, prefs.view.preloadAhead)
+        prefs.view = MangaViewSettings(preloadAhead = 7)
+        assertEquals(5, prefs.view.preloadAhead)
+    }
+
     @Test fun brightnessClearsBackToSystem() {
         prefs.view = MangaViewSettings(brightness = 60)
         assertEquals(60, prefs.view.brightness)
@@ -70,6 +77,27 @@ class MangaPreferencesTest {
         assertEquals(0.587f, gray[11]); assertEquals(0f, gray[4])
         val both = mangaColorMatrix(true, true)!!
         assertEquals(-0.299f, both[0]); assertEquals(255f, both[4]); assertEquals(-0.114f, both[12]); assertEquals(1f, both[18])
+    }
+
+    @Test fun webtoonGapAndSideRoundTripAndInvalidFallsBack() {
+        prefs.view = MangaViewSettings(webtoonGapDp = 16, webtoonSidePct = 15)
+        assertEquals(16, prefs.view.webtoonGapDp)
+        assertEquals(15, prefs.view.webtoonSidePct)
+        prefs.view = MangaViewSettings(webtoonGapDp = 5, webtoonSidePct = 99)
+        assertEquals(0, prefs.view.webtoonGapDp)
+        assertEquals(0, prefs.view.webtoonSidePct)
+    }
+
+    @Test fun warmthRoundTripAndMatrix() {
+        prefs.view = MangaViewSettings(warmth = 60)
+        assertEquals(60, prefs.view.warmth)
+        prefs.view = MangaViewSettings(warmth = 900)
+        assertEquals(100, prefs.view.warmth)
+        assertEquals(null, mangaColorMatrix(false, false, 0))
+        val w = mangaColorMatrix(false, false, 100)!!
+        assertEquals(1f, w[0]); assertEquals(0.88f, w[6], 1e-5f); assertEquals(0.55f, w[12], 1e-5f); assertEquals(1f, w[18])
+        val inv = mangaColorMatrix(false, true, 100)!!
+        assertEquals(255f * 0.55f, inv[14], 1e-3f)
     }
 
     @Test fun orientationIsPerSeries() {

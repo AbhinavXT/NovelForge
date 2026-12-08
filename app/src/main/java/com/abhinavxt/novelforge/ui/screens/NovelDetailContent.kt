@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -114,8 +116,14 @@ internal fun NovelDetailContent(
     onBookmarkClick: (BookmarkEntity) -> Unit,
     onShowModelDownload: () -> Unit,
     onDeleteChapterDownload: (Chapter) -> Unit = {},
+    pendingDeletes: Set<String> = emptySet(),
+    onUndoChapterDelete: (Chapter) -> Unit = {},
     currentReadingChapterId: String? = null,
     hasProgress: Boolean = false,
+    currentChapterNumber: Int = 0,
+    currentPageIndex: Int = 0,
+    chaptersDescending: Boolean = false,
+    onToggleChapterOrder: () -> Unit = {},
     estimatedTimeToFinish: String? = null,
     m4bBuildState: M4BAudiobookBuilder.BuildState = M4BAudiobookBuilder.BuildState.Idle,
     onGenerateM4B: () -> Unit = {},
@@ -137,7 +145,8 @@ internal fun NovelDetailContent(
     var hasScrolledToReading by remember { mutableStateOf(false) }
     LaunchedEffect(novel.chapters, currentReadingChapterId) {
         if (!hasScrolledToReading && currentReadingChapterId != null && searchQuery.isBlank()) {
-            val chapterIndex = novel.chapters.indexOfFirst { it.id == currentReadingChapterId }
+            val ordered = com.abhinavxt.novelforge.ui.viewmodel.orderChapters(novel.chapters, chaptersDescending)
+            val chapterIndex = ordered.indexOfFirst { it.id == currentReadingChapterId }
             if (chapterIndex >= 0) {
                 // Offset: header, description, tabRow, statusCard, stickyHeader(voice+search+filter) = 5
                 val scrollTarget = 5 + chapterIndex
@@ -175,31 +184,8 @@ internal fun NovelDetailContent(
     }
 
     // Filter chapters based on search query and download filter
-    val filteredChapters = remember(novel.chapters, searchQuery, showDownloadedOnly) {
-        var result = novel.chapters
-
-        // Apply downloaded-only filter
-        if (showDownloadedOnly) {
-            result = result.filter { it.isDownloaded }
-        }
-
-        // Apply search filter
-        if (searchQuery.isNotBlank()) {
-            val query = searchQuery.trim()
-            val chapterNumber = query.toIntOrNull()
-
-            result = result.filter { chapter ->
-                if (chapterNumber != null) {
-                    chapter.number == chapterNumber ||
-                            chapter.number.toString().contains(query)
-                } else {
-                    chapter.title.contains(query, ignoreCase = true) ||
-                            chapter.number.toString().contains(query)
-                }
-            }
-        }
-
-        result
+    val filteredChapters = remember(novel.chapters, searchQuery, showDownloadedOnly, chaptersDescending, pendingDeletes) {
+        buildChapterRows(novel.chapters, chaptersDescending, showDownloadedOnly, searchQuery, pendingDeletes)
     }
 
     LazyColumn(
@@ -217,6 +203,8 @@ internal fun NovelDetailContent(
                 estimatedTimeToFinish = estimatedTimeToFinish,
                 onToggleLibrary = onToggleLibrary,
                 hasProgress = hasProgress,
+                currentChapterNumber = currentChapterNumber,
+                currentPageIndex = currentPageIndex,
                 onReimport = onReimport,
                 reimporting = reimporting,
                 onStartReading = {
@@ -586,8 +574,15 @@ internal fun NovelDetailContent(
                                 )
                             }
 
+                            Spacer(modifier = Modifier.weight(1f))
+                            IconButton(onClick = onToggleChapterOrder, modifier = Modifier.size(28.dp)) {
+                                Icon(
+                                    imageVector = if (chaptersDescending) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
+                                    contentDescription = if (chaptersDescending) "Newest first. Tap for oldest first" else "Oldest first. Tap for newest first",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             if (!isLocalNovel && AppConfig.ONLINE_SOURCES_ENABLED) {
-                                Spacer(modifier = Modifier.weight(1f))
                                 TextButton(
                                     onClick = { showDownloadRangeDialog = true },
                                     modifier = Modifier.height(28.dp),
@@ -639,9 +634,12 @@ internal fun NovelDetailContent(
                 } else {
                     items(
                         items = filteredChapters,
-                        key = { it.id }
-                    ) { chapter ->
+                        key = { it.chapter.id }
+                    ) { row ->
+                        val chapter = row.chapter
                         ChapterListItem(
+                            pendingDelete = row.pendingDelete,
+                            onUndoDelete = { onUndoChapterDelete(chapter) },
                             chapter = chapter,
                             isDownloading = chapter.id in downloadingChapters,
                             isExporting = chapter.id in exportingChapters,
@@ -649,6 +647,7 @@ internal fun NovelDetailContent(
                             exportState = exportState,
                             isLocalNovel = isLocalNovel,
                             isComic = isComic,
+                            isRead = com.abhinavxt.novelforge.ui.viewmodel.isChapterRead(chapter.number, currentChapterNumber, hasProgress),
                             canDeleteDownload = com.abhinavxt.novelforge.data.manga.isRemoteComic(novel.id, novel.contentType),
                             onDeleteDownload = { onDeleteChapterDownload(chapter) },
                             onClick = {

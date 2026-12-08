@@ -105,8 +105,11 @@ fun flatIndexOf(refs: List<MangaPageRef>, chapterNumber: Int, pageIndex: Int): I
 /** Where the reader opens: a flat page index and the fraction of that page already scrolled past. */
 data class MangaStart(val index: Int, val offset: Float)
 
+/** [resolveStart]'s `targetPage` meaning "the chapter's last page" (moving back into the previous chapter). */
+const val TARGET_LAST_PAGE = Int.MAX_VALUE
+
 /**
- * Opening position. A deep-link [targetPage] wins; otherwise the saved position is used only when it
+ * Opening position. A deep-link [targetPage] wins ([TARGET_LAST_PAGE] is the chapter's last page); otherwise the saved position is used only when it
  * belongs to the chapter being opened; otherwise the chapter's first page.
  */
 fun resolveStart(
@@ -118,7 +121,11 @@ fun resolveStart(
     savedOffset: Float
 ): MangaStart {
     if (refs.isEmpty()) return MangaStart(0, 0f)
-    if (targetPage >= 0) return MangaStart(flatIndexOf(refs, chapterNumber, targetPage), 0f)
+    if (targetPage == TARGET_LAST_PAGE) {
+        val last = refs.indexOfLast { it.chapterNumber == chapterNumber }
+        if (last >= 0) return MangaStart(last, 0f)
+    }
+    if (targetPage >= 0 && targetPage != TARGET_LAST_PAGE) return MangaStart(flatIndexOf(refs, chapterNumber, targetPage), 0f)
     if (savedChapterNumber != null && savedChapterNumber == chapterNumber) {
         return MangaStart(flatIndexOf(refs, savedChapterNumber, savedPage), savedOffset.coerceIn(0f, 1f))
     }

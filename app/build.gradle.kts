@@ -1,6 +1,6 @@
 // ── Version ──────────────────────────────────────────────────────────────
 // Single source of truth. Edit this line only.
-val appVersionName = "2.17.0"
+val appVersionName = "2.18.0"
 
 /**
  * major.minor.patch -> major*10000 + minor*100 + patch

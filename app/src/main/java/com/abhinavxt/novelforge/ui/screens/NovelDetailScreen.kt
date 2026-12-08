@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.animation.animateColorAsState
@@ -180,6 +181,9 @@ fun NovelDetailScreen(
     val currentVoice by ttsManager.currentVoice.collectAsState()
     val currentReadingChapterId by viewModel.currentReadingChapterId.collectAsState()
     val hasProgress by viewModel.hasProgress.collectAsState()
+    val currentChapterNumber by viewModel.currentChapterNumber.collectAsState()
+    val chaptersDescending by viewModel.chaptersDescending.collectAsState()
+    val currentPageIndex by viewModel.currentPageIndex.collectAsState()
     // Progress changes in the reader; pick it up when returning to this page.
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -206,6 +210,44 @@ fun NovelDetailScreen(
             }
             else -> {}
         }
+    }
+
+    var deleteReadIds by remember { mutableStateOf<List<String>?>(null) }
+    deleteReadIds?.let { ids ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { deleteReadIds = null },
+            title = { Text("Delete read chapters?") },
+            text = {
+                Text(
+                    "${ids.size} read chapter${if (ids.size == 1) "" else "s"} will be removed from this phone. " +
+                        "Your reading progress stays, and you can download them again."
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    viewModel.deleteReadChapters(ids)
+                    deleteReadIds = null
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { deleteReadIds = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // A deleted download counts as gone at once but its row stays in place (dimmed, inline Undo) until the delete commits; Undo within the window brings it back.
+    // A change in the count restarts this, which dismisses the old snackbar before the next shows.
+    val pendingDeletes by viewModel.pendingDownloadDeletes.collectAsState()
+    // It follows the deletes still waiting, so it goes as soon as one starts: Undo is never offered for a delete that cannot be undone.
+    val undoable by viewModel.undoableDownloadDeletes.collectAsState()
+    LaunchedEffect(undoable) {
+        if (undoable == 0) return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = if (undoable == 1) "Download deleted" else "$undoable downloads deleted",
+            actionLabel = "Undo",
+            duration = androidx.compose.material3.SnackbarDuration.Indefinite
+        )
+        if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) viewModel.undoDeleteChapterDownloads()
     }
 
     CoverTheme(coverUrl = (uiState as? NovelDetailUiState.Success)?.novel?.coverUrl) {
@@ -274,6 +316,32 @@ fun NovelDetailScreen(
                         )
                     }
                 }
+
+                // Imported books keep their only copy of the text or pages, so they get no clean-up menu.
+                if ((uiState as? NovelDetailUiState.Success)?.isLocalNovel == false) {
+                    var menuOpen by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More options"
+                            )
+                        }
+                        androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Delete read chapters") },
+                                onClick = {
+                                    menuOpen = false
+                                    scope.launch {
+                                        val ids = viewModel.deletableReadChapterIds()
+                                        if (ids.isEmpty()) snackbarHostState.showSnackbar("No read chapters to delete")
+                                        else deleteReadIds = ids
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
     ) { paddingValues ->
@@ -317,7 +385,11 @@ fun NovelDetailScreen(
 
                 is NovelDetailUiState.Success -> {
                     NovelDetailContent(
-                        novel = state.novel,
+                        novel = remember(state.novel, pendingDeletes) {
+                            if (pendingDeletes.isEmpty()) state.novel else state.novel.copy(
+                                chapters = state.novel.chapters.map { if (it.id in pendingDeletes) it.copy(isDownloaded = false) else it }
+                            )
+                        },
                         isInLibrary = state.isInLibrary,
                         onSetReadingPosition = { chapter ->
                             viewModel.startReadingFrom(chapter)
@@ -348,9 +420,11 @@ fun NovelDetailScreen(
                         onDeleteHighlight = { id -> viewModel.deleteHighlight(id) },
                         onUpdateHighlightNote = { id, note -> viewModel.updateHighlightNote(id, note) },
                         onToggleLibrary = { viewModel.toggleLibrary() },
-                        onChapterClick = { id, url -> scope.launch { viewModel.prepareForRead(); onChapterClick(id, url) } },
+                        onChapterClick = { id, url -> viewModel.chapterOpened(id); scope.launch { viewModel.prepareForRead(); onChapterClick(id, url) } },
                         onDownloadChapter = { chapter -> viewModel.downloadChapter(chapter) },
                         onDeleteChapterDownload = { chapter -> viewModel.deleteChapterDownload(chapter) },
+                        pendingDeletes = pendingDeletes,
+                        onUndoChapterDelete = { chapter -> viewModel.undoDeleteChapterDownload(chapter.id) },
                         onExportChapterAudio = { chapter -> viewModel.exportChapterAudio(chapter) },
                         onExportAllAudio = { viewModel.exportAllChaptersAudio() },
                         onExportRangeAudio = { from, to ->
@@ -371,11 +445,16 @@ fun NovelDetailScreen(
                         onUpdateBookmarkNote = { id, note -> viewModel.updateBookmarkNote(id, note) },
                         onBookmarkClick = { bookmark ->
                             // Navigate to the bookmarked chapter using the stored URL
+                            viewModel.chapterOpened(bookmark.chapterId)
                             onChapterClick(bookmark.chapterId, bookmark.chapterUrl)
                         },
                         onShowModelDownload = { showModelDownloadDialog = true },
                         currentReadingChapterId = currentReadingChapterId,
                         hasProgress = hasProgress,
+                        currentChapterNumber = currentChapterNumber,
+                        currentPageIndex = currentPageIndex,
+                        chaptersDescending = chaptersDescending,
+                        onToggleChapterOrder = viewModel::toggleChapterOrder,
                         estimatedTimeToFinish = estimatedTimeToFinish,
                         m4bBuildState = m4bBuildState,
                         onGenerateM4B = { viewModel.generateM4BAudiobook() },

@@ -284,6 +284,20 @@ class MangaReaderRemoteTest {
         assertTrue(ready.hasPrevious)
         vm.previousChapter()
         await("Ready c1 again") { (vm.state.value as? MangaReaderUiState.Ready)?.chapterId == "c1" }
+        val back = vm.state.value as MangaReaderUiState.Ready
+        assertTrue(back.pages.size > 1)
+        assertEquals(back.pages.lastIndex, back.startIndex)
+    }
+
+    @Test
+    fun chapterListPickOpensAtTheFirstPage() {
+        val vm = vm()
+        await("Ready c1") { vm.state.value is MangaReaderUiState.Ready }
+        vm.nextChapter()
+        await("Ready c2") { (vm.state.value as? MangaReaderUiState.Ready)?.chapterId == "c2" }
+        vm.openChapterById("c1")
+        await("Ready c1 again") { (vm.state.value as? MangaReaderUiState.Ready)?.chapterId == "c1" }
+        assertEquals(0, (vm.state.value as MangaReaderUiState.Ready).startIndex)
     }
 
     @Test

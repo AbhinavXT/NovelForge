@@ -2,6 +2,7 @@ package com.abhinavxt.novelforge.data
 
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ContentType
+import com.abhinavxt.novelforge.data.database.NovelLibraryCounts
 import androidx.room.withTransaction
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.database.VocabularyEntity
@@ -201,6 +202,7 @@ class NovelRepository(
             database.translationDao().deleteOriginals(novelId)
             database.translationDao().deleteGlossary(novelId)
             database.mangaPageDao().deleteForNovel(novelId) // no FK on manga_pages
+            database.downloadQueueDao().deleteForNovel(novelId) // a queued chapter must not refetch a removed book
         }
     }
 
@@ -395,6 +397,11 @@ class NovelRepository(
     /** novelId to chapter total, in one query; the Library's progress denominator. */
     fun getChapterTotals(): Flow<Map<String, Int>> {
         return chapterDao.getChapterCounts().map { rows -> rows.associate { it.novelId to it.total } }
+    }
+
+    /** novelId to unread/downloaded counts, in one grouped query. */
+    fun getLibraryCounts(): Flow<Map<String, NovelLibraryCounts>> {
+        return chapterDao.getLibraryCounts().map { rows -> rows.associateBy { it.novelId } }
     }
 
     fun getAllReadingProgress(): Flow<List<ReadingProgressEntity>> {

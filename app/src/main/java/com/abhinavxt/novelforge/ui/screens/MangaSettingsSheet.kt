@@ -44,8 +44,14 @@ import com.abhinavxt.novelforge.data.manga.MangaScale
 import com.abhinavxt.novelforge.data.manga.MangaTapInvert
 import com.abhinavxt.novelforge.data.manga.MangaTapLayout
 import com.abhinavxt.novelforge.data.manga.MangaViewSettings
+import com.abhinavxt.novelforge.data.manga.PRELOAD_CHOICES
+import com.abhinavxt.novelforge.data.manga.WARMTH_MAX
+import com.abhinavxt.novelforge.data.manga.WEBTOON_GAP_CHOICES
+import com.abhinavxt.novelforge.data.manga.WEBTOON_SIDE_CHOICES
 import com.abhinavxt.novelforge.ui.viewmodel.MangaReaderUiState
 import kotlin.math.roundToInt
+
+private const val WARMTH_DEFAULT = 50
 
 /**
  * Comic reader settings: Reading (per series), Navigation and Display (app-wide). Tap layout, invert, volume invert,
@@ -117,6 +123,8 @@ fun MangaSettingsSheet(
                     SheetSwitch("Invert volume keys", view.volumeInvert) { onView(view.copy(volumeInvert = it)) }
                     SheetSwitch("Double-tap to zoom", view.doubleTapZoom) { onView(view.copy(doubleTapZoom = it)) }
                     SheetSwitch("Load ahead only on Wi-Fi", view.loadAheadWifiOnly) { onView(view.copy(loadAheadWifiOnly = it)) }
+                    Label("Load next chapter when this many pages from the end")
+                    Choices(PRELOAD_CHOICES, view.preloadAhead, { onView(view.copy(preloadAhead = it)) }) { "$it pages" }
                 }
                 else -> {
                     Label("Background")
@@ -128,6 +136,10 @@ fun MangaSettingsSheet(
                             MangaBackground.THEME -> "Theme"
                         }
                     }
+                    Label("Webtoon page gap")
+                    Choices(WEBTOON_GAP_CHOICES, view.webtoonGapDp, { onView(view.copy(webtoonGapDp = it)) }) { if (it == 0) "None" else "$it dp" }
+                    Label("Webtoon side padding")
+                    Choices(WEBTOON_SIDE_CHOICES, view.webtoonSidePct, { onView(view.copy(webtoonSidePct = it)) }) { if (it == 0) "None" else "$it%" }
                     SheetSwitch("Show page number", view.showPageNumber) { onView(view.copy(showPageNumber = it)) }
                     SheetSwitch("Fullscreen", view.fullscreen) { onView(view.copy(fullscreen = it)) }
                     SheetSwitch("Draw under cutout", view.drawUnderCutout) { onView(view.copy(drawUnderCutout = it)) }
@@ -149,6 +161,18 @@ fun MangaSettingsSheet(
                     }
                     SheetSwitch("Grayscale", view.grayscale) { onView(view.copy(grayscale = it)) }
                     SheetSwitch("Invert colours", view.invertColors) { onView(view.copy(invertColors = it)) }
+                    SheetSwitch("Warm filter", view.warmth > 0) { onView(view.copy(warmth = if (it) WARMTH_DEFAULT else 0)) }
+                    if (view.warmth > 0) {
+                        var drag by remember(view.warmth) { mutableFloatStateOf(view.warmth.toFloat()) }
+                        Slider(
+                            value = drag,
+                            onValueChange = { drag = it },
+                            onValueChangeFinished = { onView(view.copy(warmth = drag.roundToInt().coerceAtLeast(1))) },
+                            valueRange = 1f..WARMTH_MAX.toFloat(),
+                            modifier = Modifier.semantics { stateDescription = "Warmth ${drag.roundToInt()} percent" }
+                        )
+                        Text("Warmth ${drag.roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }

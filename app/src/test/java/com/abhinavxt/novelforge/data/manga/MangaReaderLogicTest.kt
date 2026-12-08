@@ -45,6 +45,12 @@ class MangaReaderLogicTest {
 
     // ── start position ──
 
+    @Test fun lastPageTargetOpensTheChaptersFinalPage() {
+        val last = refs.indexOfLast { it.chapterNumber == 2 }
+        assertEquals(MangaStart(last, 0f), resolveStart(refs, 2, TARGET_LAST_PAGE, 2, 0, 0.5f))
+        assertEquals(MangaStart(2, 0f), resolveStart(refs, 1, TARGET_LAST_PAGE, null, 0, 0f))
+    }
+
     @Test fun targetPageBeatsSavedPosition() {
         assertEquals(MangaStart(1, 0f), resolveStart(refs, 1, 1, 1, 2, 0.5f))
     }
