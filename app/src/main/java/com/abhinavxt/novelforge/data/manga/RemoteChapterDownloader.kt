@@ -13,6 +13,7 @@ import com.abhinavxt.novelforge.data.source.plugin.DEFAULT_USER_AGENT
 import com.abhinavxt.novelforge.data.source.plugin.PluginManager
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
@@ -337,6 +338,13 @@ class RemoteChapterDownloader(
      */
     suspend fun deleteBook(novelId: String) {
         withContext(Dispatchers.IO + NonCancellable) {
+            // Gate: acquire() for this book waits until the deletion is over, so no session starts mid-wipe.
+            val gate = CompletableDeferred<Unit>()
+            while (true) {
+                val other = synchronized(sessions) { deleting[novelId] ?: run { deleting[novelId] = gate; null } }
+                other?.await() ?: break
+            }
+            try {
             while (true) {
                 val mine = ArrayList<ChapterSession>()
                 val wait = synchronized(sessions) {
@@ -360,6 +368,10 @@ class RemoteChapterDownloader(
             // A session that committed between the row delete and its stop may have left rows behind.
             pageDao.deleteForNovel(novelId)
             MangaPaths.dirFor(filesDir, novelId).deleteRecursively()
+            } finally {
+                synchronized(sessions) { deleting.remove(novelId, gate) }
+                gate.complete(Unit)
+            }
         }
     }
 
@@ -387,6 +399,8 @@ class RemoteChapterDownloader(
         private val sessions = HashMap<String, ChapterSession>()
         /** Readers showing a chapter from finished (unregistered) sessions; guarded by the [sessions] monitor. */
         private val localHolds = HashMap<String, Int>()
+        /** Books whose [deleteBook] is running; [acquire] waits for the entry to complete. Guarded by the [sessions] monitor. */
+        private val deleting = HashMap<String, CompletableDeferred<Unit>>()
         private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val sweepLock = Mutex()
         private var swept = false
@@ -414,13 +428,29 @@ class RemoteChapterDownloader(
             while (true) {
                 var created: ChapterSession? = null
                 var closing: ChapterSession? = null
+                var gate: CompletableDeferred<Unit>? = null
                 val found = synchronized(sessions) {
                     val ex = sessions[chapterId]
                     when {
+                        deleting[novelId] != null -> { gate = deleting[novelId]; null }
                         ex == null -> ChapterSession(d, novelId, chapterId, chapterUrl).also { created = it; sessions[chapterId] = it }
                         ex.closing -> { closing = ex; null }
                         else -> ex
                     }?.also { it.holders++; if (explicit) it.explicitHolders++ else it.readerSeen = true }
+                }
+                val g = gate
+                if (g != null) { g.await(); continue }
+                // A chapter whose row is gone belongs to a removed book: a stale worker or reader must not recreate its files.
+                if (created != null && d.chapterDao.isDownloaded(chapterId) == null) {
+                    created!!.let { s ->
+                        withContext(NonCancellable) {
+                            synchronized(sessions) { s.closing = true }
+                            s.stop(removeFiles = true)
+                            synchronized(sessions) { sessions.remove(chapterId, s) }
+                            s.closed.complete(Unit)
+                        }
+                    }
+                    throw IllegalStateException("Chapter no longer exists")
                 }
                 closing?.let { it.closed.await(); return@let }
                 if (found != null) { created?.start(); return found }

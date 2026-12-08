@@ -449,7 +449,8 @@ class NovelDetailViewModel(
 
         viewModelScope.launch {
             if (currentState.isInLibrary) {
-                repository.removeFromLibrary(novelId)
+                // Same path as the Library screen: rows, covers and remote comic page files.
+                com.abhinavxt.novelforge.data.LibraryRemover(repository, appContext).remove(novelId)
             } else {
                 repository.addToLibrary(currentState.novel)
             }

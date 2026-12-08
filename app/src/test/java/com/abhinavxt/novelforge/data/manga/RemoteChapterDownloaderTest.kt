@@ -376,6 +376,47 @@ class RemoteChapterDownloaderTest {
     }
 
     @Test
+    fun staleDownloadAfterBookRemovalCreatesNothingAndReAddWorks() = runBlocking {
+        val d = downloader(FakeSource { pages(2) }, http = okHttp { jpeg })
+        // The book leaves the library: rows first, then its files.
+        db.novelDao().deleteNovelById("n")
+        db.chapterDao().deleteChaptersForNovel("n")
+        d.deleteBook("n")
+
+        // A worker that read its queue row before the removal now runs.
+        assertFalse(d.download("n", "c1", "ch/1").ok)
+        assertFalse(File(filesDir, "manga/n").exists())
+        assertTrue(db.mangaPageDao().pagesForNovel("n").isEmpty())
+        assertEquals(0, RemoteChapterDownloader.holdersForTests("c1"))
+
+        // Re-adding the book works normally and its files stay.
+        db.novelDao().insertNovel(NovelEntity("n", "Book", "", null, "", "fake", "", 1))
+        db.chapterDao().insertChapters(listOf(ChapterEntity("c1", "n", 1, "One", "ch/1")))
+        assertTrue(d.download("n", "c1", "ch/1").ok)
+        val rows = db.mangaPageDao().pagesForChapter("c1")
+        assertEquals(2, rows.size)
+        rows.forEach { assertTrue(File(filesDir, "manga/n/${it.fileName}").isFile) }
+    }
+
+    @Test
+    fun downloadRacingDeleteBookLeavesNoFilesForARemovedBook() = runBlocking {
+        repeat(25) { i ->
+            val d = downloader(FakeSource { pages(3) }, http = okHttp { jpeg })
+            val dl = async(Dispatchers.IO) { d.download("n", "c1", "ch/1") }
+            db.novelDao().deleteNovelById("n")
+            db.chapterDao().deleteChaptersForNovel("n")
+            withTimeout(10_000) { d.deleteBook("n") }
+            withTimeout(10_000) { dl.await() }
+            // Whatever the interleaving, nothing of the removed book remains once both are done.
+            assertFalse("round $i", File(filesDir, "manga/n").exists())
+            assertTrue("round $i", db.mangaPageDao().pagesForNovel("n").isEmpty())
+            assertEquals(0, RemoteChapterDownloader.holdersForTests("c1"))
+            db.novelDao().insertNovel(NovelEntity("n", "Book", "", null, "", "fake", "", 1))
+            db.chapterDao().insertChapters(listOf(ChapterEntity("c1", "n", 1, "One", "ch/1")))
+        }
+    }
+
+    @Test
     fun deleteBookStopsALiveSessionFirst() = runBlocking {
         val started = CountDownLatch(1)
         val d = downloader(FakeSource { pages(3) }, http = ImageHttp { _, dest, _ ->
