@@ -75,6 +75,57 @@ class PendingDownloadDeletesTest {
         assertEquals(listOf("c1"), committed.toList())
     }
 
+    @Test
+    fun aLaterRequestRestartsTheTimerForTheWholeBatch() = runBlocking {
+        val d = deletes(300)
+        d.request("a")
+        delay(200)
+        d.request("b")
+        delay(200) // 400 ms after a, but only 200 after b: nothing may be deleted yet
+        assertTrue(committed.isEmpty())
+        assertEquals(setOf("a", "b"), d.pending.value)
+        delay(400)
+        assertEquals(setOf("a", "b"), committed.toSet())
+    }
+
+    @Test
+    fun restoredChapterIsNeverDeleted() = runBlocking {
+        val d = deletes()
+        d.request("a")
+        d.request("b")
+        d.restore("a")
+        assertEquals(setOf("b"), d.pending.value)
+        delay(500)
+        assertEquals(listOf("b"), committed.toList())
+    }
+
+    @Test
+    fun aFailingDeleteDoesNotStopTheRestOrCrash() = runBlocking {
+        val d = PendingDownloadDeletes(scope, 100) { id ->
+            if (id == "bad") throw java.io.IOException("disk")
+            committed += id
+        }
+        d.request("bad")
+        d.request("good")
+        delay(500)
+        assertEquals(listOf("good"), committed.toList())
+        assertTrue(d.pending.value.isEmpty())
+    }
+
+    @Test
+    fun undoIsIgnoredForADeleteAlreadyRunning() = runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val d = PendingDownloadDeletes(scope, 50) { id -> gate.await(); committed += id }
+        d.request("a")
+        delay(300) // a is committing, blocked on the gate
+        assertEquals(0, d.undoAll())
+        assertEquals(setOf("a"), d.pending.value)
+        gate.complete(Unit)
+        delay(200)
+        assertEquals(listOf("a"), committed.toList())
+        assertTrue(d.pending.value.isEmpty())
+    }
+
     private fun CoroutineScope.launchRequest(d: PendingDownloadDeletes, id: String) {
         d.request(id)
     }

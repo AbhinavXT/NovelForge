@@ -453,7 +453,7 @@ The library is your collection of novels you've added. Find it in the bottom nav
 
 **Adding a novel:** browse a source (Search tab → pick a source → search/browse), tap a novel, tap "Add to Library". Or import an EPUB (see below).
 
-**Sorting:** sort by last read, recently added, title, chapters, unread count (most unread first) or latest chapter (the book whose source last gained chapters first). The sort chips sit under the filters.
+**Sorting:** sort by last read, recently added, title, chapters, unread count (most unread first) or latest chapter (the book most recently updated first: new chapters found, or imported). The sort chips sit under the filters.
 
 **Filters:** besides the reading-status chips, **Unread** keeps books with chapters past your reading position (a book marked Completed counts as fully read) and **Downloaded** keeps books with chapters you downloaded on purpose. Chapters kept only as a temporary reader cache do not count.
 
@@ -525,7 +525,7 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 
 **Comic resume button.** On a comic, the button under the cover says where it will open: **Continue Ch. 12 · p. 7** from your saved position, or **Start Ch. 1** before you have read anything. Books keep Read and Continue.
 
-**Delete read chapters** (the ⋮ menu on a book's or comic's detail screen). Removes the downloads and the temporary reader cache of every chapter before the one you are in, after a confirmation that shows how many. Your reading progress stays, and the chapters can be downloaded again. Imported books and comics are never touched, because their stored text or pages are the only copy.
+**Delete read chapters** (the ⋮ menu on a book's or comic's detail screen). Removes the downloads and the temporary reader cache of every chapter before the one you are in, after a confirmation that shows how many. Chapters with highlights, bookmarks or a saved translation are kept. Your reading progress stays, and the chapters can be downloaded again. Imported books and comics are never touched, because their stored text or pages are the only copy.
 
 Downloading also feeds the rest of the app: downloaded chapters are what full-text search indexes and what the codex scans. More downloads, smarter app.
 

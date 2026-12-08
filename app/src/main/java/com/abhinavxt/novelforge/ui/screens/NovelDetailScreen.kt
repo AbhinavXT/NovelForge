@@ -418,7 +418,7 @@ fun NovelDetailScreen(
                         onDeleteHighlight = { id -> viewModel.deleteHighlight(id) },
                         onUpdateHighlightNote = { id, note -> viewModel.updateHighlightNote(id, note) },
                         onToggleLibrary = { viewModel.toggleLibrary() },
-                        onChapterClick = { id, url -> scope.launch { viewModel.prepareForRead(); onChapterClick(id, url) } },
+                        onChapterClick = { id, url -> viewModel.chapterOpened(id); scope.launch { viewModel.prepareForRead(); onChapterClick(id, url) } },
                         onDownloadChapter = { chapter -> viewModel.downloadChapter(chapter) },
                         onDeleteChapterDownload = { chapter -> viewModel.deleteChapterDownload(chapter) },
                         onExportChapterAudio = { chapter -> viewModel.exportChapterAudio(chapter) },
@@ -441,6 +441,7 @@ fun NovelDetailScreen(
                         onUpdateBookmarkNote = { id, note -> viewModel.updateBookmarkNote(id, note) },
                         onBookmarkClick = { bookmark ->
                             // Navigate to the bookmarked chapter using the stored URL
+                            viewModel.chapterOpened(bookmark.chapterId)
                             onChapterClick(bookmark.chapterId, bookmark.chapterUrl)
                         },
                         onShowModelDownload = { showModelDownloadDialog = true },

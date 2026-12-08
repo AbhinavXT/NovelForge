@@ -78,6 +78,11 @@ class DeleteAfterReadingTest {
         assertFalse(cleanup.clean("n", "c2", "c5", enabled = true))
         assertFalse(cleanup.clean("n", "c3", "c5", enabled = true))
         assertTrue(cleanup.clean("n", "c4", "c5", enabled = true))
+        // Delete read chapters asks the same question.
+        assertTrue(cleanup.isProtected("c1"))
+        assertTrue(cleanup.isProtected("c2"))
+        assertTrue(cleanup.isProtected("c3"))
+        assertFalse(cleanup.isProtected("c4"))
 
         assertEquals("text 1", db.chapterDao().getChapterById("c1")?.content)
         assertEquals("text 2", db.chapterDao().getChapterById("c2")?.content)

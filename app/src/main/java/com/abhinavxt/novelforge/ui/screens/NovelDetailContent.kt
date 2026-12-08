@@ -143,7 +143,7 @@ internal fun NovelDetailContent(
     var hasScrolledToReading by remember { mutableStateOf(false) }
     LaunchedEffect(novel.chapters, currentReadingChapterId) {
         if (!hasScrolledToReading && currentReadingChapterId != null && searchQuery.isBlank()) {
-            val ordered = com.abhinavxt.novelforge.ui.viewmodel.orderChapters(novel.chapters, chaptersDescending) { it.number }
+            val ordered = com.abhinavxt.novelforge.ui.viewmodel.orderChapters(novel.chapters, chaptersDescending)
             val chapterIndex = ordered.indexOfFirst { it.id == currentReadingChapterId }
             if (chapterIndex >= 0) {
                 // Offset: header, description, tabRow, statusCard, stickyHeader(voice+search+filter) = 5
@@ -183,7 +183,7 @@ internal fun NovelDetailContent(
 
     // Filter chapters based on search query and download filter
     val filteredChapters = remember(novel.chapters, searchQuery, showDownloadedOnly, chaptersDescending) {
-        var result = com.abhinavxt.novelforge.ui.viewmodel.orderChapters(novel.chapters, chaptersDescending) { it.number }
+        var result = com.abhinavxt.novelforge.ui.viewmodel.orderChapters(novel.chapters, chaptersDescending)
 
         // Apply downloaded-only filter
         if (showDownloadedOnly) {
@@ -665,7 +665,7 @@ internal fun NovelDetailContent(
                             exportState = exportState,
                             isLocalNovel = isLocalNovel,
                             isComic = isComic,
-                            isRead = com.abhinavxt.novelforge.ui.viewmodel.isChapterRead(chapter.number, currentChapterNumber),
+                            isRead = com.abhinavxt.novelforge.ui.viewmodel.isChapterRead(chapter.number, currentChapterNumber, hasProgress),
                             canDeleteDownload = com.abhinavxt.novelforge.data.manga.isRemoteComic(novel.id, novel.contentType),
                             onDeleteDownload = { onDeleteChapterDownload(chapter) },
                             onClick = {

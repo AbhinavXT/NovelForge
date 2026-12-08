@@ -211,6 +211,12 @@ class ReadChapterCleanup(
     private val remoteDownloader: RemoteChapterDownloader? = null
 ) {
 
+    /** True when [chapterId] holds something the reader added that clearing its text would lose: a translation original, a highlight or a bookmark. */
+    suspend fun isProtected(chapterId: String): Boolean =
+        database.translationDao().hasOriginal(chapterId) ||
+            database.highlightDao().hasHighlights(chapterId) ||
+            database.bookmarkDao().hasBookmarks(chapterId)
+
     /** Clears [chapterId]'s stored text if the rule allows; true when it did. */
     suspend fun clean(novelId: String, chapterId: String, readingChapterId: String, enabled: Boolean): Boolean {
         // The setting is checked first, so with it off nothing else is queried.

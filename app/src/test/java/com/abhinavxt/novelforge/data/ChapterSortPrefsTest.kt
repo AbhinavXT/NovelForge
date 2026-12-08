@@ -39,9 +39,10 @@ class ChapterSortPrefsTest {
     }
 
     @Test
-    fun ordersByNumberEitherWay() {
-        val numbers = listOf(3, 1, 2)
-        assertEquals(listOf(1, 2, 3), orderChapters(numbers, descending = false) { it })
-        assertEquals(listOf(3, 2, 1), orderChapters(numbers, descending = true) { it })
+    fun keepsSourceOrderAscendingAndReversesItDescending() {
+        // Zero and repeated numbers must not be shuffled: the list follows the source.
+        val chapters = listOf(0, 3, 3, 1)
+        assertEquals(listOf(0, 3, 3, 1), orderChapters(chapters, descending = false))
+        assertEquals(listOf(1, 3, 3, 0), orderChapters(chapters, descending = true))
     }
 }
