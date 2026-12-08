@@ -45,6 +45,7 @@ class LibraryRemover(
         private val novelId: String,
         private val ignore: String?,
         private val release: String?,
+        private val customCover: String? = null,
     ) {
         private var ignored = false
 
@@ -73,6 +74,7 @@ class LibraryRemover(
 
         /** What the old `remove` did after it deleted the rows. */
         suspend fun afterRows() {
+            customCover?.let { try { java.io.File(it).delete() } catch (_: Exception) {} }
             if (!novelId.startsWith("local_")) try { deleteRemoteComicFiles(novelId) } catch (_: Exception) {}
             try {
                 repository.cleanupAfterRemoval(novelId)
@@ -101,7 +103,7 @@ class LibraryRemover(
                 if (LibraryFolder.isInFolder(uri)) ignore = uri else release = uri
             }
         }
-        return Effects(novelId, ignore, release)
+        return Effects(novelId, ignore, release, repository.getCustomCover(novelId))
     }
 
     suspend fun remove(novelId: String) {
