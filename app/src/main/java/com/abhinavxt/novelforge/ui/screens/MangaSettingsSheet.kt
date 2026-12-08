@@ -45,8 +45,11 @@ import com.abhinavxt.novelforge.data.manga.MangaTapInvert
 import com.abhinavxt.novelforge.data.manga.MangaTapLayout
 import com.abhinavxt.novelforge.data.manga.MangaViewSettings
 import com.abhinavxt.novelforge.data.manga.PRELOAD_CHOICES
+import com.abhinavxt.novelforge.data.manga.WARMTH_MAX
 import com.abhinavxt.novelforge.ui.viewmodel.MangaReaderUiState
 import kotlin.math.roundToInt
+
+private const val WARMTH_DEFAULT = 50
 
 /**
  * Comic reader settings: Reading (per series), Navigation and Display (app-wide). Tap layout, invert, volume invert,
@@ -152,6 +155,18 @@ fun MangaSettingsSheet(
                     }
                     SheetSwitch("Grayscale", view.grayscale) { onView(view.copy(grayscale = it)) }
                     SheetSwitch("Invert colours", view.invertColors) { onView(view.copy(invertColors = it)) }
+                    SheetSwitch("Warm filter", view.warmth > 0) { onView(view.copy(warmth = if (it) WARMTH_DEFAULT else 0)) }
+                    if (view.warmth > 0) {
+                        var drag by remember(view.warmth) { mutableFloatStateOf(view.warmth.toFloat()) }
+                        Slider(
+                            value = drag,
+                            onValueChange = { drag = it },
+                            onValueChangeFinished = { onView(view.copy(warmth = drag.roundToInt().coerceAtLeast(1))) },
+                            valueRange = 1f..WARMTH_MAX.toFloat(),
+                            modifier = Modifier.semantics { stateDescription = "Warmth ${drag.roundToInt()} percent" }
+                        )
+                        Text("Warmth ${drag.roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }

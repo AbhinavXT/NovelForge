@@ -79,6 +79,18 @@ class MangaPreferencesTest {
         assertEquals(-0.299f, both[0]); assertEquals(255f, both[4]); assertEquals(-0.114f, both[12]); assertEquals(1f, both[18])
     }
 
+    @Test fun warmthRoundTripAndMatrix() {
+        prefs.view = MangaViewSettings(warmth = 60)
+        assertEquals(60, prefs.view.warmth)
+        prefs.view = MangaViewSettings(warmth = 900)
+        assertEquals(100, prefs.view.warmth)
+        assertEquals(null, mangaColorMatrix(false, false, 0))
+        val w = mangaColorMatrix(false, false, 100)!!
+        assertEquals(1f, w[0]); assertEquals(0.88f, w[6], 1e-5f); assertEquals(0.55f, w[12], 1e-5f); assertEquals(1f, w[18])
+        val inv = mangaColorMatrix(false, true, 100)!!
+        assertEquals(255f * 0.55f, inv[14], 1e-3f)
+    }
+
     @Test fun orientationIsPerSeries() {
         prefs.setOrientation("a", MangaOrientation.LOCKED_LANDSCAPE)
         assertEquals(MangaOrientation.LOCKED_LANDSCAPE, prefs.orientationFor("a"))

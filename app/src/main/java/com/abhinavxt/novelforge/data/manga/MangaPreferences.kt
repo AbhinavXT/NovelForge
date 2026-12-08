@@ -43,6 +43,7 @@ class MangaPreferences(context: Context) {
             brightness = if (prefs.contains(KEY_BRIGHTNESS)) prefs.getInt(KEY_BRIGHTNESS, 0).coerceIn(BRIGHTNESS_MIN, BRIGHTNESS_MAX) else null,
             grayscale = prefs.getBoolean(KEY_GRAYSCALE, false),
             invertColors = prefs.getBoolean(KEY_INVERT, false),
+            warmth = prefs.getInt(KEY_WARMTH, 0).coerceIn(0, WARMTH_MAX),
             preloadAhead = prefs.getInt(KEY_PRELOAD, PREFETCH_LAST_PAGES).let { if (it in PRELOAD_CHOICES) it else PREFETCH_LAST_PAGES }
         )
         set(v) = prefs.edit()
@@ -52,6 +53,7 @@ class MangaPreferences(context: Context) {
             .putString(KEY_TAP_LAYOUT, v.tapLayout.name).putString(KEY_TAP_INVERT, v.tapInvert.name)
             .putBoolean(KEY_VOLUME_INVERT, v.volumeInvert).putBoolean(KEY_WIFI_ONLY, v.loadAheadWifiOnly)
             .putBoolean(KEY_GRAYSCALE, v.grayscale).putBoolean(KEY_INVERT, v.invertColors)
+            .putInt(KEY_WARMTH, v.warmth.coerceIn(0, WARMTH_MAX))
             .putInt(KEY_PRELOAD, if (v.preloadAhead in PRELOAD_CHOICES) v.preloadAhead else PREFETCH_LAST_PAGES)
             .apply {
                 if (v.brightness == null) remove(KEY_BRIGHTNESS)
@@ -117,6 +119,7 @@ class MangaPreferences(context: Context) {
         const val KEY_BRIGHTNESS = "view_brightness"
         const val KEY_GRAYSCALE = "view_grayscale"
         const val KEY_INVERT = "view_invert"
+        const val KEY_WARMTH = "view_warmth"
         const val KEY_PRELOAD = "view_preload_ahead"
         const val KEY_TAP_HINT = "tap_hint_key"
         const val KEY_SPREAD_RTL = "spread_rtl"
@@ -149,6 +152,8 @@ data class MangaViewSettings(
     val brightness: Int? = null,
     val grayscale: Boolean = false,
     val invertColors: Boolean = false,
+    /** Warm (sepia-like) tint strength, 0 (off) to [WARMTH_MAX]. */
+    val warmth: Int = 0,
     /** Load the next chapter when this many pages from the end; one of [PRELOAD_CHOICES]. */
     val preloadAhead: Int = PREFETCH_LAST_PAGES
 )
@@ -156,6 +161,7 @@ data class MangaViewSettings(
 /** Offered values for "load next chapter when N pages from the end". */
 val PRELOAD_CHOICES = listOf(3, 5, 10, 20)
 
+const val WARMTH_MAX = 100
 const val BRIGHTNESS_MIN = -75
 const val BRIGHTNESS_MAX = 100
 
@@ -175,9 +181,28 @@ fun mangaBrightness(value: Int?): MangaBrightness {
 
 /**
  * Row-major 4x5 colour matrix (the android.graphics.ColorMatrix layout) for the page filters, or null when
- * neither is on. Grayscale uses Rec. 601 luma; invert is 255 - c, applied after grayscale.
+ * none is on. Grayscale uses Rec. 601 luma; invert is 255 - c, applied after grayscale.
  */
-fun mangaColorMatrix(grayscale: Boolean, invert: Boolean): FloatArray? {
+fun mangaColorMatrix(grayscale: Boolean, invert: Boolean, warmth: Int = 0): FloatArray? {
+    val warm = warmth.coerceIn(0, WARMTH_MAX)
+    if (!grayscale && !invert && warm == 0) return null
+    val base = grayInvert(grayscale, invert)
+    if (warm == 0) return base
+    // Warm tint: fade green a little and blue more, applied last so it also warms a grayscale page.
+    val g = 1f - 0.12f * warm / WARMTH_MAX
+    val b = 1f - 0.45f * warm / WARMTH_MAX
+    val src = base ?: floatArrayOf(
+        1f, 0f, 0f, 0f, 0f,
+        0f, 1f, 0f, 0f, 0f,
+        0f, 0f, 1f, 0f, 0f,
+        0f, 0f, 0f, 1f, 0f
+    )
+    return src.copyOf().also { out ->
+        for (c in 0..4) { out[5 + c] *= g; out[10 + c] *= b }
+    }
+}
+
+private fun grayInvert(grayscale: Boolean, invert: Boolean): FloatArray? {
     if (!grayscale && !invert) return null
     val gray = floatArrayOf(
         0.299f, 0.587f, 0.114f, 0f, 0f,

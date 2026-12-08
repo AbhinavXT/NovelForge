@@ -1209,11 +1209,11 @@ private fun PagedReader(
     }
 }
 
-/** Grayscale / invert filter for page images only; null when both are off. */
+/** Grayscale / invert / warm filter for page images only; null when both are off. */
 @Composable
 private fun mangaImageFilter(vs: MangaViewSettings): androidx.compose.ui.graphics.ColorFilter? =
-    remember(vs.grayscale, vs.invertColors) {
-        mangaColorMatrix(vs.grayscale, vs.invertColors)?.let {
+    remember(vs.grayscale, vs.invertColors, vs.warmth) {
+        mangaColorMatrix(vs.grayscale, vs.invertColors, vs.warmth)?.let {
             androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(it))
         }
     }
