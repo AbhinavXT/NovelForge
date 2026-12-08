@@ -368,6 +368,28 @@ class NovelDetailViewModel(
 
     private val chapterDao by lazy { com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(appContext).chapterDao() }
 
+    /** How many chapters of this comic can be exported as CBZ (downloaded or imported, files on disk, not reader cache). */
+    suspend fun cbzEligibleCount(): Int {
+        val state = _uiState.value as? NovelDetailUiState.Success ?: return 0
+        if (state.novel.contentType != "MANGA") return 0
+        return withContext(Dispatchers.IO) {
+            val dir = com.abhinavxt.novelforge.data.manga.MangaPaths.dirFor(appContext.filesDir, novelId)
+            state.novel.chapters.count { ch ->
+                val pages = repository.getMangaChapterPages(ch.id)
+                val temporary = chapterDao.getChapterById(ch.id)?.readerCacheAt != null
+                val firstExists = pages.firstOrNull()?.let { java.io.File(dir, it.fileName).isFile } == true
+                com.abhinavxt.novelforge.data.manga.eligibleForCbz(
+                    state.isLocalNovel, ch.isDownloaded, temporary, pages.isNotEmpty(), firstExists
+                )
+            }
+        }
+    }
+
+    /** Queues the CBZ export; the caller has already persisted the folder permission. */
+    fun exportCbz(treeUri: android.net.Uri, from: Int = Int.MIN_VALUE, to: Int = Int.MAX_VALUE) {
+        com.abhinavxt.novelforge.worker.CbzExportWorker.enqueue(appContext, novelId, treeUri, from, to)
+    }
+
     /** Read chapters that hold a download or reader cache and may be cleared; empty for imported books. */
     suspend fun deletableReadChapterIds(): List<String> {
         val state = _uiState.value as? NovelDetailUiState.Success ?: return emptyList()

@@ -199,6 +199,34 @@ fun NovelDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showModelDownloadDialog by remember { mutableStateOf(false) }
 
+    // Export as CBZ (comics): eligible chapter count, range choice, then the folder picker.
+    val cbzContext = androidx.compose.ui.platform.LocalContext.current
+    var cbzEligible by remember { mutableStateOf(0) }
+    var showCbzChoice by remember { mutableStateOf(false) }
+    var showCbzRange by remember { mutableStateOf(false) }
+    var cbzRange by remember { mutableStateOf(Int.MIN_VALUE to Int.MAX_VALUE) }
+    val cbzFolderLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                cbzContext.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+                viewModel.exportCbz(uri, cbzRange.first, cbzRange.second)
+                scope.launch { snackbarHostState.showSnackbar("Exporting to CBZ. Progress is in the notification.") }
+            } catch (e: SecurityException) {
+                scope.launch { snackbarHostState.showSnackbar("Could not get access to that folder") }
+            }
+        }
+    }
+    val chapterSignature = (uiState as? NovelDetailUiState.Success)?.novel?.chapters?.count { it.isDownloaded }
+    LaunchedEffect(chapterSignature) {
+        cbzEligible = viewModel.cbzEligibleCount()
+    }
+
     // Show snackbar for export completion/error
     LaunchedEffect(exportState) {
         when (val state = exportState) {
@@ -319,8 +347,11 @@ fun NovelDetailScreen(
                     }
                 }
 
-                // Imported books keep their only copy of the text or pages, so they get no clean-up menu.
-                if ((uiState as? NovelDetailUiState.Success)?.isLocalNovel == false) {
+                // Imported books keep their only copy of the text or pages, so they get no clean-up menu;
+                // an imported comic still gets the CBZ export.
+                val isLocalBook = (uiState as? NovelDetailUiState.Success)?.isLocalNovel == true
+                val showCbzExport = isComic && cbzEligible > 0
+                if ((uiState as? NovelDetailUiState.Success)?.isLocalNovel == false || (isLocalBook && showCbzExport)) {
                     var menuOpen by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
@@ -330,7 +361,7 @@ fun NovelDetailScreen(
                             )
                         }
                         androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            listOf<Pair<String, Int?>>("Download next 5" to 5, "Download next 10" to 10, "Download all unread" to null)
+                            if (!isLocalBook) listOf<Pair<String, Int?>>("Download next 5" to 5, "Download next 10" to 10, "Download all unread" to null)
                                 .forEach { (label, count) ->
                                     androidx.compose.material3.DropdownMenuItem(
                                         text = { Text(label) },
@@ -340,7 +371,7 @@ fun NovelDetailScreen(
                                         }
                                     )
                                 }
-                            androidx.compose.material3.DropdownMenuItem(
+                            if (!isLocalBook) androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("Delete read chapters") },
                                 onClick = {
                                     menuOpen = false
@@ -351,12 +382,56 @@ fun NovelDetailScreen(
                                     }
                                 }
                             )
+                            if (showCbzExport) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Export as CBZ") },
+                                onClick = {
+                                    menuOpen = false
+                                    showCbzChoice = true
+                                }
+                            )
                         }
                     }
                 }
             }
         }
     ) { paddingValues ->
+        if (showCbzChoice) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showCbzChoice = false },
+                title = { Text("Export as CBZ") },
+                text = { Text("$cbzEligible chapter${if (cbzEligible != 1) "s" else ""} can be exported. Each becomes one .cbz file in a folder named after the series.") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        showCbzChoice = false
+                        cbzRange = Int.MIN_VALUE to Int.MAX_VALUE
+                        cbzFolderLauncher.launch(null)
+                    }) { Text("All chapters") }
+                },
+                dismissButton = {
+                    androidx.compose.foundation.layout.Row {
+                        androidx.compose.material3.TextButton(onClick = { showCbzChoice = false }) { Text("Cancel") }
+                        androidx.compose.material3.TextButton(onClick = {
+                            showCbzChoice = false
+                            showCbzRange = true
+                        }) { Text("Range...") }
+                    }
+                }
+            )
+        }
+        if (showCbzRange) {
+            DownloadRangeDialog(
+                totalChapters = ((uiState as? NovelDetailUiState.Success)?.novel?.chapters?.size ?: 1).coerceAtLeast(1),
+                title = "Export as CBZ",
+                confirmLabel = "Choose folder",
+                description = "Export a range of chapters. Chapters that are not downloaded are skipped.",
+                onConfirm = { from, to ->
+                    showCbzRange = false
+                    cbzRange = from to to
+                    cbzFolderLauncher.launch(null)
+                },
+                onDismiss = { showCbzRange = false }
+            )
+        }
         // ── Outer Column ──
         // Wraps the banner + state switch so we apply paddingValues here
         // exactly once. The three branches below (Loading / Error / Success)
