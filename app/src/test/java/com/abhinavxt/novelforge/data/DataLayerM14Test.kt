@@ -86,7 +86,7 @@ class DataLayerM14Test {
     @Test
     fun customCoverSurvivesAddToLibraryAndShowsAsCover() = runBlocking {
         repo.addToLibrary(novel("n1", 1..2))
-        val dir = File(context.cacheDir, "covers-test").apply { deleteRecursively() }
+        val dir = CustomCovers.dir(context).apply { deleteRecursively() }
         val src = File(context.cacheDir, "src.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val path = repo.setCustomCover("n1", src, "png", dir)!!
         assertTrue(File(path).exists())
@@ -112,7 +112,7 @@ class DataLayerM14Test {
     @Test
     fun migrateCarriesCustomCover() = runBlocking {
         repo.addToLibrary(novel("old", 1..3))
-        val dir = File(context.cacheDir, "covers-test2").apply { deleteRecursively() }
+        val dir = CustomCovers.dir(context).apply { deleteRecursively() }
         val src = File(context.cacheDir, "src2.png").apply { writeBytes(byteArrayOf(9)) }
         val path = repo.setCustomCover("old", src, "png", dir)!!
         repo.migrateNovel("old", novel("new", 1..3))
@@ -213,7 +213,7 @@ class DataLayerM14Test {
         repo.addToLibrary(novel("r", 1..2))
         val x = repo.createCategory("Favourites")
         repo.setNovelCategories("r", setOf(x))
-        val dir = File(context.cacheDir, "covers-test3").apply { deleteRecursively() }
+        val dir = CustomCovers.dir(context).apply { deleteRecursively() }
         val src = File(context.cacheDir, "src3.png").apply { writeBytes(byteArrayOf(5)) }
         val path = repo.setCustomCover("r", src, "png", dir)!!
 
@@ -236,7 +236,7 @@ class DataLayerM14Test {
     @Test
     fun backupRestoreDropsCustomCoverWhoseFileIsGone() = runBlocking {
         repo.addToLibrary(novel("g", 1..1))
-        val dir = File(context.cacheDir, "covers-test4").apply { deleteRecursively() }
+        val dir = CustomCovers.dir(context).apply { deleteRecursively() }
         val src = File(context.cacheDir, "src4.png").apply { writeBytes(byteArrayOf(5)) }
         val path = repo.setCustomCover("g", src, "png", dir)!!
         val file = File(context.cacheDir, "bk2.json")
