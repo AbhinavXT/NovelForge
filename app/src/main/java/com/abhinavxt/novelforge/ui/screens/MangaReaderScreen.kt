@@ -191,10 +191,14 @@ fun MangaReaderScreen(
     val settings by viewModel.settings.collectAsState()
 
     var view by remember { mutableStateOf(preferences.view) }
-    val auto = remember {
+    // `running` is saved so a rotation keeps auto-scroll going.
+    val newAuto = { running: Boolean ->
         MangaAutoScrollState(preferences.autoScrollLevel, preferences.autoScrollAdvance,
-            { preferences.autoScrollLevel = it }, { preferences.autoScrollAdvance = it })
+            { preferences.autoScrollLevel = it }, { preferences.autoScrollAdvance = it }, running)
     }
+    val auto = androidx.compose.runtime.saveable.rememberSaveable(
+        saver = androidx.compose.runtime.saveable.Saver<MangaAutoScrollState, Boolean>(save = { it.running }, restore = { newAuto(it) })
+    ) { newAuto(false) }
     var tapHintKey by remember { mutableStateOf(preferences.tapHintKey) }
     LaunchedEffect(settings.tapZoneLayout) {
         if (preferences.adoptLegacyTapOff(settings.tapZoneLayout == com.abhinavxt.novelforge.data.model.TapZoneLayout.DISABLED)) {
@@ -236,9 +240,18 @@ fun MangaReaderScreen(
             }
             is MangaReaderUiState.Ready -> {
                 val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                val hostActivity = LocalContext.current as? android.app.Activity
                 DisposableEffect(lifecycleOwner) {
                     val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                        if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) { auto.running = false; viewModel.flush() }
+                        when (event) {
+                            // A rotation stops the activity too; only real backgrounding ends auto-scroll.
+                            androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                                auto.dispatch(AutoEvent.Stopped(hostActivity?.isChangingConfigurations == true)); viewModel.flush()
+                            }
+                            androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> auto.dispatch(AutoEvent.LifecyclePaused)
+                            androidx.lifecycle.Lifecycle.Event.ON_RESUME -> auto.dispatch(AutoEvent.LifecycleResumed)
+                            else -> {}
+                        }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -304,15 +317,19 @@ private fun MangaReaderContent(
     var showModeSheet by remember { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf<MangaPageRef?>(null) }
     val pageActions = rememberMangaPageActions(novelId, state.title)
-    // The page sheet is a stop, not a pause.
-    LaunchedEffect(pageMenu) { if (pageMenu != null) auto.running = false }
-    val autoPaused = autoScrollPaused(false, chromeVisible, showModeSheet || showContents || pageMenu != null)
+    // Each thing that holds auto-scroll still is a pause reason; the page sheet is a stop.
+    LaunchedEffect(chromeVisible) { auto.dispatch(if (chromeVisible) AutoEvent.BarsShown else AutoEvent.BarsHidden) }
+    LaunchedEffect(pageMenu != null) { auto.dispatch(if (pageMenu != null) AutoEvent.PageMenuOpened else AutoEvent.PageMenuClosed) }
+    LaunchedEffect(showContents) { if (showContents) auto.dispatch(AutoEvent.SheetOpened) else auto.dispatch(AutoEvent.SheetClosed(resume = false, nowMs = 0L)) }
+    LaunchedEffect(showModeSheet) { if (showModeSheet) auto.dispatch(AutoEvent.SheetOpened) }
+    DisposableEffect(Unit) { onDispose { auto.dispatch(AutoEvent.ReaderLeft) } }
+    AutoScrollResumeEffect(auto)
     // At a chapter's end: carry on into the next chapter when asked and there is one, else stop.
     val autoEnd = {
         val empty = state.pages.isEmpty()
         when (autoEndAction(auto.advance, state.hasNext, empty, auto.emptyHops)) {
             AutoEndAction.ADVANCE -> { auto.emptyHops = if (empty) auto.emptyHops + 1 else 0; onNextChapter() }
-            AutoEndAction.STOP -> { auto.emptyHops = 0; auto.running = false }
+            AutoEndAction.STOP -> { auto.emptyHops = 0; auto.stop() }
         }
     }
     val noticeContext = LocalContext.current
@@ -423,7 +440,6 @@ private fun MangaReaderContent(
                 novelId = novelId,
                 state = state,
                 auto = auto,
-                autoPaused = autoPaused,
                 onAutoEnd = autoEnd,
                 start = start,
                 settings = settings.copy(volumeKeyNavigation = settings.volumeKeyNavigation && !chromeVisible),
@@ -446,7 +462,6 @@ private fun MangaReaderContent(
                 novelId = novelId,
                 state = state,
                 auto = auto,
-                autoPaused = autoPaused,
                 onAutoEnd = autoEnd,
                 spreads = spreads,
                 rtl = mode == MangaReaderMode.PAGED_RTL || (mode.isSpread && state.spreadRtl),
@@ -500,13 +515,17 @@ private fun MangaReaderContent(
             onReadingMode = { showModeSheet = true },
             onFullscreen = { chromeVisible = false; autoHidden = true; showHint = true },
             onSettings = { showModeSheet = true },
-            autoScrollRunning = auto.running,
+            autoButton = autoButtonState(auto.machine),
             onAutoScroll = {
-                if (auto.running) auto.running = false
-                else { auto.running = true; chromeVisible = false; autoHidden = true }
+                when (autoButtonState(auto.machine)) {
+                    AutoButtonState.START -> { auto.start(); chromeVisible = false; autoHidden = true }
+                    AutoButtonState.RESUME -> { chromeVisible = false; autoHidden = true }
+                    AutoButtonState.STOP -> auto.stop()
+                }
             },
-            autoScrollPanel = { MangaAutoScrollPanel(auto) }
+            onAutoStop = { auto.stop() }
         )
+        MangaWaitingPill(visible = auto.running && auto.waiting && !chromeVisible)
         MangaPagePill(visible = !chromeVisible && vs.showPageNumber, text = "${currentIndex - range.first + 1} / ${range.count()}")
         MangaMenuHint(visible = showHint && !chromeVisible)
         val hintKey = "${vs.tapLayout.name}_${vs.tapInvert.name}"
@@ -534,11 +553,22 @@ private fun MangaReaderContent(
                 state = state,
                 view = vs,
                 orientation = orientation,
-                onDismiss = { showModeSheet = false },
+                onDismiss = {
+                    showModeSheet = false
+                    // Closing settings resumes a running auto-scroll, bars hidden, at the speed just chosen.
+                    if (auto.running) { chromeVisible = false; autoHidden = true }
+                    auto.dispatch(AutoEvent.SheetClosed(resume = true, nowMs = android.os.SystemClock.elapsedRealtime()))
+                },
                 onSetMode = { m, d -> onSetMode(m, d, fits) },
                 onSpreadOptions = { r, c, sh -> onSpreadOptions(r, c, sh, fits) },
                 onOrientation = onOrientation,
-                onView = onView
+                onView = onView,
+                autoRunning = auto.running,
+                autoLevel = auto.level,
+                autoAdvance = auto.advance,
+                onAutoRunning = { if (it) auto.start() else auto.stop() },
+                onAutoLevel = auto::changeLevel,
+                onAutoAdvance = auto::changeAdvance
             )
         }
         }
@@ -607,7 +637,6 @@ private fun WebtoonReader(
     novelId: String,
     state: MangaReaderUiState.Ready,
     auto: MangaAutoScrollState,
-    autoPaused: Boolean,
     onAutoEnd: () -> Unit,
     start: Pair<Int, Float>,
     settings: ReaderSettings,
@@ -754,9 +783,8 @@ private fun WebtoonReader(
     }
     VolumeKeys(settings.volumeKeyNavigation, vs.volumeInvert) { forward -> scrollBy(forward) }
 
-    var touching by remember { mutableStateOf(false) }
     WebtoonAutoScroll(
-        auto, autoScrollPaused(touching, autoPaused, false), listState, heightPx,
+        auto, listState, heightPx,
         itemState = { i -> items.getOrNull(i)?.takeIf { it.ref != null }?.let { autoPageState(state.pageLoads.getOrNull(it.pageIndex)) } ?: AutoPageState.READY },
         onEnd = onAutoEnd
     )
@@ -764,7 +792,7 @@ private fun WebtoonReader(
     // One zoom layer around the whole list: horizontal pan is clamped, vertical drags scroll the list.
     Box(
         Modifier.fillMaxSize().clipToBounds()
-            .trackTouch { touching = it }
+            .trackTouch { auto.dispatch(AutoEvent.Touch(it)) }
             .mangaTaps(zoom, MangaReaderMode.WEBTOON, vs, null, true, onLongPress = { p ->
                 // Undo the zoom layer (scaled about the centre, shifted horizontally) to find the touched slice.
                 val vh = listState.layoutInfo.viewportSize.height.toFloat()
@@ -837,7 +865,6 @@ private fun PagedReader(
     novelId: String,
     state: MangaReaderUiState.Ready,
     auto: MangaAutoScrollState,
-    autoPaused: Boolean,
     onAutoEnd: () -> Unit,
     spreads: List<Spread>,
     rtl: Boolean,
@@ -908,10 +935,9 @@ private fun PagedReader(
         pagerState.animateScrollToPage(target)
     }
     VolumeKeys(settings.volumeKeyNavigation, vs.volumeInvert) { forward -> turn(forward) }
-    var touching by remember { mutableStateOf(false) }
-    val autoNow = auto.running && !autoScrollPaused(touching, autoPaused, false)
+    val autoNow = auto.active
     PagedAutoScroll(
-        auto, autoScrollPaused(touching, autoPaused, false), pagerState, pageTotal,
+        auto, pagerState, pageTotal,
         pageState = { p ->
             val slot = pagerSlot(p, spreads.size, prevCard)
             if (slot.transition != null) AutoPageState.READY
@@ -965,7 +991,7 @@ private fun PagedReader(
     if (vertical) {
         VerticalPager(
             state = pagerState, userScrollEnabled = scrollEnabled,
-            modifier = Modifier.fillMaxSize().trackTouch { touching = it }, key = pageKey
+            modifier = Modifier.fillMaxSize().trackTouch { auto.dispatch(AutoEvent.Touch(it)) }, key = pageKey
         ) { pageContent(it) }
     } else {
         HorizontalPager(
@@ -973,7 +999,7 @@ private fun PagedReader(
             reverseLayout = rtl,
             // Swiping between pages only at 1x; zoomed, a drag pans the page instead.
             userScrollEnabled = scrollEnabled,
-            modifier = Modifier.fillMaxSize().trackTouch { touching = it },
+            modifier = Modifier.fillMaxSize().trackTouch { auto.dispatch(AutoEvent.Touch(it)) },
             key = pageKey
         ) { pageContent(it) }
     }
