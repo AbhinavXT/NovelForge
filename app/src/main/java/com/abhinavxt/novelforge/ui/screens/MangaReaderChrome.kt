@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
@@ -125,6 +126,7 @@ internal fun BoxScope.MangaReaderChrome(
     onReadingMode: () -> Unit,
     onFullscreen: () -> Unit,
     onSettings: () -> Unit,
+    onThumbnails: (() -> Unit)? = null,
     autoButton: AutoButtonState = AutoButtonState.START,
     onAutoScroll: (() -> Unit)? = null,
     onAutoStop: () -> Unit = {}
@@ -219,6 +221,11 @@ internal fun BoxScope.MangaReaderChrome(
                 }
                 IconButton(onClick = onFullscreen) {
                     Icon(Icons.Filled.Fullscreen, contentDescription = "Hide bars", tint = content)
+                }
+                if (onThumbnails != null) {
+                    IconButton(onClick = onThumbnails) {
+                        Icon(Icons.Filled.GridView, contentDescription = "Page thumbnails", tint = content)
+                    }
                 }
                 IconButton(onClick = onSettings) {
                     Icon(Icons.Default.Settings, contentDescription = "Settings", tint = content)

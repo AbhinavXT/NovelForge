@@ -338,6 +338,7 @@ private fun MangaReaderContent(
     var showHint by remember { mutableStateOf(false) }
     var showContents by remember { mutableStateOf(false) }
     var showModeSheet by remember { mutableStateOf(false) }
+    var showThumbs by remember { mutableStateOf(false) }
     var pageMenu by remember { mutableStateOf<MangaPageRef?>(null) }
     val pageActions = rememberMangaPageActions(novelId, state.title)
     // Each thing that holds auto-scroll still is a pause reason; the page sheet is a stop.
@@ -580,6 +581,7 @@ private fun MangaReaderContent(
             onReadingMode = { showModeSheet = true },
             onFullscreen = { chromeVisible = false; autoHidden = true; showHint = true },
             onSettings = { showModeSheet = true },
+            onThumbnails = if (range.isEmpty()) null else ({ showThumbs = true }),
             autoButton = autoButtonState(auto.machine),
             onAutoScroll = {
                 when (autoButtonState(auto.machine)) {
@@ -611,6 +613,12 @@ private fun MangaReaderContent(
                     if (first >= 0) jump(first) else onOpenChapter(e.chapterId)
                 },
                 onDismiss = { showContents = false }
+            )
+        }
+        if (showThumbs && !range.isEmpty()) {
+            MangaThumbnailGrid(
+                novelId = novelId, pages = state.pages, range = range, currentIndex = currentIndex,
+                isPlaceholder = state::isPlaceholder, onPick = jump, onDismiss = { showThumbs = false }
             )
         }
         if (showModeSheet) {
@@ -1402,7 +1410,7 @@ private fun pagedDecodeSize(ref: MangaPageRef, widthPx: Int, heightPx: Int): Pai
 
 // ───────────────────────────── Shared ─────────────────────────────
 
-private fun pageRequest(
+internal fun pageRequest(
     context: Context,
     novelId: String,
     ref: MangaPageRef,
