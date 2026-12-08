@@ -197,6 +197,12 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.MenuBook
     )
 
+    object ForeignImport : Screen(
+        route = "foreign_import",
+        title = "Import from another app",
+        icon = Icons.Default.MenuBook
+    )
+
     object Guide : Screen(
         route = "guide",
         title = "Guide",
@@ -571,6 +577,9 @@ fun NavigationHost(
                         onNavigateToDownloads = {
                             navController.navigate(Screen.Downloads.route)
                         },
+                        onNavigateToForeignImport = {
+                            navController.navigate(Screen.ForeignImport.route)
+                        },
                         updateChecker = updateChecker,
                     )
                 }
@@ -593,6 +602,10 @@ fun NavigationHost(
 
                 composable(Screen.Guide.route) {
                     GuideScreen(onBackClick = { navController.popBackStack() })
+                }
+
+                composable(Screen.ForeignImport.route) {
+                    ForeignImportScreen(onBackClick = { navController.popBackStack() })
                 }
 
                 composable(Screen.Changelog.route) {

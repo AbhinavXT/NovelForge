@@ -117,6 +117,7 @@ fun SettingsScreen(
     onNavigateToGuide: () -> Unit = {},
     onNavigateToPlugins: () -> Unit = {},
     onNavigateToDownloads: () -> Unit = {},
+    onNavigateToForeignImport: () -> Unit = {},
     updateChecker: UpdateChecker,
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.Factory(backupManager, themePreferences)
@@ -664,6 +665,15 @@ fun SettingsScreen(
                         Text("Restore")
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = onNavigateToForeignImport,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Import from another app")
             }
 
             Spacer(modifier = Modifier.height(16.dp))
