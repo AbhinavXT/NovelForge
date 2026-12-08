@@ -553,7 +553,10 @@ private fun MangaReaderContent(
         var announcedChapter by remember { mutableStateOf(page?.chapterNumber) }
         LaunchedEffect(page?.chapterNumber) {
             val n = page?.chapterNumber ?: return@LaunchedEffect
-            if (n != announcedChapter) {
+            if (n == announcedChapter) return@LaunchedEffect
+            // Debounce: a jitter across a webtoon divider restarts this effect before it fires.
+            kotlinx.coroutines.delay(500)
+            run {
                 announcedChapter = n
                 view.announceForAccessibility(mangaChapterAnnouncement(state.chapterTitles[n], n))
             }

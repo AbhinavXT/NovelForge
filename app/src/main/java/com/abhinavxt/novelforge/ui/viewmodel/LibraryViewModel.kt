@@ -21,6 +21,8 @@ import com.abhinavxt.novelforge.data.epub.LibraryFolder
 import com.abhinavxt.novelforge.data.model.Novel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -287,12 +289,14 @@ class LibraryViewModel(
             }
         }
         viewModelScope.launch {
-            repository.getLibraryCounts().collect { rows ->
-                _bookCounts.value = rows.mapValues { (_, r) ->
-                    BookCounts(r.unread, r.downloaded, r.addedAt, r.updatedAt)
+            // Reading-progress saves re-run the query with the same numbers: do not re-sort for them.
+            repository.getLibraryCounts()
+                .map { rows -> rows.mapValues { (_, r) -> BookCounts(r.unread, r.downloaded, r.addedAt, r.updatedAt) } }
+                .distinctUntilChanged()
+                .collect {
+                    _bookCounts.value = it
+                    applyFilterAndSort()
                 }
-                applyFilterAndSort()
-            }
         }
         viewModelScope.launch {
             repository.getChapterTotals().collect {

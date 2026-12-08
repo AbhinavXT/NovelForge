@@ -19,7 +19,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,7 +58,8 @@ internal fun MangaThumbnailGrid(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val cells = remember(range, currentIndex, pages) { thumbnailCells(range, currentIndex, isPlaceholder) }
+    // Not remembered: [isPlaceholder] follows the reader state, so cells fill in as pages finish loading while open.
+    val cells = thumbnailCells(range, currentIndex, isPlaceholder)
     val gridState: LazyGridState = rememberLazyGridState()
     LaunchedEffect(Unit) {
         val at = cells.indexOfFirst { it.current }

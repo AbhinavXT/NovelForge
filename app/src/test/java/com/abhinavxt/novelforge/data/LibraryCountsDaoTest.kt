@@ -47,12 +47,39 @@ class LibraryCountsDaoTest {
         )
 
         val rows = db.chapterDao().getLibraryCounts().first().associateBy { it.novelId }
-        assertEquals(3, rows.getValue("a").unread)
+        assertEquals(4, rows.getValue("a").unread) // the chapter being read (2) is still unread
         assertEquals(2, rows.getValue("a").downloaded) // the cached chapter 3 is not a download
         assertEquals(7L, rows.getValue("a").addedAt)
         assertEquals(9L, rows.getValue("a").updatedAt)
         assertEquals(2, rows.getValue("b").unread) // no progress: everything unread
         assertEquals(0, rows.getValue("b").downloaded)
+    }
+
+    @Test
+    fun aBookWithNoChaptersStillGetsARowWithItsDates() = runBlocking {
+        db.novelDao().insertNovel(NovelEntity("e", "Empty", "", null, "", "src", "", 0, addedToLibraryAt = 42, lastUpdatedAt = 43))
+        val row = db.chapterDao().getLibraryCounts().first().associateBy { it.novelId }.getValue("e")
+        assertEquals(0, row.unread)
+        assertEquals(0, row.downloaded)
+        assertEquals(42L, row.addedAt)
+        assertEquals(43L, row.updatedAt)
+    }
+
+    @Test
+    fun chaptersNumberedFromZeroCountFromTheSavedPosition() = runBlocking {
+        db.novelDao().insertNovel(NovelEntity("z", "Zero", "", null, "", "src", "", 3))
+        db.chapterDao().insertChapters((0..2).map { chapter("z", it) })
+        // No progress row: all three unread.
+        assertEquals(3, db.chapterDao().getLibraryCounts().first().single { it.novelId == "z" }.unread)
+        // Position in chapter 0 is a position: chapter 0 is the one being read, so still unread.
+        db.readingProgressDao().saveProgress(
+            ReadingProgressEntity(novelId = "z", currentChapterId = "z-0", currentChapterNumber = 0, lastReadAt = 1)
+        )
+        assertEquals(3, db.chapterDao().getLibraryCounts().first().single { it.novelId == "z" }.unread)
+        db.readingProgressDao().saveProgress(
+            ReadingProgressEntity(novelId = "z", currentChapterId = "z-1", currentChapterNumber = 1, lastReadAt = 2)
+        )
+        assertEquals(2, db.chapterDao().getLibraryCounts().first().single { it.novelId == "z" }.unread)
     }
 
     @Test

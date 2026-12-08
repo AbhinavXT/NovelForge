@@ -1402,10 +1402,7 @@ private fun LibraryNovelItem(
         }
     }
 }
-/**
- * Marks a book whose text is set aside. Not a warning: the book opens as
- * usual, a moment slower while its text comes back from the file.
- */
+
 /** Small Mihon-style pills for the unread and downloaded counts; a zero count draws nothing. */
 @Composable
 private fun CountPills(unread: Int, downloaded: Int) {
@@ -1430,6 +1427,10 @@ private fun CountPill(count: Int, container: androidx.compose.ui.graphics.Color,
     }
 }
 
+/**
+ * Marks a book whose text is set aside. Not a warning: the book opens as
+ * usual, a moment slower while its text comes back from the file.
+ */
 @Composable
 private fun ArchivedBadge(modifier: Modifier = Modifier) {
     Surface(

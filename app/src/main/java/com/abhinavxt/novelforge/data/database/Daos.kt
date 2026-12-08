@@ -473,17 +473,21 @@ interface ChapterDao {
     @Query("SELECT novelId, COUNT(*) AS total FROM chapters GROUP BY novelId")
     fun getChapterCounts(): Flow<List<NovelChapterCount>>
 
-    // Unread and downloaded counts for every book in one grouped query.
+    // Unread and downloaded counts for every book in one grouped query. Starts from novels, so a book
+    // with no chapters yet still gets a row (zero counts, its own dates). With a saved position the
+    // chapter being read counts as unread; with none every chapter does.
     @Query("""
-        SELECT c.novelId AS novelId,
-               SUM(CASE WHEN c.number > COALESCE(p.currentChapterNumber, 0) THEN 1 ELSE 0 END) AS unread,
-               SUM(CASE WHEN c.isDownloaded = 1 THEN 1 ELSE 0 END) AS downloaded,
+        SELECT n.id AS novelId,
+               COALESCE(SUM(CASE WHEN c.id IS NULL THEN 0
+                                 WHEN p.novelId IS NULL OR c.number >= p.currentChapterNumber THEN 1
+                                 ELSE 0 END), 0) AS unread,
+               COALESCE(SUM(CASE WHEN c.isDownloaded = 1 THEN 1 ELSE 0 END), 0) AS downloaded,
                n.addedToLibraryAt AS addedAt,
                n.lastUpdatedAt AS updatedAt
-        FROM chapters c
-        JOIN novels n ON n.id = c.novelId
-        LEFT JOIN reading_progress p ON p.novelId = c.novelId
-        GROUP BY c.novelId
+        FROM novels n
+        LEFT JOIN chapters c ON c.novelId = n.id
+        LEFT JOIN reading_progress p ON p.novelId = n.id
+        GROUP BY n.id
     """)
     fun getLibraryCounts(): Flow<List<NovelLibraryCounts>>
 
