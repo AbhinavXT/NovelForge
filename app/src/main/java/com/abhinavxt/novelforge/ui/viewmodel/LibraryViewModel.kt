@@ -454,6 +454,7 @@ class LibraryViewModel(
         viewModelScope.launch {
             repository.getLibraryNovels().collect { novels ->
                 _allNovels.value = novels
+                _selection.value = pruneSelection(_selection.value, novels.map { it.id })
                 applyFilterAndSort()
             }
         }
@@ -844,6 +845,87 @@ class LibraryViewModel(
                 if (importer != null) { id -> importer.deleteLocalNovel(id) } else null
             ).remove(novelId)
             loadNovelsWithDownloads()
+        }
+    }
+
+    // ── Bulk selection (#37) ─────────────────────────────────────
+    private val _selection = MutableStateFlow<Set<String>>(emptySet())
+    /** Selected title ids; survives filter and category changes. */
+    val selection: StateFlow<Set<String>> = _selection.asStateFlow()
+
+    fun toggleSelected(id: String) { _selection.value = toggleSelection(_selection.value, id) }
+    fun selectAll() { _selection.value = selectAllVisible(_selection.value, _libraryNovels.value.map { it.id }) }
+    fun invertSelection() { _selection.value = invertVisible(_selection.value, _libraryNovels.value.map { it.id }) }
+    fun clearSelection() { _selection.value = emptySet() }
+
+    private fun say(text: String) { archiveEvents.trySend(ArchiveEvent.Message(text)) }
+
+    private fun plural(n: Int) = if (n == 1) "1 title" else "$n titles"
+
+    /** Adds and removes categories on the selection; titles left at "some" keep their own links. */
+    fun applyCategoryChanges(add: Set<Long>, remove: Set<Long>) {
+        val ids = _selection.value.toList()
+        if (ids.isEmpty() || (add.isEmpty() && remove.isEmpty())) return
+        viewModelScope.launch {
+            repository.addNovelsToCategories(ids, add)
+            repository.removeNovelsFromCategories(ids, remove)
+            say("Categories updated for ${plural(ids.size)}")
+        }
+    }
+
+    fun setSelectedStatus(status: ReadingStatus?) {
+        val ids = _selection.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            repository.setReadingStatus(ids, status)
+            say("Status set for ${plural(ids.size)}")
+        }
+    }
+
+    fun markSelectedRead(read: Boolean) {
+        val ids = _selection.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            for (id in ids) if (read) repository.markAllRead(id) else repository.markAllUnread(id)
+            say("Marked ${plural(ids.size)} ${if (read) "read" else "unread"}")
+            clearSelection()
+        }
+    }
+
+    /** Queues the unread, not yet downloaded chapters of every selected source title. */
+    fun downloadSelectedUnread() {
+        val app = appContext as? NovelReaderApplication ?: return
+        val (ids, skipped) = bulkDownloadable(_selection.value, _archivedIds.value)
+        viewModelScope.launch {
+            var queued = 0
+            for (id in ids) {
+                val chapters = repository.getChaptersOnce(id)
+                val current = repository.getReadingProgress(id)?.currentChapterId
+                val wanted = nextUnreadToDownload(chapters, current, null)
+                if (wanted.isEmpty()) continue
+                val title = _allNovels.value.firstOrNull { it.id == id }?.title ?: id
+                queued += app.downloadManager.enqueue(id, title, wanted)
+            }
+            val note = if (skipped > 0) " ($skipped skipped: imported or archived)" else ""
+            say(if (queued == 0) "Nothing new to download$note" else "Queued $queued chapters$note")
+            clearSelection()
+        }
+    }
+
+    /** Removes every selected title through [LibraryRemover], in one coroutine. */
+    fun removeSelectedFromLibrary() {
+        val ids = _selection.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val importer = epubImporter
+            val remover = LibraryRemover(
+                repository, appContext,
+                if (importer != null) { id -> importer.deleteLocalNovel(id) } else null
+            )
+            for (id in ids) remover.remove(id)
+            loadNovelsWithDownloads()
+            say("Removed ${plural(ids.size)} from your library")
+            clearSelection()
         }
     }
 
