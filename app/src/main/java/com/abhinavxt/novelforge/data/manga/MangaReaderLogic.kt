@@ -380,10 +380,89 @@ fun webtoonScrollTarget(firstItem: Int, sliceHeights: List<Float>, offset: Float
 
 // ───────────── Two-page spreads ─────────────
 
-/** Pages [first, first + count) shown together; count is 1 (alone) or 2 (a pair). */
-data class Spread(val first: Int, val count: Int) {
+/**
+ * Pages [first, first + count) shown together; count is 1 (alone) or 2 (a pair). [part] is WHOLE except for
+ * the two display-only halves of a split wide page (count is 1 for those).
+ */
+data class Spread(val first: Int, val count: Int, val part: PagePart = PagePart.WHOLE) {
     val last: Int get() = first + count - 1
 }
+
+/** FIRST / SECOND are the halves of a split wide page in reading order. */
+enum class PagePart { WHOLE, FIRST, SECOND }
+
+/** A rectangle of a page image in source pixels: [left, right) x [top, bottom). */
+data class PageRegion(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val width: Int get() = right - left
+    val height: Int get() = bottom - top
+}
+
+/**
+ * One display unit per source page, except a wide page becomes two (its halves, in reading order) when
+ * [split] is on. Placeholders (a remote page not loaded yet) are never split.
+ */
+fun buildSplitUnits(
+    pages: List<MangaPageRef>,
+    split: Boolean,
+    rtl: Boolean,
+    isPlaceholder: (Int) -> Boolean
+): List<Spread> {
+    // Order of the halves is applied by regionFor (rtl); units are FIRST then SECOND either way.
+    val out = ArrayList<Spread>(pages.size)
+    pages.forEachIndexed { i, p ->
+        if (split && isWidePage(p) && !isPlaceholder(i)) {
+            out.add(Spread(i, 1, PagePart.FIRST))
+            out.add(Spread(i, 1, PagePart.SECOND))
+        } else out.add(Spread(i, 1))
+    }
+    return out
+}
+
+/**
+ * The visible region of [ref] for [part], in source pixels. Starts from [crop] (or the whole page);
+ * [horizontalOnly] keeps the full height. A half is the left or right half of the uncropped page, so
+ * the gutter stays at the image centre. FIRST is the right half when [rtl], else the left half.
+ */
+fun regionFor(
+    ref: MangaPageRef,
+    part: PagePart,
+    rtl: Boolean,
+    crop: PageRegion?,
+    horizontalOnly: Boolean
+): PageRegion {
+    val w = ref.width
+    val h = ref.height
+    var r = crop?.let {
+        PageRegion(it.left.coerceIn(0, w), it.top.coerceIn(0, h), it.right.coerceIn(0, w), it.bottom.coerceIn(0, h))
+    }?.takeIf { it.width > 0 && it.height > 0 } ?: PageRegion(0, 0, w, h)
+    if (horizontalOnly) r = r.copy(top = 0, bottom = h)
+    if (part == PagePart.WHOLE) return r
+    val leftHalf = (part == PagePart.FIRST) != rtl
+    val half = if (leftHalf) PageRegion(0, 0, w / 2, h) else PageRegion(w / 2, 0, w, h)
+    val left = maxOf(r.left, half.left)
+    val right = minOf(r.right, half.right)
+    // Crop entirely inside the other half (a degenerate result): show the plain half.
+    if (right <= left) return half.copy(top = r.top, bottom = r.bottom)
+    return PageRegion(left, r.top, right, r.bottom)
+}
+
+/**
+ * Index of the unit showing [page] ([secondHalf] picks the second half of a split page; ignored when the
+ * page is not split). Clamped into range; 0 for no units.
+ */
+fun unitIndexOf(units: List<Spread>, page: Int, secondHalf: Boolean): Int {
+    if (units.isEmpty()) return 0
+    val hits = units.indices.filter { page in units[it].first..units[it].last }
+    if (hits.isEmpty()) return if (page < units.first().first) 0 else units.lastIndex
+    if (secondHalf) hits.firstOrNull { units[it].part == PagePart.SECOND }?.let { return it }
+    return hits.firstOrNull { units[it].part != PagePart.SECOND } ?: hits.first()
+}
+
+/** In-page offset saved for [unit]: 0.5 for the second half of a split page, else 0. */
+fun unitOffset(unit: Spread): Float = if (unit.part == PagePart.SECOND) 0.5f else 0f
+
+/** True when the saved [offset] means "second half" (only meaningful for paged layouts). */
+fun isSecondHalfOffset(offset: Float): Boolean = offset >= 0.5f
 
 /** A page wider than tall is already a double-page image and always stands alone. */
 fun isWidePage(p: MangaPageRef): Boolean = p.width > p.height

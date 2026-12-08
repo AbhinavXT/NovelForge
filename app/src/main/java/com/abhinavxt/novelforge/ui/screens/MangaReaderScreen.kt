@@ -28,7 +28,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.abhinavxt.novelforge.data.manga.PagePart
+import com.abhinavxt.novelforge.data.manga.PageRegion
 import com.abhinavxt.novelforge.data.manga.Spread
+import com.abhinavxt.novelforge.data.manga.buildSplitUnits
+import com.abhinavxt.novelforge.data.manga.isSecondHalfOffset
+import com.abhinavxt.novelforge.data.manga.regionFor
+import com.abhinavxt.novelforge.data.manga.unitIndexOf
+import com.abhinavxt.novelforge.data.manga.unitOffset
 import com.abhinavxt.novelforge.data.manga.MangaSeriesView
 import com.abhinavxt.novelforge.data.manga.effectiveView
 import com.abhinavxt.novelforge.data.manga.routeViewEdit
@@ -502,10 +509,17 @@ private fun MangaReaderContent(
                 next = chapterTransition(TransitionSide.NEXT, number, state.chapterTitles.keys)
             )
         }
-        val spreads = remember(state.pages, mode, state.coverAlone, state.spreadShift) {
+        val modeRtl = mode == MangaReaderMode.PAGED_RTL || (mode.isSpread && state.spreadRtl)
+        // Splitting wide pages is for single-page paged layouts only (a real spread keeps a wide page whole).
+        val splitActive = vs.splitWide && mode != MangaReaderMode.WEBTOON && !mode.isSpread
+        val loadsKey = if (splitActive) state.pageLoads else null
+        val spreads = remember(state.pages, mode, state.coverAlone, state.spreadShift, splitActive, modeRtl, loadsKey) {
             if (mode.isSpread) buildSpreads(state.pages, state.coverAlone, state.spreadShift)
-            else state.pages.indices.map { Spread(it, 1) }
+            else buildSplitUnits(state.pages, splitActive, modeRtl) { state.isPlaceholder(it) }
         }
+        val crops = rememberMangaCrops(
+            novelId, state.pages, vs.cropBorders, currentIndex, mode == MangaReaderMode.WEBTOON
+        ) { !state.isPlaceholder(it) }
 
         // Reading direction is explicit (paged LTR/RTL), so the system locale must not flip pager or taps.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -524,6 +538,7 @@ private fun MangaReaderContent(
                 heightPx = heightPx,
                 onPosition = { r, i, o, e, t -> reportPosition.value(r, i, o, e, t) },
                 onPageShown = { currentIndex = it },
+                crops = crops,
                 onToggleChrome = onTapChrome,
                 onRetryPage = onRetryPage,
                 onRetryFailed = onRetryFailed,
@@ -545,6 +560,8 @@ private fun MangaReaderContent(
                 rtl = mode == MangaReaderMode.PAGED_RTL || (mode.isSpread && state.spreadRtl),
                 vertical = mode == MangaReaderMode.PAGED_VERTICAL,
                 startPage = start.first,
+                startOffset = start.second,
+                crops = crops,
                 settings = settings.copy(volumeKeyNavigation = settings.volumeKeyNavigation && !chromeVisible),
                 vs = vs,
                 onLongPressPage = { pageMenu = it },
@@ -781,7 +798,8 @@ private class WebtoonItem(
     val slice: SliceRange,
     val ref: MangaPageRef?,
     val transition: TransitionSide? = null,
-    val card: StripCard? = null
+    val card: StripCard? = null,
+    val region: PageRegion? = null
 )
 
 /** Where the webtoon reader is, by chapter and page, so a size change or an unloaded chapter above cannot misplace it. */
@@ -832,7 +850,8 @@ private fun WebtoonReader(
     onOpenChapter: (String) -> Unit,
     onLoadNext: () -> Unit,
     onRetryTail: () -> Unit,
-    seek: MangaSeek?
+    seek: MangaSeek?,
+    crops: Map<String, PageRegion?>
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -846,11 +865,18 @@ private fun WebtoonReader(
     val pageCount = state.pages.size
 
     // One list item per slice (a page of normal proportions is a single slice), plus a card at each end.
-    val pageSlices = remember(state.pages, widthPx, heightPx) {
+    val pageSlices = remember(state.pages, widthPx, heightPx, crops) {
         state.pages.mapIndexed { pi, page ->
             // A page still loading is one viewport tall until its real size is known.
-            val ref = if (state.isPlaceholder(pi)) page.copy(width = widthPx, height = heightPx) else page
-            ref to computeSlices(ref.width, ref.height, widthPx, heightPx)
+            if (state.isPlaceholder(pi)) {
+                val ref = page.copy(width = widthPx, height = heightPx)
+                Triple(ref, computeSlices(ref.width, ref.height, widthPx, heightPx), null as PageRegion?)
+            } else {
+                // Side crop only: the height (and so the saved offset and the slices' rows) is unchanged.
+                val region = crops[page.fileName]?.let { regionFor(page, PagePart.WHOLE, false, it, true) }
+                val ref = if (region == null) page else page.copy(width = region.width, height = region.height)
+                Triple(ref, computeSlices(ref.width, ref.height, widthPx, heightPx), region)
+            }
         }
     }
     // A remote book is a strip of chapters (dividers between them, a card for what follows the last); a local comic
@@ -876,7 +902,7 @@ private fun WebtoonReader(
     val items = remember(slots, pageSlices) {
         slots.map { slot ->
             if (slot.isTransition) WebtoonItem(-1, 0, SliceRange(0, 1), null, slot.transition, slot.card)
-            else pageSlices[slot.pageIndex].let { (ref, sl) -> WebtoonItem(slot.pageIndex, slot.sliceIndex, sl[slot.sliceIndex], ref) }
+            else pageSlices[slot.pageIndex].let { (ref, sl, region) -> WebtoonItem(slot.pageIndex, slot.sliceIndex, sl[slot.sliceIndex], ref, region = region) }
         }
     }
     // Per-page first item and displayed slice heights, computed once per items list.
@@ -990,7 +1016,7 @@ private fun WebtoonReader(
                 val item = items.getOrNull(i) ?: continue
                 val ref = item.ref ?: continue
                 if (state.isPlaceholder(item.pageIndex) || !queued.add(i)) continue
-                loader.enqueue(pageRequest(context, novelId, ref, item.slice, widthPx, webtoonHeight(ref, item.slice, widthPx)))
+                loader.enqueue(pageRequest(context, novelId, ref, item.slice, widthPx, webtoonHeight(ref, item.slice, widthPx), item.region?.left ?: 0, item.region?.right ?: -1))
             }
         }
     }
@@ -1073,7 +1099,7 @@ private fun WebtoonReader(
                 return@itemsIndexed
             }
             AsyncImage(
-                model = pageRequest(context, novelId, ref, item.slice, widthPx, webtoonHeight(ref, item.slice, widthPx)),
+                model = pageRequest(context, novelId, ref, item.slice, widthPx, webtoonHeight(ref, item.slice, widthPx), item.region?.left ?: 0, item.region?.right ?: -1),
                 // Only a page's first slice is described; the rest of a tall page is the same image.
                 contentDescription = if (item.sliceIndex == 0) pageDescription(pageCounts, ref) else null,
                 colorFilter = mangaImageFilter(vs),
@@ -1086,8 +1112,15 @@ private fun WebtoonReader(
     }
 }
 
-private fun pageDescription(counts: Map<Int, Int>, ref: MangaPageRef): String =
-    mangaPageDescription(ref.pageIndex + 1, counts[ref.chapterNumber] ?: (ref.pageIndex + 1), ref.chapterNumber)
+private fun pageDescription(counts: Map<Int, Int>, ref: MangaPageRef, part: PagePart = PagePart.WHOLE): String {
+    val base = mangaPageDescription(ref.pageIndex + 1, counts[ref.chapterNumber] ?: (ref.pageIndex + 1), ref.chapterNumber)
+    val half = when (part) {
+        PagePart.WHOLE -> return base
+        PagePart.FIRST -> "first half"
+        PagePart.SECOND -> "second half"
+    }
+    return base.replaceFirst(", Chapter ", ", $half, Chapter ")
+}
 
 /** Pixels of padding on each side of a webtoon page for [pct] percent of [fullWidthPx]. */
 internal fun webtoonSidePx(fullWidthPx: Int, pct: Int): Int = fullWidthPx * pct.coerceIn(0, 20) / 100
@@ -1110,6 +1143,8 @@ private fun PagedReader(
     rtl: Boolean,
     vertical: Boolean,
     startPage: Int,
+    startOffset: Float,
+    crops: Map<String, PageRegion?>,
     settings: ReaderSettings,
     vs: MangaViewSettings,
     onLongPressPage: (MangaPageRef) -> Unit,
@@ -1135,8 +1170,15 @@ private fun PagedReader(
     val prevCard = cards.previous != null
     val pageTotal = pagerPageCount(spreads.size, prevCard, cards.next != null)
     val pagerState: PagerState = rememberPagerState(
-        initialPage = pagerPageOfSpread(spreadIndexOf(spreads, startPage), prevCard)
+        initialPage = pagerPageOfSpread(unitIndexOf(spreads, startPage, isSecondHalfOffset(startOffset)), prevCard)
     ) { pageTotal }
+    // Latest units and state for long-lived effects (units change as remote pages load and turn wide).
+    val unitsNow by rememberUpdatedState(spreads)
+    val stateNow by rememberUpdatedState(state)
+    val cropsNow = if (vs.cropBorders) crops else emptyMap()
+    val cropsLatest by rememberUpdatedState(cropsNow)
+    // Which source page (and half) is on screen, so a change of units can put the pager back on it.
+    val anchor = remember { PagerAnchor(startPage, isSecondHalfOffset(startOffset)) }
     val zoom = remember { MangaZoomState() }
     // Read through derivedStateOf so the pager recomposes only when this flips, not on every pinch frame.
     val scrollEnabled by remember(zoom) { derivedStateOf { !zoom.zoomed } }
@@ -1146,28 +1188,41 @@ private fun PagedReader(
         val queued = HashSet<Int>()
         snapshotFlow { pagerState.currentPage }.collect { page ->
             zoom.reset()
-            val slot = pagerSlot(page, spreads.size, prevCard)
+            val units = unitsNow
+            val st = stateNow
+            val slot = pagerSlot(page, units.size, prevCard)
+            anchor.onNextCard = slot.transition == TransitionSide.NEXT
             // A card is not a page: it reports nothing, except that the next card is the end of the chapter.
             if (slot.transition == TransitionSide.PREVIOUS) return@collect
-            val si = if (slot.transition == TransitionSide.NEXT) spreads.lastIndex else slot.spread
-            val current = spreads[si]
-            onPosition(state.pages[current.last], current.last, 0f, current.last == state.pages.lastIndex, slot.transition == TransitionSide.NEXT)
+            val si = if (slot.transition == TransitionSide.NEXT) units.lastIndex else slot.spread
+            val current = units[si]
+            if (slot.transition == null) { anchor.page = current.first; anchor.second = current.part == PagePart.SECOND }
+            // Progress stays in source pages; the second half of a split page saves 0.5 so resume lands on it.
+            onPosition(st.pages[current.last], current.last, unitOffset(current), si == units.lastIndex, slot.transition == TransitionSide.NEXT)
             val loader = context.imageLoader
-            // Neighbouring spreads only: the current one is loaded by its own composable.
-            for (n in listOf(spreads.getOrNull(si - PAGED_PRELOAD), spreads.getOrNull(si + PAGED_PRELOAD))) {
+            // Neighbouring units only: the current one is loaded by its own composable.
+            for (n in listOf(units.getOrNull(si - PAGED_PRELOAD), units.getOrNull(si + PAGED_PRELOAD))) {
                 n ?: continue
                 for (i in n.first..n.last) {
-                    val ref = state.pages[i]
-                    if (state.isPlaceholder(i) || !queued.add(i)) continue
-                    val (w, h) = pagedDecodeSize(ref, widthPx / n.count, heightPx)
-                    loader.enqueue(pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h))
+                    val ref = st.pages[i]
+                    if (st.isPlaceholder(i) || !queued.add(i * 3 + n.part.ordinal)) continue
+                    val region = regionFor(ref, n.part, rtl, cropsLatest[ref.fileName], false)
+                    loader.enqueue(pagedRequest(context, novelId, ref, region, widthPx / n.count, heightPx))
                 }
             }
         }
     }
 
     LaunchedEffect(seek) {
-        if (seek != null) pagerState.scrollToPage(pagerPageOfSpread(spreadIndexOf(spreads, seek.index), prevCard))
+        if (seek != null) pagerState.scrollToPage(pagerPageOfSpread(unitIndexOf(unitsNow, seek.index, false), prevCard))
+    }
+
+    // Units shift when a remote page turns Ready (and wide): put the pager back on the page it was showing.
+    LaunchedEffect(spreads) {
+        if (prevCard && pagerState.currentPage == 0) return@LaunchedEffect
+        val target = if (anchor.onNextCard) pageTotal - 1
+        else pagerPageOfSpread(unitIndexOf(spreads, anchor.page, anchor.second), prevCard)
+        if (target != pagerState.currentPage) pagerState.scrollToPage(target.coerceIn(0, pageTotal - 1))
     }
 
     val turn: suspend (forward: Boolean) -> Unit = { forward ->
@@ -1209,7 +1264,7 @@ private fun PagedReader(
             }
         } else {
             PagedSpread(
-                novelId, state, spreads[slot.spread], rtl, fitWidth && !vertical, widthPx, heightPx, vs, onLongPressPage,
+                novelId, state, spreads[slot.spread], rtl, fitWidth && !vertical, widthPx, heightPx, vs, cropsNow, onLongPressPage,
                 tapMode, zoom, isCurrent = page == pagerState.currentPage, failedCount,
                 auto, autoActive = autoNow,
                 onToggleChrome, onRetryPage, onRetryFailed,
@@ -1226,7 +1281,7 @@ private fun PagedReader(
     val pageKey: (Int) -> Any = { page ->
         val slot = pagerSlot(page, spreads.size, prevCard)
         if (slot.transition != null) "card:${slot.transition}"
-        else spreads[slot.spread].let { sp -> state.pages[sp.first].let { p -> "${p.chapterId}:${p.pageIndex}:${sp.count}" } }
+        else spreads[slot.spread].let { sp -> state.pages[sp.first].let { p -> "${p.chapterId}:${p.pageIndex}:${sp.count}:${sp.part}" } }
     }
     // A swipe the pager cannot take (it rests on an end card) opens the neighbouring chapter, like the card's button.
     val onNextChapterState = rememberUpdatedState(onNextChapter)
@@ -1271,6 +1326,9 @@ private fun PagedReader(
     }
 }
 
+/** The unit the pager is on, as a source page and half. Not state: only read when units change. */
+private class PagerAnchor(var page: Int, var second: Boolean, var onNextCard: Boolean = false)
+
 /** Grayscale / invert / warm filter for page images only; null when both are off. */
 @Composable
 private fun mangaImageFilter(vs: MangaViewSettings): androidx.compose.ui.graphics.ColorFilter? =
@@ -1291,6 +1349,7 @@ private fun PagedSpread(
     widthPx: Int,
     heightPx: Int,
     vs: MangaViewSettings,
+    crops: Map<String, PageRegion?>,
     onLongPressPage: (MangaPageRef) -> Unit,
     tapMode: MangaReaderMode,
     zoom: MangaZoomState,
@@ -1308,10 +1367,17 @@ private fun PagedSpread(
     val indices = (sp.first..sp.last).toList().let { if (rtl) it.reversed() else it }
     val single = sp.count == 1 && !state.isPlaceholder(sp.first)
     val first = state.pages[sp.first]
+    // Visible region of each page (crop, and the chosen half of a split page); placeholders are shown whole.
+    fun regionOf(pi: Int): PageRegion {
+        val ref = state.pages[pi]
+        if (state.isPlaceholder(pi)) return PageRegion(0, 0, ref.width, ref.height)
+        return regionFor(ref, sp.part, rtl, crops[ref.fileName], false)
+    }
+    val firstRegion = regionOf(sp.first)
     // Fit width shows a tall single page at the screen width and lets it scroll vertically.
-    val scrolls = fitWidth && single && fitWidthOverflows(first.width, first.height, widthPx, heightPx)
+    val scrolls = fitWidth && single && fitWidthOverflows(firstRegion.width, firstRegion.height, widthPx, heightPx)
     val aspect = if (scrolls) null
-    else indices.sumOf { state.pages[it].let { p -> p.width.toDouble() / p.height } }.toFloat()
+    else indices.sumOf { regionOf(it).let { r -> r.width.toDouble() / r.height } }.toFloat()
     val scrollState = rememberScrollState()
     val scrollEnabled by remember(zoom) { derivedStateOf { !zoom.zoomed } }
     if (scrolls && isCurrent) TallPageAutoScroll(auto, autoActive, scrollState, heightPx)
@@ -1346,18 +1412,22 @@ private fun PagedSpread(
             }
     ) {
         if (scrolls) {
-            val slices = remember(first.width, first.height, widthPx, heightPx) {
-                computeSlices(first.width, first.height, widthPx, heightPx)
+            val slices = remember(firstRegion, widthPx, heightPx) {
+                computeSlices(firstRegion.width, firstRegion.height, widthPx, heightPx)
             }
+            val regionRight = if (firstRegion.left == 0 && firstRegion.right == first.width) -1 else firstRegion.right
             Column(Modifier.fillMaxSize().verticalScroll(scrollState, enabled = scrollEnabled)) {
                 slices.forEach { slice ->
-                    val (w, h) = fitWidthDecodeSize(first.width, slice.height, widthPx)
+                    val (w, h) = fitWidthDecodeSize(firstRegion.width, slice.height, widthPx)
                     AsyncImage(
-                        model = pageRequest(context, novelId, first, slice, w, h),
-                        contentDescription = if (slice == slices.first()) pageDescription(pageCounts, first) else null,
+                        model = pageRequest(
+                            context, novelId, first, SliceRange(slice.top + firstRegion.top, slice.bottom + firstRegion.top),
+                            w, h, firstRegion.left, regionRight
+                        ),
+                        contentDescription = if (slice == slices.first()) pageDescription(pageCounts, first, sp.part) else null,
                         colorFilter = mangaImageFilter(vs),
                         contentScale = ContentScale.FillWidth,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(first.width.toFloat() / slice.height)
+                        modifier = Modifier.fillMaxWidth().aspectRatio(firstRegion.width.toFloat() / slice.height)
                     )
                 }
             }
@@ -1371,10 +1441,9 @@ private fun PagedSpread(
                     PagePlaceholder(pi + 1, state.pageLoads[pi], failedCount, retryThis, onRetryFailed, Modifier.weight(1f).fillMaxHeight())
                     return@forEachIndexed
                 }
-                val (w, h) = pagedDecodeSize(ref, widthPx / sp.count, heightPx)
                 AsyncImage(
-                    model = pageRequest(context, novelId, ref, SliceRange(0, ref.height), w, h),
-                    contentDescription = pageDescription(pageCounts, ref),
+                    model = pagedRequest(context, novelId, ref, regionOf(pi), widthPx / sp.count, heightPx),
+                    contentDescription = pageDescription(pageCounts, ref, sp.part),
                     colorFilter = mangaImageFilter(vs),
                     contentScale = ContentScale.Fit,
                     // In a pair the two pages meet at the gutter.
@@ -1427,11 +1496,18 @@ private fun PagePlaceholder(
 }
 
 /** Size to decode a whole page at when shown fitted to the screen: twice the fitted size, headroom for zoom. */
-private fun pagedDecodeSize(ref: MangaPageRef, widthPx: Int, heightPx: Int): Pair<Int, Int> {
-    val scale = min(widthPx.toFloat() / ref.width, heightPx.toFloat() / ref.height)
-    val w = max(1, (ref.width * scale * 2).roundToInt())
-    val h = max(1, (ref.height * scale * 2).roundToInt())
+private fun pagedDecodeSize(region: PageRegion, widthPx: Int, heightPx: Int): Pair<Int, Int> {
+    val scale = min(widthPx.toFloat() / region.width, heightPx.toFloat() / region.height)
+    val w = max(1, (region.width * scale * 2).roundToInt())
+    val h = max(1, (region.height * scale * 2).roundToInt())
     return w to h
+}
+
+/** Request for the visible [region] of a page shown fitted in a [boxW] x [boxH] box. */
+private fun pagedRequest(context: Context, novelId: String, ref: MangaPageRef, region: PageRegion, boxW: Int, boxH: Int): ImageRequest {
+    val (w, h) = pagedDecodeSize(region, boxW, boxH)
+    val right = if (region.left == 0 && region.right == ref.width) -1 else region.right
+    return pageRequest(context, novelId, ref, SliceRange(region.top, region.bottom), w, h, region.left, right)
 }
 
 // ───────────────────────────── Shared ─────────────────────────────
@@ -1442,11 +1518,13 @@ internal fun pageRequest(
     ref: MangaPageRef,
     slice: SliceRange,
     widthPx: Int,
-    heightPx: Int
+    heightPx: Int,
+    left: Int = 0,
+    right: Int = -1
 ): ImageRequest {
     val file = mangaPageFile(context.filesDir, novelId, ref.fileName)
     return ImageRequest.Builder(context)
-        .data(PageSlice(file, slice.top, slice.bottom))
+        .data(PageSlice(file, slice.top, slice.bottom, left, right))
         .size(Size(widthPx, heightPx))
         .diskCachePolicy(CachePolicy.DISABLED)
         .crossfade(false)
