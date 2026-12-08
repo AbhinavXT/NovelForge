@@ -44,6 +44,7 @@ import com.abhinavxt.novelforge.data.manga.MangaScale
 import com.abhinavxt.novelforge.data.manga.MangaTapInvert
 import com.abhinavxt.novelforge.data.manga.MangaTapLayout
 import com.abhinavxt.novelforge.data.manga.MangaViewSettings
+import com.abhinavxt.novelforge.data.manga.PRELOAD_CHOICES
 import com.abhinavxt.novelforge.ui.viewmodel.MangaReaderUiState
 import kotlin.math.roundToInt
 
@@ -117,6 +118,8 @@ fun MangaSettingsSheet(
                     SheetSwitch("Invert volume keys", view.volumeInvert) { onView(view.copy(volumeInvert = it)) }
                     SheetSwitch("Double-tap to zoom", view.doubleTapZoom) { onView(view.copy(doubleTapZoom = it)) }
                     SheetSwitch("Load ahead only on Wi-Fi", view.loadAheadWifiOnly) { onView(view.copy(loadAheadWifiOnly = it)) }
+                    Label("Load next chapter when this many pages from the end")
+                    Choices(PRELOAD_CHOICES, view.preloadAhead, { onView(view.copy(preloadAhead = it)) }) { "$it pages" }
                 }
                 else -> {
                     Label("Background")

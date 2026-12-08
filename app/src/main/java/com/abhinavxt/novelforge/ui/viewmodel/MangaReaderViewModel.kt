@@ -8,7 +8,6 @@ import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.manga.ChapterSegment
 import com.abhinavxt.novelforge.data.manga.ChapterSession
 import com.abhinavxt.novelforge.data.manga.ChapterWindow
-import com.abhinavxt.novelforge.data.manga.PREFETCH_LAST_PAGES
 import com.abhinavxt.novelforge.data.manga.PageKey
 import com.abhinavxt.novelforge.data.manga.TailState
 import com.abhinavxt.novelforge.data.manga.WindowChapter
@@ -458,7 +457,7 @@ class MangaReaderViewModel(
         // Not at the end card yet: wait for this chapter to finish so two chapters do not compete for the connection.
         if (!complete && !tailVisibleNow) return
         val wifiGate = preferences.view.loadAheadWifiOnly && !isUnmetered()
-        if (shouldAppend(key.pageIndex, loads.size, PREFETCH_LAST_PAGES, true, wifiGate, tailVisibleNow)) appendNext()
+        if (shouldAppend(key.pageIndex, loads.size, preferences.view.preloadAhead, true, wifiGate, tailVisibleNow)) appendNext()
     }
 
     /** Opens the chapter after the last one in the window, one at a time. */

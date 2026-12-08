@@ -42,7 +42,8 @@ class MangaPreferences(context: Context) {
             loadAheadWifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, false),
             brightness = if (prefs.contains(KEY_BRIGHTNESS)) prefs.getInt(KEY_BRIGHTNESS, 0).coerceIn(BRIGHTNESS_MIN, BRIGHTNESS_MAX) else null,
             grayscale = prefs.getBoolean(KEY_GRAYSCALE, false),
-            invertColors = prefs.getBoolean(KEY_INVERT, false)
+            invertColors = prefs.getBoolean(KEY_INVERT, false),
+            preloadAhead = prefs.getInt(KEY_PRELOAD, PREFETCH_LAST_PAGES).let { if (it in PRELOAD_CHOICES) it else PREFETCH_LAST_PAGES }
         )
         set(v) = prefs.edit()
             .putString(KEY_BG, v.background.name).putString(KEY_SCALE, v.scale.name)
@@ -51,6 +52,7 @@ class MangaPreferences(context: Context) {
             .putString(KEY_TAP_LAYOUT, v.tapLayout.name).putString(KEY_TAP_INVERT, v.tapInvert.name)
             .putBoolean(KEY_VOLUME_INVERT, v.volumeInvert).putBoolean(KEY_WIFI_ONLY, v.loadAheadWifiOnly)
             .putBoolean(KEY_GRAYSCALE, v.grayscale).putBoolean(KEY_INVERT, v.invertColors)
+            .putInt(KEY_PRELOAD, if (v.preloadAhead in PRELOAD_CHOICES) v.preloadAhead else PREFETCH_LAST_PAGES)
             .apply {
                 if (v.brightness == null) remove(KEY_BRIGHTNESS)
                 else putInt(KEY_BRIGHTNESS, v.brightness.coerceIn(BRIGHTNESS_MIN, BRIGHTNESS_MAX))
@@ -115,6 +117,7 @@ class MangaPreferences(context: Context) {
         const val KEY_BRIGHTNESS = "view_brightness"
         const val KEY_GRAYSCALE = "view_grayscale"
         const val KEY_INVERT = "view_invert"
+        const val KEY_PRELOAD = "view_preload_ahead"
         const val KEY_TAP_HINT = "tap_hint_key"
         const val KEY_SPREAD_RTL = "spread_rtl"
         const val KEY_COVER_ALONE = "spread_cover_alone"
@@ -145,8 +148,13 @@ data class MangaViewSettings(
     /** Null = follow the system. Otherwise [BRIGHTNESS_MIN]..[BRIGHTNESS_MAX]; see [mangaBrightness]. */
     val brightness: Int? = null,
     val grayscale: Boolean = false,
-    val invertColors: Boolean = false
+    val invertColors: Boolean = false,
+    /** Load the next chapter when this many pages from the end; one of [PRELOAD_CHOICES]. */
+    val preloadAhead: Int = PREFETCH_LAST_PAGES
 )
+
+/** Offered values for "load next chapter when N pages from the end". */
+val PRELOAD_CHOICES = listOf(3, 5, 10, 20)
 
 const val BRIGHTNESS_MIN = -75
 const val BRIGHTNESS_MAX = 100

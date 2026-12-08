@@ -46,6 +46,13 @@ class MangaPreferencesTest {
         assertEquals(v, prefs.view)
     }
 
+    @Test fun preloadAheadRoundTripAndInvalidFallsBack() {
+        prefs.view = MangaViewSettings(preloadAhead = 20)
+        assertEquals(20, prefs.view.preloadAhead)
+        prefs.view = MangaViewSettings(preloadAhead = 7)
+        assertEquals(5, prefs.view.preloadAhead)
+    }
+
     @Test fun brightnessClearsBackToSystem() {
         prefs.view = MangaViewSettings(brightness = 60)
         assertEquals(60, prefs.view.brightness)
