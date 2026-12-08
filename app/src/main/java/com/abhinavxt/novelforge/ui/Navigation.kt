@@ -716,6 +716,12 @@ fun NavigationHost(
                                     )
                                 )
                             },
+                            onOpenWebView = { url, title ->
+                                navController.navigate(Screen.WebView.createRoute(url, title))
+                            },
+                            onOpenNovel = { id, url ->
+                                navController.navigate(Screen.Detail.createRoute(id, url))
+                            },
                             onCodexClick = {
                                 navController.navigate(Screen.Codex.createRoute(novelId))
                             }
