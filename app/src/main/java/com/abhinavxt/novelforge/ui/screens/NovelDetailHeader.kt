@@ -78,6 +78,8 @@ internal fun NovelHeader(
     onReimport: () -> Unit = {},
     reimporting: Boolean = false,
     hasProgress: Boolean = false,
+    currentChapterNumber: Int = 0,
+    currentPageIndex: Int = 0,
     onDownloadAll: () -> Unit,
     onDownloadNext: (count: Int?) -> Unit
 ) {
@@ -340,8 +342,13 @@ internal fun NovelHeader(
                         when {
                             needsReimport && reimporting -> "Re-importing..."
                             needsReimport -> "Re-import file"
-                            hasProgress -> "Continue"
-                            else -> "Read"
+                            else -> com.abhinavxt.novelforge.ui.viewmodel.readButtonLabel(
+                                isComic = novel.contentType == "MANGA",
+                                hasProgress = hasProgress,
+                                currentChapterNumber = currentChapterNumber,
+                                pageIndex = currentPageIndex,
+                                firstChapterNumber = novel.chapters.minOfOrNull { it.number }
+                            )
                         }
                     )
                 }

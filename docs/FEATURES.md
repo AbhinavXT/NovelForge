@@ -523,6 +523,8 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 
 **Chapter order** (arrow button on the filter row above the chapter list): flips the list between oldest first and newest first. The choice is remembered per book. It changes only how the list is shown; Continue, downloads and the reader still follow chapter numbers.
 
+**Comic resume button.** On a comic, the button under the cover says where it will open: **Continue Ch. 12 · p. 7** from your saved position, or **Start Ch. 1** before you have read anything. Books keep Read and Continue.
+
 Downloading also feeds the rest of the app: downloaded chapters are what full-text search indexes and what the codex scans. More downloads, smarter app.
 
 ### Update checking

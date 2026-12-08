@@ -119,6 +119,7 @@ internal fun NovelDetailContent(
     currentReadingChapterId: String? = null,
     hasProgress: Boolean = false,
     currentChapterNumber: Int = 0,
+    currentPageIndex: Int = 0,
     chaptersDescending: Boolean = false,
     onToggleChapterOrder: () -> Unit = {},
     estimatedTimeToFinish: String? = null,
@@ -223,6 +224,8 @@ internal fun NovelDetailContent(
                 estimatedTimeToFinish = estimatedTimeToFinish,
                 onToggleLibrary = onToggleLibrary,
                 hasProgress = hasProgress,
+                currentChapterNumber = currentChapterNumber,
+                currentPageIndex = currentPageIndex,
                 onReimport = onReimport,
                 reimporting = reimporting,
                 onStartReading = {

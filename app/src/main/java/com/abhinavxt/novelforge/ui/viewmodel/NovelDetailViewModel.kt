@@ -187,6 +187,10 @@ class NovelDetailViewModel(
         chapterSortPrefs.setDescending(novelId, next)
     }
 
+    /** Saved page within [currentChapterNumber] (0-based) for a comic; 0 for a book. */
+    private val _currentPageIndex = MutableStateFlow(0)
+    val currentPageIndex: StateFlow<Int> = _currentPageIndex.asStateFlow()
+
     /** True once the book has saved reading progress; the Read button then says Continue. */
     private val _hasProgress = MutableStateFlow(false)
     val hasProgress: StateFlow<Boolean> = _hasProgress.asStateFlow()
@@ -419,6 +423,7 @@ class NovelDetailViewModel(
                 if (progress != null) {
                     _currentReadingChapterId.value = progress.currentChapterId
                     _currentChapterNumber.value = progress.currentChapterNumber
+                    _currentPageIndex.value = progress.paragraphIndex
                     _hasProgress.value = true
                     Logger.d("NovelDetailVM", "Reading progress: chapter=${progress.currentChapterId}")
                 }
