@@ -144,18 +144,29 @@ fun NovelDetailScreen(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) coverScope.launch {
-            val ext = screenContext.contentResolver.getType(uri)?.substringAfter('/', "jpg") ?: "jpg"
+            fun toast(msg: String) = android.widget.Toast.makeText(screenContext, msg, android.widget.Toast.LENGTH_SHORT).show()
+            val ext = CoverImage.extensionFor(screenContext.contentResolver.getType(uri))
+            if (ext == null) {
+                toast("Pick a JPEG, PNG, WebP or GIF image")
+                return@launch
+            }
             try {
-                val stream = screenContext.contentResolver.openInputStream(uri)
-                val path = stream?.use {
-                    repository.setCustomCover(novelId, it, ext, com.abhinavxt.novelforge.data.CustomCovers.dir(screenContext))
+                val path = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val size = screenContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                    if (CoverImage.tooLarge(size)) return@withContext "too_large"
+                    screenContext.contentResolver.openInputStream(uri)?.use {
+                        repository.setCustomCover(novelId, it, ext, com.abhinavxt.novelforge.data.CustomCovers.dir(screenContext))
+                    }
                 }
-                if (path != null) {
-                    coverOverride = path
-                    hasCustomCover = true
-                } else android.widget.Toast.makeText(screenContext, "Could not set that cover", android.widget.Toast.LENGTH_SHORT).show()
+                when (path) {
+                    "too_large" -> toast("That image is too large (max 15 MB)")
+                    null -> toast("Could not set that cover")
+                    else -> { coverOverride = path; hasCustomCover = true }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                android.widget.Toast.makeText(screenContext, "Could not set that cover", android.widget.Toast.LENGTH_SHORT).show()
+                toast("Could not set that cover")
             }
         }
     }

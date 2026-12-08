@@ -113,6 +113,7 @@ private fun ServerEditDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
     var secret by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     AlertDialog(
@@ -169,18 +170,30 @@ private fun ServerEditDialog(existing: ServerConfig?, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(enabled = !saving, onClick = {
                 val problem = ServerForm.validate(name, url, secret)
                 if (problem != null) { message = problem; return@TextButton }
-                try {
-                    val stale = ServerForm.staleId(existing?.id, kind, url)
-                    ServerManager.addServer(kind, name, url, username, secret)
-                    stale?.let { ServerManager.removeServer(it) }
-                    onDismiss()
-                } catch (e: ServerException) {
-                    message = e.message
+                saving = true
+                scope.launch {
+                    try {
+                        // First use generates a Keystore key, which must not block the main thread.
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            val stale = ServerForm.staleId(existing?.id, kind, url)
+                            ServerManager.addServer(kind, name, url, username, secret)
+                            stale?.let { ServerManager.removeServer(it) }
+                        }
+                        onDismiss()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: ServerException) {
+                        message = e.message
+                    } catch (e: Exception) {
+                        message = "Could not save the server."
+                    } finally {
+                        saving = false
+                    }
                 }
-            }) { Text("Save") }
+            }) { Text(if (saving) "Saving..." else "Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
