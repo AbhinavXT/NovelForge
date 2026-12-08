@@ -525,13 +525,17 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 
 **Comic resume button.** On a comic, the button under the cover says where it will open: **Continue Ch. 12 · p. 7** from your saved position, or **Start Ch. 1** before you have read anything. Books keep Read and Continue.
 
+**Mark read and unread.** Long-press a chapter for **Mark read up to here** or **Mark unread from here**. This moves only your reading position, not downloads. Marking the last chapter read sets the book to Completed. A series you only marked, and never opened, does not appear in History or Continue reading.
+
+**Download next unread** (the ⋮ menu and the download button on a book's or comic's detail screen): download the next 5, 10 or all unread chapters, counting the chapter you are in.
+
 **Delete read chapters** (the ⋮ menu on a book's or comic's detail screen). Removes the downloads and the temporary reader cache of every chapter before the one you are in, after a confirmation that shows how many. Chapters with highlights, bookmarks or a saved translation are kept. Your reading progress stays, and the chapters can be downloaded again. Imported books and comics are never touched, because their stored text or pages are the only copy.
 
 Downloading also feeds the rest of the app: downloaded chapters are what full-text search indexes and what the codex scans. More downloads, smarter app.
 
 ### Update checking
 
-Quietly checks for new chapters in the background when you're on wifi. Off by default. Turn it on in Settings → Updates. Updates show up as badges in the library and as a banner on the novel detail screen.
+Quietly checks for new chapters in the background when you're on wifi. Off by default. Turn it on in Settings → Updates. Updates show up as badges in the library and as a banner on the novel detail screen. **Skip completed series** (on by default) leaves out titles their source marks Completed.
 
 ---
 
@@ -668,7 +672,9 @@ The reader has five layouts. Open the reading-mode or settings button in the bot
 
 **Bars.** The reader has a top and a bottom bar like the novel reader's. They are visible when a chapter opens and hide on their own once you start reading; tap the middle of the page to bring them back. The top bar has back, the chapter title, auto-scroll and the chapter list. The bottom bar has a page slider (reversed in right-to-left modes) with Previous and Next chapter buttons, the reading mode, the fullscreen button and settings. The chapter list opens the contents sheet to jump to another chapter. The fullscreen button hides the bars at once and shows a short hint; a small page-number pill stays on screen while they are hidden (switch it off with Show page number).
 
-**Settings.** The reader's settings sheet has three tabs. **Reading**: reading mode (and the spread options), rotation for this series (free, portrait, landscape, or locked portrait or locked landscape), **Paged scale** (**Fit screen**, or **Fit width**, where a page taller than the screen scrolls inside its page) and Set as default for new comics. **Navigation**: tap zones, invert tap zones, invert volume keys, double-tap to zoom, **Load ahead only on Wi-Fi** (used by manga from sources) and **Load next chapter when this many pages from the end** (3, 5, 10 or 20 pages; default 5). **Display**: background (black, gray, white or the app theme, which follows e-ink mode), **Webtoon page gap** (none, 4, 8, 16 or 32 dp under each page) and **Webtoon side padding** (none, 5, 10, 15 or 20 % of the width on each side; webtoon scroll only), show page number, fullscreen (hide the system bars while the controls are hidden) draw under the camera cutout, **Brightness** (use the system level, or a slider from -75 to 100: above 0 sets the screen brightness while the reader is open, below 0 dims further with a black layer), **Grayscale**, **Invert colours** and **Warm filter** (a sepia-like tint with a strength slider, applied after the other two; these change the page images only, not the chapter cards or bars).
+**Settings.** The reader's settings sheet has three tabs. **Reading**: reading mode (and the spread options), rotation for this series (free, portrait, landscape, or locked portrait or locked landscape), and Set as default for new comics. **Navigation**: tap zones, invert tap zones, invert volume keys, double-tap to zoom, **Load ahead only on Wi-Fi** (used by manga from sources) and **Load next chapter when this many pages from the end** (3, 5, 10 or 20 pages; default 5). **Display**: **Paged scale** (**Fit screen**, or **Fit width**, where a page taller than the screen scrolls inside its page; moved here from the Reading tab in 2.19.0), **Crop borders** (trims blank white or black margins from the pages in every mode; in webtoon scroll only the sides), **Split double pages** (see below), background (black, gray, white or the app theme, which follows e-ink mode), **Webtoon page gap** (none, 4, 8, 16 or 32 dp under each page) and **Webtoon side padding** (none, 5, 10, 15 or 20 % of the width on each side; webtoon scroll only), show page number, fullscreen (hide the system bars while the controls are hidden) draw under the camera cutout, **Brightness** (use the system level, or a slider from -75 to 100: above 0 sets the screen brightness while the reader is open, below 0 dims further with a black layer), **Grayscale**, **Invert colours** and **Warm filter** (a sepia-like tint with a strength slider, applied after the other two; these change the page images only, not the chapter cards or bars). The Display options (background, paged scale, webtoon gap and padding, the colour filters, crop borders and split double pages) can be set **for this series** or **for all comics**; choose which at the top of the Display tab.
+
+**Split double pages.** In the single-page paged modes a wide page is shown as two halves in reading order (right half first in right-to-left modes). The progress and the page slider still count whole pages, and a saved place on the second half reopens on the second half. Webtoon scroll is not affected.
 
 Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and double-tap again to zoom out. The system status and navigation bars are hidden while you read (if Fullscreen is on) and come back with the controls.
 
@@ -676,7 +682,7 @@ Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and 
 
 **Volume keys.** If volume-key navigation is on in the app's reader settings, volume up goes back and volume down goes forward, but only while the bars are hidden. **Invert volume keys** swaps them.
 
-**Auto-scroll.** Turn it on with **Enabled** at the top of the Reading tab in the reader's settings, then tap the play icon in the top bar (it reads Start, Resume or Stop). The bars hide and the page drifts on its own: smoothly in webtoon mode, or one page every few seconds in the paged layouts (a tall fit-width page scrolls through first). The speed (1 to 10, with a caption) is in the same settings section and is remembered; closing the settings resumes auto-scroll at the new speed. It pauses while you touch the screen, while a sheet is open or while the next page is still loading, and shows an **Auto-scroll paused** chip with **Stop** while it waits. Paged mode keeps its page timer through a pause. Rotating the phone does not stop it. It stops when you leave the reader, switch away or open the page actions. At the end of a chapter it carries on into the next one if **Continue into next chapter** is on, otherwise it stops at the chapter divider or card.
+**Auto-scroll.** Turn it on with **Enabled** at the top of the Reading tab in the reader's settings, then tap the play icon in the top bar (it reads Start, Resume or Stop). Enabled is remembered: once on, the play button shows every time you open the reader, and tapping it starts the scroll. The bars hide and the page drifts on its own: smoothly in webtoon mode, or one page every few seconds in the paged layouts (a tall fit-width page scrolls through first). The speed (1 to 10, with a caption) is in the same settings section and is remembered; closing the settings resumes auto-scroll at the new speed. It pauses while you touch the screen, while a sheet is open or while the next page is still loading, and shows an **Auto-scroll paused** chip with **Stop** while it waits. Paged mode keeps its page timer through a pause. Rotating the phone does not stop it. It stops when you leave the reader, switch away or open the page actions. At the end of a chapter it carries on into the next one if **Continue into next chapter** is on, otherwise it stops at the chapter divider or card.
 
 **Page thumbnails.** The grid button in the bottom bar opens a grid of the pages of the chapter on screen, with the current page outlined; tap one to jump there. Pages already on your device show a small preview; pages not downloaded yet show just their number, so opening the grid never starts a download.
 
@@ -684,9 +690,11 @@ Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and 
 
 **Infinite scroll.** In webtoon scroll the next chapter is added below the current one with a divider card, without a loading screen, and the title and progress follow the chapter on screen. If the next chapter fails to load, a **Retry** card shows; at the last chapter the card says "No next chapter". In the paged layouts the next chapter is loaded ahead, so turning or swiping past the end card is instant; swiping back past the start card (or using the previous-chapter action) opens the previous chapter at its last page; picking a chapter from the list still opens it at your saved page or the first page. **Load ahead only on Wi-Fi** applies to both.
 
-**Page actions.** Press and hold a page for **Share**, **Save to device** (you choose where; no storage permission is needed) or **Copy image**.
+**Page actions.** Press and hold a page for **Share**, **Save to device** (you choose where; no storage permission is needed) or **Copy image**, and **Bookmark page** (or **Remove bookmark** on a page you already bookmarked). Page bookmarks sync and back up like a book's bookmarks, and show on the comic's detail page in the **Bookmarks** tab as "Ch. N · Page M"; tap one to open the reader on that page.
 
 **Automatic webtoon mode.** For a series whose reading mode you never chose, the reader checks the first pages once; if they are mostly tall strips (taller than 1.8 times their width) it switches that series to webtoon scroll and says so. Choosing a mode yourself always wins, and comics with their own reading direction in ComicInfo.xml are left alone.
+
+**Comics history.** Reading History (also the History icon in the Library top bar) has a **Comics** tab: one row per series with its chapter and page. Tap a row to resume, or X to remove it; it returns after you read the series again.
 
 **Chapter transitions.** Between chapters the reader shows a card with the chapter you finished and the one that follows, a button to go on, and a warning such as "1 chapter missing in between" when the source has no chapters in the gap. At the very start or end it says there is no previous or next chapter.
 
@@ -694,7 +702,7 @@ Your place is saved by chapter and page, with the scroll position in webtoon mod
 
 #### What is hidden for comics
 
-Features that work on text are hidden: translation, the story so far, the codex, audio export and voices, highlights export, EPUB export, and archiving.
+Features that work on text are hidden: translation, the story so far, the codex, audio export and voices, highlights export, EPUB export, and archiving. **Export as CBZ** (the ⋮ menu on a comic's detail screen, shown when the comic can be exported, imported comics included) writes the chapters to a folder you pick, either **All chapters** or a **Range**, with a ComicInfo.xml in each file.
 
 #### Backup, sync and stats
 
@@ -714,7 +722,8 @@ A source plugin can serve manga (the official repository has MangaDex and many m
 - **Load ahead.** As you near the end of a chapter, the next chapter's pages start downloading so it opens ready (in webtoon scroll it is appended below the current chapter). **Load ahead only on Wi-Fi** (reader settings, Navigation tab) holds this back on mobile data.
 - **Temporary storage.** Chapters you read without downloading are kept only temporarily and do not show as downloaded. They are deleted once you are two chapters past them, when you leave the reader (the current and next chapter stay), and leftovers are cleaned when the app starts. Downloading a chapter you already read keeps its pages instead of fetching them again. Chapters read before 2.17.0 stay as downloads. Adding a book to the library or migrating it to another source keeps the download state of its chapters.
 - **Download chapters.** The download button and the download queue work for manga chapters too, including automatic downloads of new chapters. Downloaded chapters read offline. The Downloads screen counts the space comic pages use.
-- **Updates.** The update check looks for new chapters of manga in your library and shows the usual "N new" badge.
+- **Updates.** The update check looks for new chapters of manga in your library and shows the usual "N new" badge. With **Skip completed series** on (Settings → Updates, default on), titles the source marks Completed are not checked.
+- **Scanlation groups.** When chapter titles name at least two bracketed groups, a **Groups** chip appears on the chapter list. It can hide groups, star preferred ones, and hide duplicate chapter numbers. It is per series and not included in backups. The reader's next and previous chapter and infinite scroll follow your choices, skipping hidden groups and hidden duplicates; the library's unread count still counts hidden duplicates.
 - **Delete after reading.** The Delete chapters after reading setting frees a manga chapter's pages the same way it does for books. Reading it again downloads it again.
 - **Removal.** Removing a title from the library, or deleting a chapter's download, deletes its page files from the phone.
 - **No readable chapters.** Some licensed titles have no chapters MangaDex can serve. The title's page explains this instead of showing an empty list. MangaDex chapters link to the scanlation groups that made them.
@@ -1028,6 +1037,7 @@ Whatever's set here is the starting point for new novels; per-novel changes are 
 - **Check for new chapters** - toggle (off by default)
 - **Update check interval** - daily / every 3 days / weekly
 - **Update notifications** - toggle (default on if check is on)
+- **Skip completed series** - toggle (default on); titles the source marks Completed are not checked
 
 ### TTS
 

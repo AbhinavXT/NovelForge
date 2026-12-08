@@ -174,6 +174,22 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.19.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Manga reader: Crop borders trims blank white or black margins in every mode (sides only in webtoon scroll), and Split double pages shows a wide page as two halves in reading order in the single-page paged modes. Progress and the slider still count whole pages",
+            "Reader Display settings (background, paged scale, gap, padding, filters, crop borders, split double pages) can be set per series or for all comics. Paged scale moved to the Display tab",
+            "Auto-scroll Enabled is remembered, so the play button shows when you open the reader. Tap it to start",
+            "Long-press a comic page to Bookmark page or Remove bookmark. Page bookmarks sync and back up like book bookmarks, and show in the detail page's Bookmarks tab as Ch. N - Page M",
+            "Export as CBZ in a comic's detail menu: all chapters or a range, to a folder you pick, with ComicInfo.xml. Works for imported comics too",
+            "Comics tab in Reading History, also from the Library History icon: one row per series, tap to resume, X to remove",
+            "Chapter list: long-press a chapter for Mark read up to here or Mark unread from here. Marking the last chapter read sets the book to Completed",
+            "Download the next 5, 10 or all unread chapters from the detail page and its menu. The chapter you are in is included",
+            "Groups chip on a manga's chapter list when titles name two or more scanlation groups: hide groups, star preferred ones, hide duplicate chapter numbers. The reader's next and previous chapter follow your choices. Per series and not backed up",
+            "New setting Skip completed series (default on): update checks skip titles the source marks Completed"
+        )
+    ),
+    VersionEntry(
         version = "v2.18.0",
         date = "Dec 2026",
         changes = listOf(
