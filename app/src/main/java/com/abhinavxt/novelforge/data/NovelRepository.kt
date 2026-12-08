@@ -315,12 +315,14 @@ class NovelRepository(
         chapterId: String,
         chapterNumber: Int,
         paragraphIndex: Int = 0,
-        pageOffset: Float = 0f
+        pageOffset: Float = 0f,
+        // False for a move that must not count as another chapter read (manga strip scrolled back across a divider).
+        countRead: Boolean = true
     ) {
         val existing = progressDao.getProgress(novelId)
 
         val chaptersRead = if (existing != null) {
-            if (existing.currentChapterId != chapterId) {
+            if (existing.currentChapterId != chapterId && countRead) {
                 existing.chaptersRead + 1
             } else {
                 existing.chaptersRead

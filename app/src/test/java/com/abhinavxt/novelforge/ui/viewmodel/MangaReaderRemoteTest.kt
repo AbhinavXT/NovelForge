@@ -53,6 +53,7 @@ class MangaReaderRemoteTest {
     private val requested = java.util.concurrent.CopyOnWriteArrayList<String>()
     @Volatile private var listFails = false
     @Volatile private var failUrlEnding: String? = null
+    @Volatile private var listDelayMs = 0L
 
     private val source = object : PageSource {
         override val id = "fake"
@@ -63,6 +64,7 @@ class MangaReaderRemoteTest {
         override suspend fun getNovelDetails(novelUrl: String): Novel? = null
         override suspend fun getChapterContent(chapterUrl: String): String? = null
         override suspend fun getChapterPages(chapterUrl: String): List<PageRequest> {
+            if (listDelayMs > 0) kotlinx.coroutines.delay(listDelayMs)
             if (listFails) throw java.io.IOException("list down")
             return (1..pageCount.get()).map { PageRequest("https://img/$chapterUrl/$it.jpg") }
         }
@@ -503,5 +505,132 @@ class MangaReaderRemoteTest {
         await("c1 deleted") { !cached("c1") }
         assertTrue(cached("c2"))
         assertTrue(cached("c3"))
+    }
+
+    private fun progress() = runBlocking { repo.getReadingProgress("p_1") }
+
+    /** Reports a position and waits until it is the saved one. */
+    private fun readAt(vm: MangaReaderViewModel, chapter: String, page: Int) {
+        vm.onPosition(chapter, page, 0f)
+        vm.flush()
+        try {
+            await("progress at $chapter/$page") { progress()?.let { it.currentChapterId == chapter && it.paragraphIndex == page } == true }
+        } catch (e: AssertionError) {
+            throw AssertionError("${e.message}; saved ${progress()?.currentChapterId}/${progress()?.paragraphIndex} strip ${stripIds(vm)} vis ${ready(vm)?.visibleChapterId}")
+        }
+    }
+
+    @Test
+    fun jitterAcrossADividerCountsEachForwardChapterOnce() {
+        val vm = vm()
+        await("c2 appended") { stripIds(vm) == listOf("c1", "c2") }
+        readAt(vm, "c1", 1)
+        readAt(vm, "c2", 0)
+        assertEquals(2, progress()!!.chaptersRead)
+        repeat(3) {
+            readAt(vm, "c1", 2)
+            readAt(vm, "c2", 0)
+        }
+        assertEquals(2, progress()!!.chaptersRead)
+        // Reading on is counted once; going back across the divider afterwards still is not.
+        await("c3 appended") { stripIds(vm) == listOf("c1", "c2", "c3") }
+        readAt(vm, "c3", 0)
+        assertEquals(3, progress()!!.chaptersRead)
+        readAt(vm, "c2", 2)
+        readAt(vm, "c3", 0)
+        assertEquals(3, progress()!!.chaptersRead)
+        assertEquals("c3", progress()!!.currentChapterId)
+    }
+
+    @Test
+    fun scrollingBackAcrossADividerSavesTheEarlierChapterWithoutCountingIt() {
+        val vm = vm()
+        await("c2 appended") { stripIds(vm) == listOf("c1", "c2") }
+        readAt(vm, "c1", 1)
+        readAt(vm, "c2", 1)
+        assertEquals(2, progress()!!.chaptersRead)
+        readAt(vm, "c1", 2)
+        assertEquals(2, progress()!!.chaptersRead)
+        assertEquals("c1", progress()!!.currentChapterId)
+    }
+
+    @Test
+    fun rotationResumesByKeyAfterEarlierChaptersAreUnloaded() {
+        val vm = vm()
+        await("c2 appended") { stripIds(vm) == listOf("c1", "c2") }
+        vm.onPosition("c1", 1, 0.25f)
+        assertEquals(MangaPosition(1, 0.25f), vm.resumePosition())
+        vm.onPosition("c2", 0, 0f)
+        await("c3 appended") { stripIds(vm) == listOf("c1", "c2", "c3") }
+        vm.onPosition("c3", 1, 0.5f)
+        await("c1 unloaded") { stripIds(vm) == listOf("c2", "c3") }
+        val r = ready(vm)!!
+        // The opening index (0) now points into c2; the keyed position is c3 page 1 = flat 4.
+        assertEquals(0, r.startIndex)
+        assertEquals(MangaPosition(4, 0.5f), vm.resumePosition())
+        assertEquals("c3", vm.state.value.let { (it as MangaReaderUiState.Ready).visibleChapterId })
+    }
+
+    @Test
+    fun reconnectDoesNotRetryTheTailOnMeteredWhenWifiOnlyIsOn() {
+        val prefs = MangaPreferences(context)
+        prefs.view = prefs.view.copy(loadAheadWifiOnly = true)
+        val online = kotlinx.coroutines.flow.MutableStateFlow(true)
+        val unmetered = java.util.concurrent.atomic.AtomicBoolean(false)
+        gate[0] = CountDownLatch(1)
+        val vm = MangaReaderViewModel("p_1", "c1", -1, repo, null, prefs, downloader, null, { unmetered.get() }, online)
+        await("c1 on placeholders") { ready(vm) != null }
+        listFails = true
+        vm.onPosition("c1", 2, 1f, atEnd = true, tailVisible = true)
+        await("tail failed") { ready(vm)?.tail is TailState.Failed }
+        gate[0].countDown()
+        listFails = false
+        online.value = false
+        shadowOf(Looper.getMainLooper()).idle()
+        online.value = true
+        shadowOf(Looper.getMainLooper()).idle()
+        Thread.sleep(300)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(ready(vm)?.tail is TailState.Failed)
+        assertEquals(listOf("c1"), stripIds(vm))
+        // Back on an unmetered network the reconnect retries as before.
+        unmetered.set(true)
+        online.value = false
+        shadowOf(Looper.getMainLooper()).idle()
+        online.value = true
+        await("c2 appended") { stripIds(vm) == listOf("c1", "c2") }
+    }
+
+    @Test
+    fun hardJumpDuringAnAppendCleansTheAbandonedChapter() {
+        runBlocking { db.chapterDao().insertChapters((4..5).map { ChapterEntity("c$it", "p_1", it, "Ch $it", "ch$it") }) }
+        gate[0] = CountDownLatch(1)
+        val vm = vm()
+        await("c1 on placeholders") { ready(vm) != null }
+        listDelayMs = 500
+        vm.onPosition("c1", 2, 1f, atEnd = true, tailVisible = true)
+        await("c2 listing") { ready(vm)?.tail is TailState.Loading }
+        listDelayMs = 0
+        vm.openChapterById("c5")
+        await("c5 open") { ready(vm)?.visibleChapterId == "c5" }
+        // The abandoned open finishes after the jump; its session must be let go and its files cleared.
+        await("c2 released") { RemoteChapterDownloader.holdersForTests("c2") == 0 }
+        gate[0].countDown()
+        await("c2 not cached") { !cached("c2") && filesDir.walk().none { it.isDirectory && it.name == "c2" } }
+        assertEquals(listOf("c5"), stripIds(vm)?.filter { it == "c5" })
+    }
+
+    @Test
+    fun clearingTheViewModelStoreReleasesSessionsAndSweepsTheCache() {
+        for (n in 1..3) runBlocking { downloader.open("p_1", "c$n", "ch$n").let { s -> s.await(); s.release() } }
+        await("all cached") { cached("c1") && cached("c2") && cached("c3") }
+        val vm = vm("c2")
+        await("Ready") { ready(vm) != null }
+        // The real order: the scope is cancelled first, then onCleared runs.
+        androidx.lifecycle.ViewModelStore().also { it.put("k", vm) }.clear()
+        await("c1 deleted") { !cached("c1") }
+        assertTrue(cached("c2"))
+        assertTrue(cached("c3"))
+        await("sessions released") { RemoteChapterDownloader.holdersForTests("c2") == 0 && RemoteChapterDownloader.holdersForTests("c3") == 0 }
     }
 }
