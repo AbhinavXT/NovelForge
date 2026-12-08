@@ -180,7 +180,7 @@ private val changelogEntries = listOf(
             "Manga auto-scroll fixed: it no longer sits paused while the bars are showing, and it keeps running through rotation. A visible Auto-scroll paused chip with Stop shows when it waits, and a Start, Resume or Stop button controls it",
             "Auto-scroll controls moved into the reader settings, at the top of the Reading tab: Enabled, speed and Continue into next chapter. Closing the settings resumes at the new speed. The speed bar is gone from the reader screen",
             "Infinite scroll in webtoon mode: the next chapter is added below the current one with a divider card, with no loading screen. The title and progress follow the chapter on screen, and a Retry card shows if the next chapter fails",
-            "In paged modes the next chapter loads ahead, so turning past the end is instant. This respects Load ahead only on Wi-Fi",
+            "In paged modes the next chapter loads ahead, so turning or swiping past the end card is instant. This respects Load ahead only on Wi-Fi",
             "Chapters you read but did not download are now kept only temporarily and no longer show as downloaded. They are removed once you are two chapters past them, when you leave the reader, and at app start. Downloading a chapter you already read keeps its pages",
             "Fixed: adding a book to the library or moving it to another source no longer wipes the download state of its chapters"
         )
