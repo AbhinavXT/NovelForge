@@ -338,7 +338,20 @@ private fun MangaReaderContent(
     LaunchedEffect(chromeVisible) { auto.dispatch(if (chromeVisible) AutoEvent.BarsShown else AutoEvent.BarsHidden) }
     LaunchedEffect(pageMenu != null) { auto.dispatch(if (pageMenu != null) AutoEvent.PageMenuOpened else AutoEvent.PageMenuClosed) }
     LaunchedEffect(showContents) { if (showContents) auto.dispatch(AutoEvent.SheetOpened) else auto.dispatch(AutoEvent.SheetClosed(resume = false, nowMs = 0L)) }
-    LaunchedEffect(showModeSheet) { if (showModeSheet) auto.dispatch(AutoEvent.SheetOpened) }
+    // Driven by the sheet's state, not by one dismiss callback: back, scrim, swipe and any other close all resume
+    // a running auto-scroll (bars hidden, speed as just chosen) after the same short delay.
+    var settingsWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(showModeSheet) {
+        if (showModeSheet) {
+            settingsWasOpen = true
+            auto.dispatch(AutoEvent.SheetOpened)
+        } else if (settingsWasOpen) {
+            settingsWasOpen = false
+            if (auto.running) { chromeVisible = false; autoHidden = true }
+            auto.startDelayPending = false
+            auto.dispatch(AutoEvent.SheetClosed(resume = true, nowMs = android.os.SystemClock.elapsedRealtime()))
+        }
+    }
     DisposableEffect(Unit) { onDispose { auto.dispatch(AutoEvent.ReaderLeft); auto.resetDwell() } }
     AutoScrollResumeEffect(auto)
     // At a chapter's end: carry on into the next chapter when asked and there is one, else stop.
@@ -370,7 +383,10 @@ private fun MangaReaderContent(
     // Where a (re)built reader opens: follows the reader, but a mode change from the view model wins.
     var start by remember(state.startIndex, state.startOffset, state.mode) {
         val r = resumeAt()
-        mutableStateOf(if (r != null && r.index in state.pages.indices) r.index to r.offset else state.startIndex to state.startOffset)
+        mutableStateOf(
+            if (r != null && r.index in state.pages.indices) r.index to r.offset
+            else state.startIndex.coerceIn(0, maxOf(0, state.pages.lastIndex)) to state.startOffset
+        )
     }
     val view = LocalView.current
 
@@ -587,12 +603,7 @@ private fun MangaReaderContent(
                 state = state,
                 view = vs,
                 orientation = orientation,
-                onDismiss = {
-                    showModeSheet = false
-                    // Closing settings resumes a running auto-scroll, bars hidden, at the speed just chosen.
-                    if (auto.running) { chromeVisible = false; autoHidden = true }
-                    auto.dispatch(AutoEvent.SheetClosed(resume = true, nowMs = android.os.SystemClock.elapsedRealtime()))
-                },
+                onDismiss = { showModeSheet = false },
                 onSetMode = { m, d -> onSetMode(m, d, fits) },
                 onSpreadOptions = { r, c, sh -> onSpreadOptions(r, c, sh, fits) },
                 onOrientation = onOrientation,
@@ -733,6 +744,23 @@ private data class WebtoonScroll(val first: Int, val offset: Int, val atEnd: Boo
 private fun isTailCard(kind: StripCardKind?) =
     kind == StripCardKind.TAIL_NEXT || kind == StripCardKind.TAIL_LOADING || kind == StripCardKind.TAIL_FAILED || kind == StripCardKind.TAIL_END
 
+/**
+ * [webtoonScrollTarget] for page [pageIndex] of a strip whose pages start at [firstItemOfPage] with slice heights
+ * [heightsByPage]. A page index outside the strip (a position remembered before chapters were unloaded or appended)
+ * is clamped to the nearest page instead of throwing; an empty strip gives (0, 0).
+ */
+internal fun safeWebtoonTarget(
+    firstItemOfPage: IntArray,
+    heightsByPage: List<List<Float>>,
+    pageIndex: Int,
+    offset: Float
+): Pair<Int, Int> {
+    val last = minOf(firstItemOfPage.lastIndex, heightsByPage.lastIndex)
+    if (last < 0) return 0 to 0
+    val i = pageIndex.coerceIn(0, last)
+    return webtoonScrollTarget(firstItemOfPage[i], heightsByPage[i], if (i == pageIndex) offset else 0f)
+}
+
 @Composable
 private fun WebtoonReader(
     novelId: String,
@@ -805,7 +833,7 @@ private fun WebtoonReader(
         out
     }
     fun targetFor(pageIndex: Int, offset: Float): Pair<Int, Int> =
-        webtoonScrollTarget(firstItemOfPage[pageIndex], heightsByPage[pageIndex], offset)
+        safeWebtoonTarget(firstItemOfPage, heightsByPage, pageIndex, offset)
 
     // Logical position (page + fraction), kept so a size change can re-derive the list position.
     val logical = remember {
@@ -815,9 +843,12 @@ private fun WebtoonReader(
         val byKey = logical.key?.let { k -> if (strip) flatIndexOf(state.segments, k.chapterId, k.pageIndex).takeIf { it >= 0 } else null }
         return (byKey ?: logical.flat).coerceIn(0, max(0, pageCount - 1))
     }
+    // Only the first composition's value is used, so work it out once (a stale start must not be looked up again
+    // after the strip changed under it).
+    val initialTarget = remember { targetFor(start.first, start.second) }
     val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = targetFor(start.first, start.second).first,
-        initialFirstVisibleItemScrollOffset = targetFor(start.first, start.second).second
+        initialFirstVisibleItemIndex = initialTarget.first,
+        initialFirstVisibleItemScrollOffset = initialTarget.second
     )
 
     // The opening page may still be a placeholder: once it turns Ready its height changes, so the saved

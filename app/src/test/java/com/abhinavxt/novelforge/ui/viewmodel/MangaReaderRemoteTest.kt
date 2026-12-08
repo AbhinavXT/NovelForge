@@ -21,6 +21,7 @@ import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.source.PageRequest
 import com.abhinavxt.novelforge.data.source.PageSource
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -569,6 +570,49 @@ class MangaReaderRemoteTest {
         assertEquals(0, r.startIndex)
         assertEquals(MangaPosition(4, 0.5f), vm.resumePosition())
         assertEquals("c3", vm.state.value.let { (it as MangaReaderUiState.Ready).visibleChapterId })
+    }
+
+    @Test
+    fun pagedSwapThenWebtoonThenAppendNeverLeavesAPositionPastTheStrip() {
+        pageCount.set(20)
+        runBlocking {
+            repo.setMangaReaderMode("p_1", "PAGED_LTR")
+            db.chapterDao().insertChapters(listOf(ChapterEntity("c4", "p_1", 4, "Ch 4", "ch4")))
+        }
+        val vm = vm()
+        await("Ready") { ready(vm)?.pageLoads?.all { it is PageLoad.Ready } == true }
+        vm.onPosition("c1", 17, 0f)
+        await("c2 loaded early") { cached("c2") }
+        // Paged swap into c2, then the mode switch at page 5 of c2: the strip is [c1, c2] (40 pages), c2 p5 = flat 25.
+        vm.onPosition("c1", 19, 0f)
+        vm.nextChapter()
+        vm.onPosition("c2", 5, 0.3f)
+        vm.setMode(MangaReaderMode.WEBTOON, makeDefault = false)
+        assertEquals(25, vm.resumePosition()!!.index)
+        // The reader reaches the end of c2 and c3 is appended; then c3 becomes visible and c1 is unloaded (60 -> 40 pages).
+        vm.onPosition("c2", 17, 0f)
+        await("c3 appended") { stripIds(vm)?.contains("c3") == true }
+        await("c3 listed") { ready(vm)?.segments?.any { it.chapterId == "c3" } == true }
+        vm.onPosition("c3", 0, 0f)
+        await("c1 unloaded") { stripIds(vm)?.contains("c1") == false }
+        val r = ready(vm)!!
+        val resume = vm.resumePosition()!!
+        // The first page of c3 is flat 20 of 40 now (it was 40 before c1 went): never an index past the strip.
+        assertEquals(20, resume.index)
+        assertTrue(resume.index in r.pages.indices)
+        assertTrue(r.startIndex in 0..r.pages.lastIndex)
+    }
+
+    @Test
+    fun explicitDownloadTicksTheLiveDownloadedIds() = runBlocking {
+        val seen = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
+        val job = kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            db.chapterDao().observeDownloadedChapterIds("p_1").collect { seen += it }
+        }
+        await("initial emission") { seen.isNotEmpty() }
+        assertTrue(downloader.download("p_1", "c1", "ch1").ok)
+        await("c1 ticked") { seen.lastOrNull()?.contains("c1") == true }
+        job.cancel()
     }
 
     @Test
