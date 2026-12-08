@@ -37,10 +37,13 @@ data class BackupData(
     val vocabulary: List<VocabularyBackup>? = null,
     val glossary: List<GlossaryBackup>? = null,
     /** Translated chapters' original text, so a restored translation can still be undone. */
-    val chapterOriginals: List<ChapterOriginalBackup>? = null
+    val chapterOriginals: List<ChapterOriginalBackup>? = null,
+    /** v3: library categories and which novels are in them; null in older backups. */
+    val categories: List<CategoryBackup>? = null,
+    val categoryLinks: List<CategoryLinkBackup>? = null
 ) {
     companion object {
-        const val BACKUP_VERSION = 2
+        const val BACKUP_VERSION = 3
     }
 }
 
@@ -109,8 +112,14 @@ data class NovelBackup(
     val translate: Boolean? = null,
     // v32 comics; null in older backups, which restore as NOVEL / null. Page images are not backed up.
     val contentType: String? = null,
-    val readerMode: String? = null
+    val readerMode: String? = null,
+    // v3 user-chosen cover (device path); restored only when the file exists. Null in older backups.
+    val customCover: String? = null
 )
+
+data class CategoryBackup(val id: Long, val name: String, val createdAt: Long = 0L)
+
+data class CategoryLinkBackup(val novelId: String, val categoryId: Long)
 
 data class ChapterBackup(
     val id: String,
@@ -284,7 +293,8 @@ class BackupManager(
                     language = novel.language,
                     translate = novel.translate,
                     contentType = novel.contentType,
-                    readerMode = novel.readerMode
+                    readerMode = novel.readerMode,
+                    customCover = novel.customCover
                 )
             }
 
@@ -391,7 +401,9 @@ class BackupManager(
                 },
                 chapterOriginals = repository.getAllChapterOriginalsForBackup().map {
                     ChapterOriginalBackup(it.chapterId, it.novelId, it.original, it.translatedHash, it.engine, it.translatedAt, it.originalTitle)
-                }
+                },
+                categories = repository.getAllCategoriesForBackup().map { CategoryBackup(it.id, it.name, it.createdAt) },
+                categoryLinks = repository.getAllCategoryLinksForBackup().map { CategoryLinkBackup(it.novelId, it.categoryId) }
             )
 
             // Write to file
@@ -499,7 +511,8 @@ class BackupManager(
                     language = novelBackup.language,
                     translate = novelBackup.translate == true,
                     contentType = novelBackup.contentType ?: ContentType.NOVEL,
-                    readerMode = novelBackup.readerMode
+                    readerMode = novelBackup.readerMode,
+                    customCover = novelBackup.customCover?.takeIf { java.io.File(it).exists() }
                 )
                 repository.insertNovelForRestore(novelEntity)
                 novelsRestored++
@@ -527,6 +540,14 @@ class BackupManager(
             // Page files are not backed up: a remote comic's chapters are re-downloadable, not downloaded.
             backup.novels.filter { isRemoteComic(it.id, it.contentType) }
                 .forEach { repository.markComicChaptersWithoutPagesNotDownloaded(it.id) }
+
+            // Restore categories (v3+): merged by name, then the links through the id mapping.
+            backup.categories?.let { cats ->
+                repository.restoreCategoriesForBackup(
+                    cats.map { it.id to it.name },
+                    backup.categoryLinks.orEmpty().map { it.novelId to it.categoryId }
+                )
+            }
 
             // Restore reading progress
             for (progressBackup in backup.readingProgress) {
