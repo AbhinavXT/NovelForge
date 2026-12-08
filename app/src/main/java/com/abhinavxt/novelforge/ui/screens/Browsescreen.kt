@@ -26,7 +26,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -90,7 +102,9 @@ fun BrowseScreen(
     val selectedCategory by viewModel.selectedCategory.collectAsState()
     val selectedOrderBy by viewModel.selectedOrderBy.collectAsState()
     val selectedTag by viewModel.selectedTag.collectAsState()
-    val catalog by viewModel.catalog.collectAsState()
+    val browseCatalog by viewModel.catalog.collectAsState()
+    val searchResults by viewModel.searchResults.collectAsState()
+    val submittedQuery by viewModel.searchQuery.collectAsState()
     val pinnedIds by viewModel.pinnedSourceIds.collectAsState()
     val recentIds by viewModel.recentSourceIds.collectAsState()
     val sourceHealth by SourceHealthStore.health.collectAsState()
@@ -99,22 +113,92 @@ fun BrowseScreen(
     // Which filter sheet is open: null / "category" / "orderBy" / "tag"
     var openFilter by rememberSaveable { mutableStateOf<String?>(null) }
 
+    // Search mode and the field text survive rotation / process death.
+    var searchActive by rememberSaveable { mutableStateOf(false) }
+    var queryText by rememberSaveable { mutableStateOf("") }
+    val searching = searchActive && submittedQuery != null
+    val catalog = if (searching) searchResults else browseCatalog
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    // Separate grid states so browse scroll position survives a search.
+    val browseGridState = rememberLazyGridState()
+    val searchGridState = rememberLazyGridState()
+
+    // After process death the VM is empty but the saved query remains: resubmit.
+    LaunchedEffect(Unit) {
+        if (searchActive && submittedQuery == null && queryText.isNotBlank()) {
+            viewModel.search(queryText)
+        }
+    }
+    LaunchedEffect(searchActive) {
+        if (searchActive && submittedQuery == null) focusRequester.requestFocus()
+    }
+    fun closeSearch() {
+        searchActive = false
+        queryText = ""
+        viewModel.clearSearch()
+        focusManager.clearFocus()
+    }
+    androidx.activity.compose.BackHandler(enabled = searchActive) { closeSearch() }
+
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     val siteUrl = WebCookies.siteUrlFor(selectedSource)
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Browse") },
+                title = {
+                    if (searchActive) {
+                        TextField(
+                            value = queryText,
+                            onValueChange = { queryText = it },
+                            singleLine = true,
+                            placeholder = { Text("Search ${selectedSource.name}") },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                viewModel.search(queryText)
+                                focusManager.clearFocus()
+                            }),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                unfocusedContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                                focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                                unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                            ),
+                            trailingIcon = {
+                                if (queryText.isNotEmpty()) {
+                                    IconButton(onClick = {
+                                        queryText = ""
+                                        viewModel.clearSearch()
+                                        focusRequester.requestFocus()
+                                    }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Clear search text")
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .semantics { contentDescription = "Search ${selectedSource.name}" }
+                        )
+                    } else {
+                        Text("Browse")
+                    }
+                },
                 navigationIcon = {
-                    IconButton(onClick = onBackClick) {
+                    IconButton(onClick = { if (searchActive) closeSearch() else onBackClick() }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
+                            contentDescription = if (searchActive) "Close search" else "Back"
                         )
                     }
                 },
                 actions = {
+                    if (!searchActive) {
+                        IconButton(onClick = { searchActive = true }) {
+                            Icon(Icons.Default.Search, contentDescription = "Search ${selectedSource.name}")
+                        }
+                    }
                     if (siteUrl != null) {
                         Box {
                             IconButton(onClick = { menuOpen = true }) {
@@ -141,6 +225,7 @@ fun BrowseScreen(
                 .padding(paddingValues)
         ) {
             // ── Source + filter chip row ─────────────────────────
+            // Source search takes only a query (no filters), so filter chips are hidden while searching.
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -162,7 +247,7 @@ fun BrowseScreen(
                         Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose source")
                     }
                 )
-                if (filters.categories.isNotEmpty()) {
+                if (!searching && filters.categories.isNotEmpty()) {
                     FilterDropChip(
                         placeholder = "Category",
                         options = filters.categories,
@@ -170,7 +255,7 @@ fun BrowseScreen(
                         onClick = { openFilter = "category" }
                     )
                 }
-                if (filters.orderBys.isNotEmpty()) {
+                if (!searching && filters.orderBys.isNotEmpty()) {
                     FilterDropChip(
                         placeholder = "Sort",
                         options = filters.orderBys,
@@ -178,7 +263,7 @@ fun BrowseScreen(
                         onClick = { openFilter = "orderBy" }
                     )
                 }
-                if (filters.tags.isNotEmpty()) {
+                if (!searching && filters.tags.isNotEmpty()) {
                     FilterDropChip(
                         placeholder = "Genre",
                         options = filters.tags,
@@ -215,7 +300,9 @@ fun BrowseScreen(
                                     Text("Open in WebView")
                                 }
                             }
-                            OutlinedButton(onClick = { viewModel.reload() }) { Text("Retry") }
+                            OutlinedButton(onClick = {
+                                if (searching) viewModel.retrySearch() else viewModel.reload()
+                            }) { Text("Retry") }
                         }
                     }
                 }
@@ -225,14 +312,15 @@ fun BrowseScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Nothing here — try different filters",
+                        text = if (searching) "No results for \"$submittedQuery\""
+                        else "Nothing here — try different filters",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.outline
                     )
                 }
 
                 else -> {
-                    val gridState = rememberLazyGridState()
+                    val gridState = if (searching) searchGridState else browseGridState
 
                     // Infinite scroll: fire when within 6 items of the end.
                     val shouldLoadMore by remember {
@@ -244,7 +332,7 @@ fun BrowseScreen(
                         }
                     }
                     LaunchedEffect(shouldLoadMore, catalog.items.size) {
-                        if (shouldLoadMore) viewModel.loadMore()
+                        if (shouldLoadMore && !searching) viewModel.loadMore()
                     }
 
                     LazyVerticalGrid(
@@ -307,6 +395,7 @@ fun BrowseScreen(
             recentIds = recentIds,
             health = sourceHealth,
             onSelect = { source ->
+                if (source.id != selectedSource.id) closeSearch()
                 viewModel.selectSource(source)
                 showSourcePicker = false
             },
