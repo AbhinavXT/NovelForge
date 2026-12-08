@@ -322,16 +322,18 @@ private fun MangaReaderContent(
     LaunchedEffect(pageMenu != null) { auto.dispatch(if (pageMenu != null) AutoEvent.PageMenuOpened else AutoEvent.PageMenuClosed) }
     LaunchedEffect(showContents) { if (showContents) auto.dispatch(AutoEvent.SheetOpened) else auto.dispatch(AutoEvent.SheetClosed(resume = false, nowMs = 0L)) }
     LaunchedEffect(showModeSheet) { if (showModeSheet) auto.dispatch(AutoEvent.SheetOpened) }
-    DisposableEffect(Unit) { onDispose { auto.dispatch(AutoEvent.ReaderLeft) } }
+    DisposableEffect(Unit) { onDispose { auto.dispatch(AutoEvent.ReaderLeft); auto.resetDwell() } }
     AutoScrollResumeEffect(auto)
     // At a chapter's end: carry on into the next chapter when asked and there is one, else stop.
     val autoEnd = {
-        val empty = state.pages.isEmpty()
-        when (autoEndAction(auto.advance, state.hasNext, empty, auto.emptyHops)) {
-            AutoEndAction.ADVANCE -> { auto.emptyHops = if (empty) auto.emptyHops + 1 else 0; onNextChapter() }
-            AutoEndAction.STOP -> { auto.emptyHops = 0; auto.stop() }
+        when (auto.onChapterEnd(state.hasNext, state.pages.isEmpty())) {
+            AutoEndAction.ADVANCE -> onNextChapter()
+            AutoEndAction.STOP -> auto.stop()
+            null -> {}
         }
     }
+    // A reader for another chapter or mode starts the paged dwell interval afresh and ends a pending advance.
+    LaunchedEffect(state.chapterId, state.mode) { auto.chapterShown() }
     val noticeContext = LocalContext.current
     LaunchedEffect(auto.notice) {
         auto.notice?.let { android.widget.Toast.makeText(noticeContext, it, android.widget.Toast.LENGTH_SHORT).show(); auto.notice = null }

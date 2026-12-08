@@ -102,8 +102,12 @@ class MangaAutoScrollTest {
         val m = run(AutoEvent.Start, AutoEvent.BarsShown, AutoEvent.Touch(true))
         assertFalse(run(AutoEvent.BarsHidden, from = m).active)
         assertTrue(run(AutoEvent.BarsHidden, AutoEvent.Touch(false), from = m).active)
-        assertTrue(run(AutoEvent.LifecyclePaused, AutoEvent.LifecycleResumed).let { !it.running })
-        assertTrue(run(AutoEvent.Start, AutoEvent.LifecyclePaused, AutoEvent.LifecycleResumed).active)
+        val paused = run(AutoEvent.Start, AutoEvent.LifecyclePaused)
+        assertTrue(paused.running)
+        assertFalse(paused.active)
+        assertTrue(run(AutoEvent.LifecycleResumed, from = paused).active)
+        // Lifecycle events alone never start auto-scroll.
+        assertFalse(run(AutoEvent.LifecyclePaused, AutoEvent.LifecycleResumed).running)
     }
 
     @Test fun pageMenuStopsAndOffMachineNeverMoves() {
@@ -207,5 +211,58 @@ class MangaAutoScrollTest {
     @Test fun captionsFollowMode() {
         assertEquals("8 s per page", autoScrollCaption(4, paged = true))
         assertEquals("\u2248 1 screen / 10 s", autoScrollCaption(4, paged = false))
+    }
+
+    @Test fun tickWithoutAPendingResumeChangesNothing() {
+        val m = run(AutoEvent.Start, AutoEvent.BarsShown)
+        assertEquals(m, run(AutoEvent.Tick(99_999L), from = m))
+        val live = run(AutoEvent.Start)
+        assertEquals(live, run(AutoEvent.Tick(1L), from = live))
+    }
+
+    @Test fun closingTheSheetWhileTouchedKeepsTheTouchReason() {
+        val m = run(AutoEvent.Start, AutoEvent.SheetOpened, AutoEvent.Touch(true))
+        val closed = run(AutoEvent.SheetClosed(resume = true, nowMs = 0L), from = m)
+        assertTrue(PauseReason.TOUCH in closed.reasons)
+        assertFalse(PauseReason.SHEET in closed.reasons)
+        val later = run(AutoEvent.Tick(AUTO_RESUME_DELAY_MS), from = closed)
+        assertFalse(later.active)
+        assertTrue(run(AutoEvent.Touch(false), from = later).active)
+    }
+
+    private fun autoState() = MangaAutoScrollState(5, true, {}, {})
+
+    @Test fun startAndChapterChangeResetThePagedDwellClock() {
+        val a = autoState()
+        a.dwellPage = 3; a.dwellMs = 7_900L
+        a.start()
+        assertEquals(-1, a.dwellPage); assertEquals(0L, a.dwellMs)
+        a.dwellPage = 0; a.dwellMs = 5_000L
+        a.chapterShown()
+        assertEquals(-1, a.dwellPage); assertEquals(0L, a.dwellMs)
+        a.dwellPage = 0; a.dwellMs = 5_000L
+        a.resetDwell()
+        assertEquals(0L, a.dwellMs)
+    }
+
+    @Test fun chapterEndRetriesDoNotCountAsEmptyHopsWhileAnAdvanceIsInFlight() {
+        val a = autoState()
+        assertEquals(AutoEndAction.ADVANCE, a.onChapterEnd(hasNext = true, chapterEmpty = true))
+        assertEquals(1, a.emptyHops)
+        // The 1 s retries while the next chapter is still opening are ignored: no hop counted, no stop.
+        assertNull(a.onChapterEnd(hasNext = true, chapterEmpty = true))
+        assertNull(a.onChapterEnd(hasNext = true, chapterEmpty = true))
+        assertEquals(1, a.emptyHops)
+        a.chapterShown()
+        // The next chapter is empty as well: a second hop in a row stops.
+        assertEquals(AutoEndAction.STOP, a.onChapterEnd(hasNext = true, chapterEmpty = true))
+        assertEquals(0, a.emptyHops)
+    }
+
+    @Test fun chapterEndStopsWithoutNextOrAdvance() {
+        val a = autoState()
+        assertEquals(AutoEndAction.STOP, a.onChapterEnd(hasNext = false, chapterEmpty = false))
+        a.changeAdvance(false)
+        assertEquals(AutoEndAction.STOP, a.onChapterEnd(hasNext = true, chapterEmpty = false))
     }
 }

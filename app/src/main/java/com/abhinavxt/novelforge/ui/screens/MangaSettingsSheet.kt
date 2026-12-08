@@ -167,7 +167,7 @@ private fun AutoScrollSection(
     onAdvance: (Boolean) -> Unit
 ) {
     Label("Auto-scroll")
-    SheetSwitch("Auto-scroll", running, onRunning)
+    SheetSwitch("Enabled", running, onRunning)
     // Local value while dragging so preferences are written once, on release.
     var drag by remember(level) { mutableFloatStateOf(level.toFloat()) }
     Slider(

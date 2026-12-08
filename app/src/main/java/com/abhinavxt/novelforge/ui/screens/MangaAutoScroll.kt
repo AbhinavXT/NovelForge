@@ -246,8 +246,29 @@ internal class MangaAutoScrollState(
         }
     }
 
-    fun start() { startDelayPending = true; dispatch(AutoEvent.Start) }
-    fun stop() { dispatch(AutoEvent.Stop); waiting = false }
+    /** True from a chapter-end advance being asked for until the next reader is on screen; repeated ends meanwhile are ignored. */
+    var advanceInFlight = false
+
+    /** Forgets the paged dwell clock: a new run, a new chapter or a new mode starts its interval afresh. */
+    fun resetDwell() { dwellPage = -1; dwellMs = 0L }
+
+    /** A reader for a (new) chapter is on screen: an advance that was under way has landed. */
+    fun chapterShown() { advanceInFlight = false; resetDwell() }
+
+    /**
+     * The reader reached the end of its chapter. Null while an earlier advance is still opening the next chapter
+     * (the 1 s retry of the drivers must neither count as another empty hop nor stop a slow open).
+     */
+    fun onChapterEnd(hasNext: Boolean, chapterEmpty: Boolean): AutoEndAction? {
+        if (advanceInFlight) return null
+        val action = autoEndAction(advance, hasNext, chapterEmpty, emptyHops)
+        if (action == AutoEndAction.ADVANCE) { emptyHops = if (chapterEmpty) emptyHops + 1 else 0; advanceInFlight = true }
+        else emptyHops = 0
+        return action
+    }
+
+    fun start() { startDelayPending = true; advanceInFlight = false; resetDwell(); dispatch(AutoEvent.Start) }
+    fun stop() { dispatch(AutoEvent.Stop); waiting = false; advanceInFlight = false }
     fun stopWith(message: String) { stop(); notice = message }
 
     fun changeLevel(v: Int) { level = v.coerceIn(AUTO_SCROLL_MIN_LEVEL, AUTO_SCROLL_MAX_LEVEL); saveLevel(level) }
@@ -358,6 +379,7 @@ internal fun PagedAutoScroll(
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
         try {
+            if (auto.startDelayPending) { delay(START_DELAY_MS); auto.startDelayPending = false }
             while (true) {
                 delay(PAGED_TICK_MS)
                 val page = pagerState.settledPage
