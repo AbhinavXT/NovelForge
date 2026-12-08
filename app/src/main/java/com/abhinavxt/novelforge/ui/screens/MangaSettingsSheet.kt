@@ -68,10 +68,10 @@ fun MangaSettingsSheet(
     onSpreadOptions: (rtl: Boolean?, coverAlone: Boolean?, shift: Boolean?) -> Unit,
     onOrientation: (MangaOrientation) -> Unit,
     onView: (MangaViewSettings) -> Unit,
-    autoRunning: Boolean,
+    autoEnabled: Boolean,
     autoLevel: Int,
     autoAdvance: Boolean,
-    onAutoRunning: (Boolean) -> Unit,
+    onAutoEnabled: (Boolean) -> Unit,
     onAutoLevel: (Int) -> Unit,
     onAutoAdvance: (Boolean) -> Unit
 ) {
@@ -86,8 +86,8 @@ fun MangaSettingsSheet(
                 0 -> {
                     AutoScrollSection(
                         paged = state.mode != MangaReaderMode.WEBTOON,
-                        running = autoRunning, level = autoLevel, advance = autoAdvance,
-                        onRunning = onAutoRunning, onLevel = onAutoLevel, onAdvance = onAutoAdvance
+                        enabled = autoEnabled, level = autoLevel, advance = autoAdvance,
+                        onEnabled = onAutoEnabled, onLevel = onAutoLevel, onAdvance = onAutoAdvance
                     )
                     ReadingMode(state, onSetMode, onSpreadOptions)
                     Label("Rotation (this series)")
@@ -179,19 +179,19 @@ fun MangaSettingsSheet(
     }
 }
 
-/** Auto-scroll switch, speed and next-chapter switch. Turning it on starts when the sheet closes. */
+/** Auto-scroll switch (shows the play button; remembered), speed and next-chapter switch. */
 @Composable
 private fun AutoScrollSection(
     paged: Boolean,
-    running: Boolean,
+    enabled: Boolean,
     level: Int,
     advance: Boolean,
-    onRunning: (Boolean) -> Unit,
+    onEnabled: (Boolean) -> Unit,
     onLevel: (Int) -> Unit,
     onAdvance: (Boolean) -> Unit
 ) {
     Label("Auto-scroll")
-    SheetSwitch("Enabled", running, onRunning)
+    SheetSwitch("Enabled", enabled, onEnabled)
     // Local value while dragging so preferences are written once, on release.
     var drag by remember(level) { mutableFloatStateOf(level.toFloat()) }
     Slider(

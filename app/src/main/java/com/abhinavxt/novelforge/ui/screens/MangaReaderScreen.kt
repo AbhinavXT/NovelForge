@@ -211,6 +211,7 @@ fun MangaReaderScreen(
     val auto = androidx.compose.runtime.saveable.rememberSaveable(
         saver = androidx.compose.runtime.saveable.Saver<MangaAutoScrollState, Boolean>(save = { it.running }, restore = { newAuto(it) })
     ) { newAuto(false) }
+    var autoEnabled by remember { mutableStateOf(preferences.autoScrollEnabled) }
     var tapHintKey by remember { mutableStateOf(preferences.tapHintKey) }
     LaunchedEffect(settings.tapZoneLayout) {
         if (preferences.adoptLegacyTapOff(settings.tapZoneLayout == com.abhinavxt.novelforge.data.model.TapZoneLayout.DISABLED)) {
@@ -273,6 +274,8 @@ fun MangaReaderScreen(
                 novelId = novelId,
                 state = s,
                 auto = auto,
+                autoEnabled = autoEnabled,
+                onAutoEnabled = { autoEnabled = it; preferences.autoScrollEnabled = it; if (!it) auto.stop() },
                 settings = settings,
                 vs = view,
                 tapHintSeen = tapHintKey,
@@ -308,6 +311,8 @@ private fun MangaReaderContent(
     novelId: String,
     state: MangaReaderUiState.Ready,
     auto: MangaAutoScrollState,
+    autoEnabled: Boolean,
+    onAutoEnabled: (Boolean) -> Unit,
     settings: ReaderSettings,
     vs: MangaViewSettings,
     tapHintSeen: String?,
@@ -586,13 +591,13 @@ private fun MangaReaderContent(
             onSettings = { showModeSheet = true },
             onThumbnails = if (range.isEmpty()) null else ({ showThumbs = true }),
             autoButton = autoButtonState(auto.machine),
-            onAutoScroll = {
+            onAutoScroll = if (!autoEnabled) null else ({
                 when (autoButtonState(auto.machine)) {
                     AutoButtonState.START -> { auto.start(); chromeVisible = false; autoHidden = true }
                     AutoButtonState.RESUME -> { chromeVisible = false; autoHidden = true }
                     AutoButtonState.STOP -> auto.stop()
                 }
-            },
+            }),
             onAutoStop = { auto.stop() }
         )
         MangaWaitingPill(visible = auto.running && auto.waiting && !chromeVisible)
@@ -634,10 +639,10 @@ private fun MangaReaderContent(
                 onSpreadOptions = { r, c, sh -> onSpreadOptions(r, c, sh, fits) },
                 onOrientation = onOrientation,
                 onView = onView,
-                autoRunning = auto.running,
+                autoEnabled = autoEnabled,
                 autoLevel = auto.level,
                 autoAdvance = auto.advance,
-                onAutoRunning = { if (it) auto.start() else auto.stop() },
+                onAutoEnabled = onAutoEnabled,
                 onAutoLevel = auto::changeLevel,
                 onAutoAdvance = auto::changeAdvance
             )

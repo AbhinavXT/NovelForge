@@ -106,6 +106,11 @@ class MangaPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_ADVANCE, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_ADVANCE, value).apply()
 
+    /** The sheet's auto-scroll "Enabled" switch: shows the play button. Never starts scrolling by itself. */
+    var autoScrollEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_ENABLED, value).apply()
+
     private inline fun <reified E : Enum<E>> enumOr(key: String, default: E): E =
         prefs.getString(key, null)?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default
 
@@ -131,6 +136,7 @@ class MangaPreferences(context: Context) {
         const val KEY_SPREAD_RTL = "spread_rtl"
         const val KEY_COVER_ALONE = "spread_cover_alone"
         const val KEY_AUTO_LEVEL = "auto_scroll_level"
+        const val KEY_AUTO_ENABLED = "auto_scroll_enabled"
         const val KEY_AUTO_ADVANCE = "auto_scroll_advance"
         const val KEY_DEFAULT_MODE = "default_reader_mode"
     }
