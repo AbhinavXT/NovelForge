@@ -507,9 +507,100 @@ fun chapterTransition(side: TransitionSide, current: Int, numbers: Collection<In
     return ChapterTransition(side, current, other, other?.let { chapterGap(current, it) } ?: 0, unknown = numbers.isEmpty())
 }
 
-/** One list item of a webtoon strip: a slice of a page, or a transition card ([pageIndex] = -1). */
-data class StripSlot(val pageIndex: Int, val sliceIndex: Int, val transition: TransitionSide? = null) {
+/** What a non-page strip item is. */
+enum class StripCardKind { PREVIOUS, DIVIDER, TAIL_NEXT, TAIL_LOADING, TAIL_FAILED, TAIL_END }
+
+/** A strip card's content and a key that stays unique when chapters come and go. */
+data class StripCard(
+    val kind: StripCardKind,
+    val key: String,
+    val fromNumber: Int? = null,
+    val toNumber: Int? = null,
+    /** Chapters missing between [fromNumber] and [toNumber]. */
+    val gap: Int = 0,
+    val message: String? = null,
+    /** The chapter the card finishes or leads to, where it has one. */
+    val chapterId: String? = null
+)
+
+/**
+ * One list item of a webtoon strip: a slice of a page, or a card ([pageIndex] = -1). [anchorPage] is the flat
+ * page a card counts as, or -1 for the legacy rule (previous = first page, next = last page).
+ */
+data class StripSlot(
+    val pageIndex: Int,
+    val sliceIndex: Int,
+    val transition: TransitionSide? = null,
+    val card: StripCard? = null,
+    val anchorPage: Int = -1
+) {
     val isTransition: Boolean get() = transition != null
+}
+
+/** A chapter in the strip: its id, number and per-page slice counts. */
+data class StripSegment(val chapterId: String, val number: Int, val sliceCounts: List<Int>)
+
+/**
+ * Slots for [segments] back to back (page indices run on across them). Between two segments sits a divider
+ * card (finished / next chapter, with the gap); before the first an optional previous card; after the last the
+ * card for [tail]. Cards count as a page by [StripSlot.anchorPage]: a divider as the last page of the chapter
+ * it ends, the tail as the last page of the strip.
+ */
+fun buildStripSlots(segments: List<StripSegment>, previousCard: Boolean, tail: TailState): List<StripSlot> {
+    val out = ArrayList<StripSlot>()
+    if (previousCard) {
+        val first = segments.firstOrNull()
+        out.add(
+            StripSlot(
+                -1, 0, TransitionSide.PREVIOUS,
+                StripCard(StripCardKind.PREVIOUS, "card:previous:${first?.chapterId.orEmpty()}", toNumber = first?.number, chapterId = first?.chapterId),
+                anchorPage = 0
+            )
+        )
+    }
+    var page = 0
+    segments.forEachIndexed { i, seg ->
+        seg.sliceCounts.forEach { n ->
+            for (s in 0 until max(1, n)) out.add(StripSlot(page, s))
+            page++
+        }
+        val next = segments.getOrNull(i + 1)
+        if (next != null) {
+            out.add(
+                StripSlot(
+                    -1, 0, TransitionSide.NEXT,
+                    StripCard(
+                        StripCardKind.DIVIDER, "card:divider:${next.chapterId}",
+                        fromNumber = seg.number, toNumber = next.number, gap = chapterGap(seg.number, next.number),
+                        chapterId = next.chapterId
+                    ),
+                    anchorPage = max(0, page - 1)
+                )
+            )
+        }
+    }
+    val last = segments.lastOrNull()
+    val lastId = last?.chapterId.orEmpty()
+    val card: StripCard? = when (tail) {
+        TailState.None -> null
+        is TailState.Next -> StripCard(
+            StripCardKind.TAIL_NEXT, "card:next:${tail.chapterId ?: lastId}",
+            fromNumber = last?.number, toNumber = tail.number,
+            gap = if (last != null && tail.number != null) chapterGap(last.number, tail.number) else 0,
+            chapterId = tail.chapterId
+        )
+        is TailState.Loading -> StripCard(
+            StripCardKind.TAIL_LOADING, "card:loading:$lastId", fromNumber = last?.number, toNumber = tail.number,
+            gap = if (last != null) chapterGap(last.number, tail.number) else 0
+        )
+        is TailState.Failed -> StripCard(
+            StripCardKind.TAIL_FAILED, "card:failed:${tail.chapterId}", fromNumber = last?.number,
+            message = tail.message, chapterId = tail.chapterId
+        )
+        TailState.End -> StripCard(StripCardKind.TAIL_END, "card:end:$lastId", fromNumber = last?.number)
+    }
+    if (card != null) out.add(StripSlot(-1, 0, TransitionSide.NEXT, card, anchorPage = max(0, page - 1)))
+    return out
 }
 
 /** Slots for pages with [sliceCounts] slices each, with optional transition cards before and after. */
@@ -527,6 +618,7 @@ fun buildStripSlots(sliceCounts: List<Int>, previousCard: Boolean, nextCard: Boo
  */
 fun pageForSlot(slots: List<StripSlot>, item: Int, pageCount: Int): Int {
     val slot = slots.getOrNull(item) ?: return if (pageCount > 0) pageCount - 1 else -1
+    if (slot.anchorPage >= 0) return slot.anchorPage
     return when (slot.transition) {
         null -> slot.pageIndex
         TransitionSide.PREVIOUS -> 0
