@@ -6,3 +6,7 @@ package com.abhinavxt.novelforge.ui.viewmodel
  */
 internal fun isChapterRead(chapterNumber: Int, currentChapterNumber: Int): Boolean =
     currentChapterNumber > 0 && chapterNumber < currentChapterNumber
+
+/** [chapters] as the list shows them: by number, lowest first or, when [descending], highest first. */
+internal fun <T> orderChapters(chapters: List<T>, descending: Boolean, number: (T) -> Int): List<T> =
+    if (descending) chapters.sortedByDescending(number) else chapters.sortedBy(number)

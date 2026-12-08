@@ -181,6 +181,7 @@ fun NovelDetailScreen(
     val currentReadingChapterId by viewModel.currentReadingChapterId.collectAsState()
     val hasProgress by viewModel.hasProgress.collectAsState()
     val currentChapterNumber by viewModel.currentChapterNumber.collectAsState()
+    val chaptersDescending by viewModel.chaptersDescending.collectAsState()
     // Progress changes in the reader; pick it up when returning to this page.
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -395,6 +396,8 @@ fun NovelDetailScreen(
                         currentReadingChapterId = currentReadingChapterId,
                         hasProgress = hasProgress,
                         currentChapterNumber = currentChapterNumber,
+                        chaptersDescending = chaptersDescending,
+                        onToggleChapterOrder = viewModel::toggleChapterOrder,
                         estimatedTimeToFinish = estimatedTimeToFinish,
                         m4bBuildState = m4bBuildState,
                         onGenerateM4B = { viewModel.generateM4BAudiobook() },

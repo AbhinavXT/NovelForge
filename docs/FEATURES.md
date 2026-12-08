@@ -521,6 +521,8 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 
 **Read chapters are dimmed** in the chapter list: every chapter before the one you are in shows its title in a fainter colour, so the unread ones stand out. This applies to books and comics.
 
+**Chapter order** (arrow button on the filter row above the chapter list): flips the list between oldest first and newest first. The choice is remembered per book. It changes only how the list is shown; Continue, downloads and the reader still follow chapter numbers.
+
 Downloading also feeds the rest of the app: downloaded chapters are what full-text search indexes and what the codex scans. More downloads, smarter app.
 
 ### Update checking

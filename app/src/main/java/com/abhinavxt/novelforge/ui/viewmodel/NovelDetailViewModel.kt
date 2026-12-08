@@ -175,6 +175,18 @@ class NovelDetailViewModel(
     private val _currentChapterNumber = MutableStateFlow(0)
     val currentChapterNumber: StateFlow<Int> = _currentChapterNumber.asStateFlow()
 
+    private val chapterSortPrefs = com.abhinavxt.novelforge.data.ChapterSortPrefs(appContext)
+    private val _chaptersDescending = MutableStateFlow(chapterSortPrefs.isDescending(novelId))
+
+    /** Whether the chapter list shows the highest number first. Display only: Continue ignores it. */
+    val chaptersDescending: StateFlow<Boolean> = _chaptersDescending.asStateFlow()
+
+    fun toggleChapterOrder() {
+        val next = !_chaptersDescending.value
+        _chaptersDescending.value = next
+        chapterSortPrefs.setDescending(novelId, next)
+    }
+
     /** True once the book has saved reading progress; the Read button then says Continue. */
     private val _hasProgress = MutableStateFlow(false)
     val hasProgress: StateFlow<Boolean> = _hasProgress.asStateFlow()

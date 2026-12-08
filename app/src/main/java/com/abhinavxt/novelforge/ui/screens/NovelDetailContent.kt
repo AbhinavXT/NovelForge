@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
@@ -117,6 +119,8 @@ internal fun NovelDetailContent(
     currentReadingChapterId: String? = null,
     hasProgress: Boolean = false,
     currentChapterNumber: Int = 0,
+    chaptersDescending: Boolean = false,
+    onToggleChapterOrder: () -> Unit = {},
     estimatedTimeToFinish: String? = null,
     m4bBuildState: M4BAudiobookBuilder.BuildState = M4BAudiobookBuilder.BuildState.Idle,
     onGenerateM4B: () -> Unit = {},
@@ -138,7 +142,8 @@ internal fun NovelDetailContent(
     var hasScrolledToReading by remember { mutableStateOf(false) }
     LaunchedEffect(novel.chapters, currentReadingChapterId) {
         if (!hasScrolledToReading && currentReadingChapterId != null && searchQuery.isBlank()) {
-            val chapterIndex = novel.chapters.indexOfFirst { it.id == currentReadingChapterId }
+            val ordered = com.abhinavxt.novelforge.ui.viewmodel.orderChapters(novel.chapters, chaptersDescending) { it.number }
+            val chapterIndex = ordered.indexOfFirst { it.id == currentReadingChapterId }
             if (chapterIndex >= 0) {
                 // Offset: header, description, tabRow, statusCard, stickyHeader(voice+search+filter) = 5
                 val scrollTarget = 5 + chapterIndex
@@ -176,8 +181,8 @@ internal fun NovelDetailContent(
     }
 
     // Filter chapters based on search query and download filter
-    val filteredChapters = remember(novel.chapters, searchQuery, showDownloadedOnly) {
-        var result = novel.chapters
+    val filteredChapters = remember(novel.chapters, searchQuery, showDownloadedOnly, chaptersDescending) {
+        var result = com.abhinavxt.novelforge.ui.viewmodel.orderChapters(novel.chapters, chaptersDescending) { it.number }
 
         // Apply downloaded-only filter
         if (showDownloadedOnly) {
@@ -587,8 +592,15 @@ internal fun NovelDetailContent(
                                 )
                             }
 
+                            Spacer(modifier = Modifier.weight(1f))
+                            IconButton(onClick = onToggleChapterOrder, modifier = Modifier.size(28.dp)) {
+                                Icon(
+                                    imageVector = if (chaptersDescending) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
+                                    contentDescription = if (chaptersDescending) "Newest first. Tap for oldest first" else "Oldest first. Tap for newest first",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             if (!isLocalNovel && AppConfig.ONLINE_SOURCES_ENABLED) {
-                                Spacer(modifier = Modifier.weight(1f))
                                 TextButton(
                                     onClick = { showDownloadRangeDialog = true },
                                     modifier = Modifier.height(28.dp),
