@@ -2,7 +2,9 @@ package com.abhinavxt.novelforge.data.importer
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
 
@@ -69,15 +71,35 @@ internal fun readCapped(input: InputStream, limit: Long = MAX_DECOMPRESSED_BYTES
     return out.toByteArray()
 }
 
+/** Streams [input] to [file], throwing [ImportFormatException] once more than [limit] bytes arrive. */
+fun copyCapped(input: InputStream, file: File, limit: Long = MAX_DECOMPRESSED_BYTES) {
+    file.outputStream().use { out -> copyCapped(input, out, limit) }
+}
+
+private fun copyCapped(input: InputStream, out: OutputStream, limit: Long) {
+    val buf = ByteArray(8192)
+    var total = 0L
+    while (true) {
+        val n = input.read(buf)
+        if (n < 0) break
+        total += n
+        if (total > limit) throw ImportFormatException("The backup is too large to import")
+        out.write(buf, 0, n)
+    }
+}
+
 private fun isGzip(b: ByteArray) = b.size >= 2 && b[0] == 0x1f.toByte() && b[1] == 0x8b.toByte()
 private fun isZip(b: ByteArray) = b.size >= 4 && b[0] == 'P'.code.toByte() && b[1] == 'K'.code.toByte()
 
 /** Entry name -> bytes of a zip, total capped. */
-internal fun readZipEntries(bytes: ByteArray, limit: Long = MAX_DECOMPRESSED_BYTES): Map<String, ByteArray> {
+internal fun readZipEntries(bytes: ByteArray, limit: Long = MAX_DECOMPRESSED_BYTES): Map<String, ByteArray> =
+    readZipEntries(ByteArrayInputStream(bytes), limit)
+
+internal fun readZipEntries(input: InputStream, limit: Long = MAX_DECOMPRESSED_BYTES): Map<String, ByteArray> {
     val result = LinkedHashMap<String, ByteArray>()
     var total = 0L
     try {
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+        ZipInputStream(input).use { zip ->
             while (true) {
                 val e = zip.nextEntry ?: break
                 if (e.isDirectory) continue
@@ -132,6 +154,42 @@ fun parseForeignBackup(bytes: ByteArray): ForeignBackup {
             ForeignApp.MIHON -> MihonBackup.parse(bytes)
             ForeignApp.KOTATSU -> KotatsuBackup.parse(bytes)
             ForeignApp.LNREADER -> LnReaderBackup.parse(bytes)
+        }
+    } catch (e: ImportFormatException) {
+        throw e
+    } catch (e: Exception) {
+        throw ImportFormatException("The backup file is damaged", e)
+    }
+}
+
+/**
+ * Parses a backup straight from [file] (the cache copy), reading it once and without holding the
+ * compressed bytes next to the decompressed ones.
+ */
+fun parseForeignBackup(file: File): ForeignBackup {
+    return try {
+        val head = ByteArray(4)
+        val n = file.inputStream().use { it.read(head) }
+        val first = head.copyOf(maxOf(n, 0))
+        when {
+            isGzip(first) -> MihonBackup.decode(
+                try {
+                    GZIPInputStream(file.inputStream().buffered()).use { readCapped(it) }
+                } catch (e: ImportFormatException) {
+                    throw e
+                } catch (e: Exception) {
+                    throw ImportFormatException("The backup file is damaged", e)
+                }
+            )
+            isZip(first) -> {
+                val files = file.inputStream().buffered().use { readZipEntries(it) }
+                when (detectFromEntryNames(files.keys)) {
+                    ForeignApp.LNREADER -> LnReaderBackup.decode(files)
+                    ForeignApp.KOTATSU -> KotatsuBackup.decode(files)
+                    else -> throw ImportFormatException(NOT_A_BACKUP_MESSAGE)
+                }
+            }
+            else -> throw ImportFormatException(NOT_A_BACKUP_MESSAGE)
         }
     } catch (e: ImportFormatException) {
         throw e

@@ -113,13 +113,38 @@ class ForeignImporterTest {
     }
 
     @Test
-    fun existingTitleIsSkippedButGetsCategories() = runBlocking {
+    fun existingTitleIsSkippedAndLeftUntouched() = runBlocking {
         repo.addToLibrary(novel("a", 5))
         val e = entry("a", listOf(ch(1, read = true), ch(2, read = true)), listOf("Fav"))
         val report = importer(FakeSource(urls)).apply(listOf(matched(e)))
         assertEquals(ImportOutcome.ALREADY_IN_LIBRARY, report.results.single().outcome)
         assertEquals(null, db.readingProgressDao().getProgress("fake_a"))
-        assertEquals(1, repo.getCategoryIdsForNovel("fake_a").size)
+        assertEquals(0, repo.getCategoryIdsForNovel("fake_a").size)
+        assertEquals(0, report.categoriesCreated)
+        assertTrue(repo.getCategories().first().isEmpty())
+    }
+
+    @Test
+    fun failureAfterAddRollsBackSoRerunRetries() = runBlocking {
+        val e = entry("a", listOf(ch(1, read = true)), listOf("Fav"))
+        var fail = true
+        val imp = ForeignImporter(repo, sourceFor = { FakeSource(urls) }, throttleMs = 0, pause = {},
+            afterAdd = { if (fail) throw IllegalStateException("boom") })
+        val first = imp.apply(listOf(matched(e)))
+        assertEquals(ImportOutcome.FAILED, first.results.single().outcome)
+        assertEquals("Something went wrong importing this title", first.results.single().detail)
+        assertTrue(!repo.isInLibrary("fake_a"))
+        fail = false
+        val second = imp.apply(listOf(matched(e)))
+        assertEquals(ImportOutcome.IMPORTED, second.results.single().outcome)
+        assertTrue(repo.isInLibrary("fake_a"))
+        assertEquals(1, imp.importedCount)
+    }
+
+    @Test
+    fun networkErrorIsFriendly() {
+        assertEquals("Couldn't reach Fake", friendlyImportError(java.io.IOException("secret url"), "Fake"))
+        assertEquals("Not a backup NovelForge can read", friendlyImportError(ImportFormatException(NOT_A_BACKUP_MESSAGE), null))
     }
 
     @Test

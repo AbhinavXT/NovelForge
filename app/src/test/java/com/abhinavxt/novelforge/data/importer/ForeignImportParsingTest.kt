@@ -132,6 +132,27 @@ class ForeignImportParsingTest {
         assertEquals(listOf("Other"), b.entries[1].categories) // matched by id fallback
     }
 
+    @Test fun parseFromFileMatchesBytes() {
+        val f = java.io.File.createTempFile("fimp", ".bin")
+        try {
+            f.writeBytes(mihonFixture())
+            assertEquals(parseForeignBackup(mihonFixture()), parseForeignBackup(f))
+            f.writeBytes(zip("favourites" to "[]"))
+            assertEquals(ForeignApp.KOTATSU, parseForeignBackup(f).app)
+            f.writeBytes("nope".toByteArray())
+            try { parseForeignBackup(f); fail() } catch (e: ImportFormatException) { assertEquals(NOT_A_BACKUP_MESSAGE, e.message) }
+        } finally { f.delete() }
+    }
+
+    @Test fun copyCappedStopsAtLimit() {
+        val f = java.io.File.createTempFile("fimp", ".bin")
+        try {
+            copyCapped(ByteArray(100).inputStream(), f, 100)
+            assertEquals(100L, f.length())
+            try { copyCapped(ByteArray(101).inputStream(), f, 100); fail() } catch (_: ImportFormatException) {}
+        } finally { f.delete() }
+    }
+
     @Test fun mihonTruncatedAndGarbage() {
         val good = mihonFixture()
         val raw = java.util.zip.GZIPInputStream(good.inputStream()).readBytes()

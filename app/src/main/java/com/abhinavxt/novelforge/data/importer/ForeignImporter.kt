@@ -7,12 +7,16 @@ import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.data.source.net.WebCookies
 import com.abhinavxt.novelforge.data.source.plugin.JsPluginSource
+import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import java.io.IOException
 
 enum class ImportOutcome { IMPORTED, ALREADY_IN_LIBRARY, NOT_FOUND, UNMATCHED, FAILED }
 
@@ -26,6 +30,14 @@ data class ImportReport(val results: List<TitleResult>, val categoriesCreated: I
 fun installedSourceCandidates(): List<SourceCandidate> = SourceManager.getAllSources().map { s ->
     val custom = (s as? JsPluginSource)?.let { js -> runCatching { WebCookies.siteAddress(js.preferences()) }.getOrNull() }
     SourceCandidate(s.id, s.name, s.baseUrl, listOfNotNull(custom?.takeIf { it.isNotBlank() }))
+}
+
+/** User-safe text for a failure; details go to the log, never to the screen. */
+fun friendlyImportError(e: Throwable, sourceName: String?): String = when {
+    e is ImportFormatException -> e.message ?: NOT_A_BACKUP_MESSAGE
+    e is OutOfMemoryError -> "The backup is too large for this device to import"
+    e is IOException -> "Couldn't reach ${sourceName ?: "the source"}"
+    else -> "Something went wrong importing this title"
 }
 
 /** Progress of the running (or last) import, shared between the worker and the screen. */
@@ -53,8 +65,14 @@ class ForeignImporter(
     private val urlForId: (String) -> String = { SourceManager.constructNovelUrl(it) },
     /** Pause between two requests to the same source. */
     private val throttleMs: Long = 2000L,
-    private val pause: suspend (Long) -> Unit = { delay(it) }
+    private val pause: suspend (Long) -> Unit = { delay(it) },
+    /** Runs right after a title is added to the library; a seam for tests. */
+    private val afterAdd: suspend (Novel) -> Unit = {}
 ) {
+    /** Titles imported so far, readable after a cancellation. */
+    @Volatile var importedCount: Int = 0
+        private set
+
     suspend fun apply(
         matches: List<Pair<ForeignEntry, SourceMatch>>,
         onProgress: (done: Int, total: Int, title: String) -> Unit = { _, _, _ -> }
@@ -73,9 +91,11 @@ class ForeignImporter(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    TitleResult(entry.title, ImportOutcome.FAILED, e.message ?: e.javaClass.simpleName)
+                    Logger.e("ForeignImporter", "Title failed: ${e.javaClass.simpleName}")
+                    TitleResult(entry.title, ImportOutcome.FAILED, friendlyImportError(e, sourceNameFor(match.sourceId)))
                 }
             }
+            if (result.outcome == ImportOutcome.IMPORTED) importedCount++
             results += result
         }
         onProgress(matches.size, matches.size, "")
@@ -92,28 +112,36 @@ class ForeignImporter(
         val novel = resolve(entry, source)
             ?: return TitleResult(entry.title, ImportOutcome.NOT_FOUND, "Not found on ${source.name}")
 
-        val categoryIds = HashSet<Long>()
-        for (name in entry.categories) {
-            val key = name.trim().lowercase()
-            if (key.isEmpty()) continue
-            val id = categories[key] ?: repo.createCategory(name).also { categories[key] = it; onCategoryCreated() }
-            categoryIds += id
-        }
-
         if (repo.isInLibrary(novel.id)) {
-            repo.addNovelsToCategories(listOf(novel.id), categoryIds)
+            // Already there: leave it exactly as the user has it.
             return TitleResult(entry.title, ImportOutcome.ALREADY_IN_LIBRARY)
         }
         repo.addToLibrary(novel)
-        repo.addNovelsToCategories(listOf(novel.id), categoryIds)
+        try {
+            afterAdd(novel)
+            val categoryIds = HashSet<Long>()
+            for (name in entry.categories) {
+                val key = name.trim().lowercase()
+                if (key.isEmpty()) continue
+                val id = categories[key] ?: repo.createCategory(name).also { categories[key] = it; onCategoryCreated() }
+                categoryIds += id
+            }
+            repo.addNovelsToCategories(listOf(novel.id), categoryIds)
 
-        val chapters = repo.getChaptersOnce(novel.id)
-        importPointer(entry, chapters)?.let { p ->
-            if (p.completed) repo.markAllRead(novel.id) else repo.setReadPointer(novel.id, p.chapter, p.pageIndex)
+            val chapters = repo.getChaptersOnce(novel.id)
+            importPointer(entry, chapters)?.let { p ->
+                if (p.completed) repo.markAllRead(novel.id) else repo.setReadPointer(novel.id, p.chapter, p.pageIndex)
+            }
+            repo.setChapterBookmarks(novel.id, importBookmarks(entry, chapters), true)
+        } catch (e: Throwable) {
+            // Half-imported is worse than not imported: take it out so a re-run retries it.
+            withContext(NonCancellable) { runCatching { repo.removeFromLibrary(novel.id) } }
+            throw e
         }
-        repo.setChapterBookmarks(novel.id, importBookmarks(entry, chapters), true)
         return TitleResult(entry.title, ImportOutcome.IMPORTED)
     }
+
+    private fun sourceNameFor(id: String): String? = runCatching { sourceFor(id)?.name }.getOrNull()
 
     /** Details by url; when that fails, a search whose single result has the same normalized title. */
     private suspend fun resolve(entry: ForeignEntry, source: Source): Novel? {

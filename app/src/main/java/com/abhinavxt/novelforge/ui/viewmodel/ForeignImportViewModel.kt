@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.abhinavxt.novelforge.data.importer.ForeignApp
 import com.abhinavxt.novelforge.data.importer.ForeignBackup
@@ -16,7 +17,7 @@ import com.abhinavxt.novelforge.data.importer.SourceMatch
 import com.abhinavxt.novelforge.data.importer.installedSourceCandidates
 import com.abhinavxt.novelforge.data.importer.matchAll
 import com.abhinavxt.novelforge.data.importer.parseForeignBackup
-import com.abhinavxt.novelforge.data.importer.readCapped
+import com.abhinavxt.novelforge.data.importer.copyCapped
 import com.abhinavxt.novelforge.worker.ForeignImportWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 data class ForeignImportPreview(
     val app: ForeignApp,
@@ -52,30 +54,72 @@ class ForeignImportViewModel(application: Application) : AndroidViewModel(applic
     val ui: StateFlow<ForeignImportUi> = _ui.asStateFlow()
     val progress = ForeignImportState.state
 
-    private var pendingBytes: ByteArray? = null
+    /** Cache copy of the picked backup, not yet handed to a worker. */
+    private var pendingFile: File? = null
+    /** The run this screen is following; null before the first start. */
+    private var currentWorkId: UUID? = null
 
     init {
         // Reopening the screen while an import runs (or just ended) shows it.
         if (progress.value !is ForeignImportState.State.Idle) _ui.value = ForeignImportUi.Running
+        else deleteStaleFiles()
+        watchWork()
+    }
+
+    private fun cacheDir() = getApplication<Application>().cacheDir
+
+    private fun newCacheFile() = File(cacheDir(), "$FILE_PREFIX${UUID.randomUUID()}.bin")
+
+    private fun deleteStaleFiles() {
+        viewModelScope.launch(Dispatchers.IO) {
+            cacheDir().listFiles { f -> f.name.startsWith(FILE_PREFIX) }?.forEach { it.delete() }
+        }
+    }
+
+    /** A job that was cancelled, failed or never ran must not leave the screen stuck on Running. */
+    private fun watchWork() {
+        viewModelScope.launch {
+            WorkManager.getInstance(getApplication<Application>())
+                .getWorkInfosForUniqueWorkFlow(ForeignImportWorker.WORK_NAME)
+                .collect { infos ->
+                    if (progress.value !is ForeignImportState.State.Running) return@collect
+                    val info = currentWorkId?.let { id -> infos.firstOrNull { it.id == id } }
+                        ?: infos.lastOrNull() ?: return@collect
+                    if (info.state == WorkInfo.State.CANCELLED || info.state == WorkInfo.State.FAILED) {
+                        ForeignImportState.set(ForeignImportState.State.Failed("The import did not finish"))
+                    }
+                }
+        }
     }
 
     fun pick(uri: Uri) {
         _ui.value = ForeignImportUi.Reading
+        discardPending()
         viewModelScope.launch {
             _ui.value = try {
                 withContext(Dispatchers.IO) {
-                    val bytes = getApplication<Application>().contentResolver.openInputStream(uri)
-                        ?.use { readCapped(it) } ?: throw ImportFormatException("Could not open the file")
-                    val backup = parseForeignBackup(bytes)
-                    val candidates = installedSourceCandidates()
-                    val matches = matchAll(backup, candidates)
-                    pendingBytes = bytes
-                    ForeignImportUi.Preview(
-                        ForeignImportPreview(backup.app, backup, matches, candidates.associate { it.id to it.name })
-                    )
+                    val file = newCacheFile()
+                    try {
+                        getApplication<Application>().contentResolver.openInputStream(uri)
+                            ?.use { copyCapped(it, file) } ?: throw ImportFormatException("Could not open the file")
+                        val backup = parseForeignBackup(file)
+                        val candidates = installedSourceCandidates()
+                        val matches = matchAll(backup, candidates)
+                        pendingFile = file
+                        ForeignImportUi.Preview(
+                            ForeignImportPreview(backup.app, backup, matches, candidates.associate { it.id to it.name })
+                        )
+                    } catch (e: Throwable) {
+                        file.delete()
+                        throw e
+                    }
                 }
             } catch (e: ImportFormatException) {
                 ForeignImportUi.Error(e.message ?: "Could not read the backup")
+            } catch (e: OutOfMemoryError) {
+                ForeignImportUi.Error("The backup is too large for this device to import")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ForeignImportUi.Error("Could not read the file")
             }
@@ -83,30 +127,43 @@ class ForeignImportViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun start() {
-        val bytes = pendingBytes ?: return
-        viewModelScope.launch {
-            val ctx = getApplication<Application>()
-            val file = withContext(Dispatchers.IO) {
-                File(ctx.cacheDir, "foreign_import.bin").also { it.writeBytes(bytes) }
-            }
-            ForeignImportState.set(ForeignImportState.State.Running(0, 0, ""))
-            _ui.value = ForeignImportUi.Running
-            WorkManager.getInstance(ctx).enqueueUniqueWork(
-                ForeignImportWorker.WORK_NAME,
-                ExistingWorkPolicy.REPLACE,
-                OneTimeWorkRequestBuilder<ForeignImportWorker>()
-                    .setInputData(ForeignImportWorker.inputFor(file.absolutePath)).build()
-            )
-        }
+        val file = pendingFile ?: return
+        if (progress.value is ForeignImportState.State.Running) return
+        pendingFile = null
+        ForeignImportState.set(ForeignImportState.State.Running(0, 0, ""))
+        _ui.value = ForeignImportUi.Running
+        val request = OneTimeWorkRequestBuilder<ForeignImportWorker>()
+            .setInputData(ForeignImportWorker.inputFor(file.absolutePath)).build()
+        currentWorkId = request.id
+        WorkManager.getInstance(getApplication<Application>())
+            .enqueueUniqueWork(ForeignImportWorker.WORK_NAME, ExistingWorkPolicy.KEEP, request)
     }
 
     fun cancel() {
         WorkManager.getInstance(getApplication<Application>()).cancelUniqueWork(ForeignImportWorker.WORK_NAME)
+        // A job still waiting to start never runs its cleanup, so do it here.
+        deleteStaleFiles()
+        if (progress.value is ForeignImportState.State.Running) {
+            ForeignImportState.set(ForeignImportState.State.Failed("Import cancelled"))
+        }
     }
 
     fun reset() {
-        pendingBytes = null
+        discardPending()
         ForeignImportState.set(ForeignImportState.State.Idle)
         _ui.value = ForeignImportUi.Pick
+    }
+
+    private fun discardPending() {
+        pendingFile?.let { f -> viewModelScope.launch(Dispatchers.IO) { f.delete() } }
+        pendingFile = null
+    }
+
+    override fun onCleared() {
+        pendingFile?.delete()
+    }
+
+    private companion object {
+        const val FILE_PREFIX = "foreign_import_"
     }
 }

@@ -19,6 +19,8 @@ import com.abhinavxt.novelforge.data.importer.ForeignImportState
 import com.abhinavxt.novelforge.data.importer.ForeignImporter
 import com.abhinavxt.novelforge.data.importer.ImportFormatException
 import com.abhinavxt.novelforge.data.importer.ImportOutcome
+import com.abhinavxt.novelforge.data.importer.NOT_A_BACKUP_MESSAGE
+import com.abhinavxt.novelforge.data.importer.friendlyImportError
 import com.abhinavxt.novelforge.data.importer.installedSourceCandidates
 import com.abhinavxt.novelforge.data.importer.matchAll
 import com.abhinavxt.novelforge.data.importer.parseForeignBackup
@@ -33,14 +35,22 @@ import java.io.File
 class ForeignImportWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        val path = inputData.getString(KEY_PATH) ?: return Result.failure()
+        val path = inputData.getString(KEY_PATH)
+        if (path == null) {
+            ForeignImportState.set(ForeignImportState.State.Failed("Could not find the backup file"))
+            return Result.failure()
+        }
         val file = File(path)
+        var importer: ForeignImporter? = null
         try {
-            val backup = parseForeignBackup(file.readBytes())
+            // Show the notification first so a long parse of a big file is not killed in the background.
+            promote(progress(0, 0, ""))
+            if (!file.exists()) throw ImportFormatException("The backup file is no longer available")
+            val backup = parseForeignBackup(file)
             val matches = matchAll(backup, installedSourceCandidates())
             val repo = (applicationContext as NovelReaderApplication).repository
-            promote(progress(0, matches.size, ""))
-            val report = ForeignImporter(repo).apply(matches) { done, total, title ->
+            val imp = ForeignImporter(repo).also { importer = it }
+            val report = imp.apply(matches) { done, total, title ->
                 ForeignImportState.set(ForeignImportState.State.Running(done, total, title))
                 notify(progress(done, total, title))
             }
@@ -53,14 +63,27 @@ class ForeignImportWorker(context: Context, params: WorkerParameters) : Coroutin
             )
             return Result.success()
         } catch (e: CancellationException) {
-            ForeignImportState.set(ForeignImportState.State.Failed("Import cancelled"))
+            // Only while the screen still shows this run; a newer run or a dismissed screen is left alone.
+            if (ForeignImportState.state.value is ForeignImportState.State.Running) {
+                val n = importer?.importedCount ?: 0
+                ForeignImportState.set(
+                    ForeignImportState.State.Failed(
+                        if (n > 0) "Import cancelled. $n ${if (n == 1) "title was" else "titles were"} imported before it stopped."
+                        else "Import cancelled"
+                    )
+                )
+            }
             throw e
         } catch (e: ImportFormatException) {
-            ForeignImportState.set(ForeignImportState.State.Failed(e.message ?: "Could not read the backup"))
+            ForeignImportState.set(ForeignImportState.State.Failed(e.message ?: NOT_A_BACKUP_MESSAGE))
+            return Result.failure()
+        } catch (e: OutOfMemoryError) {
+            Logger.e(TAG, "Import ran out of memory")
+            ForeignImportState.set(ForeignImportState.State.Failed(friendlyImportError(e, null)))
             return Result.failure()
         } catch (e: Exception) {
-            Logger.e(TAG, "Import failed", e)
-            ForeignImportState.set(ForeignImportState.State.Failed(e.message ?: "Import failed"))
+            Logger.e(TAG, "Import failed: ${e.javaClass.simpleName}")
+            ForeignImportState.set(ForeignImportState.State.Failed("Import failed"))
             return Result.failure()
         } finally {
             file.delete()
