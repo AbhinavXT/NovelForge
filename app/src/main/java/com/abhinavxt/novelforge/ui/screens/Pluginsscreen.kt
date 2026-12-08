@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FileOpen
@@ -107,6 +108,8 @@ fun PluginsScreen(
     }
 
     var showAddRepo by remember { mutableStateOf(false) }
+    var showServers by remember { mutableStateOf(false) }
+    if (showServers) ServersDialog(onDismiss = { showServers = false })
     var confirmUninstall by remember { mutableStateOf<InstalledPlugin?>(null) }
 
     val pending by viewModel.pendingInstall.collectAsState()
@@ -151,6 +154,9 @@ fun PluginsScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showServers = true }) {
+                        Icon(Icons.Default.Storage, contentDescription = "Servers (Komga, Kavita)")
+                    }
                     IconButton(
                         onClick = { pickFile.launch(arrayOf("*/*")) },
                         enabled = PluginsViewModel.FROM_FILE !in busy,

@@ -94,3 +94,19 @@ object ServerAuthHeaders {
         return try { source.api.authHeaders() } catch (e: Exception) { null }
     }
 }
+
+/**
+ * Redirect rule for server image requests: credentials may only travel to a configured server's own
+ * origin. OkHttp drops Authorization on a cross-host redirect but not X-API-Key, so a network
+ * interceptor applies this to every hop, including redirected ones.
+ */
+object ServerRedirectGuard {
+    private val authHeaders = listOf("X-API-Key", "Authorization")
+
+    /** Names of credential headers that must be removed from a request to [url]. */
+    fun headersToStrip(url: String, serverOrigins: Set<String>): List<String> =
+        if (originOf(url) in serverOrigins) emptyList() else authHeaders
+
+    fun serverOrigins(): Set<String> = SourceManager.getAllSources().filterIsInstance<ServerSource>()
+        .mapNotNull { originOf(it.baseUrl) }.toSet()
+}
