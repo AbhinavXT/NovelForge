@@ -512,7 +512,9 @@ class BackupManager(
                     translate = novelBackup.translate == true,
                     contentType = novelBackup.contentType ?: ContentType.NOVEL,
                     readerMode = novelBackup.readerMode,
-                    customCover = novelBackup.customCover?.takeIf { java.io.File(it).exists() }
+                    customCover = novelBackup.customCover?.takeIf {
+                        CustomCovers.isOwned(it, CustomCovers.dir(context)) && java.io.File(it).exists()
+                    }
                 )
                 repository.insertNovelForRestore(novelEntity)
                 novelsRestored++

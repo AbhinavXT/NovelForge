@@ -74,7 +74,7 @@ class LibraryRemover(
 
         /** What the old `remove` did after it deleted the rows. */
         suspend fun afterRows() {
-            customCover?.let { try { java.io.File(it).delete() } catch (_: Exception) {} }
+            CustomCovers.deleteOwned(customCover)
             if (!novelId.startsWith("local_")) try { deleteRemoteComicFiles(novelId) } catch (_: Exception) {}
             try {
                 repository.cleanupAfterRemoval(novelId)

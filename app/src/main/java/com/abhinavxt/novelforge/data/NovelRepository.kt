@@ -248,14 +248,14 @@ class NovelRepository(
                 throw e
             }
             novelDao.setCustomCover(novelId, target.absolutePath)
-            if (old != null && old != target.absolutePath) java.io.File(old).delete()
+            if (old != null && old != target.absolutePath) CustomCovers.deleteOwned(old, coversDir)
             target.absolutePath
         }
 
     suspend fun clearCustomCover(novelId: String) = withContext(Dispatchers.IO) {
         val old = novelDao.getCustomCover(novelId)
         novelDao.setCustomCover(novelId, null)
-        if (old != null) java.io.File(old).delete()
+        CustomCovers.deleteOwned(old)
     }
 
     suspend fun getCustomCover(novelId: String): String? = novelDao.getCustomCover(novelId)
