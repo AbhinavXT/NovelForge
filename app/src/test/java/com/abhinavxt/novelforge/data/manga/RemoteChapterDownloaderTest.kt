@@ -353,4 +353,60 @@ class RemoteChapterDownloaderTest {
         assertTrue(sawCancel.await(5, java.util.concurrent.TimeUnit.SECONDS))
         noStaging()
     }
+
+    private suspend fun addSecondBook() {
+        db.novelDao().insertNovel(NovelEntity("m", "Other", "", null, "", "fake", "", 1))
+        db.chapterDao().insertChapters(listOf(ChapterEntity("c2", "m", 1, "One", "ch/2")))
+    }
+
+    @Test
+    fun deleteBookRemovesItsFilesAndRowsOnly() = runBlocking {
+        addSecondBook()
+        val d = downloader(FakeSource { pages(2) }, http = okHttp { jpeg })
+        assertTrue(d.download("n", "c1", "ch/1").ok)
+        assertTrue(d.download("m", "c2", "ch/2").ok)
+
+        d.deleteBook("n")
+
+        assertFalse(File(filesDir, "manga/n").exists())
+        assertTrue(db.mangaPageDao().pagesForChapter("c1").isEmpty())
+        val kept = db.mangaPageDao().pagesForChapter("c2")
+        assertEquals(2, kept.size)
+        kept.forEach { assertTrue(File(filesDir, "manga/m/${it.fileName}").isFile) }
+    }
+
+    @Test
+    fun deleteBookStopsALiveSessionFirst() = runBlocking {
+        val started = CountDownLatch(1)
+        val d = downloader(FakeSource { pages(3) }, http = ImageHttp { _, dest, _ ->
+            dest.writeBytes(jpeg); started.countDown(); kotlinx.coroutines.awaitCancellation()
+        })
+        val session = d.open("n", "c1", "ch/1")
+        assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+        withTimeout(10_000) { d.deleteBook("n") }
+
+        assertFalse(File(filesDir, "manga/n").exists())
+        assertTrue(db.mangaPageDao().pagesForChapter("c1").isEmpty())
+        assertEquals(0, RemoteChapterDownloader.holdersForTests("c1"))
+        session.release()
+    }
+
+    @Test
+    fun sweepOrphansRemovesCommittedDirsOfGoneChaptersOnly() {
+        fun page(book: String, chapterId: String): File =
+            File(filesDir, "manga/$book/r/${RemoteChapterDownloader.chapterKey(chapterId)}/0001.jpg")
+                .also { it.parentFile!!.mkdirs(); it.writeBytes(jpeg) }
+        val live = page("n", "c1")
+        val orphan = page("n", "gone")
+        val orphanBook = page("old", "gone2")
+        val local = File(filesDir, "manga/local_x/0001.jpg").also { it.parentFile!!.mkdirs(); it.writeBytes(jpeg) }
+
+        RemoteChapterDownloader.sweepOrphans(filesDir, listOf("c1"))
+
+        assertTrue(live.isFile)
+        assertFalse(orphan.parentFile!!.exists())
+        assertFalse(File(filesDir, "manga/old").exists())
+        assertTrue(local.isFile)
+    }
 }

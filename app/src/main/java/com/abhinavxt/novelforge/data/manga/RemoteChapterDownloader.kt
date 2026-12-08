@@ -330,6 +330,39 @@ class RemoteChapterDownloader(
         }
     }
 
+    /**
+     * Removes a book's remote page files after the book left the library: stops and joins every live
+     * session of the book (so no page or row is written afterwards), then deletes its page rows and
+     * `manga/<novelId>`. Sessions of other books are untouched.
+     */
+    suspend fun deleteBook(novelId: String) {
+        withContext(Dispatchers.IO + NonCancellable) {
+            while (true) {
+                val mine = ArrayList<ChapterSession>()
+                val wait = synchronized(sessions) {
+                    val all = sessions.values.filter { it.novelId == novelId }
+                    val busy = all.firstOrNull { it.closing }
+                    if (busy == null) all.forEach { it.closing = true; mine += it }
+                    busy
+                }
+                if (wait != null) { wait.closed.await(); continue }
+                for (s in mine) {
+                    try {
+                        s.stop(removeFiles = true)
+                        s.markDeleted()
+                    } finally {
+                        synchronized(sessions) { sessions.remove(s.chapterId, s) }
+                        s.closed.complete(Unit)
+                    }
+                }
+                if (mine.isEmpty()) break
+            }
+            // A session that committed between the row delete and its stop may have left rows behind.
+            pageDao.deleteForNovel(novelId)
+            MangaPaths.dirFor(filesDir, novelId).deleteRecursively()
+        }
+    }
+
     internal fun chapterDir(novelId: String, chapterId: String) =
         File(File(MangaPaths.dirFor(filesDir, novelId), "r"), chapterKey(chapterId))
 

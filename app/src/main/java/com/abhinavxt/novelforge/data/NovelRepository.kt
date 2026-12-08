@@ -202,6 +202,7 @@ class NovelRepository(
             database.translationDao().deleteOriginals(novelId)
             database.translationDao().deleteGlossary(novelId)
             database.mangaPageDao().deleteForNovel(novelId) // no FK on manga_pages
+            database.downloadQueueDao().deleteForNovel(novelId) // a queued chapter must not refetch a removed book
         }
     }
 
