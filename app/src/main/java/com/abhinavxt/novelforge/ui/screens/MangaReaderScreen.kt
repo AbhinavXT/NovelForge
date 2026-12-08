@@ -206,7 +206,8 @@ fun MangaReaderScreen(
             novelId, chapterId, targetPage, repository, statsTracker, preferences,
             androidx.compose.runtime.remember(context) { com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(context) }, downloadManager,
             { com.abhinavxt.novelforge.util.isUnmeteredNetwork(context) },
-            (context.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication)?.networkMonitor?.isOnline
+            (context.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication)?.networkMonitor?.isOnline,
+            com.abhinavxt.novelforge.data.ChapterSortPrefs(context).groupPrefs(novelId)
         )
     )
     val state by viewModel.state.collectAsState()

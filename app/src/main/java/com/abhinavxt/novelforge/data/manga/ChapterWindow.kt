@@ -1,5 +1,7 @@
 package com.abhinavxt.novelforge.data.manga
 
+import com.abhinavxt.novelforge.data.model.Chapter
+
 /** Pages of the last loaded chapter left before the next chapter is appended to the strip. */
 const val PREFETCH_LAST_PAGES = 5
 
@@ -121,4 +123,20 @@ sealed interface TailState {
     data class Failed(val chapterId: String, val message: String) : TailState
     /** The series ends here. */
     data object End : TailState
+}
+
+/**
+ * The chapter next to [fromId] in [all] (reading order) in direction [step] (1 or -1) that is in [visibleIds].
+ * [fromId] itself need not be visible (an explicitly opened hidden chapter): the walk starts from its place in the
+ * full order. Null when [fromId] is unknown or nothing visible lies that way.
+ */
+fun visibleNeighbour(all: List<Chapter>, visibleIds: Set<String>, fromId: String, step: Int): Chapter? {
+    val from = all.indexOfFirst { it.id == fromId }
+    if (from < 0) return null
+    var i = from + step
+    while (i in all.indices) {
+        if (all[i].id in visibleIds) return all[i]
+        i += step
+    }
+    return null
 }
