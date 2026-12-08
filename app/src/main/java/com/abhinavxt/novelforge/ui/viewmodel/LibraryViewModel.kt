@@ -6,6 +6,9 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CancellationException
 import com.abhinavxt.novelforge.data.LibraryRemover
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.database.CategoryEntity
@@ -867,9 +870,15 @@ class LibraryViewModel(
         val ids = _selection.value.toList()
         if (ids.isEmpty() || (add.isEmpty() && remove.isEmpty())) return
         viewModelScope.launch {
-            repository.addNovelsToCategories(ids, add)
-            repository.removeNovelsFromCategories(ids, remove)
-            say("Categories updated for ${plural(ids.size)}")
+            try {
+                repository.addNovelsToCategories(ids, add)
+                repository.removeNovelsFromCategories(ids, remove)
+                say("Categories updated for ${plural(ids.size)}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Could not update categories")
+            }
         }
     }
 
@@ -877,8 +886,14 @@ class LibraryViewModel(
         val ids = _selection.value.toList()
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            repository.setReadingStatus(ids, status)
-            say("Status set for ${plural(ids.size)}")
+            try {
+                repository.setReadingStatus(ids, status)
+                say("Status set for ${plural(ids.size)}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Could not set the status")
+            }
         }
     }
 
@@ -886,8 +901,18 @@ class LibraryViewModel(
         val ids = _selection.value.toList()
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            for (id in ids) if (read) repository.markAllRead(id) else repository.markAllUnread(id)
-            say("Marked ${plural(ids.size)} ${if (read) "read" else "unread"}")
+            var done = 0
+            try {
+                for (id in ids) {
+                    if (read) repository.markAllRead(id) else repository.markAllUnread(id)
+                    done++
+                }
+                say("Marked ${plural(ids.size)} ${if (read) "read" else "unread"}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Marked $done of ${ids.size} before an error")
+            }
             clearSelection()
         }
     }
@@ -922,9 +947,26 @@ class LibraryViewModel(
                 repository, appContext,
                 if (importer != null) { id -> importer.deleteLocalNovel(id) } else null
             )
-            for (id in ids) remover.remove(id)
+            // NonCancellable: leaving the screen mid-loop must not strand a half-removed selection.
+            var removed = 0
+            var failed = false
+            withContext(NonCancellable) {
+                for (id in ids) {
+                    try {
+                        remover.remove(id)
+                        removed++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failed = true
+                    }
+                }
+            }
             loadNovelsWithDownloads()
-            say("Removed ${plural(ids.size)} from your library")
+            say(
+                if (failed) "Removed $removed of ${ids.size} titles; some could not be removed"
+                else "Removed ${plural(ids.size)} from your library"
+            )
             clearSelection()
         }
     }
