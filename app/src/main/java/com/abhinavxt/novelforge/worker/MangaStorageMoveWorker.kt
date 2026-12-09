@@ -34,9 +34,11 @@ object MangaMovePlan {
         if (!src.isDirectory) return emptyList()
         val items = ArrayList<MoveItem>()
         src.listFiles { f -> f.isDirectory && !f.name.startsWith(".") && !f.name.startsWith("local_") }?.sortedBy { it.name }?.forEach { book ->
-            book.walkTopDown().filter { it.isFile && !it.name.endsWith(PART_SUFFIX) }.forEach {
-                items += MoveItem(it.relativeTo(src).path, it.length())
-            }
+            // walkTopDown follows directory order, which some filesystems leave unsorted.
+            book.walkTopDown().filter { it.isFile && !it.name.endsWith(PART_SUFFIX) }
+                .map { MoveItem(it.relativeTo(src).path, it.length()) }
+                .sortedBy { it.rel }
+                .forEach { items += it }
         }
         return items
     }
