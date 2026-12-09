@@ -174,6 +174,18 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.22.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Library: Merge sources: combine the same novel from two or more sources into one library entry with one continuous chapter list (book menu, Merge with another source). Sources sheet to reorder, refresh, split off or remove; Read from... picks a chapter's source. Merges stay on this device",
+            "Chapters: Decimal chapter numbers (1.5) and upload dates in the chapter list when the source gives them, with a By date sort; Komga and Kavita send both",
+            "Import: DRM-free Kindle books (.mobi, .azw3, .azw, .prc) with cover, contents, pictures and footnotes; DRM, KFX and Topaz files are refused with a message",
+            "Updates: Notifications show the cover for one updated title, or a list of titles with their counts",
+            "Updates: New chapters are found by chapter id, so a chapter added in the middle of a list is no longer missed, and a source changing some chapter addresses no longer adds duplicates",
+            "Other: Restoring a backup never removes a merge made on this device; restore summaries count anything skipped"
+        )
+    ),
+    VersionEntry(
         version = "v2.21.1",
         date = "Dec 2026",
         changes = listOf(
