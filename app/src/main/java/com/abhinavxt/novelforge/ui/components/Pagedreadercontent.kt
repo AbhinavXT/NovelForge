@@ -587,14 +587,21 @@ internal fun Modifier.readerEdgeGestures(
     activity: android.app.Activity?,
     fontSize: Int,
     onFontSizeCommit: (Int) -> Unit,
-    onFeedback: (String?) -> Unit
-): Modifier = pointerInput(leftBrightness, rightFontSize, enabled, activity, fontSize) {
+    onFeedback: (String?) -> Unit,
+    /** System back-gesture strips in px; touches inside them are left to the system. */
+    gestureInsetLeft: Int = 0,
+    gestureInsetRight: Int = 0
+): Modifier = pointerInput(leftBrightness, rightFontSize, enabled, activity, fontSize, gestureInsetLeft, gestureInsetRight) {
     val edgePx = 28.dp.toPx()
     val stepPx = 24.dp.toPx()
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         if (!enabled) return@awaitEachGesture
-        val zone = edgeZone(down.position.x, size.width.toFloat(), edgePx) ?: return@awaitEachGesture
+        if (down.position.x < gestureInsetLeft || down.position.x > size.width - gestureInsetRight) return@awaitEachGesture
+        val zone = edgeZone(
+            down.position.x - gestureInsetLeft,
+            (size.width - gestureInsetLeft - gestureInsetRight).toFloat(), edgePx
+        ) ?: return@awaitEachGesture
         if (zone == Edge.LEFT && (!leftBrightness || activity == null)) return@awaitEachGesture
         if (zone == Edge.RIGHT && !rightFontSize) return@awaitEachGesture
         var level = activity?.window?.attributes?.screenBrightness ?: 0.5f

@@ -1389,7 +1389,16 @@ private fun LibraryGridItem(
     Column(
         modifier = Modifier
             .selectionHighlight(selected)
-            .semantics(mergeDescendants = true) { contentDescription = novel.title }
+            .semantics(mergeDescendants = true) {
+                contentDescription = buildList {
+                    add(novel.title)
+                    if (unreadCount > 0) add("$unreadCount unread")
+                    if (downloadedCount > 0) add("$downloadedCount downloaded")
+                    if (hasUpdate) add("new chapters")
+                    if (isArchived) add("archived")
+                    if (progress?.finished == true) add("finished")
+                }.joinToString(", ")
+            }
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongPress
@@ -1411,6 +1420,8 @@ private fun LibraryGridItem(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        // Sit above the progress bar so both stay visible
+                        .padding(bottom = if (progress != null && !progress.finished) 4.dp else 0.dp)
                         .background(
                             androidx.compose.ui.graphics.Brush.verticalGradient(
                                 listOf(

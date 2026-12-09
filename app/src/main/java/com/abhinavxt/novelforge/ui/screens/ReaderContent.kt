@@ -75,6 +75,8 @@ import kotlin.math.roundToInt
 import com.abhinavxt.novelforge.data.ProgressLineMode
 import com.abhinavxt.novelforge.data.ReaderComfortPrefs
 import com.abhinavxt.novelforge.data.bookProgressFraction
+import com.abhinavxt.novelforge.data.bookChapterIndex
+import androidx.compose.foundation.layout.systemGestures
 import com.abhinavxt.novelforge.data.progressFraction
 import com.abhinavxt.novelforge.data.tickPositions
 import com.abhinavxt.novelforge.ui.components.readerEdgeGestures
@@ -546,7 +548,11 @@ internal fun ReaderContent(
     val progressParagraphs = if (pagedMode) segments.first().paragraphs.size else activeSegment.paragraphs.size
     val progressWithin = if (pagedMode) pagedParagraph else resolvePosition(listState.firstVisibleItemIndex).second
     val chapterFraction = progressFraction(progressWithin, progressParagraphs - 1)
-    val chapterIndexZero = (activeSegment.number - 1).coerceAtLeast(0)
+    val chapterIndexZero = bookChapterIndex(contents.chapterOrder, activeSegment.chapterId, activeSegment.number)
+    val gestureDensity = androidx.compose.ui.platform.LocalDensity.current
+    val gestureInsets = androidx.compose.foundation.layout.WindowInsets.systemGestures
+    val gestureInsetLeft = gestureInsets.getLeft(gestureDensity, androidx.compose.ui.unit.LayoutDirection.Ltr)
+    val gestureInsetRight = gestureInsets.getRight(gestureDensity, androidx.compose.ui.unit.LayoutDirection.Ltr)
     val lineFraction = if (comfort.progressLine == ProgressLineMode.BOOK) {
         bookProgressFraction(chapterIndexZero, chapter.totalChapters, chapterFraction)
     } else chapterFraction
@@ -856,7 +862,7 @@ internal fun ReaderContent(
                     activeSearchRange = activeFindMatch?.range,
                     searchJumpRequest = pagedFindRequest,
                     ttsManager = ttsManager,
-                    ttsParagraph = if (ttsState == TTSState.PLAYING) currentTTSParagraph else -1,
+                    ttsParagraph = if (ttsState == TTSState.PLAYING || ttsState == TTSState.PAUSED) currentTTSParagraph else -1,
                     onParagraphIndexChanged = { index ->
                         pagedParagraph = index
                         onSaveParagraphIndex(index)
@@ -879,7 +885,9 @@ internal fun ReaderContent(
                             activity = readerActivity,
                             fontSize = settings.fontSize,
                             onFontSizeCommit = { onUpdateSettings(settings.copy(fontSize = it)) },
-                            onFeedback = { edgeFeedback = it }
+                            onFeedback = { edgeFeedback = it },
+                            gestureInsetLeft = gestureInsetLeft,
+                            gestureInsetRight = gestureInsetRight
                         )
                 )
             } else {
@@ -981,7 +989,9 @@ internal fun ReaderContent(
                             activity = readerActivity,
                             fontSize = settings.fontSize,
                             onFontSizeCommit = { onUpdateSettings(settings.copy(fontSize = it)) },
-                            onFeedback = { edgeFeedback = it }
+                            onFeedback = { edgeFeedback = it },
+                            gestureInsetLeft = gestureInsetLeft,
+                            gestureInsetRight = gestureInsetRight
                         )
                         .padding(horizontal = settings.horizontalMargin.dp, vertical = 8.dp)
                 ) {
@@ -1006,7 +1016,7 @@ internal fun ReaderContent(
                             key = { index, _ -> "${seg.chapterId}_$index" }
                         ) { index, paragraph ->
                             val isActiveSeg = seg.chapterId == activeSegmentId
-                            val isCurrentParagraph = ttsState == TTSState.PLAYING &&
+                            val isCurrentParagraph = (ttsState == TTSState.PLAYING || ttsState == TTSState.PAUSED) &&
                                     isActiveSeg && index == currentTTSParagraph
 
                             // In-book find: the active match's range only

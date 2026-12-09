@@ -147,17 +147,25 @@ object PanelCache {
         if (!file.isFile || width <= 0 || height <= 0) return emptyList()
         val k = "${file.path}|${file.length()}|${file.lastModified()}|$rtl"
         cache.get(k)?.let { return it }
-        val res = detect(file, width, height, rtl)
+        // A transient failure (e.g. out of memory) is not cached as "no panels".
+        val res = try {
+            detect(file, width, height, rtl) ?: return emptyList()
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            return emptyList()
+        }
         cache.put(k, res)
         return res
     }
 
-    private fun detect(file: File, width: Int, height: Int, rtl: Boolean): List<PanelRect> {
+    /** Null when the bitmap could not be decoded (not cached). */
+    private fun detect(file: File, width: Int, height: Int, rtl: Boolean): List<PanelRect>? {
         val opts = BitmapFactory.Options().apply {
             inSampleSize = cropSampleSize(width, height)
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        val bmp = try { BitmapFactory.decodeFile(file.path, opts) } catch (_: OutOfMemoryError) { null } ?: return emptyList()
+        val bmp = try { BitmapFactory.decodeFile(file.path, opts) } catch (_: OutOfMemoryError) { null } ?: return null
         try {
             val w = bmp.width
             val h = bmp.height

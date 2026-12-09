@@ -303,7 +303,7 @@ class TTSManager(private val context: Context) {
     // ── Sentence tracking ────────────────────────────────────────
 
     private var segments: List<TextSegment> = emptyList()
-    private var currentIndex = 0
+    @Volatile private var currentIndex = 0
     private var onChapterComplete: (() -> Unit)? = null
 
     // Now-playing metadata for notification

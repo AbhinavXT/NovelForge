@@ -81,6 +81,10 @@ fun progressFraction(position: Int, lastPosition: Int): Float =
 fun bookProgressFraction(chapterIndex: Int, total: Int, chapterFraction: Float): Float =
     if (total <= 0) 0f else ((chapterIndex + chapterFraction.coerceIn(0f, 1f)) / total).coerceIn(0f, 1f)
 
+/** Position of [chapterId] in the book's chapter order; falls back to [number] - 1 when it is not listed. */
+fun bookChapterIndex(order: List<String>, chapterId: String, number: Int): Int =
+    order.indexOf(chapterId).takeIf { it >= 0 } ?: (number - 1).coerceAtLeast(0)
+
 /** Tick fractions for entry offsets within [total] items; none when [total] > [max] or empty. Offset 0 and duplicates are dropped. */
 fun tickPositions(entryOffsets: List<Int>, total: Int, max: Int): List<Float> {
     if (total <= 0 || total > max) return emptyList()

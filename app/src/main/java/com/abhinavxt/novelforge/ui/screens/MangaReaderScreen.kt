@@ -1443,9 +1443,16 @@ private fun PagedSpread(
     val panelOn = vs.panelByPanel && isCurrent && sp.count == 1 && !scrolls && aspect != null && !state.isPlaceholder(sp.first)
     val eink = LocalEinkMode.current
     val panels by produceState(emptyList<PanelRect>(), panelOn, first.fileName, firstRegion, rtl) {
+        value = emptyList()
         value = if (!panelOn) emptyList() else withContext(Dispatchers.IO) {
             val file = mangaPageFile(context.filesDir, novelId, first.fileName)
-            panelsInRegion(PanelCache.panelsFor(file, first.width, first.height, rtl), first.width, first.height, firstRegion)
+            try {
+                panelsInRegion(PanelCache.panelsFor(file, first.width, first.height, rtl), first.width, first.height, firstRegion)
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
         }
     }
     var panelIdx by remember { mutableIntStateOf(-1) }
@@ -1472,11 +1479,13 @@ private fun PagedSpread(
         anim = tapScope.launch { zoom.animateTo(f, if (eink) 0 else 220) }
         return true
     }
+    val latestStep = rememberUpdatedState<(Boolean) -> Boolean> { fwd -> stepPanel(fwd) }
+    val self = remember { { fwd: Boolean -> latestStep.value(fwd) } }
     if (isCurrent) {
-        val self: (Boolean) -> Boolean = { fwd -> stepPanel(fwd) }
         SideEffect { stepper.step = self }
     }
-    DisposableEffect(isCurrent) { onDispose { stepper.step = null } }
+    // Clear only our own callback: a recycled page leaving composition must not null the current page's stepper.
+    DisposableEffect(self) { onDispose { if (stepper.step === self) stepper.step = null } }
     val pageTap: (MangaTap) -> Unit = { tap ->
         val forward = tap == MangaTap.NEXT
         if (tap != MangaTap.MENU && stepPanel(forward)) {

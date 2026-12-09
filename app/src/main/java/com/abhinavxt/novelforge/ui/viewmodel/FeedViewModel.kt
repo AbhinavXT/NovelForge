@@ -91,10 +91,14 @@ class FeedViewModel(appContext: Context) : ViewModel() {
         search = { source, _ -> fetchLatest(source) },
     )
 
-    private val _state = MutableStateFlow(cached ?: FeedUiState())
+    // The session cache is only valid for the same set of feed sources (pin / exclude / source changes drop it).
+    private val _state = MutableStateFlow(
+        cached?.takeIf { cachedKey == sources().map { it.id } } ?: FeedUiState()
+    )
     val state: StateFlow<FeedUiState> = _state.asStateFlow()
 
     private var job: Job? = null
+    private val retryJobs = ConcurrentHashMap<String, Job>()
 
     init {
         // Nothing is fetched until the screen opens; the session cache avoids refetching on return.
@@ -125,7 +129,10 @@ class FeedViewModel(appContext: Context) : ViewModel() {
 
     fun refresh() {
         job?.cancel()
+        retryJobs.values.forEach { it.cancel() }
+        retryJobs.clear()
         val sources = sources()
+        val key = sources.map { it.id }
         _state.value = FeedUiState(
             rows = sources.map { FeedRow(it.id, it.name, "Latest", SourceSearchStatus.Searching) },
             loading = true,
@@ -134,16 +141,23 @@ class FeedViewModel(appContext: Context) : ViewModel() {
             searcher.search(sources, "").collect { r -> publish(row(r)) }
             _state.value = _state.value.copy(loading = false, loaded = true)
             cached = _state.value
+            cachedKey = key
         }
     }
 
     fun retry(sourceId: String) {
         val source = SourceManager.getSource(sourceId) ?: return
         publish(FeedRow(source.id, source.name, "Latest", SourceSearchStatus.Searching))
-        viewModelScope.launch { publish(row(searcher.searchOne(source, ""))) }
+        retryJobs.remove(sourceId)?.cancel()
+        retryJobs[sourceId] = viewModelScope.launch {
+            val r = row(searcher.searchOne(source, ""))
+            publish(r, onlyIfPresent = true)
+        }
     }
 
-    private fun publish(row: FeedRow) {
+    private fun publish(row: FeedRow, onlyIfPresent: Boolean = false) {
+        // A late result for a source no longer in the list must not add its row back.
+        if (onlyIfPresent && _state.value.rows.none { it.sourceId == row.sourceId }) return
         _state.value = _state.value.copy(rows = mergeFeedRow(_state.value.rows, row))
         if (_state.value.loaded) cached = _state.value
     }
@@ -151,6 +165,7 @@ class FeedViewModel(appContext: Context) : ViewModel() {
     companion object {
         /** Kept in memory for the session only. */
         @Volatile private var cached: FeedUiState? = null
+        @Volatile private var cachedKey: List<String>? = null
 
         fun provideFactory(appContext: Context): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {

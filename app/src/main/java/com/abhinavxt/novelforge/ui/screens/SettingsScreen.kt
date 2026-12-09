@@ -130,8 +130,8 @@ fun SettingsScreen(
     val currentCustomPrimary by viewModel.customPrimaryColor.collectAsState()
     val currentDictionaryLanguage by viewModel.dictionaryLanguage.collectAsState()
 
-    var showBackupOptions by remember { mutableStateOf(false) }
-    var backupSelection by remember { mutableStateOf(com.abhinavxt.novelforge.data.BackupSelection.ALL) }
+    val showBackupOptions by viewModel.showBackupOptions.collectAsState()
+    val backupSelection by viewModel.backupSelection.collectAsState()
     // File picker for creating backup
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -653,7 +653,7 @@ fun SettingsScreen(
 
                     Button(
                         onClick = {
-                            showBackupOptions = true
+                            viewModel.setShowBackupOptions(true)
                         },
                         enabled = backupState !is BackupUiState.Loading
                     ) {
@@ -1281,11 +1281,11 @@ fun SettingsScreen(
         com.abhinavxt.novelforge.ui.components.BackupOptionsDialog(
             initial = backupSelection,
             onConfirm = {
-                backupSelection = it
-                showBackupOptions = false
+                viewModel.setBackupSelection(it)
+                viewModel.setShowBackupOptions(false)
                 createBackupLauncher.launch(viewModel.generateBackupFilename())
             },
-            onDismiss = { showBackupOptions = false }
+            onDismiss = { viewModel.setShowBackupOptions(false) }
         )
     }
 
