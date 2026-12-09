@@ -271,6 +271,12 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.MenuBook
     )
 
+    object UpdateErrors : Screen(
+        route = "update_errors",
+        title = "Failed updates",
+        icon = Icons.Default.MenuBook
+    )
+
     object ImportFromUrl : Screen(
         route = "import_from_url/{url}",
         title = "Add Novel",
@@ -316,7 +322,10 @@ fun NavigationHost(
     val eink = com.abhinavxt.novelforge.ui.theme.LocalEinkMode.current
     androidx.compose.animation.SharedTransitionLayout(modifier = modifier) {
         androidx.compose.runtime.CompositionLocalProvider(
-            com.abhinavxt.novelforge.ui.components.LocalSharedTransitionScope provides this@SharedTransitionLayout
+            com.abhinavxt.novelforge.ui.components.LocalSharedTransitionScope provides this@SharedTransitionLayout,
+            com.abhinavxt.novelforge.ui.components.LocalOpenUpdateErrors provides {
+                navController.navigate(Screen.UpdateErrors.route)
+            }
         ) {
             NavHost(
                 navController = navController,
@@ -426,6 +435,19 @@ fun NavigationHost(
                             },
                             onLatestClick = {
                                 navController.navigate(Screen.Feed.route)
+                            },
+                            onOpenWebView = { url, title ->
+                                navController.navigate(Screen.WebView.createRoute(url, title))
+                            }
+                        )
+                    }
+
+                    composable(Screen.UpdateErrors.route) {
+                        UpdateErrorsScreen(
+                            repository = repository,
+                            onBackClick = { navController.popBackStack() },
+                            onNovelClick = { id ->
+                                navController.navigate(Screen.Detail.createRoute(id, constructNovelUrl(id)))
                             },
                             onOpenWebView = { url, title ->
                                 navController.navigate(Screen.WebView.createRoute(url, title))

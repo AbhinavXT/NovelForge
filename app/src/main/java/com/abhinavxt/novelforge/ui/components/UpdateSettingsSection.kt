@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,9 @@ import com.abhinavxt.novelforge.data.database.CategoryEntity
 import com.abhinavxt.novelforge.worker.UPDATE_INTERVAL_HOURS
 import com.abhinavxt.novelforge.worker.UpdateCheckerWorker as W
 import com.abhinavxt.novelforge.worker.intervalLabel
+
+/** Opens the Failed updates screen; provided by the navigation host. */
+val LocalOpenUpdateErrors = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /** The "Chapter Updates" block of Settings: checking, smart update, auto-download and its limits. */
 @Composable
@@ -64,6 +68,13 @@ fun UpdateSettingsSection() {
 
     Text("Chapter Updates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(8.dp))
+
+    val openErrors = LocalOpenUpdateErrors.current
+    val failed by remember { AppDatabase.getDatabase(context).updateErrorDao().observeAll() }
+        .collectAsState(initial = emptyList())
+    if (openErrors != null && failed.isNotEmpty()) {
+        TextButton(onClick = openErrors) { Text("Failed updates (${failed.size})") }
+    }
 
     SwitchRow(
         "Check for new chapters", "Periodically check library novels for updates", enabled
