@@ -256,6 +256,7 @@ object LibraryFolder {
                         if (format != DocumentFormat.EPUB &&
                             format != DocumentFormat.TEXT &&
                             format != DocumentFormat.MARKDOWN &&
+                            format != DocumentFormat.FB2 &&
                             !isComic
                         ) continue
 
