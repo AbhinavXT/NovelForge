@@ -102,7 +102,8 @@ class EpubImporter(
             DocumentFormat.EPUB,
             DocumentFormat.TEXT,
             DocumentFormat.MARKDOWN,
-            DocumentFormat.FB2 -> hashFile(uri)
+            DocumentFormat.FB2,
+            DocumentFormat.MOBI -> hashFile(uri)
             else -> null
         }
 
@@ -155,7 +156,7 @@ class EpubImporter(
                         "(Calibre does this well) gives a much better import."
             )
             DocumentFormat.UNSUPPORTED -> return ImportResult.Error(
-                "Unsupported file type. Supported: .epub, .fb2, .txt, .md"
+                "Unsupported file type. Supported: .epub, .fb2, .mobi, .azw3, .txt, .md"
             )
             else -> Unit
         }
@@ -239,11 +240,12 @@ class EpubImporter(
             DocumentFormat.TEXT -> parseTextLike(uri, markdown = false)
             DocumentFormat.MARKDOWN -> parseTextLike(uri, markdown = true)
             DocumentFormat.FB2 -> parseFb2(uri)
+            DocumentFormat.MOBI -> parseMobi(uri)
             DocumentFormat.PDF,
             DocumentFormat.CBZ,
             DocumentFormat.COMIC_ARCHIVE,
             DocumentFormat.UNSUPPORTED ->
-                ParseResult.Failed("Unsupported file type. Supported: .epub, .fb2, .txt, .md")
+                ParseResult.Failed("Unsupported file type. Supported: .epub, .fb2, .mobi, .azw3, .txt, .md")
         }
     }
 
@@ -292,6 +294,33 @@ class EpubImporter(
     } catch (e: Exception) {
         Logger.e("EpubImporter", "FB2 parse failed", e)
         ParseResult.Failed("Import failed: ${e.message ?: "Unknown error"}")
+    }
+
+    private fun parseMobi(uri: Uri): ParseResult {
+        val fileName = DocumentFormat.displayName(context, uri)
+        var temp: java.io.File? = null
+        return try {
+            val stream = context.contentResolver.openInputStream(uri)
+                ?: return ParseResult.Failed("Could not open file.")
+            val copy = java.io.File(context.cacheDir, "mobi_import_${java.util.UUID.randomUUID()}.mobi")
+            temp = copy
+            stream.use { input -> copy.outputStream().use { input.copyTo(it) } }
+            val book = com.abhinavxt.novelforge.data.epub.mobi.MobiParser(context).parse(copy, fileName)
+            val cleaned = com.abhinavxt.novelforge.data.epub.mobi.MobiTocPage.dropGeneratedTocPage(book)
+            if (cleaned.chapters.isEmpty()) ParseResult.Failed("No readable chapters found in this book.")
+            else ParseResult.Parsed(cleaned)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: com.abhinavxt.novelforge.data.epub.mobi.MobiParseException) {
+            ParseResult.Failed(e.userMessage)
+        } catch (e: OutOfMemoryError) {
+            ParseResult.Failed("File is too large to import.")
+        } catch (e: Exception) {
+            Logger.e("EpubImporter", "MOBI parse failed", e)
+            ParseResult.Failed("Import failed: ${e.message ?: "Unknown error"}")
+        } finally {
+            temp?.delete()
+        }
     }
 
     private fun parseTextLike(uri: Uri, markdown: Boolean): ParseResult = try {

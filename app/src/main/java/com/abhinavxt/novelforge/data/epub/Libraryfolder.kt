@@ -257,6 +257,7 @@ object LibraryFolder {
                             format != DocumentFormat.TEXT &&
                             format != DocumentFormat.MARKDOWN &&
                             format != DocumentFormat.FB2 &&
+                            !LibraryFolderScan.isScannableMobi(name, format) &&
                             !isComic
                         ) continue
 

@@ -102,7 +102,7 @@ internal object EpubMarkup {
     )
 
     private val TOKEN = Regex(
-        "<!--.*?-->|<(/?)([A-Za-z][A-Za-z0-9:_.-]*)((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>",
+        "<!--.*?-->|<(/?)([A-Za-z][A-Za-z0-9:_.-]*)((?:[^>\"']++|\"[^\"]*\"|'[^']*')*+)>",
         RegexOption.DOT_MATCHES_ALL
     )
     private val ATTR = Regex("([A-Za-z_:][A-Za-z0-9_:.-]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'>]+))")

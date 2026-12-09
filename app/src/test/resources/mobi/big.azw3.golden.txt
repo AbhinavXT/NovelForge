@@ -1,0 +1,26 @@
+title=Lantern Tales
+author=Test Author
+language=en
+cover=true
+images=1
+=== 1 | The Lantern Road | The Lantern Road
+Mira walked the lantern road at dusk, counting each flame as it woke.
+She had been told the last lamp1 never burned for strangers.
+
+jump An italic word and a bold one.
+=== 2 | The Salt Gate | The Salt Gate
+length=162852 sha256=3e3540fa5ee60730f98643ee0a86521b9fd62d866c1d92dfe37bdcade77a6170
+The gate smelled of salt and old rope. Tomas leaned on it and laughed.
+Second chapter paragraph two, with enough words to count.
+Paragraph number 0 of the long chapter, filler words to pad it out a bi
+...
+r 1798 of the long chapter, filler words to pad it out a bit more and more.
+Paragraph number 1799 of the long chapter, filler words to pad it out a bit more and more.
+The very end of the long chapter.
+=== 3 | Morning Bells | Morning Bells
+Bells rang across the harbour, one after another, until the whole town was awake.
+=== 4 | Notes | null
+1. The lamplighters kept a ledger of every stranger turned away.
+toc 0 1 0 The Lantern Road
+toc 0 2 0 The Salt Gate
+toc 0 3 0 Morning Bells

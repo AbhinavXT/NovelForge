@@ -620,9 +620,11 @@ Read from your own Komga or Kavita server. In **Settings → Extensions**, the s
 
 ### Import
 
-Use the system file picker (Library → top bar → "Import a book"). Four formats are supported: `.epub`, `.fb2` (also zipped, `.fb2.zip`), `.txt`, and `.md`.
+Use the system file picker (Library → top bar → "Import a book"). Five kinds are supported: `.epub`, `.fb2` (also zipped, `.fb2.zip`), Kindle books (`.mobi`, `.azw3`, `.azw`, `.prc`), `.txt`, and `.md`.
 
 **FB2.** FictionBook files give the title, author, description and cover; each section becomes a chapter, and footnotes are gathered into a final Notes chapter. Only the cover image is kept from the file. Library folder scans pick up FB2 files too.
+
+**MOBI and AZW3.** DRM-free Kindle books import like EPUBs: cover, description, chapters from the book's own contents list, italics, pictures and footnotes. Files with DRM, KFX and Topaz files, and picture-only Kindle comics are refused with a message saying why. Library folder scans pick up `.mobi`, `.azw3`, `.azw` and `.prc` files; `.kfx` is skipped.
 
 **From Anna's Archive.** Library → + → "Search Anna's Archive", or the "Anna's Archive" chip on the Search tab (it carries over what you typed). Results are EPUBs, and can be narrowed by language and type (fiction, non-fiction, comics) or sorted by newest, oldest, largest or smallest. Tapping a result shows its details and any other editions of the same book in the results; "Add to library" downloads it in the background, so you can keep searching or leave the screen. Each result shows its download's progress, a notification follows it, and the finished notification (or the result) opens the book. The first search may show the site's "I'm not a robot" check, which you complete once; it isn't asked again until its cookies expire. Members can enter their secret key (⚙ on that screen) to skip the check and use fast downloads. Without a key, files come from LibGen by the same MD5. Every download is checked against that MD5 before import. The site changes domains often: if search stops working, set a working mirror there too. The mirror must be https; a saved http mirror falls back to the default.
 
