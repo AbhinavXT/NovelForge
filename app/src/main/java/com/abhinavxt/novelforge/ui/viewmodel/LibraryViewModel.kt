@@ -190,6 +190,9 @@ fun List<Novel>.sortedByCounts(
     else -> this
 }
 
+/** The Manage categories empty text applies only when no category exists at all. */
+fun showNoCategoriesText(categories: List<CategoryEntity>): Boolean = categories.isEmpty()
+
 /** Categories to show: hidden ones only while [revealed]. */
 fun visibleCategories(categories: List<CategoryEntity>, revealed: Boolean): List<CategoryEntity> =
     if (revealed) categories else categories.filter { !it.hidden }
@@ -229,6 +232,12 @@ class LibraryViewModel(
     private val _categories = MutableStateFlow<List<CategoryEntity>>(emptyList())
     /** Categories to show: hidden ones only while [HiddenLibrary.revealed]. */
     val categories: StateFlow<List<CategoryEntity>> = _categories.asStateFlow()
+
+    /**
+     * Categories for the Manage categories dialog. Hidden ones are listed only while the
+     * hidden library is revealed, so the lock cannot be bypassed from this dialog.
+     */
+    val manageCategories: StateFlow<List<CategoryEntity>> get() = categories
 
     private var hiddenNovelIds: Set<String> = emptySet()
     val revealed: StateFlow<Boolean> = HiddenLibrary.revealed
@@ -656,7 +665,7 @@ class LibraryViewModel(
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         // Silently ignore case-insensitive duplicates
-        if (_categories.value.any { it.name.equals(trimmed, ignoreCase = true) }) return
+        if (allCategories.any { it.name.equals(trimmed, ignoreCase = true) }) return
         viewModelScope.launch {
             repository.createCategory(trimmed)
         }

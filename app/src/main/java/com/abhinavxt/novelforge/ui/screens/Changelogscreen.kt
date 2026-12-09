@@ -174,6 +174,15 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.21.1",
+        date = "Dec 2026",
+        changes = listOf(
+            "Library: Manage categories explains that hidden categories are listed there while the hidden library is shown, instead of only saying No categories yet",
+            "Manga/comics: A remote chapter finishing on two download threads at once is now stored once",
+            "Other: More reliable release builds"
+        )
+    ),
+    VersionEntry(
         version = "v2.21.0",
         date = "Dec 2026",
         changes = listOf(

@@ -39,6 +39,16 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Robolectric downloads its android-all jars from Maven Central at
+      # test time; cache them so a flaky download cannot fail the run.
+      - name: Cache Robolectric jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-
+
       # Unit tests include BundledPluginsTest (every bundled plugin loads
       # and matches its index entry) and the plugin runtime tests.
       - name: Unit tests
