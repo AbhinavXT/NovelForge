@@ -29,6 +29,13 @@ class CatalogErrorsTest {
         )
     }
 
+    @Test fun `cloudflare message offers the webview`() {
+        val m = friendlyCatalogError(Exception("Just a moment..."))
+        assertTrue(isBrowserCheckMessage(m))
+        assertTrue(m.contains("Open the site"))
+        assertFalse(isBrowserCheckMessage("The source failed."))
+    }
+
     @Test fun `cloudflare`() {
         assertTrue(friendlyCatalogError(Exception("Just a moment...")).contains("Cloudflare"))
     }

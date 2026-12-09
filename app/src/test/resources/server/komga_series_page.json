@@ -1,0 +1,4 @@
+{"content":[
+{"id":"S1","name":"fixture-folder","metadata":{"title":"Sample Series","status":"ENDED","summary":"A synthetic story."},"booksMetadata":{"authors":[{"name":"Pat Penciller","role":"penciller"},{"name":"Wren Writer","role":"writer"}]}},
+{"id":"S2","name":"Second","metadata":{"title":"","status":"ONGOING"},"booksMetadata":{"authors":[],"summary":"Books summary."}}
+],"number":0,"last":true,"totalPages":1}

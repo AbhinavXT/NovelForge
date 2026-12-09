@@ -104,6 +104,25 @@ internal class MangaPageActionsController(
         }
     }
 
+    /** Whether the page image is on disk (a placeholder page has no file). */
+    suspend fun hasFile(page: MangaPageRef): Boolean = withContext(Dispatchers.IO) { sourceOf(page).isFile }
+
+    fun setAsCover(page: MangaPageRef) {
+        val source = sourceOf(page)
+        val id = novelId()
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    repository.setCustomCover(
+                        id, source, MangaPageActions.coverExtension(page.fileName),
+                        com.abhinavxt.novelforge.data.CustomCovers.dir(context)
+                    ) != null
+                }.getOrDefault(false)
+            }
+            toast(if (ok) "Cover updated" else "Could not complete that action")
+        }
+    }
+
     fun copy(page: MangaPageRef) {
         val source = sourceOf(page)
         val name = nameOf(page)
@@ -138,12 +157,14 @@ internal fun rememberMangaPageActions(novelId: String, title: String): MangaPage
 @Composable
 internal fun MangaPageActionsSheet(actions: MangaPageActionsController, page: MangaPageRef, onDismiss: () -> Unit) {
     val bookmarked by produceState<Boolean?>(null, page.chapterId, page.pageIndex) { value = actions.isBookmarked(page) }
+    val hasFile by produceState(false, page.fileName) { value = actions.hasFile(page) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
             Text("Page actions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).semantics { heading() })
             ActionRow("Share") { actions.share(page); onDismiss() }
             ActionRow("Save to device") { actions.save(page); onDismiss() }
             ActionRow("Copy image") { actions.copy(page); onDismiss() }
+            if (hasFile) ActionRow("Set as cover") { actions.setAsCover(page); onDismiss() }
             bookmarked?.let { marked ->
                 ActionRow(if (marked) "Remove bookmark" else "Bookmark page") { actions.toggleBookmark(page, marked); onDismiss() }
             }

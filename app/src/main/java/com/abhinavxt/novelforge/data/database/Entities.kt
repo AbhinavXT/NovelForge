@@ -96,7 +96,10 @@ data class NovelEntity(
     val contentType: String = ContentType.NOVEL,
 
     /** Manga reader mode (WEBTOON, PAGED_RTL, PAGED_LTR, SPREAD_RTL, SPREAD_LTR, legacy SPREAD); null follows the app default. NEW in v32. */
-    val readerMode: String? = null
+    val readerMode: String? = null,
+
+    /** Device path of a user-chosen cover (v34); wins over [coverUrl] for display. Not synced. */
+    val customCover: String? = null
 )
 
 /** Values of [NovelEntity.contentType]. */
@@ -147,7 +150,9 @@ data class ChapterEntity(
     val content: String? = null,
     val downloadedAt: Long? = null,
     /** Set while a remote comic chapter is only a reader cache (isDownloaded stays false); null otherwise. */
-    val readerCacheAt: Long? = null
+    val readerCacheAt: Long? = null,
+    /** When the row was first inserted (v34); null for rows that predate it. */
+    val fetchedAt: Long? = null
 )
 
 @Entity(tableName = "reading_progress")

@@ -66,6 +66,23 @@ interface NovelDao {
     @Query("UPDATE novels SET readerMode = :mode WHERE id = :novelId")
     suspend fun setReaderMode(novelId: String, mode: String?)
 
+    /** Update checker: only the source's status, so a cover or shelf change made meanwhile survives. */
+    @Query("UPDATE novels SET status = :status WHERE id = :novelId")
+    suspend fun setSourceStatus(novelId: String, status: String)
+
+    /** Update checker: only the chapter count and timestamp. */
+    @Query("UPDATE novels SET totalChapters = :total, lastUpdatedAt = :now WHERE id = :novelId")
+    suspend fun setChapterCount(novelId: String, total: Int, now: Long)
+
+    @Query("UPDATE novels SET customCover = :path WHERE id = :novelId")
+    suspend fun setCustomCover(novelId: String, path: String?)
+
+    @Query("SELECT customCover FROM novels WHERE id = :novelId")
+    suspend fun getCustomCover(novelId: String): String?
+
+    @Query("SELECT customCover FROM novels WHERE id = :novelId")
+    fun observeCustomCover(novelId: String): kotlinx.coroutines.flow.Flow<String?>
+
     @Query("UPDATE novels SET previousTotalChapters = totalChapters WHERE id = :novelId")
     suspend fun markUpdateSeen(novelId: String)
 
@@ -377,6 +394,14 @@ interface ChapterDao {
         AND id NOT IN (SELECT chapterId FROM manga_pages WHERE novelId = :novelId)
     """)
     suspend fun markComicChaptersWithoutPagesNotDownloaded(novelId: String)
+
+    /** Distinct first-seen times of a novel's chapters, newest first (smart update cadence). */
+    @Query("SELECT DISTINCT fetchedAt FROM chapters WHERE novelId = :id AND fetchedAt IS NOT NULL ORDER BY fetchedAt DESC LIMIT 12")
+    suspend fun fetchTimes(id: String): List<Long>
+
+    /** [fetchTimes] for every novel at once; the caller groups by novelId and keeps the newest few. */
+    @Query("SELECT DISTINCT novelId, fetchedAt FROM chapters WHERE fetchedAt IS NOT NULL ORDER BY fetchedAt DESC")
+    suspend fun allFetchTimes(): List<NovelFetchTime>
 
     /** Adds only the chapters that have no row yet; existing rows keep their downloaded text. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -701,6 +726,17 @@ interface BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE novelId = :novelId ORDER BY createdAt DESC")
     fun getBookmarksForNovel(novelId: String): Flow<List<BookmarkEntity>>
 
+    /** Chapters of a novel with a whole-chapter bookmark (paragraphIndex -1). */
+    @Query("SELECT chapterId FROM bookmarks WHERE novelId = :novelId AND paragraphIndex = -1")
+    fun chapterBookmarkIds(novelId: String): Flow<List<String>>
+
+    /** Chapters of a novel with any bookmark. */
+    @Query("SELECT DISTINCT chapterId FROM bookmarks WHERE novelId = :novelId")
+    fun bookmarkedChapterIds(novelId: String): Flow<List<String>>
+
+    @Query("DELETE FROM bookmarks WHERE chapterId IN (:chapterIds) AND paragraphIndex = -1")
+    suspend fun deleteChapterBookmarks(chapterIds: List<String>)
+
     @Query("SELECT EXISTS(SELECT 1 FROM bookmarks WHERE chapterId = :chapterId)")
     suspend fun hasBookmarks(chapterId: String): Boolean
 
@@ -964,6 +1000,12 @@ interface CategoryDao {
 
     @Query("DELETE FROM novel_categories WHERE novelId = :novelId AND categoryId = :categoryId")
     suspend fun deleteCrossRef(novelId: String, categoryId: Long)
+
+    @Query("SELECT * FROM categories")
+    suspend fun getAllCategoriesOnce(): List<CategoryEntity>
+
+    @Query("SELECT * FROM novel_categories")
+    suspend fun getAllCrossRefsOnce(): List<NovelCategoryCrossRef>
 
     @Query("DELETE FROM novel_categories WHERE novelId = :novelId")
     suspend fun clearNovelCategories(novelId: String)
@@ -1253,5 +1295,7 @@ interface MangaPageDao {
     @Query("DELETE FROM manga_pages WHERE novelId = :novelId")
     suspend fun deleteForNovel(novelId: String)
 }
+
+data class NovelFetchTime(val novelId: String, val fetchedAt: Long)
 
 data class RemoteCoverRow(val source: String, val coverUrl: String?)

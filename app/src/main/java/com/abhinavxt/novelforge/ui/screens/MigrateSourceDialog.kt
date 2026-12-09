@@ -54,11 +54,13 @@ import com.abhinavxt.novelforge.ui.viewmodel.MigrationViewModel
 fun MigrateSourceDialog(
     novel: Novel,
     repository: NovelRepository,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Duplicate flow: the title to move onto, already loaded; skips the search. */
+    initialTarget: Novel? = null
 ) {
     val vm: MigrationViewModel = viewModel(
-        key = "migrate-${novel.id}",
-        factory = MigrationViewModel.Factory(repository, novel.id, novel.title)
+        key = "migrate-${novel.id}-${initialTarget?.id.orEmpty()}",
+        factory = MigrationViewModel.Factory(repository, novel.id, novel.title, initialTarget, initialTarget?.source.orEmpty())
     )
     val state by vm.state.collectAsState()
     var query by rememberSaveable { mutableStateOf(novel.title) }

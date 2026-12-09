@@ -23,9 +23,13 @@ interface SecretStore {
  * AES-256-GCM with a key held in the Android Keystore. Ciphertext and IV are stored
  * Base64 in the `sync` preferences file, which is excluded from backups.
  */
-class KeystoreSecretStore(context: Context) : SecretStore {
+class KeystoreSecretStore(
+    context: Context,
+    prefsName: String = "sync",
+    private val alias: String = "novelforge_sync_secret_v1",
+) : SecretStore {
 
-    private val prefs = context.applicationContext.getSharedPreferences("sync", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
     @Synchronized
     override fun put(name: String, value: String?) {
@@ -58,11 +62,11 @@ class KeystoreSecretStore(context: Context) : SecretStore {
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(
             KeyGenParameterSpec.Builder(
-                ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
@@ -73,7 +77,6 @@ class KeystoreSecretStore(context: Context) : SecretStore {
     }
 
     private companion object {
-        const val ALIAS = "novelforge_sync_secret_v1"
         const val TRANSFORM = "AES/GCM/NoPadding"
         const val PREFIX = "secret_"
     }

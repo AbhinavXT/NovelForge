@@ -53,6 +53,7 @@ import com.abhinavxt.novelforge.ui.theme.LocalEinkMode
 import com.abhinavxt.novelforge.util.CoverAccent
 import com.abhinavxt.novelforge.util.CoverPalette
 import com.abhinavxt.novelforge.util.NetworkMonitor
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +69,8 @@ fun NovelDetailScreen(
     onBackClick: () -> Unit,
     onChapterClick: (chapterId: String, chapterUrl: String) -> Unit,
     onCodexClick: () -> Unit = {},
+    onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
+    onOpenNovel: (novelId: String, novelUrl: String) -> Unit = { _, _ -> },
     onOpenChapterAt: (chapterId: String, chapterUrl: String, page: Int) -> Unit = { id, url, _ -> onChapterClick(id, url) },
     viewModel: NovelDetailViewModel = viewModel(
         factory = NovelDetailViewModel.provideFactory(
@@ -130,6 +133,98 @@ fun NovelDetailScreen(
         viewModel.reimportMessages.collect {
             android.widget.Toast.makeText(screenContext, it, android.widget.Toast.LENGTH_LONG).show()
         }
+    }
+
+    // Custom cover (Change / Reset in the menu, or Set as cover in the manga reader). Observed live because
+    // the view model's novel comes from the source, which knows nothing of the user's own cover.
+    val customCover by remember(novelId) { repository.observeCustomCover(novelId) }.collectAsState(initial = null)
+    val hasCustomCover = !customCover.isNullOrBlank()
+    val coverScope = rememberCoroutineScope()
+    val coverLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) coverScope.launch {
+            fun toast(msg: String) = android.widget.Toast.makeText(screenContext, msg, android.widget.Toast.LENGTH_SHORT).show()
+            val ext = CoverImage.extensionFor(screenContext.contentResolver.getType(uri))
+            if (ext == null) {
+                toast("Pick a JPEG, PNG, WebP or GIF image")
+                return@launch
+            }
+            try {
+                val path = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val size = screenContext.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                    if (CoverImage.tooLarge(size)) return@withContext "too_large"
+                    screenContext.contentResolver.openInputStream(uri)?.use {
+                        repository.setCustomCover(novelId, it, ext, com.abhinavxt.novelforge.data.CustomCovers.dir(screenContext))
+                    }
+                }
+                when (path) {
+                    "too_large" -> toast("That image is too large (max 15 MB)")
+                    null -> toast("Could not set that cover")
+                    else -> Unit
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast("Could not set that cover")
+            }
+        }
+    }
+
+    // Adding from a source when a similar title is already in the library: ask first.
+    val libraryNovels by remember { repository.getLibraryNovels() }.collectAsState(initial = emptyList())
+    var duplicatesToConfirm by remember { mutableStateOf<List<com.abhinavxt.novelforge.data.model.Novel>?>(null) }
+    var moveOnto by remember { mutableStateOf<Pair<com.abhinavxt.novelforge.data.model.Novel, com.abhinavxt.novelforge.data.model.Novel>?>(null) }
+    duplicatesToConfirm?.let { dups ->
+        val candidate = (uiState as? NovelDetailUiState.Success)?.novel
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { duplicatesToConfirm = null },
+            title = { Text("Already in your library") },
+            text = {
+                Column {
+                    dups.forEach { d ->
+                        var chapter by remember(d.id) { mutableStateOf<Int?>(null) }
+                        LaunchedEffect(d.id) { chapter = repository.getReadingProgress(d.id)?.currentChapterNumber }
+                        Text(
+                            listOfNotNull(d.title, d.source.ifBlank { null }, chapter?.let { "Chapter $it" }).joinToString(" · "),
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.foundation.layout.FlowRow {
+                    androidx.compose.material3.TextButton(onClick = {
+                        duplicatesToConfirm = null
+                        viewModel.toggleLibrary()
+                    }) { Text("Add anyway") }
+                    val first = dups.first()
+                    androidx.compose.material3.TextButton(onClick = {
+                        duplicatesToConfirm = null
+                        onOpenNovel(first.id, com.abhinavxt.novelforge.data.source.SourceManager.constructNovelUrl(first.id))
+                    }) { Text("Open it") }
+                    // Moving needs a source to move from: a local import cannot be moved.
+                    val movable = dups.firstOrNull { !it.id.startsWith("local_") }
+                    if (movable != null && candidate != null) {
+                        androidx.compose.material3.TextButton(onClick = {
+                            duplicatesToConfirm = null
+                            moveOnto = movable to candidate
+                        }) { Text("Move it here") }
+                    }
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { duplicatesToConfirm = null }) { Text("Cancel") }
+            }
+        )
+    }
+    moveOnto?.let { (existing, target) ->
+        MigrateSourceDialog(
+            novel = existing,
+            repository = repository,
+            initialTarget = target,
+            onDismiss = { moveOnto = null }
+        )
     }
 
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication
@@ -351,7 +446,15 @@ fun NovelDetailScreen(
                 // an imported comic still gets the CBZ export.
                 val isLocalBook = (uiState as? NovelDetailUiState.Success)?.isLocalNovel == true
                 val showCbzExport = isComic && cbzEligible > 0
-                if ((uiState as? NovelDetailUiState.Success)?.isLocalNovel == false || (isLocalBook && showCbzExport)) {
+                val detailState = uiState as? NovelDetailUiState.Success
+                val isServerBook = com.abhinavxt.novelforge.data.source.SourceManager.getSourceFromNovelId(novelId) is
+                    com.abhinavxt.novelforge.data.server.ServerSource
+                val webViewUrl = if (detailState != null && !isLocalBook && !isServerBook) {
+                    com.abhinavxt.novelforge.data.source.SourceManager.constructNovelUrl(novelId)
+                        .takeIf { com.abhinavxt.novelforge.data.source.net.WebCookies.isHttps(it) }
+                } else null
+                val canChangeCover = detailState?.isInLibrary == true
+                if (detailState != null && (!isLocalBook || showCbzExport || canChangeCover)) {
                     var menuOpen by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
@@ -380,6 +483,29 @@ fun NovelDetailScreen(
                                         if (ids.isEmpty()) snackbarHostState.showSnackbar("No read chapters to delete")
                                         else deleteReadIds = ids
                                     }
+                                }
+                            )
+                            if (canChangeCover) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Change cover") },
+                                onClick = {
+                                    menuOpen = false
+                                    coverLauncher.launch(arrayOf("image/*"))
+                                }
+                            )
+                            if (canChangeCover && hasCustomCover) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Reset cover") },
+                                onClick = {
+                                    menuOpen = false
+                                    coverScope.launch {
+                                        repository.clearCustomCover(novelId)
+                                    }
+                                }
+                            )
+                            if (webViewUrl != null) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Open in WebView") },
+                                onClick = {
+                                    menuOpen = false
+                                    onOpenWebView(webViewUrl, detailState!!.novel.title)
                                 }
                             )
                             if (showCbzExport) androidx.compose.material3.DropdownMenuItem(
@@ -472,9 +598,11 @@ fun NovelDetailScreen(
 
                 is NovelDetailUiState.Success -> {
                     NovelDetailContent(
-                        novel = remember(state.novel, pendingDeletes) {
-                            if (pendingDeletes.isEmpty()) state.novel else state.novel.copy(
-                                chapters = state.novel.chapters.map { if (it.id in pendingDeletes) it.copy(isDownloaded = false) else it }
+                        viewModel = viewModel,
+                        novel = remember(state.novel, pendingDeletes, customCover) {
+                            val shown = customCover?.takeIf { it.isNotBlank() }?.let { state.novel.copy(coverUrl = it) } ?: state.novel
+                            if (pendingDeletes.isEmpty()) shown else shown.copy(
+                                chapters = shown.chapters.map { if (it.id in pendingDeletes) it.copy(isDownloaded = false) else it }
                             )
                         },
                         isInLibrary = state.isInLibrary,
@@ -508,7 +636,11 @@ fun NovelDetailScreen(
                         onMarkUpdateSeen = { viewModel.markUpdateSeen() },
                         onDeleteHighlight = { id -> viewModel.deleteHighlight(id) },
                         onUpdateHighlightNote = { id, note -> viewModel.updateHighlightNote(id, note) },
-                        onToggleLibrary = { viewModel.toggleLibrary() },
+                        onToggleLibrary = {
+                            val dups = if (state.isInLibrary) emptyList()
+                            else com.abhinavxt.novelforge.data.findDuplicates(state.novel, libraryNovels)
+                            if (dups.isEmpty()) viewModel.toggleLibrary() else duplicatesToConfirm = dups
+                        },
                         onChapterClick = { id, url -> viewModel.chapterOpened(id); scope.launch { viewModel.prepareForRead(); onChapterClick(id, url) } },
                         onDownloadChapter = { chapter -> viewModel.downloadChapter(chapter) },
                         onDeleteChapterDownload = { chapter -> viewModel.deleteChapterDownload(chapter) },
@@ -535,11 +667,9 @@ fun NovelDetailScreen(
                         onBookmarkClick = { bookmark ->
                             // Navigate to the bookmarked chapter using the stored URL
                             viewModel.chapterOpened(bookmark.chapterId)
-                            if (state.novel.contentType == "MANGA") {
-                                onOpenChapterAt(bookmark.chapterId, bookmark.chapterUrl, bookmark.paragraphIndex)
-                            } else {
-                                onChapterClick(bookmark.chapterId, bookmark.chapterUrl)
-                            }
+                            // Whole-chapter bookmarks store -1; the reader treats -1 as "no target" and resumes
+                            // the saved position, so open those at the start explicitly.
+                            onOpenChapterAt(bookmark.chapterId, bookmark.chapterUrl, maxOf(0, bookmark.paragraphIndex))
                         },
                         onShowModelDownload = { showModelDownloadDialog = true },
                         currentReadingChapterId = currentReadingChapterId,

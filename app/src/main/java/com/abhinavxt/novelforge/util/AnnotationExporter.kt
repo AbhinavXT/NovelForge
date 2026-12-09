@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.util
 
+import com.abhinavxt.novelforge.data.CHAPTER_BOOKMARK
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
@@ -37,7 +38,7 @@ object AnnotationExporter {
         try {
             val highlights = repository.getHighlightsForNovelOnce(novelId)
             val bookmarks = repository.getBookmarksForNovelOnce(novelId)
-                .filter { !it.note.isNullOrBlank() }
+                .filter { !it.note.isNullOrBlank() || it.paragraphIndex == CHAPTER_BOOKMARK }
 
             if (highlights.isEmpty() && bookmarks.isEmpty()) {
                 return@withContext ExportResult.Empty
@@ -125,10 +126,16 @@ object AnnotationExporter {
                     sb.appendLine("### ${chapterBookmarks.first().chapterTitle}")
                     sb.appendLine()
                     chapterBookmarks.forEach { b ->
-                        val snippet = b.textSnippet.trim()
-                        sb.appendLine(quote(snippet.take(160) + if (snippet.length > 160) "…" else ""))
-                        sb.appendLine(">")
-                        sb.appendLine(quote("**Note:** ${b.note!!.trim()}"))
+                        if (b.paragraphIndex == CHAPTER_BOOKMARK) {
+                            sb.appendLine(quote("Bookmarked chapter"))
+                        } else {
+                            val snippet = b.textSnippet.trim()
+                            sb.appendLine(quote(snippet.take(160) + if (snippet.length > 160) "…" else ""))
+                        }
+                        if (!b.note.isNullOrBlank()) {
+                            sb.appendLine(">")
+                            sb.appendLine(quote("**Note:** ${b.note.trim()}"))
+                        }
                         sb.appendLine()
                     }
                 }

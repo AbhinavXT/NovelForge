@@ -197,6 +197,12 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.MenuBook
     )
 
+    object ForeignImport : Screen(
+        route = "foreign_import",
+        title = "Import from another app",
+        icon = Icons.Default.MenuBook
+    )
+
     object Guide : Screen(
         route = "guide",
         title = "Guide",
@@ -234,6 +240,16 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         title = "Book catalogs",
         icon = Icons.Default.MenuBook
     )
+
+    object WebView : Screen(
+        route = "webview?url={url}&title={title}",
+        title = "Browser",
+        icon = Icons.Default.MenuBook
+    ) {
+        /** Opens [url] (https only) in the in-app browser; [title] shows until the page names itself. */
+        fun createRoute(url: String, title: String = ""): String =
+            "webview?url=${Uri.encode(url)}&title=${Uri.encode(title)}"
+    }
 
     object Browse : Screen(
         route = "browse",
@@ -393,6 +409,9 @@ fun NavigationHost(
                             },
                             onCatalogsClick = {
                                 navController.navigate(Screen.Opds.route)
+                            },
+                            onOpenWebView = { url, title ->
+                                navController.navigate(Screen.WebView.createRoute(url, title))
                             }
                         )
                     }
@@ -406,6 +425,9 @@ fun NavigationHost(
                                 navController.navigate(
                                     Screen.Detail.createRoute(novelPreview.id, url)
                                 )
+                            },
+                            onOpenWebView = { url, title ->
+                                navController.navigate(Screen.WebView.createRoute(url, title))
                             }
                         )
                     }
@@ -555,6 +577,9 @@ fun NavigationHost(
                         onNavigateToDownloads = {
                             navController.navigate(Screen.Downloads.route)
                         },
+                        onNavigateToForeignImport = {
+                            navController.navigate(Screen.ForeignImport.route)
+                        },
                         updateChecker = updateChecker,
                     )
                 }
@@ -577,6 +602,10 @@ fun NavigationHost(
 
                 composable(Screen.Guide.route) {
                     GuideScreen(onBackClick = { navController.popBackStack() })
+                }
+
+                composable(Screen.ForeignImport.route) {
+                    ForeignImportScreen(onBackClick = { navController.popBackStack() })
                 }
 
                 composable(Screen.Changelog.route) {
@@ -634,6 +663,23 @@ fun NavigationHost(
                     SourceSettingsScreen(
                         // Navigation already percent-decodes path arguments (matching Uri.encode above).
                         sourceId = backStackEntry.arguments?.getString("sourceId").orEmpty(),
+                        onBackClick = { navController.popBackStack() },
+                        onOpenWebView = { url, title ->
+                            navController.navigate(Screen.WebView.createRoute(url, title))
+                        }
+                    )
+                }
+
+                composable(
+                    route = Screen.WebView.route,
+                    arguments = listOf(
+                        navArgument("url") { type = NavType.StringType; defaultValue = "" },
+                        navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                    )
+                ) { backStackEntry ->
+                    com.abhinavxt.novelforge.ui.screens.WebViewScreen(
+                        url = backStackEntry.arguments?.getString("url").orEmpty(),
+                        title = backStackEntry.arguments?.getString("title").orEmpty(),
                         onBackClick = { navController.popBackStack() }
                     )
                 }
@@ -682,6 +728,12 @@ fun NavigationHost(
                                         targetParagraph = page
                                     )
                                 )
+                            },
+                            onOpenWebView = { url, title ->
+                                navController.navigate(Screen.WebView.createRoute(url, title))
+                            },
+                            onOpenNovel = { id, url ->
+                                navController.navigate(Screen.Detail.createRoute(id, url))
                             },
                             onCodexClick = {
                                 navController.navigate(Screen.Codex.createRoute(novelId))

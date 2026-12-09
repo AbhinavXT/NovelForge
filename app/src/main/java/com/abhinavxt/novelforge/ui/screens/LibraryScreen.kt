@@ -1,6 +1,8 @@
 package com.abhinavxt.novelforge.ui.screens
 
 import com.abhinavxt.novelforge.data.source.SourceManager
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.RadioButton
@@ -162,6 +164,13 @@ fun LibraryScreen(
     val selectedCategoryId by viewModel.selectedCategoryId.collectAsState()
     val novelCategoryMap by viewModel.novelCategoryMap.collectAsState()
     val archivedIds by viewModel.archivedIds.collectAsState()
+    val selection by viewModel.selection.collectAsState()
+    val selecting = selection.isNotEmpty()
+    var bulkCategories by remember { mutableStateOf(false) }
+    var bulkStatus by remember { mutableStateOf(false) }
+    var bulkConfirm by remember { mutableStateOf<BulkConfirm?>(null) }
+    // Back leaves selection mode first, before leaving the screen.
+    androidx.activity.compose.BackHandler(enabled = selecting) { viewModel.clearSelection() }
 
     // ── Screen-level dialog state (Phase 6) ──────────────────────
     // Long-pressing a novel (list or grid) opens the options dialog;
@@ -306,6 +315,79 @@ fun LibraryScreen(
                 removeNovel = novel
             },
             onDismiss = { optionsNovel = null }
+        )
+    }
+
+    if (bulkCategories && selecting) {
+        val initial = remember(selection, novelCategoryMap) {
+            com.abhinavxt.novelforge.ui.viewmodel.categoryDialogState(selection, novelCategoryMap)
+        }
+        BulkCategoryDialog(
+            categories = categories,
+            initial = initial,
+            onSave = { final ->
+                val (add, remove) = com.abhinavxt.novelforge.ui.viewmodel.categoryChanges(initial, final)
+                viewModel.applyCategoryChanges(add, remove)
+                bulkCategories = false
+            },
+            onManageCategories = {
+                bulkCategories = false
+                showManageCategories = true
+            },
+            onDismiss = { bulkCategories = false }
+        )
+    }
+
+    if (bulkStatus && selecting) {
+        ReadingStatusDialog(
+            current = null,
+            onPick = {
+                viewModel.setSelectedStatus(it)
+                bulkStatus = false
+            },
+            onDismiss = { bulkStatus = false }
+        )
+    }
+
+    bulkConfirm?.let { action ->
+        val n = selection.size
+        val titles = if (n == 1) "1 title" else "$n titles"
+        AlertDialog(
+            onDismissRequest = { bulkConfirm = null },
+            title = {
+                Text(
+                    when (action) {
+                        BulkConfirm.MARK_READ -> "Mark $titles read?"
+                        BulkConfirm.MARK_UNREAD -> "Mark $titles unread?"
+                        BulkConfirm.REMOVE -> "Remove $titles from library?"
+                    }
+                )
+            },
+            text = {
+                Text(
+                    when (action) {
+                        BulkConfirm.MARK_READ ->
+                            "The reading position moves to the last chapter and the status becomes Completed. Nothing is deleted."
+                        BulkConfirm.MARK_UNREAD ->
+                            "The reading position moves back to the first chapter. Nothing is deleted."
+                        BulkConfirm.REMOVE ->
+                            "Their chapters, downloads, highlights and progress are removed from this device."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        when (action) {
+                            BulkConfirm.MARK_READ -> viewModel.markSelectedRead(true)
+                            BulkConfirm.MARK_UNREAD -> viewModel.markSelectedRead(false)
+                            BulkConfirm.REMOVE -> viewModel.removeSelectedFromLibrary()
+                        }
+                        bulkConfirm = null
+                    }
+                ) { Text(if (action == BulkConfirm.REMOVE) "Remove" else "Confirm") }
+            },
+            dismissButton = { TextButton(onClick = { bulkConfirm = null }) { Text("Cancel") } }
         )
     }
 
@@ -629,7 +711,23 @@ fun LibraryScreen(
                 ) {
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    Row(
+                    if (selecting) {
+                        com.abhinavxt.novelforge.ui.components.LibrarySelectionBar(
+                            count = selection.size,
+                            onClear = { viewModel.clearSelection() },
+                            onSelectAll = { viewModel.selectAll() },
+                            onInvert = { viewModel.invertSelection() },
+                            onCategories = { bulkCategories = true },
+                            onStatus = { bulkStatus = true },
+                            onMarkRead = { bulkConfirm = BulkConfirm.MARK_READ },
+                            onMarkUnread = { bulkConfirm = BulkConfirm.MARK_UNREAD },
+                            onDownload = { viewModel.downloadSelectedUnread() },
+                            onRemove = { bulkConfirm = BulkConfirm.REMOVE },
+                            onOptions = if (selection.size == 1) {
+                                { optionsNovel = novels.firstOrNull { it.id == selection.first() } }
+                            } else null
+                        )
+                    } else Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -943,7 +1041,7 @@ fun LibraryScreen(
                                     EmptyFilterState(
                                         icon = Icons.Default.MenuBook,
                                         title = "Nothing marked ${currentFilter.displayName.lowercase()}",
-                                        subtitle = "Long-press a novel and choose Set status"
+                                        subtitle = "Long-press a novel, then choose Set status"
                                     )
                                 }
                             }
@@ -972,11 +1070,14 @@ fun LibraryScreen(
                                     isArchived = novel.id in archivedIds,
                                     unreadCount = if (showUnread) unreadFor(bookCounts[novel.id], readingStatuses[novel.id]) else 0,
                                     downloadedCount = if (showDownloaded) bookCounts[novel.id]?.downloaded ?: 0 else 0,
+                                    selected = novel.id in selection,
                                     onClick = {
-                                        viewModel.clearUpdateBadge(novel.id)
-                                        onNovelClick(novel.id)
+                                        if (selecting) viewModel.toggleSelected(novel.id) else {
+                                            viewModel.clearUpdateBadge(novel.id)
+                                            onNovelClick(novel.id)
+                                        }
                                     },
-                                    onLongPress = { optionsNovel = novel }
+                                    onLongPress = { viewModel.toggleSelected(novel.id) }
                                 )
                             }
 
@@ -1002,11 +1103,14 @@ fun LibraryScreen(
                                     isArchived = novel.id in archivedIds,
                                     unreadCount = if (showUnread) unreadFor(bookCounts[novel.id], readingStatuses[novel.id]) else 0,
                                     downloadedCount = if (showDownloaded) bookCounts[novel.id]?.downloaded ?: 0 else 0,
+                                    selected = novel.id in selection,
                                     onClick = {
-                                        viewModel.clearUpdateBadge(novel.id)
-                                        onNovelClick(novel.id)
+                                        if (selecting) viewModel.toggleSelected(novel.id) else {
+                                            viewModel.clearUpdateBadge(novel.id)
+                                            onNovelClick(novel.id)
+                                        }
                                     },
-                                    onLongPress = { optionsNovel = novel },
+                                    onLongPress = { viewModel.toggleSelected(novel.id) },
                                     onRemove = { removeNovel = novel }
                                 )
                             }
@@ -1151,14 +1255,17 @@ private fun LibraryGridItem(
     isArchived: Boolean = false,
     unreadCount: Int = 0,
     downloadedCount: Int = 0,
+    selected: Boolean = false,
     onClick: () -> Unit,
     onLongPress: () -> Unit
 ) {
     Column(
-        modifier = Modifier.combinedClickable(
-            onClick = onClick,
-            onLongClick = onLongPress
-        ),
+        modifier = Modifier
+            .selectionHighlight(selected)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongPress
+            ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // The cover fills the cell so the chosen size actually changes how
@@ -1237,6 +1344,7 @@ private fun LibraryNovelItem(
     isArchived: Boolean = false,
     unreadCount: Int = 0,
     downloadedCount: Int = 0,
+    selected: Boolean = false,
     onClick: () -> Unit,
     onLongPress: () -> Unit = {},
     onRemove: () -> Unit
@@ -1255,6 +1363,7 @@ private fun LibraryNovelItem(
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .selectionHighlight(selected)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongPress
@@ -1462,6 +1571,73 @@ private fun ArchivedBadge(modifier: Modifier = Modifier) {
 /**
  * Long-press options for a novel: edit categories or remove.
  */
+private enum class BulkConfirm { MARK_READ, MARK_UNREAD, REMOVE }
+
+/** Tint plus a TalkBack "selected" state, so selection is not conveyed by colour alone. */
+@Composable
+private fun Modifier.selectionHighlight(selected: Boolean): Modifier =
+    this
+        .semantics { this.selected = selected }
+        .then(
+            if (selected) Modifier.background(
+                MaterialTheme.colorScheme.secondaryContainer,
+                MaterialTheme.shapes.small
+            ) else Modifier
+        )
+
+/** Tri-state category picker for the selection: a box left at "some" keeps each title's own links. */
+@Composable
+private fun BulkCategoryDialog(
+    categories: List<CategoryEntity>,
+    initial: Map<Long, com.abhinavxt.novelforge.ui.viewmodel.TriState>,
+    onSave: (Map<Long, com.abhinavxt.novelforge.ui.viewmodel.TriState>) -> Unit,
+    onManageCategories: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var state by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Set categories") },
+        text = {
+            Column {
+                if (categories.isEmpty()) {
+                    Text(
+                        text = "No categories yet. Create one first.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                } else {
+                    categories.forEach { category ->
+                        val tri = state[category.id] ?: com.abhinavxt.novelforge.ui.viewmodel.TriState.NONE
+                        val next = {
+                            state = state + (category.id to com.abhinavxt.novelforge.ui.viewmodel.cycleTriState(tri))
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { next() },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            androidx.compose.material3.TriStateCheckbox(
+                                state = when (tri) {
+                                    com.abhinavxt.novelforge.ui.viewmodel.TriState.ALL -> androidx.compose.ui.state.ToggleableState.On
+                                    com.abhinavxt.novelforge.ui.viewmodel.TriState.SOME -> androidx.compose.ui.state.ToggleableState.Indeterminate
+                                    else -> androidx.compose.ui.state.ToggleableState.Off
+                                },
+                                onClick = { next() }
+                            )
+                            Text(text = category.name, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+                TextButton(onClick = onManageCategories) { Text("Manage categories…") }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(state) }, enabled = categories.isNotEmpty()) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
 @Composable
 private fun NovelOptionsDialog(
     novel: Novel,

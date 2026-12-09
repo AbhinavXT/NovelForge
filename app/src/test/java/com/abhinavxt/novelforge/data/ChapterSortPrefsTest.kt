@@ -18,6 +18,18 @@ class ChapterSortPrefsTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
 
     @Test
+    fun filtersRoundTripPerBookAndClear() {
+        val prefs = ChapterSortPrefs(context)
+        assertFalse(prefs.filters("fb").isActive)
+        prefs.setFilters("fa", ChapterFilters(unread = true, bookmarked = true))
+        val reopened = ChapterSortPrefs(context)
+        assertEquals(ChapterFilters(unread = true, bookmarked = true), reopened.filters("fa"))
+        assertFalse(reopened.filters("fb").isActive)
+        reopened.setFilters("fa", ChapterFilters())
+        assertFalse(ChapterSortPrefs(context).filters("fa").isActive)
+    }
+
+    @Test
     fun defaultsToAscending() {
         assertFalse(ChapterSortPrefs(context).isDescending("book"))
     }
@@ -65,7 +77,7 @@ class ChapterSortPrefsTest {
             com.abhinavxt.novelforge.data.model.Chapter("b", 2, "Ch. 1 [B]", "u", false)
         )
         val rows = com.abhinavxt.novelforge.ui.screens.buildChapterRows(
-            list, false, false, "", emptySet(), GroupPrefs(preferred = listOf("B"), dedupe = true)
+            list, false, ChapterFilters(), "", emptySet(), GroupPrefs(preferred = listOf("B"), dedupe = true)
         )
         assertEquals(listOf("b"), rows.map { it.chapter.id })
     }

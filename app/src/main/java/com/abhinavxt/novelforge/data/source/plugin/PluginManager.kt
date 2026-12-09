@@ -267,7 +267,10 @@ object PluginManager {
 
     /** The client behind fetch(), also used for manga page images: same retries, timeouts and Cloudflare handling. */
     internal val imageClient: okhttp3.OkHttpClient by lazy {
-        SourceHttp.client.newBuilder().addInterceptor(CloudflareInterceptor()).build()
+        SourceHttp.client.newBuilder()
+            // Page images carry server auth headers; never let them follow a redirect off the server origin.
+            .addNetworkInterceptor(com.abhinavxt.novelforge.data.server.ServerRedirectGuard.interceptor())
+            .addInterceptor(CloudflareInterceptor()).build()
     }
 
     /** Tests only: replaces the transport behind every plugin's fetch(). */

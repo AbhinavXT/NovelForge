@@ -203,6 +203,7 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         // Register installed JS source plugins. Reads one small JSON file;
         // the scripts themselves compile on first use.
         com.abhinavxt.novelforge.data.source.plugin.PluginManager.init(this)
+        com.abhinavxt.novelforge.data.server.ServerManager.init(this)
         com.abhinavxt.novelforge.data.Onboarding.init(this)
 
         // Chapters the manga reader fetched are temporary; drop the ones a previous run left behind.
@@ -336,9 +337,14 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
      */
     override fun newImageLoader(): ImageLoader {
         val client = OkHttpClient.Builder()
+            // Runs on every hop, redirects included: no server credentials to a host that is not a server.
+            .addNetworkInterceptor(com.abhinavxt.novelforge.data.server.ServerRedirectGuard.interceptor())
             .addInterceptor { chain ->
                 val request = chain.request()
-                val pluginHeaders = com.abhinavxt.novelforge.data.source.plugin.PluginCoverHeaders
+                // Komga/Kavita covers: auth only for the configured server's own origin.
+                val serverHeaders = com.abhinavxt.novelforge.data.server.ServerAuthHeaders
+                    .forUrl(request.url.toString())
+                val pluginHeaders = serverHeaders ?: com.abhinavxt.novelforge.data.source.plugin.PluginCoverHeaders
                     .headersFor(request.url.toString())
                 if (pluginHeaders != null) {
                     chain.proceed(

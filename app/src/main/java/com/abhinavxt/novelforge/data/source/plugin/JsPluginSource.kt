@@ -50,7 +50,7 @@ class JsPluginSource(
     private val http: PluginHttp,
     /** Where this source's settings live (see [sharedPreferencesStore]); null means no settings. */
     private val prefStore: PluginPrefStore? = null,
-) : BrowseSource, PageSource {
+) : BrowseSource, PageSource, com.abhinavxt.novelforge.data.source.NovelIdCodec {
 
     override val id: String = plugin.sourceId
     override val name: String =
@@ -177,7 +177,7 @@ class JsPluginSource(
     fun novelIdFromUrl(novelUrl: String): String =
         id + "_" + Base64.encodeToString(novelUrl.toByteArray(Charsets.UTF_8), b64Flags)
 
-    fun novelUrlFromId(novelId: String): String = runCatching {
+    override fun novelUrlFromId(novelId: String): String = runCatching {
         String(Base64.decode(novelId.removePrefix("${id}_"), b64Flags), Charsets.UTF_8)
     }.getOrDefault("")
 

@@ -117,6 +117,7 @@ fun SettingsScreen(
     onNavigateToGuide: () -> Unit = {},
     onNavigateToPlugins: () -> Unit = {},
     onNavigateToDownloads: () -> Unit = {},
+    onNavigateToForeignImport: () -> Unit = {},
     updateChecker: UpdateChecker,
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.Factory(backupManager, themePreferences)
@@ -567,88 +568,7 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // ── Automatic backups (Phase 7) ──────────────────────
-            // UI state mirrors AutoBackupWorker's prefs; the worker
-            // companion owns persistence AND (re)scheduling.
-            var autoBackupEnabled by remember {
-                mutableStateOf(AutoBackupWorker.isEnabled(context))
-            }
-            var autoBackupFolder by remember {
-                mutableStateOf(AutoBackupWorker.getFolderUri(context))
-            }
-            val folderPickerLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.OpenDocumentTree()
-            ) { uri ->
-                if (uri != null) {
-                    // Persist access across reboots — without this the
-                    // worker loses the folder after the device restarts
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                    )
-                    AutoBackupWorker.setFolderUri(context, uri.toString())
-                    autoBackupFolder = uri.toString()
-                }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                )
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Automatic daily backups",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = if (autoBackupFolder != null) {
-                                    val last = AutoBackupWorker.getLastBackupTime(context)
-                                    if (last > 0L) {
-                                        "Keeps the 5 newest · last: " +
-                                                android.text.format.DateUtils.getRelativeTimeSpanString(last)
-                                    } else {
-                                        "Keeps the 5 newest backups"
-                                    }
-                                } else {
-                                    "Choose a folder to enable"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = autoBackupEnabled,
-                            onCheckedChange = { checked ->
-                                if (checked && autoBackupFolder == null) {
-                                    // Need a destination first
-                                    folderPickerLauncher.launch(null)
-                                } else {
-                                    AutoBackupWorker.setEnabled(context, checked)
-                                    autoBackupEnabled = checked
-                                }
-                            }
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    TextButton(onClick = { folderPickerLauncher.launch(null) }) {
-                        Text(
-                            text = if (autoBackupFolder == null) "Choose backup folder"
-                            else "Change backup folder"
-                        )
-                    }
-                }
-            }
+            com.abhinavxt.novelforge.ui.components.AutoBackupSection()
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -745,6 +665,15 @@ fun SettingsScreen(
                         Text("Restore")
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = onNavigateToForeignImport,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Import from another app")
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -898,178 +827,8 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             // ── Updates Section ──────────────────────────────────
-            Text(
-                text = "Chapter Updates",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
             val context = androidx.compose.ui.platform.LocalContext.current
-            val updatePrefs = remember {
-                context.getSharedPreferences(
-                    com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREFS_NAME,
-                    android.content.Context.MODE_PRIVATE
-                )
-            }
-            var updateCheckerEnabled by remember {
-                mutableStateOf(
-                    updatePrefs.getBoolean(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_ENABLED, false)
-                )
-            }
-            var autoDownloadEnabled by remember {
-                mutableStateOf(
-                    updatePrefs.getBoolean(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_AUTO_DOWNLOAD, false)
-                )
-            }
-            var skipCompleted by remember {
-                mutableStateOf(
-                    updatePrefs.getBoolean(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_SKIP_COMPLETED, true)
-                )
-            }
-            var checkInterval by remember {
-                mutableStateOf(
-                    updatePrefs.getLong(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_INTERVAL_HOURS, 12)
-                )
-            }
-
-            // Update checker toggle
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Check for new chapters",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "Periodically check library novels for updates",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                androidx.compose.material3.Switch(
-                    checked = updateCheckerEnabled,
-                    onCheckedChange = { enabled ->
-                        updateCheckerEnabled = enabled
-                        updatePrefs.edit()
-                            .putBoolean(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_ENABLED, enabled)
-                            .apply()
-                        com.abhinavxt.novelforge.worker.UpdateCheckerWorker.schedule(
-                            context, enabled, checkInterval
-                        )
-                    }
-                )
-            }
-
-            // Interval picker (only shown when enabled)
-            if (updateCheckerEnabled) {
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = "Check every",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(6L, 12L, 24L).forEach { hours ->
-                        FilterChip(
-                            selected = checkInterval == hours,
-                            onClick = {
-                                checkInterval = hours
-                                updatePrefs.edit()
-                                    .putLong(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_INTERVAL_HOURS, hours)
-                                    .apply()
-                                com.abhinavxt.novelforge.worker.UpdateCheckerWorker.schedule(
-                                    context, true, hours
-                                )
-                            },
-                            label = { Text("${hours}h") }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Auto-download toggle
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Auto-download new chapters",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Download chapters automatically when found",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    androidx.compose.material3.Switch(
-                        checked = autoDownloadEnabled,
-                        onCheckedChange = { enabled ->
-                            autoDownloadEnabled = enabled
-                            updatePrefs.edit()
-                                .putBoolean(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_AUTO_DOWNLOAD, enabled)
-                                .apply()
-                        }
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Skip completed series toggle
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Skip completed series",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Don't check titles the source marks Completed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    androidx.compose.material3.Switch(
-                        checked = skipCompleted,
-                        onCheckedChange = { enabled ->
-                            skipCompleted = enabled
-                            updatePrefs.edit()
-                                .putBoolean(com.abhinavxt.novelforge.worker.UpdateCheckerWorker.PREF_SKIP_COMPLETED, enabled)
-                                .apply()
-                        }
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Check now button
-                OutlinedButton(
-                    onClick = {
-                        com.abhinavxt.novelforge.worker.UpdateCheckerWorker.runNow(context)
-                    }
-                ) {
-                    Text("Check Now")
-                }
-            }
+            com.abhinavxt.novelforge.ui.components.UpdateSettingsSection()
 
             // Download over Wi-Fi only
             val downloadManager = (context.applicationContext as com.abhinavxt.novelforge.NovelReaderApplication).downloadManager
@@ -1303,6 +1062,31 @@ fun SettingsScreen(
                 checked = incognitoOn,
                 onCheckedChange = themePreferences::setIncognito
             )
+            var confirmClearCookies by remember { mutableStateOf(false) }
+            TextButton(onClick = { confirmClearCookies = true }) {
+                Text("Clear all cookies")
+            }
+            Text(
+                text = "Signs you out of sites and removes Cloudflare passes stored by the in-app browser.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (confirmClearCookies) {
+                AlertDialog(
+                    onDismissRequest = { confirmClearCookies = false },
+                    title = { Text("Clear all cookies?") },
+                    text = { Text("You will be signed out of sites you logged in to.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                            confirmClearCookies = false
+                        }) { Text("Clear") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmClearCookies = false }) { Text("Cancel") }
+                    }
+                )
+            }
 
             Spacer(modifier = Modifier.height(24.dp))
             HorizontalDivider()

@@ -80,6 +80,19 @@ class BrowseViewModel(
     private val _catalog = MutableStateFlow(CatalogState())
     val catalog: StateFlow<CatalogState> = _catalog.asStateFlow()
 
+    /**
+     * In-source search results. The source search API is single-shot (no paging,
+     * no filters), so a successful search is always endReached. Kept separate
+     * from [catalog] so closing search restores the browse list untouched.
+     */
+    private val _searchResults = MutableStateFlow(CatalogState())
+    val searchResults: StateFlow<CatalogState> = _searchResults.asStateFlow()
+
+    /** The submitted query, or null when not searching. */
+    private val _searchQuery = MutableStateFlow<String?>(null)
+    val searchQuery: StateFlow<String?> = _searchQuery.asStateFlow()
+    private var searchJob: Job? = null
+
     private var page = 0
     private var loadJob: Job? = null
 
@@ -105,7 +118,44 @@ class BrowseViewModel(
         _selectedCategory.value = null
         _selectedOrderBy.value = null
         _selectedTag.value = null
+        clearSearch()
         reload()
+    }
+
+    fun search(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            clearSearch()
+            return
+        }
+        val source = _selectedSource.value
+        searchJob?.cancel()
+        _searchQuery.value = q
+        _searchResults.value = CatalogState(isLoadingInitial = true)
+        searchJob = viewModelScope.launch {
+            try {
+                val results = source.search(q).distinctBy { it.id }
+                ensureActive()
+                _searchResults.value = CatalogState(items = results, endReached = true)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e("BrowseVM", "[${source.id}] search failed: ${e.message}")
+                ensureActive()
+                _searchResults.value = CatalogState(error = friendlyCatalogError(e))
+            }
+        }
+    }
+
+    fun retrySearch() {
+        _searchQuery.value?.let { search(it) }
+    }
+
+    /** Leaves search mode; the browse list and its loaded pages are untouched. */
+    fun clearSearch() {
+        searchJob?.cancel()
+        _searchQuery.value = null
+        _searchResults.value = CatalogState()
     }
 
     fun togglePin(sourceId: String) {

@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui.screens
 
+import com.abhinavxt.novelforge.data.ChapterFilters
 import com.abhinavxt.novelforge.data.GroupPrefs
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.data.visibleChapters
@@ -16,13 +17,17 @@ internal data class ChapterRow(val chapter: Chapter, val pendingDelete: Boolean)
 internal fun buildChapterRows(
     chapters: List<Chapter>,
     descending: Boolean,
-    downloadedOnly: Boolean,
+    filters: ChapterFilters,
     query: String,
     pending: Set<String>,
-    groupPrefs: GroupPrefs = GroupPrefs()
+    groupPrefs: GroupPrefs = GroupPrefs(),
+    bookmarked: Set<String> = emptySet(),
+    isRead: (Chapter) -> Boolean = { false }
 ): List<ChapterRow> {
     var result = orderChapters(visibleChapters(chapters, groupPrefs), descending)
-    if (downloadedOnly) result = result.filter { it.isDownloaded || it.id in pending }
+    if (filters.downloaded) result = result.filter { it.isDownloaded || it.id in pending }
+    if (filters.unread) result = result.filter { !isRead(it) }
+    if (filters.bookmarked) result = result.filter { it.id in bookmarked }
     if (query.isNotBlank()) {
         val q = query.trim()
         val chapterNumber = q.toIntOrNull()

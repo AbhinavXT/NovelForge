@@ -30,4 +30,17 @@ class MangaPageActionsTest {
         assertFalse(old.parentFile!!.exists())
         assertTrue(fresh.exists())
     }
+
+    @Test fun coverExtensionKeepsGifAndWebp() {
+        assertEquals("gif", MangaPageActions.coverExtension("003.GIF"))
+        assertEquals("webp", MangaPageActions.coverExtension("a.b.webp"))
+        assertEquals("jpg", MangaPageActions.coverExtension("noext"))
+    }
+
+    @Test fun coverNameIsNewEachTimeSoTheReplacementIsNotCached() {
+        val a = com.abhinavxt.novelforge.data.customCoverName("n1", 1L, MangaPageActions.coverExtension("p.webp"))
+        val b = com.abhinavxt.novelforge.data.customCoverName("n1", 2L, "webp")
+        assertTrue(a.endsWith(".webp"))
+        assertNotEquals(a, b)
+    }
 }

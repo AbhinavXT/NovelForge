@@ -103,7 +103,9 @@ class NovelRepository(
 
     /** Adds new chapters and refreshes listing fields of known ones; a REPLACE would wipe their download state. */
     private suspend fun upsertChapterListing(chapters: List<ChapterEntity>) {
-        chapterDao.insertChaptersIfAbsent(chapters)
+        // fetchedAt is stamped on new rows only: the insert ignores rows that exist, and the update below never touches it.
+        val now = System.currentTimeMillis()
+        chapterDao.insertChaptersIfAbsent(chapters.map { if (it.fetchedAt == null) it.copy(fetchedAt = now) else it })
         chapters.forEach { chapterDao.updateChapterListing(it.id, it.number, it.title, it.url) }
     }
 
@@ -124,7 +126,10 @@ class NovelRepository(
                 if (existing == null) it
                 else it.copy(
                     contentType = if (it.contentType == ContentType.MANGA) ContentType.MANGA else existing.contentType,
-                    readerMode = existing.readerMode
+                    readerMode = existing.readerMode,
+                    customCover = existing.customCover,
+                    // A Novel read back from the database shows the custom cover as its coverUrl; keep the source's.
+                    coverUrl = if (existing.customCover != null && it.coverUrl == existing.customCover) existing.coverUrl else it.coverUrl
                 )
             }
             novelDao.insertNovel(novelEntity)
@@ -219,6 +224,45 @@ class NovelRepository(
         }
     }
 
+    // ============ CUSTOM COVER ============
+
+    /**
+     * Stores [source] (copied) in [coversDir] under a fresh name and points the novel at it; the previous
+     * custom file is deleted after the row is updated. Returns the new path, or null if the novel is gone.
+     */
+    suspend fun setCustomCover(novelId: String, source: java.io.File, ext: String, coversDir: java.io.File): String? =
+        withContext(Dispatchers.IO) {
+            source.inputStream().use { setCustomCover(novelId, it, ext, coversDir) }
+        }
+
+    suspend fun setCustomCover(novelId: String, source: java.io.InputStream, ext: String, coversDir: java.io.File): String? =
+        withContext(Dispatchers.IO) {
+            val old = novelDao.getCustomCover(novelId)
+            if (!novelDao.isNovelInLibrary(novelId)) return@withContext null
+            coversDir.mkdirs()
+            val target = java.io.File(coversDir, customCoverName(novelId, System.currentTimeMillis(), ext))
+            try {
+                target.outputStream().use { out -> source.copyTo(out) }
+            } catch (e: Exception) {
+                target.delete()
+                throw e
+            }
+            novelDao.setCustomCover(novelId, target.absolutePath)
+            if (old != null && old != target.absolutePath) CustomCovers.deleteOwned(old, coversDir)
+            target.absolutePath
+        }
+
+    suspend fun clearCustomCover(novelId: String) = withContext(Dispatchers.IO) {
+        val old = novelDao.getCustomCover(novelId)
+        novelDao.setCustomCover(novelId, null)
+        CustomCovers.deleteOwned(old)
+    }
+
+    suspend fun getCustomCover(novelId: String): String? = novelDao.getCustomCover(novelId)
+
+    /** The book's own cover path, live; null while it has none. */
+    fun observeCustomCover(novelId: String): Flow<String?> = novelDao.observeCustomCover(novelId)
+
     /** "NOVEL" or "MANGA"; a book with no row takes its source's type. */
     suspend fun getContentType(novelId: String): String =
         com.abhinavxt.novelforge.data.manga.contentTypeFor(novelId, novelDao.getNovelById(novelId)?.contentType)
@@ -271,13 +315,15 @@ class NovelRepository(
             addToLibrary(novel)
             return true
         }
+        val now = System.currentTimeMillis()
         chapterDao.insertChaptersIfAbsent(novel.chapters.map { chapter ->
             ChapterEntity(
                 id = chapter.id,
                 novelId = novel.id,
                 number = chapter.number,
                 title = chapter.title,
-                url = chapter.url
+                url = chapter.url,
+                fetchedAt = now
             )
         })
         return false
@@ -381,6 +427,50 @@ class NovelRepository(
     }
 
     /**
+     * Marks the whole title read: the position goes to the last chapter (stored order) and the shelf
+     * status becomes Completed (the library counts Completed as fully read). Keeps lastReadAt.
+     */
+    suspend fun markAllRead(novelId: String) {
+        val last = chapterDao.getChaptersForNovelOnce(novelId).lastOrNull() ?: return
+        movePointerOnly(novelId, last.id, last.number)
+        novelDao.setReadingStatus(novelId, ReadingStatus.COMPLETED.name)
+    }
+
+    /**
+     * Marks the whole title unread: the position goes to the first chapter. A Completed title goes back
+     * to Reading. Keeps lastReadAt, so the title stays in History only if it was already there.
+     */
+    suspend fun markAllUnread(novelId: String) {
+        val first = chapterDao.getChaptersForNovelOnce(novelId).firstOrNull() ?: return
+        movePointerOnly(novelId, first.id, first.number)
+        if (novelDao.getNovelById(novelId)?.readingStatus == ReadingStatus.COMPLETED.name) {
+            novelDao.setReadingStatus(novelId, ReadingStatus.READING.name)
+        }
+    }
+
+    /**
+     * Sets the saved position to [chapter] at [pageIndex] (paragraph or page) without touching
+     * lastReadAt, chaptersRead or the shelf status; for importers. A title with no position gets lastReadAt 0.
+     */
+    suspend fun setReadPointer(novelId: String, chapter: Chapter, pageIndex: Int = 0) {
+        val existing = progressDao.getProgress(novelId)
+        progressDao.saveProgress(
+            (existing ?: ReadingProgressEntity(novelId = novelId, currentChapterId = chapter.id, lastReadAt = 0L))
+                .copy(
+                    currentChapterId = chapter.id,
+                    currentChapterNumber = chapter.number,
+                    paragraphIndex = pageIndex.coerceAtLeast(0),
+                    pageOffset = 0f
+                )
+        )
+        try {
+            onProgressSaved?.invoke(novelId)
+        } catch (e: Exception) {
+            Logger.e("NovelRepository", "widget hook (pointer) failed", e)
+        }
+    }
+
+    /**
      * Saves reading progress only if it moves the bookmark forward.
      *
      * Two things write this row automatically — the reader's scroll
@@ -446,7 +536,7 @@ class NovelRepository(
                 ComicHistoryRow(
                     novelId = novel.id,
                     title = novel.title,
-                    coverUrl = novel.coverUrl,
+                    coverUrl = effectiveCover(novel.customCover, novel.coverUrl),
                     chapterId = chapter.id,
                     chapterUrl = chapter.url,
                     chapterNumber = chapter.number,
@@ -465,7 +555,7 @@ class NovelRepository(
     // ============ BOOKMARK OPERATIONS ============
 
     fun getBookmarksForNovel(novelId: String): Flow<List<BookmarkEntity>> {
-        return bookmarkDao.getBookmarksForNovel(novelId)
+        return bookmarkDao.getBookmarksForNovel(novelId).map { sortBookmarks(it) }
     }
 
     fun getBookmarksForChapter(chapterId: String): Flow<List<BookmarkEntity>> {
@@ -501,6 +591,36 @@ class NovelRepository(
             note = note
         )
         return bookmarkDao.insertBookmark(bookmark)
+    }
+
+    // ---- Chapter bookmarks (paragraphIndex = CHAPTER_BOOKMARK) ----
+
+    /** Chapters of [novelId] with a whole-chapter bookmark. */
+    fun chapterBookmarkIds(novelId: String): Flow<Set<String>> =
+        bookmarkDao.chapterBookmarkIds(novelId).map { it.toSet() }
+
+    /** Chapters of [novelId] with any bookmark (chapter, paragraph or page). */
+    fun bookmarkedChapterIds(novelId: String): Flow<Set<String>> =
+        bookmarkDao.bookmarkedChapterIds(novelId).map { it.toSet() }
+
+    /** Adds ([on] true) or removes a whole-chapter bookmark on each of [chapters]; paragraph bookmarks are untouched. */
+    suspend fun setChapterBookmarks(novelId: String, chapters: List<Chapter>, on: Boolean) {
+        if (chapters.isEmpty()) return
+        database.withTransaction {
+            if (on) {
+                for (c in chapters) {
+                    if (bookmarkDao.isPositionBookmarked(c.id, CHAPTER_BOOKMARK)) continue
+                    bookmarkDao.insertBookmark(
+                        BookmarkEntity(
+                            novelId = novelId, chapterId = c.id, chapterUrl = c.url, chapterNumber = c.number,
+                            chapterTitle = c.title, paragraphIndex = CHAPTER_BOOKMARK, textSnippet = ""
+                        )
+                    )
+                }
+            } else {
+                chapters.map { it.id }.chunked(500).forEach { bookmarkDao.deleteChapterBookmarks(it) }
+            }
+        }
     }
 
     suspend fun updateBookmarkNote(bookmarkId: Long, note: String?) {
@@ -839,7 +959,8 @@ class NovelRepository(
                     readerSettingsJson = old.readerSettingsJson,
                     language = old.language,
                     contentType = old.contentType,
-                    readerMode = old.readerMode
+                    readerMode = old.readerMode,
+                    customCover = old.customCover
                 )
             )
             upsertChapterListing(target.chapters.map {
@@ -901,7 +1022,7 @@ class NovelRepository(
             id = this.id,
             title = this.title,
             author = this.author,
-            coverUrl = this.coverUrl,
+            coverUrl = effectiveCover(this.customCover, this.coverUrl),
             description = this.description,
             source = this.source,
             status = this.status,
@@ -1050,7 +1171,7 @@ class NovelRepository(
             NovelDownloadInfo(
                 novelId = novelEntity.id,
                 novelTitle = novelEntity.title,
-                coverUrl = novelEntity.coverUrl,
+                coverUrl = effectiveCover(novelEntity.customCover, novelEntity.coverUrl),
                 downloadedChapters = agg.downloadedChapters,
                 totalChapters = agg.totalChapters,
                 // LENGTH() counts characters; ×2 approximates UTF-16 bytes,
@@ -1135,6 +1256,61 @@ class NovelRepository(
         if (categoryIds.isNotEmpty()) {
             categoryDao.insertCrossRefs(categoryIds.map { NovelCategoryCrossRef(novelId, it) })
         }
+    }
+
+    suspend fun getAllCategoriesForBackup(): List<CategoryEntity> = categoryDao.getAllCategoriesOnce()
+
+    suspend fun getAllCategoryLinksForBackup(): List<NovelCategoryCrossRef> = categoryDao.getAllCrossRefsOnce()
+
+    /**
+     * Restores categories from a backup: each (backupId, name) pair matches an existing category by
+     * name (case-insensitive) or creates one; then each (novelId, backupCategoryId) link is added for
+     * novels that exist. Existing links are kept.
+     */
+    suspend fun restoreCategoriesForBackup(categories: List<Pair<Long, String>>, links: List<Pair<String, Long>>) {
+        database.withTransaction {
+            val existing = categoryDao.getAllCategoriesOnce().associateBy { it.name.trim().lowercase() }.toMutableMap()
+            val idMap = HashMap<Long, Long>()
+            for ((backupId, name) in categories) {
+                val key = name.trim().lowercase()
+                if (key.isEmpty()) continue
+                val local = existing[key] ?: CategoryEntity(name = name.trim()).let {
+                    val id = categoryDao.insertCategory(it)
+                    it.copy(id = id).also { c -> existing[key] = c }
+                }
+                idMap[backupId] = local.id
+            }
+            val refs = links.mapNotNull { (novelId, backupCat) ->
+                val catId = idMap[backupCat] ?: return@mapNotNull null
+                if (!novelDao.isNovelInLibrary(novelId)) return@mapNotNull null
+                NovelCategoryCrossRef(novelId, catId)
+            }
+            if (refs.isNotEmpty()) categoryDao.insertCrossRefs(refs)
+        }
+    }
+
+    /** Adds every category in [categoryIds] to every novel in [novelIds]; existing links are kept. */
+    suspend fun addNovelsToCategories(novelIds: Collection<String>, categoryIds: Set<Long>) {
+        if (categoryIds.isEmpty()) return
+        database.withTransaction {
+            for (id in novelIds) setNovelCategories(id, getCategoryIdsForNovel(id) + categoryIds)
+        }
+    }
+
+    /** Removes every category in [categoryIds] from every novel in [novelIds]. */
+    suspend fun removeNovelsFromCategories(novelIds: Collection<String>, categoryIds: Set<Long>) {
+        if (categoryIds.isEmpty()) return
+        database.withTransaction {
+            for (id in novelIds) {
+                val current = getCategoryIdsForNovel(id)
+                if (current.any { it in categoryIds }) setNovelCategories(id, current - categoryIds)
+            }
+        }
+    }
+
+    /** Sets the shelf status of every novel in [ids] (null clears it). */
+    suspend fun setReadingStatus(ids: Collection<String>, status: ReadingStatus?) {
+        database.withTransaction { for (id in ids) novelDao.setReadingStatus(id, status?.name) }
     }
 
     // ============ UPDATES FEED (Phase 6) ============

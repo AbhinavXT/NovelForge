@@ -1,0 +1,60 @@
+package com.abhinavxt.novelforge.data.database
+
+import android.app.Application
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class Migration33To34Test {
+
+    @Test
+    fun migration33To34AddsNullableColumnsAndPassesRoomValidation() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val name = "mig-33-34.db"
+        context.deleteDatabase(name)
+        // No exported schemas exist: build a "v33" file from the current schema by stripping the new columns.
+        val first = Room.databaseBuilder(context, AppDatabase::class.java, name).allowMainThreadQueries().build()
+        first.novelDao().insertNovel(NovelEntity("n", "Book", "", null, "", "fake", "", 1))
+        first.chapterDao().insertChapters(listOf(ChapterEntity("a", "n", 1, "T", "u")))
+        first.close()
+        android.database.sqlite.SQLiteDatabase.openDatabase(
+            context.getDatabasePath(name).path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE
+        ).use {
+            fun strip(table: String, column: String) {
+                val ddl = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='$table'", null)
+                    .use { c -> c.moveToFirst(); c.getString(0) }
+                val stripped = ddl.replace(Regex(",\\s*`$column` TEXT"), "").replace(Regex(",\\s*`$column` INTEGER"), "")
+                assertTrue("$column not found in $table", stripped != ddl)
+                it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='$table'", arrayOf(stripped))
+            }
+            it.execSQL("PRAGMA writable_schema=ON")
+            strip("novels", "customCover")
+            strip("chapters", "fetchedAt")
+            it.execSQL("PRAGMA writable_schema=OFF")
+            it.version = 33
+        }
+        val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
+            .addMigrations(AppDatabase.MIGRATION_33_34).allowMainThreadQueries().build()
+        try {
+            val n = migrated.novelDao().getNovelById("n")!!
+            assertNull(n.customCover)
+            val c = migrated.chapterDao().getChapterById("a")!!
+            assertNull(c.fetchedAt)
+            assertEquals("T", c.title)
+            migrated.novelDao().setCustomCover("n", "/p.png")
+            assertEquals("/p.png", migrated.novelDao().getCustomCover("n"))
+        } finally {
+            migrated.close()
+            context.deleteDatabase(name)
+        }
+    }
+}

@@ -3,6 +3,15 @@ package com.abhinavxt.novelforge.data
 import android.content.Context
 import android.content.SharedPreferences
 
+/** Chapter list filters, combined with AND. All false shows everything. */
+data class ChapterFilters(
+    val unread: Boolean = false,
+    val downloaded: Boolean = false,
+    val bookmarked: Boolean = false
+) {
+    val isActive: Boolean get() = unread || downloaded || bookmarked
+}
+
 /** Per book: which way the chapter list is ordered (ascending unless flipped) and the scanlator group choices. */
 class ChapterSortPrefs(private val prefs: SharedPreferences) {
 
@@ -25,6 +34,20 @@ class ChapterSortPrefs(private val prefs: SharedPreferences) {
             if (value.hidden.isEmpty()) remove("hidden_$novelId") else putString("hidden_$novelId", value.hidden.joinToString(SEP))
             if (value.preferred.isEmpty()) remove("pref_$novelId") else putString("pref_$novelId", value.preferred.joinToString(SEP))
             if (value.dedupe) putBoolean("dedupe_$novelId", true) else remove("dedupe_$novelId")
+        }.apply()
+    }
+
+    fun filters(novelId: String): ChapterFilters = ChapterFilters(
+        unread = prefs.getBoolean("f_unread_$novelId", false),
+        downloaded = prefs.getBoolean("f_dl_$novelId", false),
+        bookmarked = prefs.getBoolean("f_bm_$novelId", false)
+    )
+
+    fun setFilters(novelId: String, f: ChapterFilters) {
+        prefs.edit().apply {
+            if (f.unread) putBoolean("f_unread_$novelId", true) else remove("f_unread_$novelId")
+            if (f.downloaded) putBoolean("f_dl_$novelId", true) else remove("f_dl_$novelId")
+            if (f.bookmarked) putBoolean("f_bm_$novelId", true) else remove("f_bm_$novelId")
         }.apply()
     }
 

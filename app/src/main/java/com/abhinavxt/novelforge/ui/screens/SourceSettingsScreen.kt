@@ -49,6 +49,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.core.net.toUri
+import kotlinx.coroutines.launch
+import com.abhinavxt.novelforge.data.source.net.WebCookies
 import com.abhinavxt.novelforge.data.source.plugin.PluginPrefType
 import com.abhinavxt.novelforge.ui.viewmodel.SourceSettingItem
 import com.abhinavxt.novelforge.ui.viewmodel.SourceSettingsState
@@ -59,6 +62,7 @@ import com.abhinavxt.novelforge.ui.viewmodel.SourceSettingsViewModel
 fun SourceSettingsScreen(
     sourceId: String,
     onBackClick: () -> Unit,
+    onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
     viewModel: SourceSettingsViewModel = viewModel(
         key = "source_settings_$sourceId",
         factory = SourceSettingsViewModel.Factory(sourceId),
@@ -77,6 +81,10 @@ fun SourceSettingsScreen(
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     val ready = state as? SourceSettingsState.Ready
+    val source = remember(sourceId) { com.abhinavxt.novelforge.data.source.SourceManager.getSource(sourceId) }
+    val siteUrl = WebCookies.siteUrlFor(source)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var confirmClearCookies by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -89,13 +97,29 @@ fun SourceSettingsScreen(
                     }
                 },
                 actions = {
-                    if (ready != null && ready.items.isNotEmpty()) {
+                    if (ready != null && (ready.items.isNotEmpty() || siteUrl != null)) {
                         Box {
                             IconButton(onClick = { menuOpen = true }) {
                                 Icon(Icons.Default.MoreVert, contentDescription = "More options")
                             }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
+                                if (siteUrl != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Open in WebView") },
+                                        onClick = {
+                                            menuOpen = false
+                                            onOpenWebView(siteUrl, ready.sourceName)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Clear cookies") },
+                                        onClick = {
+                                            menuOpen = false
+                                            confirmClearCookies = true
+                                        },
+                                    )
+                                }
+                                if (ready.items.isNotEmpty()) DropdownMenuItem(
                                     text = { Text("Reset to defaults") },
                                     onClick = {
                                         menuOpen = false
@@ -126,6 +150,22 @@ fun SourceSettingsScreen(
                     }
             }
         }
+    }
+
+    if (confirmClearCookies && siteUrl != null) {
+        AlertDialog(
+            onDismissRequest = { confirmClearCookies = false },
+            title = { Text("Clear cookies?") },
+            text = { Text("This signs you out of this site and removes its browser check. Other sites are not affected.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearCookies = false
+                    siteUrl.toUri().host?.let { WebCookies.clearFor(it) }
+                    scope.launch { snackbar.showSnackbar("Cookies cleared") }
+                }) { Text("Clear") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearCookies = false }) { Text("Cancel") } },
+        )
     }
 
     if (confirmReset) {
