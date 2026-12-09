@@ -43,14 +43,14 @@ class NewChaptersByIdsTest {
     @Test
     fun partialRekeyYieldsNothingNew() {
         val stored = refs("a" to 1, "b" to 2, "c" to 3)
-        val fresh = listOf(ch("a", 1), ch("b2", 2), ch("c2", 3))
+        val fresh = listOf(ch("a2", 1), ch("b", 2), ch("c", 3))
         assertTrue(newChaptersByIds(fresh, stored, 3).isEmpty())
     }
 
     @Test
     fun partialRekeyPlusAppendedChapterYieldsOnlyThatOne() {
         val stored = refs("a" to 1, "b" to 2, "c" to 3)
-        val fresh = listOf(ch("a", 1), ch("b2", 2), ch("c2", 3), ch("d", 4))
+        val fresh = listOf(ch("a2", 1), ch("b", 2), ch("c", 3), ch("d", 4))
         assertEquals(listOf("d"), newChaptersByIds(fresh, stored, 3).map { it.id })
     }
 
@@ -58,10 +58,11 @@ class NewChaptersByIdsTest {
     fun rekeyMatchesOnDeclaredNumberWhenPresent() {
         val stored = listOf(
             com.abhinavxt.novelforge.data.database.StoredChapterKey("a", 1, 1.0),
-            com.abhinavxt.novelforge.data.database.StoredChapterKey("b", 2, 2.0)
+            com.abhinavxt.novelforge.data.database.StoredChapterKey("b", 2, 2.0),
+            com.abhinavxt.novelforge.data.database.StoredChapterKey("c", 3, 3.0)
         )
         // "b" re-keyed and shifted to ordinal 3 by a new 1.5; the 1.5 is new, the re-keyed 2.0 is not.
-        val fresh = listOf(ch("a", 1, 1.0), ch("n", 2, 1.5), ch("b2", 3, 2.0))
+        val fresh = listOf(ch("a", 1, 1.0), ch("n", 2, 1.5), ch("b2", 3, 2.0), ch("c", 4, 3.0))
         assertEquals(listOf("n"), newChaptersByIds(fresh, stored, 2).map { it.id })
     }
 
@@ -74,6 +75,26 @@ class NewChaptersByIdsTest {
         // Under the cap they are reported.
         val few = stored.map { ch(it.id, it.number) } + (1..3).map { ch("m$it", 5) }
         assertEquals(3, newChaptersByIds(few, stored, 30).size)
+    }
+
+    @Test
+    fun lockedChaptersPulledThenReleasedAreNew() {
+        val stored = refs(*(1..110).map { "s$it" to it }.toTypedArray())
+        // 101-110 vanished; real 101-103 appear (new ids) beyond the matched boundary (100).
+        val fresh = (1..100).map { ch("s$it", it) } + (101..103).map { ch("r$it", it) }
+        assertEquals(listOf("r101", "r102", "r103"), newChaptersByIds(fresh, stored, 110).map { it.id })
+    }
+
+    @Test
+    fun mixedDeclaredAndUndeclaredRekeyIsNotNew() {
+        val stored = listOf(
+            com.abhinavxt.novelforge.data.database.StoredChapterKey("a", 1, null),
+            com.abhinavxt.novelforge.data.database.StoredChapterKey("b", 2, null),
+            com.abhinavxt.novelforge.data.database.StoredChapterKey("c", 3, null)
+        )
+        // b re-keyed and now declares a number; stored side has none, so compare by ordinal.
+        val fresh = listOf(ch("a", 1), ch("b2", 2, 2.0), ch("c", 3))
+        assertTrue(newChaptersByIds(fresh, stored, 3).isEmpty())
     }
 
     @Test

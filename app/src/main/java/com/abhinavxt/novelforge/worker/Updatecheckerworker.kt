@@ -50,12 +50,24 @@ fun newChaptersByIds(
     // fresh chapter at the same position is that chapter again, not a new one.
     val freshIds = fresh.mapTo(HashSet()) { it.id }
     val vanished = stored.filter { it.id !in freshIds }
+    // Only chapters at or before the last chapter that still matches by id can be a re-keyed old one;
+    // anything beyond that boundary is genuinely new (e.g. released after locked chapters were pulled).
+    val matched = fresh.filter { it.id in storedIds }
+    val boundaryOrdinal = matched.maxOfOrNull { it.number } ?: Int.MIN_VALUE
+    val boundaryDeclared = matched.mapNotNull { it.chapterNumber }.maxOrNull()
     val vanishedNumbers = vanished.mapTo(HashSet()) { it.number }
+    val vanishedUndeclaredNumbers = vanished.filter { it.chapterNumber == null }.mapTo(HashSet()) { it.number }
     val vanishedDeclared = vanished.mapNotNullTo(HashSet()) { it.chapterNumber }
     val result = fresh.filter { f ->
         if (f.id in storedIds) return@filter false
-        val reKeyed = if (f.chapterNumber != null && vanishedDeclared.isNotEmpty()) f.chapterNumber in vanishedDeclared
-        else f.number in vanishedNumbers
+        val declared = f.chapterNumber
+        val reKeyed = if (declared != null && declared in vanishedDeclared && boundaryDeclared != null) {
+            declared <= boundaryDeclared
+        } else {
+            // No declared number on one side (or no declared boundary): compare by ordinal.
+            val pool = if (declared == null) vanishedNumbers else vanishedUndeclaredNumbers
+            f.number in pool && f.number <= boundaryOrdinal
+        }
         !reKeyed
     }
     // Far too many "new" chapters at once means the listing changed shape, not that the author wrote a lot.
@@ -242,7 +254,7 @@ class UpdateCheckerWorker(
                                 title = novel.title,
                                 cover = effectiveCover(novel.customCover, novel.coverUrl),
                                 newChapters = newChapters.size,
-                                latestChapterNumber = maxOf(existingMax, freshNovel.chapters.maxOf { it.number }),
+                                latestChapterNumber = freshNovel.chapters.maxOf { it.number },
                                 now = now
                             )
                         )
