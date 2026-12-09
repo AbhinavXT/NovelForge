@@ -405,6 +405,10 @@ interface ChapterDao {
     @Query("SELECT DISTINCT novelId, fetchedAt FROM chapters WHERE fetchedAt IS NOT NULL ORDER BY fetchedAt DESC")
     suspend fun allFetchTimes(): List<NovelFetchTime>
 
+    /** Ids of every stored chapter of a book (update check: which fresh chapters are new). */
+    @Query("SELECT id FROM chapters WHERE novelId = :novelId")
+    suspend fun getChapterIds(novelId: String): List<String>
+
     /** Adds only the chapters that have no row yet; existing rows keep their downloaded text. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertChaptersIfAbsent(chapters: List<ChapterEntity>)

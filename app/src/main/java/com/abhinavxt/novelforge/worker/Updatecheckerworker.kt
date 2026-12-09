@@ -31,6 +31,40 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /**
+ * Chapters of a fresh listing that are new to the library: those whose id is not stored yet, so a chapter
+ * added mid-list (e.g. 12.5) is found. If the book has stored chapters and none of the fresh ids match
+ * (the source re-keyed every id), falls back to `number > existingMax` so a re-key does not report the
+ * whole book as new.
+ */
+fun newChaptersByIds(
+    fresh: List<com.abhinavxt.novelforge.data.model.Chapter>,
+    storedIds: Set<String>,
+    existingMax: Int
+): List<com.abhinavxt.novelforge.data.model.Chapter> {
+    if (storedIds.isNotEmpty() && fresh.none { it.id in storedIds }) {
+        return fresh.filter { it.number > existingMax }
+    }
+    return fresh.filter { it.id !in storedIds }
+}
+
+/**
+ * Inserts [newEntities] without replacing existing rows, refreshes the listing fields (ordinal, title,
+ * url, number, date) of [known] chapters, then re-aligns the saved reading position with its chapter id.
+ */
+suspend fun storeFreshChapters(
+    chapterDao: com.abhinavxt.novelforge.data.database.ChapterDao,
+    progressDao: com.abhinavxt.novelforge.data.database.ReadingProgressDao,
+    novelId: String,
+    newEntities: List<ChapterEntity>,
+    known: List<com.abhinavxt.novelforge.data.model.Chapter>
+) {
+    // IGNORE on conflict: an existing row (and its downloaded text) is never replaced.
+    chapterDao.insertChaptersIfAbsent(newEntities)
+    known.forEach { chapterDao.updateChapterListing(it.id, it.number, it.title, it.url, it.chapterNumber, it.uploadDate) }
+    progressDao.resyncChapterNumber(novelId)
+}
+
+/**
  * Periodic WorkManager worker that:
  * 1. Checks all library novels for new chapters
  * 2. Sends a grouped notification if any are found
@@ -147,13 +181,14 @@ class UpdateCheckerWorker(
                         }
                         app.repository.clearUpdateError(novel.id)
                         val existingMax = chapterDao.getMaxChapterNumber(novel.id) ?: 0
+                        val storedIds = chapterDao.getChapterIds(novel.id).toSet()
 
                         // Keep the source status current so a title that just finished is skipped next run.
                         val statusChanged = freshNovel.status.isNotBlank() && freshNovel.status != novel.status
                         // Targeted UPDATEs: the row in hand is a snapshot from the start of the run.
                         if (statusChanged) novelDao.setSourceStatus(novel.id, freshNovel.status)
 
-                        val newChapters = freshNovel.chapters.filter { it.number > existingMax }
+                        val newChapters = newChaptersByIds(freshNovel.chapters, storedIds, existingMax)
                         if (newChapters.isEmpty()) continue
 
                         val now = System.currentTimeMillis()
@@ -165,10 +200,15 @@ class UpdateCheckerWorker(
                                 title = ch.title,
                                 url = ch.url,
                                 isDownloaded = false,
-                                fetchedAt = now
+                                fetchedAt = now,
+                                chapterNumber = ch.chapterNumber,
+                                uploadDate = ch.uploadDate
                             )
                         }
-                        chapterDao.insertChapters(newEntities)
+                        storeFreshChapters(
+                            chapterDao, db.readingProgressDao(), novel.id, newEntities,
+                            freshNovel.chapters.filter { it.id in storedIds }
+                        )
 
                         novelDao.setChapterCount(novel.id, freshNovel.chapters.size, now)
 
