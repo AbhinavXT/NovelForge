@@ -65,7 +65,8 @@ class OkHttpImageHttp(private val client: () -> OkHttpClient) : ImageHttp {
         val call = client().newBuilder().callTimeout(RemoteChapterDownloader.CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS).build().newCall(builder.build())
         // A blocked socket read ignores thread interrupts; cancelling the call is what unblocks it.
         return coroutineScope {
-            val watcher = launch { try { awaitCancellation() } finally { call.cancel() } }
+            // UNDISPATCHED: a watcher cancelled before its first run would skip the finally and never cancel the call.
+            val watcher = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { call.cancel() } }
             try {
                 val progress = currentCoroutineContext()[PageProgress]
                 call.execute().use { response -> readResponse(response, dest, maxBytes, progress) }
