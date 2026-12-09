@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui.screens
 
+import com.abhinavxt.novelforge.data.recs.RecScheduler
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -124,11 +125,17 @@ fun SettingsScreen(
     onNavigateToForeignImport: () -> Unit = {},
     updateChecker: UpdateChecker,
     viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.Factory(
-            backupManager, themePreferences,
-            RecPrefs(LocalContext.current),
-            DaoRecsStore(AppDatabase.getDatabase(LocalContext.current).recommendationDao())
-        )
+        factory = LocalContext.current.applicationContext.let { ctx ->
+            SettingsViewModel.Factory(
+                backupManager, themePreferences,
+                RecPrefs(ctx),
+                DaoRecsStore(AppDatabase.getDatabase(ctx).recommendationDao()),
+                onRecsSettingsChanged = { RecScheduler.applySettings(ctx) },
+                onRecsDisabled = { RecScheduler.disableAndClear(ctx) },
+                refreshRecs = { RecScheduler.runNow(ctx) },
+                recsRunning = RecScheduler.isRunning(ctx)
+            )
+        }
     )
 ) {
     val backupState by viewModel.backupState.collectAsState()

@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui.screens
 
+import com.abhinavxt.novelforge.data.recs.RecScheduler
 import com.abhinavxt.novelforge.ui.components.DailyGoalBar
 import androidx.compose.runtime.remember
 import androidx.compose.animation.core.EaseOutCubic
@@ -105,11 +106,15 @@ fun HomeScreen(
     onOpenHighlight: OpenHighlight = { _, _, _, _ -> },
     networkMonitor: NetworkMonitor,
     viewModel: HomeViewModel = viewModel(
-        factory = HomeViewModel.provideFactory(
-            repository,
-            readingStatsTracker,
-            LocalContext.current.applicationContext
-        )
+        factory = LocalContext.current.applicationContext.let { ctx ->
+            HomeViewModel.provideFactory(
+                repository,
+                readingStatsTracker,
+                ctx,
+                refreshRecs = { RecScheduler.runNow(ctx) },
+                recsRunning = RecScheduler.isRunning(ctx)
+            )
+        }
     )
 ) {
     val libraryNovels by viewModel.libraryNovels.collectAsState()
