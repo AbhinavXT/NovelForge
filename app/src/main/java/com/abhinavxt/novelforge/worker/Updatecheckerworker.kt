@@ -79,9 +79,27 @@ class UpdateCheckerWorker(
             val fetchTimes: Map<String, List<Long>> = if (smartUpdate) {
                 chapterDao.allFetchTimes().groupBy({ it.novelId }, { it.fetchedAt })
             } else emptyMap()
-            val novels = novelsToCheck(
-                novelDao.getAllNovelsOnce().filter { !it.id.startsWith("local_") },
-                skipCompleted
+            val flags = UpdateFlags(
+                skipCompleted = skipCompleted,
+                skipNotStarted = prefs.getBoolean(PREF_SKIP_NOT_STARTED, false),
+                skipWithUnread = prefs.getBoolean(PREF_SKIP_UNREAD, false)
+            )
+            val unreadForSkip = if (flags.skipWithUnread) {
+                chapterDao.getLibraryCounts().first().associate { it.novelId to it.unread }
+            } else emptyMap()
+            val startedIds = if (flags.skipNotStarted) {
+                db.readingProgressDao().getAllProgress().first().map { it.novelId }.toSet()
+            } else emptySet()
+            val onlyIds = inputData.getStringArray(INPUT_NOVEL_IDS)?.filterNotNull()?.toSet()
+            val categoryId = inputData.getLong(INPUT_CATEGORY, NO_CATEGORY).takeIf { it != NO_CATEGORY }
+            val inCategory = categoryId?.let { id ->
+                categoryDao.getAllCrossRefsOnce().filter { it.categoryId == id }.map { it.novelId }.toSet()
+            }
+            val novels = titlesToCheck(
+                novelDao.getAllNovelsOnce().filter { !it.id.startsWith("local_") }
+                    .filter { onlyIds == null || it.id in onlyIds }
+                    .filter { inCategory == null || it.id in inCategory },
+                startedIds, unreadForSkip, flags
             ).filter { n ->
                 !smartUpdate || isDue(
                     checkNow,
@@ -114,7 +132,12 @@ class UpdateCheckerWorker(
                         val novelUrl = SourceManager.constructNovelUrl(novel.id)
                         if (novelUrl.isBlank() || novelUrl.startsWith("local://")) continue
 
-                        val freshNovel = source.getNovelDetails(novelUrl) ?: continue
+                        val freshNovel = source.getNovelDetails(novelUrl)
+                        if (freshNovel == null) {
+                            app.repository.recordUpdateError(novel.id, novel.title, "The source returned no details")
+                            continue
+                        }
+                        app.repository.clearUpdateError(novel.id)
                         val existingMax = chapterDao.getMaxChapterNumber(novel.id) ?: 0
 
                         // Keep the source status current so a title that just finished is skipped next run.
@@ -172,6 +195,12 @@ class UpdateCheckerWorker(
                         }
                     } catch (e: Exception) {
                         Logger.e(TAG, "Failed checking ${novel.title}", e)
+                        runCatching {
+                            app.repository.recordUpdateError(
+                                novel.id, novel.title,
+                                e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                            )
+                        }
                     }
                 }
             }
@@ -284,6 +313,13 @@ class UpdateCheckerWorker(
         const val PREF_SMART_UPDATE = "update_checker_smart"
         const val SMART_PREFS_NAME = "smart_update"
         private const val INPUT_FORCE = "force"
+        private const val INPUT_CATEGORY = "category_id"
+        private const val INPUT_NOVEL_IDS = "novel_ids"
+        private const val NO_CATEGORY = -1L
+        const val PREF_WIFI_ONLY = "update_checker_wifi_only"
+        const val PREF_CHARGING_ONLY = "update_checker_charging_only"
+        const val PREF_SKIP_NOT_STARTED = "update_checker_skip_not_started"
+        const val PREF_SKIP_UNREAD = "update_checker_skip_unread"
         const val PREF_AUTO_DL_INCLUDE = "auto_dl_include"
         const val PREF_AUTO_DL_EXCLUDE = "auto_dl_exclude"
         const val PREF_AUTO_DL_MAX = "auto_dl_max"
@@ -294,7 +330,7 @@ class UpdateCheckerWorker(
         /**
          * Schedule or cancel the periodic update checker.
          *
-         * @param intervalHours How often to check (6, 12, 24). Minimum is 6 per WorkManager.
+         * @param intervalHours How often to check (6, 12, 24, 48 or 168). Minimum is 6 per WorkManager.
          */
         fun schedule(context: Context, enabled: Boolean, intervalHours: Long = 12) {
             val workManager = WorkManager.getInstance(context)
@@ -305,8 +341,12 @@ class UpdateCheckerWorker(
                 return
             }
 
+            val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiredNetworkType(
+                    if (p.getBoolean(PREF_WIFI_ONLY, false)) NetworkType.UNMETERED else NetworkType.CONNECTED
+                )
+                .setRequiresCharging(p.getBoolean(PREF_CHARGING_ONLY, false))
                 .build()
 
             // Clamp to minimum 6 hours (WorkManager PeriodicWork minimum is 15 min,
@@ -330,19 +370,29 @@ class UpdateCheckerWorker(
         }
 
         /**
-         * Run a one-time check immediately.
+         * Run a one-time check immediately. Ignores the Wi-Fi and charging restrictions (the user asked
+         * for it) but keeps the skip filters. [categoryId] limits the run to one category, [novelIds]
+         * to specific titles (retrying failures). Forced runs skip smart update.
          */
-        fun runNow(context: Context) {
+        fun runNow(context: Context, categoryId: Long? = null, novelIds: List<String>? = null) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
 
             val request = androidx.work.OneTimeWorkRequestBuilder<UpdateCheckerWorker>()
                 .setConstraints(constraints)
-                .setInputData(androidx.work.workDataOf(INPUT_FORCE to true))
+                .setInputData(
+                    androidx.work.Data.Builder()
+                        .putBoolean(INPUT_FORCE, true)
+                        .putLong(INPUT_CATEGORY, categoryId ?: NO_CATEGORY)
+                        .apply { if (novelIds != null) putStringArray(INPUT_NOVEL_IDS, novelIds.toTypedArray()) }
+                        .build()
+                )
                 .build()
 
-            WorkManager.getInstance(context).enqueue(request)
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "novel_update_checker_now", androidx.work.ExistingWorkPolicy.REPLACE, request
+            )
             Logger.d(TAG, "One-time update check enqueued")
         }
     }

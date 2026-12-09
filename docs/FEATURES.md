@@ -566,7 +566,7 @@ Downloading also feeds the rest of the app: downloaded chapters are what full-te
 
 ### Update checking
 
-Quietly checks for new chapters in the background when you're on wifi. Off by default. Turn it on in Settings → Updates. Updates show up as badges in the library and as a banner on the novel detail screen. **Skip completed series** (on by default) leaves out titles their source marks Completed.
+Quietly checks for new chapters in the background. Off by default. Turn it on in Settings → Updates, where you can pick the interval (6 h, 12 h, 24 h, 48 h or weekly) and limit checks to **Only on Wi-Fi** and/or **Only while charging** (both off by default; **Check Now** ignores them). **Skip titles not started** and **Skip titles with unread chapters** leave out titles you have not opened or are behind on. A title whose check fails is recorded with the reason. The Updates screen groups entries under Today, Yesterday and dates, merging a title's entries from the same day. Updates show up as badges in the library and as a banner on the novel detail screen. **Skip completed series** (on by default) leaves out titles their source marks Completed.
 
 **Smart update** (Settings → Updates, off by default) checks a title less often when it releases slowly, based on how often it has gained chapters recently, so quiet series cost fewer requests.
 
@@ -1093,7 +1093,9 @@ Whatever's set here is the starting point for new novels; per-novel changes are 
 ### Updates
 
 - **Check for new chapters** - toggle (off by default)
-- **Update check interval** - daily / every 3 days / weekly
+- **Update check interval** - 6 h / 12 h / 24 h / 48 h / weekly
+- **Only on Wi-Fi**, **Only while charging** - toggles (off by default); the periodic check waits for them
+- **Skip titles not started**, **Skip titles with unread chapters** - toggles (off by default)
 - **Update notifications** - toggle (default on if check is on)
 - **Skip completed series** - toggle (default on); titles the source marks Completed are not checked
 - **Smart update** - toggle (off by default); checks slow-releasing titles less often
