@@ -555,7 +555,7 @@ class NovelRepository(
     // ============ BOOKMARK OPERATIONS ============
 
     fun getBookmarksForNovel(novelId: String): Flow<List<BookmarkEntity>> {
-        return bookmarkDao.getBookmarksForNovel(novelId)
+        return bookmarkDao.getBookmarksForNovel(novelId).map { sortBookmarks(it) }
     }
 
     fun getBookmarksForChapter(chapterId: String): Flow<List<BookmarkEntity>> {

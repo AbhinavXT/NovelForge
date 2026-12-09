@@ -8,6 +8,15 @@ const val CHAPTER_BOOKMARK = -1
 
 fun isChapterBookmark(b: BookmarkEntity): Boolean = b.paragraphIndex == CHAPTER_BOOKMARK
 
+/** Newest first; bookmarks made at the same instant (a bulk add) follow chapter order, then paragraph, then insertion. */
+fun sortBookmarks(list: List<BookmarkEntity>): List<BookmarkEntity> =
+    list.sortedWith(
+        compareByDescending<BookmarkEntity> { it.createdAt }
+            .thenBy { it.chapterNumber }
+            .thenBy { it.paragraphIndex }
+            .thenBy { it.id }
+    )
+
 /**
  * What a bulk bookmark toggle does: when every selected chapter is already bookmarked
  * they all lose it, otherwise the ones missing it gain it. Returns (toAdd, toRemove).
