@@ -16,6 +16,8 @@ object PageShrink {
     val CHOICES = listOf(0, 1080, 1440)
     const val MAX_DECODE_HEIGHT = 16_384
     const val QUALITY = 80
+    /** Largest decoded bitmap (~96 MB as ARGB_8888); three lanes shrink at once. */
+    const val MAX_DECODE_PIXELS = 24_000_000L
 
     /** Active limit in px; 0 = off. Set from [ComicStoragePrefs] at startup and when the setting changes. */
     @Volatile var maxWidth: Int = 0
@@ -40,8 +42,22 @@ object PageShrink {
     /** Target size for a page of type [ext], or null when it must keep its bytes (gif, unknown, too tall, fits already). */
     internal fun candidate(ext: String?, w: Int, h: Int, maxW: Int): Pair<Int, Int>? {
         if (ext == null || ext == "gif" || h > MAX_DECODE_HEIGHT) return null
-        return shrinkTarget(w, h, maxW)
+        val target = shrinkTarget(w, h, maxW) ?: return null
+        // Over budget at the smallest sample that keeps the target width: keep the original rather than risk an OOM.
+        if (decodedPixels(w, h, sampleSizeFor(w, target.first)) > MAX_DECODE_PIXELS) return null
+        return target
     }
+
+    /** Pixels of a [w]x[h] image decoded with [sample]. */
+    fun decodedPixels(w: Int, h: Int, sample: Int): Long = (w / sample).toLong() * (h / sample)
+
+    /** True for an animated WebP (VP8X animation flag); those keep their bytes like gif. */
+    fun isAnimatedWebp(file: File): Boolean = try {
+        val b = ByteArray(21)
+        val n = file.inputStream().use { it.read(b) }
+        n == 21 && String(b, 0, 4, Charsets.US_ASCII) == "RIFF" && String(b, 8, 4, Charsets.US_ASCII) == "WEBP" &&
+            String(b, 12, 4, Charsets.US_ASCII) == "VP8X" && (b[20].toInt() and 0x02) != 0
+    } catch (e: Exception) { false }
 
     /**
      * Rewrites [file] in place as WebP when it is wider than [maxW]. Returns true when the file
@@ -55,6 +71,7 @@ object PageShrink {
         try {
             val ext = RemoteChapterDownloader.sniffExtension(file)
             val (w, h) = RemoteChapterDownloader.decodeBounds(file) ?: return false
+            if (ext == "webp" && isAnimatedWebp(file)) return false
             val target = candidate(ext, w, h, maxW) ?: return false
             val opts = BitmapFactory.Options().apply { inSampleSize = sampleSizeFor(w, target.first) }
             src = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return false

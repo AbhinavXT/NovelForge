@@ -45,6 +45,20 @@ object MangaMovePlan {
 
     fun bytesToCopy(items: List<MoveItem>, dst: File): Long = items.filterNot { isCopied(it, dst) }.sumOf { it.size }
 
+    /** Copies [item]; false (nothing left behind) when the source vanished, e.g. the page was deleted meanwhile. */
+    @Throws(IOException::class)
+    fun copyOrSkip(src: File, dst: File, item: MoveItem): Boolean {
+        if (!isCopied(item, dst) && !src.exists()) return false
+        return try {
+            copyVerified(src, dst, item); true
+        } catch (e: IOException) {
+            if (!src.exists()) false else throw e
+        }
+    }
+
+    /** True when switching to internal must be refused: the active root is on a card that is gone. */
+    fun switchBlockedByMissingCard(activeBase: String?, rootAvailable: Boolean): Boolean = activeBase != null && !rootAvailable
+
     /** Every item present in [dst] with its size. */
     fun verified(items: List<MoveItem>, dst: File): Boolean = items.all { isCopied(it, dst) }
 
@@ -55,7 +69,11 @@ object MangaMovePlan {
         if (isCopied(item, dst)) return
         target.parentFile?.mkdirs()
         val part = File(target.parentFile, target.name + PART_SUFFIX)
-        src.copyTo(part, overwrite = true)
+        try {
+            src.copyTo(part, overwrite = true)
+        } catch (e: IOException) {
+            part.delete(); throw e
+        }
         if (part.length() != item.size) { part.delete(); throw IOException("Copy of ${item.rel} is incomplete") }
         if (!part.renameTo(target)) { part.delete(); throw IOException("Could not place ${item.rel}") }
     }
@@ -104,6 +122,12 @@ class MangaStorageMoveWorker(context: Context, params: WorkerParameters) : Corou
         val from = File(move.fromRoot)
         val to = File(move.toRoot)
         if (move.toBase != null && !File(move.toBase).isDirectory) {
+            if (prefs.externalBase == move.toBase) {
+                // Already switched to the card before the interruption: pages are on the card, only leftovers on the
+                // phone remain. Keep the move pending so they are removed once the card is back.
+                prefs.lastError = "The SD card is not available. Reinsert it to finish moving; the remaining copies on the phone are kept until then."
+                return@withContext Result.success()
+            }
             return@withContext fail(prefs, "The SD card is not available. The comics stay where they are.", from, to, emptyList())
         }
         val nm = applicationContext.getSystemService(NotificationManager::class.java)
@@ -114,10 +138,13 @@ class MangaStorageMoveWorker(context: Context, params: WorkerParameters) : Corou
             return@withContext Result.retry()
         }
         try {
+            if (MangaMovePlan.switchBlockedByMissingCard(prefs.externalBase.takeIf { move.toBase == null }, from.parentFile?.isDirectory == true)) {
+                return@withContext fail(prefs, "The SD card is not available, so its comics cannot be moved back.", from, to, emptyList())
+            }
             if (MangaMovePlan.overlaps(from, to)) {
                 return@withContext fail(prefs, "Invalid storage location.", from, to, emptyList())
             }
-            val items = MangaMovePlan.plan(from)
+            var items = MangaMovePlan.plan(from)
             val needed = MangaMovePlan.bytesToCopy(items, to)
             to.mkdirs()
             val free = (if (to.exists()) to else to.parentFile ?: to).usableSpace
@@ -127,11 +154,18 @@ class MangaStorageMoveWorker(context: Context, params: WorkerParameters) : Corou
             var done = 0L
             val total = items.sumOf { it.size }
             try {
+                val vanished = HashSet<String>()
                 for ((i, item) in items.withIndex()) {
                     ensureActive()
-                    MangaMovePlan.copyVerified(File(from, item.rel), to, item)
+                    if (!MangaMovePlan.copyOrSkip(File(from, item.rel), to, item)) { vanished += item.rel; continue }
                     done += item.size
                     if (i % 20 == 0) promote(notification("Moving comic pages", done.coerceAtMost(total), total))
+                }
+                // Pages deleted during the move are simply not part of it (and leave no stray copy).
+                if (vanished.isNotEmpty()) {
+                    Logger.w(TAG, "${vanished.size} pages vanished during the move; skipped")
+                    items.filter { it.rel in vanished }.forEach { File(to, it.rel).delete() }
+                    items = items.filter { it.rel !in vanished }
                 }
             } catch (e: CancellationException) {
                 throw e // keep partial copies: the next run skips what is verified
@@ -204,6 +238,10 @@ class MangaStorageMoveWorker(context: Context, params: WorkerParameters) : Corou
             val prefs = ComicStoragePrefs(context)
             val filesDir = context.filesDir
             if (prefs.pendingMove == null) {
+                if (MangaMovePlan.switchBlockedByMissingCard(prefs.externalBase, MangaPaths.isRootAvailable())) {
+                    prefs.lastError = "The SD card is not available, so its comics cannot be moved. Insert it, or switch anyway in Settings."
+                    return
+                }
                 val from = MangaPaths.root(filesDir)
                 val to = ComicStoragePrefs.rootFor(toBase) ?: MangaPaths.internalRoot(filesDir)
                 if (from.canonicalPath == to.canonicalPath) return
@@ -211,6 +249,35 @@ class MangaStorageMoveWorker(context: Context, params: WorkerParameters) : Corou
                 prefs.pendingMove = ComicStoragePrefs.PendingMove(from.path, to.path, toBase)
             }
             enqueue(context)
+        }
+
+        /**
+         * Leaves a missing SD card: switches the active root to internal and clears the downloaded flag and page rows of
+         * every source comic chapter whose files are gone, so they can be downloaded again. Pages that still exist stay.
+         */
+        suspend fun abandonCard(context: Context) = withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val db = com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(app)
+            val prefs = ComicStoragePrefs(app)
+            val moved = RemoteChapterDownloader.beginMove(5_000)
+            try {
+                for (chapterId in db.mangaPageDao().chapterIdsWithPages()) {
+                    val novelId = db.chapterDao().getChapterById(chapterId)?.novelId ?: continue
+                    if (MangaPaths.internalOnly(novelId)) continue
+                    val dir = MangaPaths.dirFor(app.filesDir, novelId)
+                    val pages = db.mangaPageDao().pagesForChapter(chapterId)
+                    if (pages.none { java.io.File(dir, it.fileName).isFile }) {
+                        db.mangaPageDao().deleteForChapter(chapterId)
+                        db.chapterDao().deleteDownload(chapterId)
+                    }
+                }
+                prefs.externalBase = null
+                prefs.pendingMove = null
+                prefs.lastError = null
+                MangaPaths.configureRoot(null)
+            } finally {
+                if (moved) RemoteChapterDownloader.endMove()
+            }
         }
 
         /** Re-enqueues an interrupted move; call at startup. */

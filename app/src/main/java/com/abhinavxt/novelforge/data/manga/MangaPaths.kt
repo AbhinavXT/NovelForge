@@ -64,7 +64,7 @@ class ComicStoragePrefs(context: Context) {
     /** App-specific files dir of the chosen removable volume, or null for internal. */
     var externalBase: String?
         get() = prefs.getString(KEY_BASE, null)
-        set(v) = prefs.edit().apply { if (v == null) remove(KEY_BASE) else putString(KEY_BASE, v) }.apply()
+        set(v) { prefs.edit().apply { if (v == null) remove(KEY_BASE) else putString(KEY_BASE, v) }.commit() }
 
     /** Max page width for new downloads; 0 = off. */
     var shrinkWidth: Int
@@ -78,10 +78,10 @@ class ComicStoragePrefs(context: Context) {
         get() = prefs.getString(KEY_FROM, null)?.let { f ->
             prefs.getString(KEY_TO, null)?.let { PendingMove(f, it, prefs.getString(KEY_TO_BASE, null)) }
         }
-        set(v) = prefs.edit().apply {
+        set(v) { prefs.edit().apply {
             if (v == null) { remove(KEY_FROM); remove(KEY_TO); remove(KEY_TO_BASE) }
             else { putString(KEY_FROM, v.fromRoot); putString(KEY_TO, v.toRoot); if (v.toBase == null) remove(KEY_TO_BASE) else putString(KEY_TO_BASE, v.toBase) }
-        }.apply()
+        }.commit() }
 
     /** Last move failure, shown in Settings until the next attempt. */
     var lastError: String?

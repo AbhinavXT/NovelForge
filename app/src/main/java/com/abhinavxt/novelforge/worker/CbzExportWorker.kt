@@ -21,7 +21,9 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.manga.CbzPage
+import com.abhinavxt.novelforge.data.manga.ComicStoragePrefs
 import com.abhinavxt.novelforge.data.manga.MangaPaths
+import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
 import com.abhinavxt.novelforge.data.manga.MangaReaderMode
 import com.abhinavxt.novelforge.data.manga.cbzFileName
 import com.abhinavxt.novelforge.data.manga.comicInfoXml
@@ -67,6 +69,10 @@ class CbzExportWorker(
         val novel = db.novelDao().getNovelById(novelId) ?: return Result.failure()
         val isLocal = novelId.startsWith("local_")
         val rtl = MangaReaderMode.parse(novel.readerMode) in setOf(MangaReaderMode.PAGED_RTL, MangaReaderMode.SPREAD_RTL)
+        if (!isLocal && (RemoteChapterDownloader.isMoving() || ComicStoragePrefs(applicationContext).pendingMove != null)) {
+            notifyDone("Export failed", "Comic pages are being moved to other storage. Try again when the move has finished.")
+            return Result.failure()
+        }
         val bookDir = MangaPaths.dirFor(applicationContext.filesDir, novelId)
 
         // Resolve the work list first so progress has a total.

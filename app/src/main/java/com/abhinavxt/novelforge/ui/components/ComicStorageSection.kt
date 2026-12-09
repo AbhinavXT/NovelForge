@@ -18,6 +18,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +42,8 @@ fun ComicStorageSection() {
     var tick by remember { mutableStateOf(0) }
     var confirmBase by remember { mutableStateOf<String?>(null) }
     var confirmInternal by remember { mutableStateOf(false) }
+    var confirmAbandon by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     // Poll the few values a move changes; cheap, and only while the section is on screen.
     LaunchedEffect(Unit) { while (true) { delay(1500); tick++ } }
@@ -60,7 +64,7 @@ fun ComicStorageSection() {
     Spacer(Modifier.height(8.dp))
     Text("Stored on", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
     Column(Modifier.selectableGroup()) {
-        StorageChoice("Internal storage", activeBase == null, enabled = !moving) { if (activeBase != null) confirmInternal = true }
+        StorageChoice("Internal storage", activeBase == null, enabled = !moving) { if (activeBase != null) { if (cardMissing) confirmAbandon = true else confirmInternal = true } }
         if (volumes.isNotEmpty() || activeBase != null) {
             val card = volumes.firstOrNull()?.path
             StorageChoice(
@@ -101,6 +105,15 @@ fun ComicStorageSection() {
             },
             confirmButton = { TextButton(onClick = { confirmBase = null; MangaStorageMoveWorker.start(context, base) }) { Text("Move") } },
             dismissButton = { TextButton(onClick = { confirmBase = null }) { Text("Cancel") } }
+        )
+    }
+    if (confirmAbandon) {
+        AlertDialog(
+            onDismissRequest = { confirmAbandon = false },
+            title = { Text("SD card not available") },
+            text = { Text("SD card not available — switch anyway and mark its downloads as not downloaded? Chapters whose pages were on the card can be downloaded again.") },
+            confirmButton = { TextButton(onClick = { confirmAbandon = false; scope.launch { MangaStorageMoveWorker.abandonCard(context) } }) { Text("Switch anyway") } },
+            dismissButton = { TextButton(onClick = { confirmAbandon = false }) { Text("Cancel") } }
         )
     }
     if (confirmInternal) {

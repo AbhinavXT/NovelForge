@@ -117,8 +117,13 @@ class RemoteChapterDownloader(
     internal val maxChapterBytes: Long = MAX_CHAPTER_BYTES,
     internal val freeSpace: () -> Long = { MangaPaths.usableSpace(filesDir) },
     internal val pause: suspend (Long) -> Unit = { delay(it) },
+    /** True while an interrupted storage move is waiting to resume; startup cleanup then leaves the tree alone. */
+    internal val movePending: () -> Boolean = { false },
 ) {
-    constructor(context: Context) : this(context.filesDir, AppDatabase.getDatabase(context))
+    constructor(context: Context) : this(
+        context.filesDir, AppDatabase.getDatabase(context),
+        movePending = { ComicStoragePrefs(context).pendingMove != null }
+    )
 
     /** [error] is a short user-facing reason when [ok] is false. */
     class Outcome(val ok: Boolean, val error: String? = null)
@@ -239,6 +244,8 @@ class RemoteChapterDownloader(
      */
     suspend fun sweepTransient() {
         withContext(Dispatchers.IO) {
+            // The move worker is about to (re)start at launch; deleting mid-copy would race it. Next launch sweeps.
+            if (movePending()) return@withContext
             for (novelId in chapterDao.novelIdsWithCachedChapters()) {
                 val progress = database.readingProgressDao().getProgress(novelId)
                 val keep = HashSet<String>()
@@ -259,14 +266,18 @@ class RemoteChapterDownloader(
         while (true) {
             var wait: ChapterSession? = null
             var busy = false
+            var gate: CompletableDeferred<Unit>? = null
             val claimed = synchronized(sessions) {
                 val ex = sessions[chapterId]
                 when {
+                    moveGate != null -> { gate = moveGate; null }
                     ex != null && ex.closing -> { wait = ex; ex }
                     ex != null || (blockOnLocal && (localHolds[chapterId] ?: 0) > 0) -> { busy = true; ex }
                     else -> ChapterSession(this@RemoteChapterDownloader, novelId, chapterId, "").also { it.closing = true; sessions[chapterId] = it }
                 }
             }
+            val g = gate
+            if (g != null) { g.await(); continue }
             if (busy) return null
             val w = wait ?: return claimed
             w.closed.await()
@@ -307,12 +318,17 @@ class RemoteChapterDownloader(
             var claimed: ChapterSession
             while (true) {
                 var wait: ChapterSession? = null
+                var gate: CompletableDeferred<Unit>? = null
                 claimed = synchronized(sessions) {
                     val ex = sessions[chapterId]
-                    if (ex != null && ex.closing) { wait = ex; ex }
+                    if (moveGate != null) { gate = moveGate; ChapterSession(this@RemoteChapterDownloader, novelId, chapterId, "") }
+                    else if (ex != null && ex.closing) { wait = ex; ex }
                     else (ex ?: ChapterSession(this@RemoteChapterDownloader, novelId, chapterId, "").also { sessions[chapterId] = it })
                         .also { it.closing = true }
                 }
+                // A storage move is copying the tree: wait it out so no file vanishes under the copy.
+                val g = gate
+                if (g != null) { g.await(); continue }
                 val w = wait ?: break
                 w.closed.await()
             }
@@ -342,7 +358,7 @@ class RemoteChapterDownloader(
             // Gate: acquire() for this book waits until the deletion is over, so no session starts mid-wipe.
             val gate = CompletableDeferred<Unit>()
             while (true) {
-                val other = synchronized(sessions) { deleting[novelId] ?: run { deleting[novelId] = gate; null } }
+                val other = synchronized(sessions) { moveGate ?: deleting[novelId] ?: run { deleting[novelId] = gate; null } }
                 other?.await() ?: break
             }
             try {
@@ -424,17 +440,36 @@ class RemoteChapterDownloader(
             val mine = CompletableDeferred<Unit>()
             val got = synchronized(sessions) { if (moveGate != null) false else { moveGate = mine; true } }
             if (!got) return false
-            var waited = 0L
-            while (synchronized(sessions) { sessions.isNotEmpty() }) {
-                if (waited >= timeoutMs) { endMove(); return false }
-                delay(250); waited += 250
+            try {
+                var waited = 0L
+                while (synchronized(sessions) { sessions.isNotEmpty() }) {
+                    if (waited >= timeoutMs) { releaseMove(mine); return false }
+                    delay(250); waited += 250
+                }
+                return true
+            } catch (t: Throwable) {
+                // Cancelled (or failed) while waiting: the caller's finally has not started, so release here.
+                releaseMove(mine)
+                throw t
             }
-            return true
+        }
+
+        private fun releaseMove(mine: CompletableDeferred<Unit>) {
+            synchronized(sessions) { if (moveGate === mine) moveGate = null }
+            mine.complete(Unit)
         }
 
         fun endMove() {
             val g = synchronized(sessions) { moveGate.also { moveGate = null } }
             g?.complete(Unit)
+        }
+
+        /** True while a storage move holds the gate. */
+        fun isMoving(): Boolean = synchronized(sessions) { moveGate != null }
+
+        /** Registers an idle session so tests can make [beginMove] wait. */
+        internal fun registerSessionForTests(d: RemoteChapterDownloader, novelId: String, chapterId: String) {
+            synchronized(sessions) { sessions[chapterId] = ChapterSession(d, novelId, chapterId, "") }
         }
 
         /** Readers and workers currently holding the chapter's session; 0 when none is open. */
