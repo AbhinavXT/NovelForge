@@ -281,20 +281,22 @@ class JsPluginSource(
         val novelId = explicitId(result)
             ?: if (requiresExplicitIds) throw PluginException("parseNovel must return an id for $id") else novelIdFromUrl(novelUrl)
         val isManga = runtime().capabilities.contentType == CONTENT_TYPE_MANGA
-        val chapters = (result["chapters"] as? List<*>).orEmpty()
+        val raw = (result["chapters"] as? List<*>).orEmpty()
             .filterIsInstance<Map<*, *>>()
             .mapNotNull { ch -> ch.link()?.let { url -> url to ch } }
             .distinctBy { it.first }
-            .mapIndexed { index, (url, ch) ->
-                Chapter(
-                    id = explicitId(ch) ?: chapterIdFor(novelId, url),
-                    // Optional: a source's own numbering, when it isn't just the list position. Comics always
-                    // use the position: progress, "n / total" and the finished check treat number as an index.
-                    number = if (isManga) index + 1 else (ch["number"] as? Double)?.toInt() ?: (index + 1),
-                    title = ch.str("name") ?: "Chapter ${index + 1}",
-                    url = url,
-                )
-            }
+        val declared = raw.map { (_, ch) -> parseChapterNumber(ch["number"]) }
+        val ordinals = chapterOrdinals(declared, isManga)
+        val chapters = raw.mapIndexed { index, (url, ch) ->
+            Chapter(
+                id = explicitId(ch) ?: chapterIdFor(novelId, url),
+                number = ordinals[index],
+                title = ch.str("name") ?: "Chapter ${index + 1}",
+                url = url,
+                chapterNumber = declared[index],
+                uploadDate = parseChapterDate(ch["date"]),
+            )
+        }
         Novel(
             id = novelId,
             title = result.str("name") ?: result.str("title") ?: "Untitled",
@@ -339,6 +341,19 @@ class JsPluginSource(
     }
 
     private companion object {
+        /**
+         * Ordinal (`Chapter.number`) per chapter. Comics always use the position (progress and
+         * "n / total" treat number as an index). Novels keep the source's integer part while it is
+         * unique across the list (legacy behaviour, keeps progress stable); a duplicate such as
+         * 1 and 1.5 switches the whole list to positions.
+         */
+        fun chapterOrdinals(declared: List<Double?>, isManga: Boolean): List<Int> {
+            val positions = declared.indices.map { it + 1 }
+            if (isManga) return positions
+            val own = declared.mapIndexed { i, d -> d?.takeIf { it < Int.MAX_VALUE }?.toInt() ?: (i + 1) }
+            return if (own.toSet().size == own.size) own else positions
+        }
+
         const val TAG = "JsPlugin"
         const val MAX_PAGES = 1000
     }
