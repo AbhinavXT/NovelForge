@@ -27,6 +27,10 @@ object Fb2Parser {
     /** Largest .fb2 (or .fb2 entry inside a zip) read, in bytes. */
     const val MAX_BYTES = 50L * 1024 * 1024
 
+    /** Most entries and inflated bytes a .fb2.zip may cost before its .fb2 is found. */
+    private const val MAX_ZIP_ENTRIES = 1000
+    private const val MAX_ZIP_SKIPPED_BYTES = 200L * 1024 * 1024
+
     private const val MAX_BINARY_CHARS = 20_000_000
     private const val MAX_SECTION_DEPTH = 64
 
@@ -60,9 +64,26 @@ object Fb2Parser {
     fun parseZip(input: InputStream, fileName: String): EpubBook {
         try {
             ZipInputStream(input).use { zip ->
+                var entries = 0
+                var skipped = 0L
+                val buf = ByteArray(8192)
                 while (true) {
                     val entry = zip.nextEntry ?: break
-                    if (entry.isDirectory || !entry.name.endsWith(".fb2", ignoreCase = true)) continue
+                    if (++entries > MAX_ZIP_ENTRIES) {
+                        throw Fb2ParseException("This archive has too many files.")
+                    }
+                    if (entry.isDirectory || !entry.name.endsWith(".fb2", ignoreCase = true)) {
+                        // Never buffered; drained in chunks so the total can be capped.
+                        while (true) {
+                            val n = zip.read(buf)
+                            if (n < 0) break
+                            skipped += n
+                            if (skipped > MAX_ZIP_SKIPPED_BYTES) {
+                                throw Fb2ParseException("This archive is too large.")
+                            }
+                        }
+                        continue
+                    }
                     return parse(zip, fileName)
                 }
             }
@@ -105,6 +126,7 @@ object Fb2Parser {
         var titleDepth = 0          // path size of an open section/body <title>, 0 when none
         val titleParts = mutableListOf<String>()
         var binaryId: String? = null
+        var binaryWanted = false
         val binary = StringBuilder()
         var firstAuthorDone = false
         var inAuthor = false
@@ -126,7 +148,9 @@ object Fb2Parser {
                     val parent = path.getOrNull(path.size - 2)
                     when {
                         name == "binary" && path.size == 2 -> {
+                            // Only the cover is buffered; other images are streamed past.
                             binaryId = attr(parser, "id")
+                            binaryWanted = binaryId != null && binaryId == coverId
                             binary.setLength(0)
                         }
                         name == "body" && path.size == 2 -> {
@@ -169,7 +193,7 @@ object Fb2Parser {
 
                 XmlPullParser.TEXT, XmlPullParser.CDSECT, XmlPullParser.ENTITY_REF -> {
                     if (binaryId != null) {
-                        if (binary.length < MAX_BINARY_CHARS) binary.append(parser.text)
+                        if (binaryWanted && binary.length < MAX_BINARY_CHARS) binary.append(parser.text)
                     } else if (collectKind != null) {
                         text.append(parser.text)
                     }
@@ -198,6 +222,7 @@ object Fb2Parser {
                                     .getOrNull()?.takeIf { it.isNotEmpty() }
                             }
                             binaryId = null
+                            binaryWanted = false
                             binary.setLength(0)
                         }
                         name == "author" && inAuthor -> { inAuthor = false; firstAuthorDone = true }

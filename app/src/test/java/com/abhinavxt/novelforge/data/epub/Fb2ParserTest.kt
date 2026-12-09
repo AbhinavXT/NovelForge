@@ -164,6 +164,40 @@ class Fb2ParserTest {
     }
 
     @Test
+    fun `non cover binaries are skipped and no cover without a reference`() {
+        val book = parse(
+            fb2(
+                body = "<body><section><p>x</p></section></body>",
+                extra = "<binary id=\"a\" content-type=\"image/png\">" + "QUJD".repeat(50_000) + "</binary>"
+            )
+        )
+        assertNull(book.coverImage)
+        assertEquals("x", book.chapters[0].content)
+    }
+
+    @Test
+    fun `non fb2 zip entries are skipped without being parsed`() {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { z ->
+            z.putNextEntry(ZipEntry("big.bin")); z.write(ByteArray(300_000)); z.closeEntry()
+            z.putNextEntry(ZipEntry("book.fb2"))
+            z.write(fb2(body = "<body><section><p>after</p></section></body>").toByteArray())
+            z.closeEntry()
+        }
+        val book = Fb2Parser.parseZip(ByteArrayInputStream(out.toByteArray()), "b.fb2.zip")
+        assertEquals("after", book.chapters[0].content)
+    }
+
+    @Test
+    fun `zip with too many entries fails`() {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { z ->
+            repeat(1100) { z.putNextEntry(ZipEntry("f$it.txt")); z.write(1); z.closeEntry() }
+        }
+        assertFails { Fb2Parser.parseZip(ByteArrayInputStream(out.toByteArray()), "a.fb2.zip") }
+    }
+
+    @Test
     fun `zip without fb2 entry fails`() {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { z -> z.putNextEntry(ZipEntry("a.txt")); z.write(1); z.closeEntry() }

@@ -14,6 +14,8 @@ import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ForegroundInfo
+import android.content.pm.ServiceInfo
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -33,6 +35,7 @@ class LibraryFolderScanWorker(
     override suspend fun doWork(): Result {
         if (!LibraryFolderScan.isAutoScanEnabled(context)) return Result.success()
         val app = context.applicationContext as? NovelReaderApplication ?: return Result.success()
+        promote()
         return try {
             val outcome = LibraryFolderScan.run(
                 context = context,
@@ -56,17 +59,45 @@ class LibraryFolderScanWorker(
         }
     }
 
-    private fun notify(text: String) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
-        ) return
+    private suspend fun promote() {
+        try {
+            ensureChannel()
+            val n = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("Scanning library folder")
+                .setOngoing(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+            setForeground(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ForegroundInfo(PROGRESS_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    ForegroundInfo(PROGRESS_ID, n)
+                }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.e(TAG, "Could not run in the foreground", e)
+        }
+    }
+
+    private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "Library folder", NotificationManager.IMPORTANCE_LOW)
                     .apply { description = "New books found in your library folder" }
             )
         }
+    }
+
+    private fun notify(text: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) return
+        ensureChannel()
         val intent = Intent(context, com.abhinavxt.novelforge.MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -88,6 +119,7 @@ class LibraryFolderScanWorker(
         private const val TAG = "LibraryFolderScanWorker"
         private const val CHANNEL_ID = "library_folder_scan"
         private const val NOTIFICATION_ID = 9021
+        private const val PROGRESS_ID = 9022
         private const val WORK_NAME = "library_folder_scan"
 
         /** Enqueue (keeping any existing schedule) or cancel the daily scan. */
