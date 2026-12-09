@@ -9,6 +9,11 @@ import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.filterHidden
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.model.Novel
+import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.recs.RecPrefs
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -45,7 +50,11 @@ data class ReadingActivityData(
 class HomeViewModel(
     private val repository: NovelRepository,
     private val statsTracker: ReadingStatsTracker? = null,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    recsStore: RecsStore? = null,
+    recPrefs: RecPrefs? = null,
+    refreshRecs: () -> Unit = {},
+    recsRunning: Flow<Boolean> = flowOf(false)
 ) : ViewModel() {
 
     // Titles in hidden categories are dropped from every list here unless revealed. Until the hidden
@@ -77,6 +86,19 @@ class HomeViewModel(
     val continueReading: StateFlow<ContinueReadingData?> =
         continueReadingList.map { it.firstOrNull() }
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Recommended section; no row at all when the store or prefs are missing. */
+    private val recs: HomeRecs? =
+        if (recsStore != null && recPrefs != null) {
+            // Opening a book is the signal that suggestions can be based on something.
+            HomeRecs(viewModelScope, recsStore, recPrefs, recsRunning, continueReadingList.map { it.isNotEmpty() }, refreshRecs)
+        } else null
+    val recsUi: StateFlow<RecsUi> = recs?.ui ?: MutableStateFlow(RecsUi())
+    val recsDismissed: Flow<RecCard> = recs?.dismissed ?: emptyFlow()
+    fun refreshRecs() = recs?.refresh()
+    fun reloadRecs() = recs?.reload()
+    fun dismissRec(card: RecCard) = recs?.dismiss(card)
+    fun undoDismissRec(card: RecCard) = recs?.undo(card)
 
     private val _totalChaptersRead = MutableStateFlow(0)
     val totalChaptersRead: StateFlow<Int> = _totalChaptersRead.asStateFlow()
@@ -196,12 +218,19 @@ class HomeViewModel(
         fun provideFactory(
             repository: NovelRepository,
             statsTracker: ReadingStatsTracker? = null,
-            appContext: Context? = null
+            appContext: Context? = null,
+            refreshRecs: () -> Unit = {},
+            recsRunning: Flow<Boolean> = flowOf(false)
         ): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return HomeViewModel(repository, statsTracker, appContext) as T
+                    return HomeViewModel(
+                        repository, statsTracker, appContext,
+                        appContext?.let { DaoRecsStore(AppDatabase.getDatabase(it).recommendationDao()) },
+                        appContext?.let { RecPrefs(it) },
+                        refreshRecs, recsRunning
+                    ) as T
                 }
             }
         }

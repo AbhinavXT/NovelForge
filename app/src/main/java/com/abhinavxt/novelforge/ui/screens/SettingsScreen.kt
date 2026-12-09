@@ -90,7 +90,11 @@ import com.abhinavxt.novelforge.data.ThemeMode
 import com.abhinavxt.novelforge.data.ThemePreferences
 import com.abhinavxt.novelforge.ui.theme.*
 import com.abhinavxt.novelforge.ui.viewmodel.BackupUiState
+import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.recs.RecPrefs
+import com.abhinavxt.novelforge.ui.viewmodel.DaoRecsStore
 import com.abhinavxt.novelforge.ui.viewmodel.SettingsViewModel
+import com.abhinavxt.novelforge.ui.viewmodel.recsLastRunText
 import com.abhinavxt.novelforge.BuildConfig
 import com.abhinavxt.novelforge.data.UpdateChecker
 import com.abhinavxt.novelforge.ui.components.UpdateStatusRow
@@ -120,7 +124,11 @@ fun SettingsScreen(
     onNavigateToForeignImport: () -> Unit = {},
     updateChecker: UpdateChecker,
     viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.Factory(backupManager, themePreferences)
+        factory = SettingsViewModel.Factory(
+            backupManager, themePreferences,
+            RecPrefs(LocalContext.current),
+            DaoRecsStore(AppDatabase.getDatabase(LocalContext.current).recommendationDao())
+        )
     )
 ) {
     val backupState by viewModel.backupState.collectAsState()
@@ -1054,6 +1062,52 @@ fun SettingsScreen(
             }
 
             TextButton(onClick = onNavigateToGuide) { Text("Guide") }
+
+            Spacer(modifier = Modifier.height(24.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // ── Recommendations Section ──────────────────────────
+            val recs by viewModel.recs.collectAsState()
+            Text(
+                text = "Recommendations",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            PrivacySwitchRow(
+                title = "Show recommendations on Home",
+                summary = "Suggestions are worked out on this phone from your installed sources only.",
+                checked = recs.enabled,
+                onCheckedChange = viewModel::setRecsEnabled
+            )
+            PrivacySwitchRow(
+                title = "Refresh only on Wi-Fi",
+                summary = "The daily refresh waits for Wi-Fi. Refresh now always runs.",
+                checked = recs.wifiOnly,
+                onCheckedChange = viewModel::setRecsWifiOnly
+            )
+            PrivacySwitchRow(
+                title = "Include adult sources",
+                summary = "Off by default. Adult sources are skipped as suggestions and as a basis for them.",
+                checked = recs.adultSources,
+                onCheckedChange = viewModel::setRecsAdultSources
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = viewModel::refreshRecsNow, enabled = recs.enabled && !recs.running) {
+                    Text(if (recs.running) "Refreshing..." else "Refresh now")
+                }
+                TextButton(onClick = viewModel::clearRecsDismissals, enabled = recs.dismissedCount > 0) {
+                    Text("Clear \"Not interested\" list (${recs.dismissedCount})")
+                }
+            }
+            Text(
+                text = recsLastRunText(recs.lastRun) {
+                    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(it)
+                }?.let { "Last run: $it" } ?: "Not run yet",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Spacer(modifier = Modifier.height(24.dp))
             HorizontalDivider()
