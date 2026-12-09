@@ -4,6 +4,7 @@ import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.widget.AppShortcuts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,5 +36,28 @@ class ManualRunTest {
     @Test fun lockedShortcutLabelHasNoTitle() {
         assertEquals("Continue reading", AppShortcuts.continueLabel("Secret", true))
         assertFalse(AppShortcuts.continueLabel("Secret").contains("Continue reading"))
+    }
+
+    @Test fun contentSingleTitleIsSingle() {
+        val c = updateNotificationContent(listOf("A" to 3), 0, 0, listOf(false))
+        assertTrue(c.single)
+        assertEquals("A: 3 new chapters", c.title)
+        assertNull(c.summary)
+    }
+
+    @Test fun contentMultipleListsEachAndCaps() {
+        val ups = (1..8).map { "T$it" to it }
+        val c = updateNotificationContent(ups, 0, 0, List(8) { false }, maxLines = 5)
+        assertFalse(c.single)
+        assertEquals(5, c.lines.size)
+        assertEquals("T1 \u2014 1 new", c.lines[0])
+        assertEquals("+3 more", c.summary)
+    }
+
+    @Test fun contentHiddenNeverNamedAndNotSingle() {
+        val c = updateNotificationContent(listOf("Vis" to 2), 1, 4, listOf(false))
+        assertFalse(c.single)
+        assertEquals(listOf("Vis \u2014 2 new", "1 title updated"), c.lines)
+        assertNull(c.summary)
     }
 }

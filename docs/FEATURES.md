@@ -586,6 +586,8 @@ Quietly checks for new chapters in the background. Off by default. Turn it on in
 
 **Smart update** (Settings → Updates, off by default) checks a title less often when it releases slowly, based on how often it has gained chapters recently, so quiet series cost fewer requests.
 
+**Update notifications:** a single updated title shows its cover (when already cached) with "N new chapters" and opens that title; several titles show a list with each title and its count (up to 5, then "+N more") and open the Updates tab. Titles in hidden categories are only counted, never named.
+
 **Auto-download new chapters** (Settings → Updates): when a check finds new chapters, they are downloaded through the normal download queue, oldest first. Choose which categories are included or excluded, how many new chapters to take per title, and a limit on unread chapters so a series you have stopped reading does not fill your storage. Imported books are not affected.
 
 **Updates feed.** Each new chapter found is recorded in the Updates feed, newest first, and kept for 90 days. Chapters found before 2.20.0 are not listed.

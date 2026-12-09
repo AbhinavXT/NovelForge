@@ -109,6 +109,7 @@ class UpdateCheckerWorker(
                 )
             }
             val updatedNovels = mutableListOf<Triple<String, String, Int>>()
+            val coverById = mutableMapOf<String, String?>()
 
             // #23: Group by source to throttle per-host
             val novelsBySource = novels.groupBy { novel ->
@@ -184,6 +185,7 @@ class UpdateCheckerWorker(
                         )
 
                         updatedNovels.add(Triple(novel.id, novel.title, newChapters.size))
+                        coverById[novel.id] = effectiveCover(novel.customCover, novel.coverUrl)
                         Logger.d(TAG, "${novel.title}: ${newChapters.size} new chapters")
 
                         // Auto-download: every title goes through the download queue, which honours
@@ -224,7 +226,9 @@ class UpdateCheckerWorker(
                     hiddenCount = hiddenUpdates.size,
                     hiddenChapters = hiddenUpdates.sumOf { it.third },
                     autoDownloaded = autoDownload,
-                    queuedNovelIds = queuedIds
+                    queuedNovelIds = queuedIds,
+                    coverUrl = visibleUpdates.singleOrNull()?.takeIf { hiddenUpdates.isEmpty() }
+                        ?.let { coverById[it.first] }
                 )
 
                 // Store updated novel IDs for badge display in library
@@ -248,7 +252,8 @@ class UpdateCheckerWorker(
         hiddenCount: Int,
         hiddenChapters: Int,
         autoDownloaded: Boolean,
-        queuedNovelIds: Set<String>
+        queuedNovelIds: Set<String>,
+        coverUrl: String? = null
     ) {
         createNotificationChannel()
 
@@ -267,12 +272,18 @@ class UpdateCheckerWorker(
         val title = text.first
         val body = text.second
 
-        // Deep-link: tapping the notification opens the novel detail screen
-        // Single novel → opens that novel. Multiple → opens library.
+        val content = updateNotificationContent(
+            updates, hiddenCount, hiddenChapters,
+            novelIds.map { autoDownloaded && it in queuedNovelIds }
+        )
+
+        // Deep-link: a single visible novel opens that novel; otherwise the Updates tab.
         val intent = Intent(context, com.abhinavxt.novelforge.MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (novelIds.size == 1 && hiddenCount == 0) {
+            if (content.single) {
                 putExtra(EXTRA_NAVIGATE_NOVEL, novelIds[0])
+            } else {
+                action = com.abhinavxt.novelforge.widget.AppShortcuts.ACTION_OPEN_UPDATES
             }
         }
         val pendingIntent = PendingIntent.getActivity(
@@ -280,11 +291,22 @@ class UpdateCheckerWorker(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val style: NotificationCompat.Style = if (content.single) {
+            NotificationCompat.BigTextStyle().bigText(body)
+        } else {
+            NotificationCompat.InboxStyle().also { box ->
+                content.lines.forEach { box.addLine(it) }
+                content.summary?.let { box.setSummaryText(it) }
+            }
+        }
+        val cover = if (content.single) coverUrl?.let { loadCachedCover(it) } else null
+
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentText(body.lineSequence().first())
+            .setStyle(style)
+            .apply { if (cover != null) setLargeIcon(cover) }
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
@@ -292,6 +314,25 @@ class UpdateCheckerWorker(
 
         NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
     }
+
+    /**
+     * Cover as a small bitmap for the large icon, from Coil's caches only (no network), with a short
+     * timeout. Null when it is not cached or loading fails.
+     */
+    private fun loadCachedCover(url: String): android.graphics.Bitmap? = runCatching {
+        kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeoutOrNull(3_000) {
+                val request = coil.request.ImageRequest.Builder(context)
+                    .data(url)
+                    .size(256)
+                    .allowHardware(false)
+                    .networkCachePolicy(coil.request.CachePolicy.DISABLED)
+                    .build()
+                val result = coil.Coil.imageLoader(context).execute(request)
+                (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            }
+        }
+    }.getOrNull()
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -475,4 +516,40 @@ fun updateNotificationText(
         if (hiddenCount > 0) "$hiddenCount ${if (hiddenCount == 1) "title" else "titles"} updated" else null
     )
     return title to lines.joinToString("\n")
+}
+
+/**
+ * Rich notification content. [single] is one visible title and nothing hidden. For several titles
+ * [lines] is an inbox list capped at [maxLines] with [summary] "+N more" when cut; hidden titles are
+ * never named, only counted in one trailing line.
+ */
+data class UpdateNotificationContent(
+    val title: String,
+    val body: String,
+    val lines: List<String>,
+    val summary: String?,
+    val single: Boolean
+)
+
+fun updateNotificationContent(
+    updates: List<Pair<String, Int>>,
+    hiddenCount: Int,
+    hiddenChapters: Int,
+    queued: List<Boolean>,
+    maxLines: Int = 5
+): UpdateNotificationContent {
+    val (title, body) = updateNotificationText(updates, hiddenCount, hiddenChapters, queued)
+    val single = updates.size == 1 && hiddenCount == 0
+    val all = body.split("\n")
+    val hiddenLine = if (hiddenCount > 0) all.last() else null
+    val named = if (hiddenLine != null) all.dropLast(1) else all
+    val shown = named.take(maxLines)
+    val more = named.size - shown.size
+    return UpdateNotificationContent(
+        title = title,
+        body = body,
+        lines = shown + listOfNotNull(hiddenLine),
+        summary = if (more > 0) "+$more more" else null,
+        single = single
+    )
 }
