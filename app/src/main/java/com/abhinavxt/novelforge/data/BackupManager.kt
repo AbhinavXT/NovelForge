@@ -258,7 +258,7 @@ class BackupManager(
     /**
      * Create a backup and write it to the given URI
      */
-    suspend fun createBackup(uri: Uri): BackupResult = withContext(Dispatchers.IO) {
+    suspend fun createBackup(uri: Uri, selection: BackupSelection = BackupSelection.ALL): BackupResult = withContext(Dispatchers.IO) {
         try {
             Logger.d("BackupManager", "Starting backup creation...")
 
@@ -385,7 +385,7 @@ class BackupManager(
             }
 
             // Create backup object
-            val backup = BackupData(
+            val backup = applySelection(BackupData(
                 novels = novelBackups,
                 chapters = chapterBackups,
                 readingProgress = progressBackups,
@@ -404,7 +404,7 @@ class BackupManager(
                 },
                 categories = repository.getAllCategoriesForBackup().map { CategoryBackup(it.id, it.name, it.createdAt, it.hidden) },
                 categoryLinks = repository.getAllCategoryLinksForBackup().map { CategoryLinkBackup(it.novelId, it.categoryId) }
-            )
+            ), selection)
 
             // Write to file
             val jsonString = gson.toJson(backup)
@@ -416,9 +416,9 @@ class BackupManager(
             val sizeKb = jsonString.length / 1024
             Logger.d("BackupManager", "Backup created successfully (${sizeKb}KB)")
 
-            val bookmarkCount = bookmarkBackups.size
-            val pronunciationCount = pronunciationBackups?.size ?: 0
-            val statsCount = readingStatBackups?.size ?: 0
+            val bookmarkCount = backup.bookmarks?.size ?: 0
+            val pronunciationCount = backup.pronunciationEntries?.size ?: 0
+            val statsCount = backup.readingStats?.size ?: 0
 
             BackupResult.Success(
                 "Backup created successfully!\n" +
@@ -733,6 +733,7 @@ class BackupManager(
                 bookmarkCount = backup.bookmarks?.size ?: 0,
                 pronunciationCount = backup.pronunciationEntries?.size ?: 0,
                 readingStatsCount = backup.readingStats?.size ?: 0,
+                sections = sectionCounts(backup),
                 createdAt = createdDate,
                 version = backup.version,
                 sizeBytes = totalSize.toLong()
@@ -754,6 +755,8 @@ data class BackupInfo(
     val bookmarkCount: Int = 0,
     val pronunciationCount: Int = 0,
     val readingStatsCount: Int = 0,
+    /** Optional sections the file contains, with item counts; a missing key means the file has none. */
+    val sections: Map<BackupSection, Int> = emptyMap(),
     val createdAt: String,
     val version: Int,
     val sizeBytes: Long

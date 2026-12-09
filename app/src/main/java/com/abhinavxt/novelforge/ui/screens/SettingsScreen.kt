@@ -130,11 +130,13 @@ fun SettingsScreen(
     val currentCustomPrimary by viewModel.customPrimaryColor.collectAsState()
     val currentDictionaryLanguage by viewModel.dictionaryLanguage.collectAsState()
 
+    var showBackupOptions by remember { mutableStateOf(false) }
+    var backupSelection by remember { mutableStateOf(com.abhinavxt.novelforge.data.BackupSelection.ALL) }
     // File picker for creating backup
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        uri?.let { viewModel.createBackup(it) }
+        uri?.let { viewModel.createBackup(it, backupSelection) }
     }
 
     // File picker for restoring backup
@@ -648,8 +650,7 @@ fun SettingsScreen(
 
                     Button(
                         onClick = {
-                            val filename = viewModel.generateBackupFilename()
-                            createBackupLauncher.launch(filename)
+                            showBackupOptions = true
                         },
                         enabled = backupState !is BackupUiState.Loading
                     ) {
@@ -1271,6 +1272,18 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    if (showBackupOptions) {
+        com.abhinavxt.novelforge.ui.components.BackupOptionsDialog(
+            initial = backupSelection,
+            onConfirm = {
+                backupSelection = it
+                showBackupOptions = false
+                createBackupLauncher.launch(viewModel.generateBackupFilename())
+            },
+            onDismiss = { showBackupOptions = false }
+        )
     }
 
     // Handle different states
@@ -2094,6 +2107,10 @@ private fun RestoreConfirmDialog(
                         }
                         if (info.readingStatsCount > 0) {
                             InfoRow("Reading Sessions", "${info.readingStatsCount}")
+                        }
+                        com.abhinavxt.novelforge.data.BackupSection.values().forEach { section ->
+                            val count = info.sections[section]
+                            InfoRow(section.label, if (count == null) "Not in file (kept)" else "$count")
                         }
                         InfoRow("Created", info.createdAt)
                         InfoRow("Size", info.sizeFormatted)

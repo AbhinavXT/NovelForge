@@ -1003,9 +1003,11 @@ The widget refreshes itself when you save reading position, finish a reading ses
 
 The file can be saved to Drive, Dropbox, anywhere.
 
+**Choosing what to include.** Tapping **Backup** first asks what to include: categories, bookmarks and highlights, reading stats, reader and TTS settings, pronunciation and text replacements, translation glossaries, and vocabulary. The library and reading progress are always included. Automatic backups always include everything.
+
 **Automatic backups:** Settings → Backup → Automatic backups. Pick a folder, how often (12 hours, daily, 3 days, weekly) and how many copies to keep (3, 5, 10, 20), or tap **Back up now**. Automatic files are named `novel_forge_auto_*.json` and only those are pruned; manual backups in the same folder are never deleted. If the folder permission is lost, the card says to choose the folder again. Files from before 2.20 named `novel_forge_backup_*` are left alone. Backups made before 2.20 do not contain categories.
 
-**Restore:** Settings → Backup → Import. Pick the JSON file. Confirms before overwriting current data. Restore is destructive - it replaces your current library and settings, doesn't merge.
+**Restore:** Settings → Backup → Import. Pick the JSON file. The confirmation lists what the file contains, with counts. A section the file does not contain (an older backup, or one made with it switched off) is left as it is on this phone; nothing is deleted. Backed-up items are added to or overwrite matching ones.
 
 **What's not in the backup:**
 

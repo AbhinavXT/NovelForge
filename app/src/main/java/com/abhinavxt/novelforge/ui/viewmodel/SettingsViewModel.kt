@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.abhinavxt.novelforge.data.BackupInfo
 import com.abhinavxt.novelforge.data.BackupManager
 import com.abhinavxt.novelforge.data.BackupResult
+import com.abhinavxt.novelforge.data.BackupSelection
 import com.abhinavxt.novelforge.data.AppFont
 import com.abhinavxt.novelforge.data.AppTheme
 import com.abhinavxt.novelforge.data.ColorScheme
@@ -81,11 +82,11 @@ class SettingsViewModel(
         return backupManager.generateBackupFilename()
     }
 
-    fun createBackup(uri: Uri) {
+    fun createBackup(uri: Uri, selection: BackupSelection = BackupSelection.ALL) {
         viewModelScope.launch {
             _backupState.value = BackupUiState.Loading
 
-            when (val result = backupManager.createBackup(uri)) {
+            when (val result = backupManager.createBackup(uri, selection)) {
                 is BackupResult.Success -> {
                     _backupState.value = BackupUiState.BackupSuccess(result.message)
                 }
