@@ -130,9 +130,9 @@ fun SettingsScreen(
                 backupManager, themePreferences,
                 RecPrefs(ctx),
                 DaoRecsStore(AppDatabase.getDatabase(ctx).recommendationDao()),
-                onRecsSettingsChanged = { RecScheduler.applySettings(ctx) },
+                onRecsSettingsChanged = { RecScheduler.offMain { applySettings(ctx) } },
                 onRecsDisabled = { RecScheduler.disableAndClear(ctx) },
-                refreshRecs = { RecScheduler.runNow(ctx) },
+                refreshRecs = { RecScheduler.offMain { runNow(ctx) } },
                 recsRunning = RecScheduler.isRunning(ctx)
             )
         } }

@@ -20,6 +20,9 @@ import java.util.concurrent.TimeUnit
 
 /** Scheduling of [RecommendationWorker]. No background request happens before the user's first manual run. */
 object RecScheduler {
+    /** runNow/applySettings block on WorkManager's database; UI callers go through this. */
+    fun offMain(block: RecScheduler.() -> Unit) { CoroutineScope(Dispatchers.IO).launch { block() } }
+
     const val PERIODIC_WORK = "recommendations"
     const val NOW_WORK = "recommendations_now"
 

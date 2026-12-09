@@ -111,7 +111,7 @@ fun HomeScreen(
                 repository,
                 readingStatsTracker,
                 ctx,
-                refreshRecs = { RecScheduler.runNow(ctx) },
+                refreshRecs = { RecScheduler.offMain { runNow(ctx) } },
                 recsRunning = RecScheduler.isRunning(ctx)
             )
         } }
