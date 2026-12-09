@@ -76,6 +76,9 @@ import com.abhinavxt.novelforge.data.manga.buildSpreads
 import com.abhinavxt.novelforge.data.manga.effectiveMangaMode
 import com.abhinavxt.novelforge.data.manga.spreadIndexOf
 import com.abhinavxt.novelforge.ui.components.MangaZoomState
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.layout
+import com.abhinavxt.novelforge.ui.components.WEBTOON_MIN_ZOOM
 import com.abhinavxt.novelforge.ui.components.mangaZoomGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -860,7 +863,7 @@ private fun WebtoonReader(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val zoom = remember { MangaZoomState() }
+    val zoom = remember { MangaZoomState(minScale = WEBTOON_MIN_ZOOM) }
     // Side padding narrows the pages; all sizing below works from the page width, not the screen width.
     val sidePx = webtoonSidePx(fullWidthPx, vs.webtoonSidePct)
     val widthPx = fullWidthPx - 2 * sidePx
@@ -1062,7 +1065,9 @@ private fun WebtoonReader(
             .mangaTaps(zoom, MangaReaderMode.WEBTOON, vs, null, true, onLongPress = { p ->
                 // Undo the zoom layer (scaled about the centre, shifted horizontally) to find the touched slice.
                 val vh = listState.layoutInfo.viewportSize.height.toFloat()
-                val y = (p.y - vh / 2f) / zoom.scale + vh / 2f
+                // Below 1x the list is laid out larger (vh) than the box (vh * min(scale, 1)).
+                val boxH = vh * minOf(zoom.scale, 1f)
+                val y = (p.y - boxH / 2f) / zoom.scale + vh / 2f
                 val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }
                 val pageIndex = hit?.let { items.getOrNull(it.index) }?.takeIf { it.ref != null }?.pageIndex
                 if (pageIndex != null && !state.isPlaceholder(pageIndex)) onLongPressPage(state.pages[pageIndex])
@@ -1077,9 +1082,17 @@ private fun WebtoonReader(
     ) {
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().graphicsLayer {
-            scaleX = zoom.scale; scaleY = zoom.scale; translationX = zoom.tx
-        }
+        modifier = Modifier.fillMaxSize()
+            // Zoomed out, give the list the larger area that will shrink back to the box, so more of the strip shows.
+            .layout { m, c ->
+                val k = minOf(zoom.scale, 1f)
+                val w = (c.maxWidth / k).roundToInt(); val h = (c.maxHeight / k).roundToInt()
+                val pl = m.measure(Constraints.fixed(w, h))
+                layout(c.maxWidth, c.maxHeight) { pl.place((c.maxWidth - w) / 2, (c.maxHeight - h) / 2) }
+            }
+            .graphicsLayer {
+                scaleX = zoom.scale; scaleY = zoom.scale; translationX = zoom.tx
+            }
     ) {
         itemsIndexed(
             items,
@@ -1623,7 +1636,12 @@ private fun Modifier.mangaTaps(
         if (second != null) {
             second.consume()
             if (doubleTapActs(action, zoomed)) {
-                zoom.toggle(second.position, size.width.toFloat(), size.height.toFloat(), aspect, lockY)
+                zoom.toggle(
+                    second.position, size.width.toFloat(), size.height.toFloat(), aspect, lockY,
+                    level = vs.doubleTapLevel.toFloat(),
+                    start = if (mode == MangaReaderMode.WEBTOON) null else vs.zoomStart,
+                    rtl = mode == MangaReaderMode.PAGED_RTL
+                )
             }
         } else if (deferredTapActs(action)) {
             latestTap(action)

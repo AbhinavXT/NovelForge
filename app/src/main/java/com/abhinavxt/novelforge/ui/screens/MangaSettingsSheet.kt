@@ -42,6 +42,8 @@ import com.abhinavxt.novelforge.data.manga.MangaOrientation
 import com.abhinavxt.novelforge.data.manga.MangaReaderMode
 import com.abhinavxt.novelforge.data.manga.MangaScale
 import com.abhinavxt.novelforge.data.manga.MangaTapInvert
+import com.abhinavxt.novelforge.data.manga.MangaZoomStart
+import com.abhinavxt.novelforge.data.manga.DOUBLE_TAP_LEVELS
 import com.abhinavxt.novelforge.data.manga.MangaTapLayout
 import com.abhinavxt.novelforge.data.manga.MangaViewSettings
 import com.abhinavxt.novelforge.data.manga.PRELOAD_CHOICES
@@ -120,6 +122,14 @@ fun MangaSettingsSheet(
                     }
                     SheetSwitch("Invert volume keys", view.volumeInvert) { onView(view.copy(volumeInvert = it)) }
                     SheetSwitch("Double-tap to zoom", view.doubleTapZoom) { onView(view.copy(doubleTapZoom = it)) }
+                    if (view.doubleTapZoom) {
+                        Label("Double-tap zoom level")
+                        Choices(DOUBLE_TAP_LEVELS, view.doubleTapLevel, { onView(view.copy(doubleTapLevel = it)) }) { "${it}x" }
+                        Label("Zoom start position (paged)")
+                        Choices(MangaZoomStart.entries, view.zoomStart, { onView(view.copy(zoomStart = it)) }) {
+                            it.name.lowercase().replaceFirstChar(Char::uppercase)
+                        }
+                    }
                     SheetSwitch("Load ahead only on Wi-Fi", view.loadAheadWifiOnly) { onView(view.copy(loadAheadWifiOnly = it)) }
                     Label("Load next chapter when this many pages from the end")
                     Choices(PRELOAD_CHOICES, view.preloadAhead, { onView(view.copy(preloadAhead = it)) }) { "$it pages" }

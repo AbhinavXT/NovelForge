@@ -15,15 +15,39 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import com.abhinavxt.novelforge.data.manga.MAX_ZOOM
+import com.abhinavxt.novelforge.data.manga.MangaZoomStart
 import com.abhinavxt.novelforge.data.manga.clampPan
-import com.abhinavxt.novelforge.data.manga.doubleTapScale
 import com.abhinavxt.novelforge.data.manga.fitSize
 import com.abhinavxt.novelforge.data.manga.zoomTranslation
 import com.abhinavxt.novelforge.data.manga.webtoonZoomConsumes
 
+/** Webtoon-only zoom-out floor; paged layers keep 1x. */
+const val WEBTOON_MIN_ZOOM = 0.5f
+
+/** Scale a double tap goes to: back to 1x when zoomed in, otherwise the chosen [level] (2x or 3x). */
+fun doubleTapTarget(current: Float, level: Float): Float = if (current > 1.01f) 1f else level
+
+/**
+ * Horizontal translation that shows the chosen side of content [contentW] wide (at 1x) scaled by [scale]
+ * inside a view [viewW] wide. Positive translation shows the left edge. Automatic follows the reading
+ * direction: right side in RTL, left in LTR. Content that still fits gives 0.
+ */
+fun startPan(position: MangaZoomStart, rtl: Boolean, contentW: Float, viewW: Float, scale: Float): Float {
+    val m = maxOf(0f, (contentW * scale - viewW) / 2f)
+    val side = when (position) {
+        MangaZoomStart.AUTOMATIC -> if (rtl) MangaZoomStart.RIGHT else MangaZoomStart.LEFT
+        else -> position
+    }
+    return when (side) {
+        MangaZoomStart.LEFT -> m
+        MangaZoomStart.RIGHT -> -m
+        else -> 0f
+    }
+}
+
 /** Zoom and pan of one reader layer, applied with graphicsLayer about the layer's centre. */
 @Stable
-class MangaZoomState {
+class MangaZoomState(private val minScale: Float = 1f) {
     var scale by mutableFloatStateOf(1f)
         private set
     var tx by mutableFloatStateOf(0f)
@@ -44,7 +68,7 @@ class MangaZoomState {
      */
     fun transform(zoom: Float, focal: Offset, pan: Offset, boxW: Float, boxH: Float, aspect: Float?, lockY: Boolean) {
         val (cw, ch) = if (aspect == null) boxW to boxH else fitSize(boxW, boxH, aspect)
-        val newScale = (scale * zoom).coerceIn(1f, MAX_ZOOM)
+        val newScale = (scale * zoom).coerceIn(minScale, MAX_ZOOM)
         val nx = zoomTranslation(tx, scale, newScale, focal.x - boxW / 2f) + pan.x
         val ny = zoomTranslation(ty, scale, newScale, focal.y - boxH / 2f) + pan.y
         scale = newScale
@@ -52,9 +76,21 @@ class MangaZoomState {
         ty = if (lockY) 0f else clampPan(ny, newScale, boxH, ch)
     }
 
-    fun toggle(focal: Offset, boxW: Float, boxH: Float, aspect: Float?, lockY: Boolean) {
-        val target = doubleTapScale(scale)
-        if (target == 1f) reset() else transform(target / scale, focal, Offset.Zero, boxW, boxH, aspect, lockY)
+    /**
+     * Double tap: back to 1x when zoomed in, otherwise to [level]. When [start] is given (paged layers)
+     * the horizontal pan goes to that side instead of the tap point; vertical still follows the tap.
+     */
+    fun toggle(
+        focal: Offset, boxW: Float, boxH: Float, aspect: Float?, lockY: Boolean,
+        level: Float = 2f, start: MangaZoomStart? = null, rtl: Boolean = false
+    ) {
+        val target = doubleTapTarget(scale, level)
+        if (target == 1f) { reset(); return }
+        transform(target / scale, focal, Offset.Zero, boxW, boxH, aspect, lockY)
+        if (start != null) {
+            val cw = if (aspect == null) boxW else fitSize(boxW, boxH, aspect).first
+            tx = clampPan(startPan(start, rtl, cw, boxW, scale), scale, boxW, cw)
+        }
     }
 }
 
