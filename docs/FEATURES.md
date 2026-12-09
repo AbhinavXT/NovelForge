@@ -418,6 +418,8 @@ Suggestions are worked out on this phone from your installed sources only: nothi
 
 In **Settings > Recommendations**: show on Home (off removes the section and clears the suggestions), refresh only on Wi-Fi (on by default; applies to the automatic daily refresh, while **Refresh now** and the Home refresh button use any connection), include adult sources (off by default), **Refresh now**, **Clear "Not interested" list**, and the last-run line.
 
+Your own Komga and Kavita servers are not used for suggestions. Suggestions also use the genres stored for each book where the source provides them (plugin API 5 adds optional genres and related titles; older plugins keep working). [Backups](#backup-and-restore) include genres and the Not interested list.
+
 ---
 
 ## The codex
