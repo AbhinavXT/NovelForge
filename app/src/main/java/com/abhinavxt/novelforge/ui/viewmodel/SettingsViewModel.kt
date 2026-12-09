@@ -56,7 +56,8 @@ class SettingsViewModel(
 
     private val _recs = MutableStateFlow(readRecs())
     val recs: StateFlow<RecsSettingsUi> = combine(_recs, recsRunning, recsStore?.observeDismissalCount() ?: flowOf(0)) { r, running, n ->
-        r.copy(running = running, dismissedCount = n)
+        // lastRun is re-read on every emission: the worker writes it, then running flips to false.
+        r.copy(running = running, dismissedCount = n, lastRun = recPrefs?.lastRun)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, _recs.value)
 
     private fun readRecs() = RecsSettingsUi(

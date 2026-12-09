@@ -24,7 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /** In-memory stand-in for the DAO: rows per type minus dismissed titles, like the real read-time filter. */
-private class FakeRecsStore : RecsStore {
+internal class FakeRecsStore : RecsStore {
     val rows = MutableStateFlow<List<RecommendationEntity>>(emptyList())
     val dismissed = MutableStateFlow<Map<String, RecDismissalEntity>>(emptyMap())
     override fun observe(type: String): Flow<List<RecommendationEntity>> =
