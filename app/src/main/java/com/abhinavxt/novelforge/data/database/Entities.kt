@@ -152,7 +152,11 @@ data class ChapterEntity(
     /** Set while a remote comic chapter is only a reader cache (isDownloaded stays false); null otherwise. */
     val readerCacheAt: Long? = null,
     /** When the row was first inserted (v34); null for rows that predate it. */
-    val fetchedAt: Long? = null
+    val fetchedAt: Long? = null,
+    /** Number the source declares, for display and number sort (v36); null when none. `number` stays the ordinal. */
+    val chapterNumber: Double? = null,
+    /** Upload/release time, epoch ms UTC (v36); null when unknown. */
+    val uploadDate: Long? = null
 )
 
 @Entity(tableName = "reading_progress")

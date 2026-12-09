@@ -26,7 +26,11 @@ data class Chapter(
     val number: Int,          // Chapter number for display and ordering
     val title: String,        // Chapter title like "Chapter 1: The Beginning"
     val url: String,           // URL to fetch chapter content from
-    val isDownloaded: Boolean = false
+    val isDownloaded: Boolean = false,
+    /** Number the source declares (may be fractional, e.g. 12.5); null when none. `number` stays the ordering key. */
+    val chapterNumber: Double? = null,
+    /** Upload/release time, epoch milliseconds UTC; null when unknown. */
+    val uploadDate: Long? = null
 )
 
 // Novel is the full detail model with everything we know about a novel.

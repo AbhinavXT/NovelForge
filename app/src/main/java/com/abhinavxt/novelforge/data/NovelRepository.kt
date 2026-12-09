@@ -107,7 +107,9 @@ class NovelRepository(
         // fetchedAt is stamped on new rows only: the insert ignores rows that exist, and the update below never touches it.
         val now = System.currentTimeMillis()
         chapterDao.insertChaptersIfAbsent(chapters.map { if (it.fetchedAt == null) it.copy(fetchedAt = now) else it })
-        chapters.forEach { chapterDao.updateChapterListing(it.id, it.number, it.title, it.url) }
+        chapters.forEach { chapterDao.updateChapterListing(it.id, it.number, it.title, it.url, it.chapterNumber, it.uploadDate) }
+        // A refresh can renumber chapters; keep the stored position pointing at the same chapter.
+        chapters.map { it.novelId }.distinct().forEach { progressDao.resyncChapterNumber(it) }
     }
 
     suspend fun isInLibrary(novelId: String): Boolean {
@@ -141,7 +143,9 @@ class NovelRepository(
                     novelId = novel.id,
                     number = chapter.number,
                     title = chapter.title,
-                    url = chapter.url
+                    url = chapter.url,
+                    chapterNumber = chapter.chapterNumber,
+                    uploadDate = chapter.uploadDate
                 )
             }
             upsertChapterListing(chapterEntities)
@@ -325,7 +329,9 @@ class NovelRepository(
                 number = chapter.number,
                 title = chapter.title,
                 url = chapter.url,
-                fetchedAt = now
+                fetchedAt = now,
+                chapterNumber = chapter.chapterNumber,
+                uploadDate = chapter.uploadDate
             )
         })
         return false
@@ -966,7 +972,10 @@ class NovelRepository(
                 )
             )
             upsertChapterListing(target.chapters.map {
-                ChapterEntity(id = it.id, novelId = target.id, number = it.number, title = it.title, url = it.url)
+                ChapterEntity(
+                    id = it.id, novelId = target.id, number = it.number, title = it.title, url = it.url,
+                    chapterNumber = it.chapterNumber, uploadDate = it.uploadDate
+                )
             })
 
             progressDao.getProgress(oldId)?.let { p ->
@@ -1063,7 +1072,9 @@ class NovelRepository(
             number = this.number,
             title = this.title,
             url = this.url,
-            isDownloaded = this.isDownloaded
+            isDownloaded = this.isDownloaded,
+            chapterNumber = this.chapterNumber,
+            uploadDate = this.uploadDate
         )
     }
 

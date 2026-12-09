@@ -287,7 +287,9 @@ data class ChapterListItem(
     val title: String,
     val url: String,
     val isDownloaded: Boolean,
-    val downloadedAt: Long?
+    val downloadedAt: Long?,
+    val chapterNumber: Double? = null,
+    val uploadDate: Long? = null
 )
 
 /**
@@ -345,7 +347,7 @@ interface ChapterDao {
     suspend fun getStoredTexts(novelId: String, from: Int, to: Int): List<ChapterText>
 
     @Query("""
-        SELECT id, novelId, number, title, url, isDownloaded, downloadedAt
+        SELECT id, novelId, number, title, url, isDownloaded, downloadedAt, chapterNumber, uploadDate
         FROM chapters WHERE novelId = :novelId ORDER BY number ASC
     """)
     fun getChaptersForNovel(novelId: String): Flow<List<ChapterListItem>>
@@ -459,12 +461,21 @@ interface ChapterDao {
     @Query("SELECT id FROM chapters WHERE novelId = :novelId AND number > :number ORDER BY number ASC LIMIT 1")
     suspend fun getNextChapterId(novelId: String, number: Int): String?
 
-    /** Refreshes the listing fields of existing rows without touching download state or text. */
-    @Query("UPDATE chapters SET number = :number, title = :title, url = :url WHERE id = :chapterId")
-    suspend fun updateChapterListing(chapterId: String, number: Int, title: String, url: String)
+    /**
+     * Refreshes the listing fields of existing rows without touching download state or text. A null [uploadDate]
+     * keeps the known one, so a transient parse miss does not wipe it.
+     */
+    @Query("""
+        UPDATE chapters SET number = :number, title = :title, url = :url, chapterNumber = :chapterNumber,
+        uploadDate = COALESCE(:uploadDate, uploadDate) WHERE id = :chapterId
+    """)
+    suspend fun updateChapterListing(
+        chapterId: String, number: Int, title: String, url: String,
+        chapterNumber: Double? = null, uploadDate: Long? = null
+    )
 
     @Query("""
-        SELECT id, novelId, number, title, url, isDownloaded, downloadedAt
+        SELECT id, novelId, number, title, url, isDownloaded, downloadedAt, chapterNumber, uploadDate
         FROM chapters WHERE novelId = :novelId ORDER BY number ASC
     """)
     suspend fun getChaptersForNovelOnce(novelId: String): List<ChapterListItem>
@@ -656,6 +667,15 @@ data class CodexMention(
 
 @Dao
 interface ReadingProgressDao {
+
+    /** Re-aligns the stored ordinal with the row of [currentChapterId] after a listing refresh renumbered chapters. */
+    @Query("""
+        UPDATE reading_progress SET currentChapterNumber = (SELECT c.number FROM chapters c WHERE c.id = reading_progress.currentChapterId)
+        WHERE novelId = :novelId
+        AND EXISTS (SELECT 1 FROM chapters c WHERE c.id = reading_progress.currentChapterId AND c.novelId = :novelId
+                    AND c.number <> reading_progress.currentChapterNumber)
+    """)
+    suspend fun resyncChapterNumber(novelId: String)
 
     @Query("SELECT * FROM reading_progress WHERE novelId = :novelId")
     suspend fun getProgress(novelId: String): ReadingProgressEntity?

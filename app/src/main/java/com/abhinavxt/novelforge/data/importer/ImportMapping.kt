@@ -3,6 +3,7 @@ package com.abhinavxt.novelforge.data.importer
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.ui.viewmodel.MarkResult
 import com.abhinavxt.novelforge.ui.viewmodel.markReadTarget
+import kotlin.math.abs
 import kotlin.math.floor
 
 /**
@@ -21,11 +22,12 @@ private fun urlMatches(foreign: String, local: String): Boolean {
         (f.endsWith(l) && (l.startsWith("/") || f[f.length - l.length - 1] == '/'))
 }
 
-/** NovelForge chapter for a foreign one: url suffix first, then floor(number) == Chapter.number. */
+/** NovelForge chapter for a foreign one: url suffix first, then the declared chapterNumber exactly, then floor(number) == Chapter.number. */
 internal fun matchChapter(fc: ForeignChapter, chapters: List<Chapter>): Chapter? {
     fc.url?.let { u -> chapters.firstOrNull { urlMatches(u, it.url) }?.let { return it } }
     val n = fc.number ?: return null
     if (n < 0f) return null
+    chapters.firstOrNull { c -> c.chapterNumber?.let { abs(it - n) < 1e-4 } == true }?.let { return it }
     val whole = floor(n).toInt()
     return chapters.firstOrNull { it.number == whole }
 }

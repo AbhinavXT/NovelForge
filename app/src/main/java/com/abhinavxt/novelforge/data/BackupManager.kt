@@ -129,7 +129,10 @@ data class ChapterBackup(
     val url: String,
     val isDownloaded: Boolean,
     val content: String?,
-    val downloadedAt: Long?
+    val downloadedAt: Long?,
+    // v36 fields; absent in older backups (read as null), ignored by older apps. BACKUP_VERSION stays 3.
+    val chapterNumber: Double? = null,
+    val uploadDate: Long? = null
 )
 
 data class ReadingProgressBackup(
@@ -307,7 +310,9 @@ class BackupManager(
                     url = chapter.url,
                     isDownloaded = chapter.isDownloaded,
                     content = chapter.content,
-                    downloadedAt = chapter.downloadedAt
+                    downloadedAt = chapter.downloadedAt,
+                    chapterNumber = chapter.chapterNumber,
+                    uploadDate = chapter.uploadDate
                 )
             }
 
@@ -530,7 +535,9 @@ class BackupManager(
                     url = chapterBackup.url,
                     isDownloaded = if (includeDownloads) chapterBackup.isDownloaded else false,
                     content = if (includeDownloads) chapterBackup.content else null,
-                    downloadedAt = if (includeDownloads) chapterBackup.downloadedAt else null
+                    downloadedAt = if (includeDownloads) chapterBackup.downloadedAt else null,
+                    chapterNumber = chapterBackup.chapterNumber,
+                    uploadDate = chapterBackup.uploadDate
                 )
                 repository.insertChapterForRestore(chapterEntity)
                 chaptersRestored++
