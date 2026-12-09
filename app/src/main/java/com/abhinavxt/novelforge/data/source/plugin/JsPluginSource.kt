@@ -315,7 +315,7 @@ class JsPluginSource(
     suspend fun related(novelUrl: String): List<NovelPreview>? = guarded("relatedNovels", null) {
         if (!withContext(Dispatchers.IO) { runtime().hasFunction("relatedNovels") }) return@guarded null
         val result = call("relatedNovels", novelUrl)
-        if (result is List<*>) toPreviews(result) else null
+        if (result is List<*>) toPreviews(result).take(50) else null
     }
 
     /** Pages of a manga chapter; null when the plugin returned text (a novel) or nothing usable. */

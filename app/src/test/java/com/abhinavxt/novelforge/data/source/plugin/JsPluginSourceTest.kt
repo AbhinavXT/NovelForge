@@ -130,4 +130,10 @@ class JsPluginSourceTest {
         val throwing = scriptSource("parseNovel: function () { return null; }, relatedNovels: function () { throw new Error('boom'); }")
         assertNull(runBlocking { throwing.related("https://x.test/n") })
     }
+
+    @Test
+    fun `relatedNovels is capped at 50`() {
+        val many = scriptSource("parseNovel: function () { return null; }, relatedNovels: function () { var a = []; for (var i = 0; i < 80; i++) a.push({ name: 'R' + i, url: 'https://x.test/r' + i }); return a; }")
+        assertEquals(50, runBlocking { many.related("https://x.test/n") }!!.size)
+    }
 }

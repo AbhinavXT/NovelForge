@@ -135,7 +135,7 @@ fun SettingsScreen(
                 refreshRecs = { RecScheduler.runNow(ctx) },
                 recsRunning = RecScheduler.isRunning(ctx)
             )
-        }
+        } }
     )
 ) {
     val backupState by viewModel.backupState.collectAsState()
@@ -1090,7 +1090,7 @@ fun SettingsScreen(
             )
             PrivacySwitchRow(
                 title = "Refresh only on Wi-Fi",
-                summary = "The daily refresh waits for Wi-Fi. Refresh now always runs.",
+                summary = "Daily refresh only on Wi-Fi. Refreshing by hand uses any connection.",
                 checked = recs.wifiOnly,
                 onCheckedChange = viewModel::setRecsWifiOnly
             )

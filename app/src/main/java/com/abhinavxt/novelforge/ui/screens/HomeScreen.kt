@@ -106,7 +106,7 @@ fun HomeScreen(
     onOpenHighlight: OpenHighlight = { _, _, _, _ -> },
     networkMonitor: NetworkMonitor,
     viewModel: HomeViewModel = viewModel(
-        factory = LocalContext.current.applicationContext.let { ctx ->
+        factory = LocalContext.current.applicationContext.let { ctx -> remember(ctx) {
             HomeViewModel.provideFactory(
                 repository,
                 readingStatsTracker,
@@ -114,7 +114,7 @@ fun HomeScreen(
                 refreshRecs = { RecScheduler.runNow(ctx) },
                 recsRunning = RecScheduler.isRunning(ctx)
             )
-        }
+        } }
     )
 ) {
     val libraryNovels by viewModel.libraryNovels.collectAsState()
