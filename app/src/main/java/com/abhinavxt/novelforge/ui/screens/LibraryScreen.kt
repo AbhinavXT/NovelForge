@@ -484,6 +484,7 @@ fun LibraryScreen(
     if (showManageCategories) {
         ManageCategoriesDialog(
             categories = manageCategories,
+            revealed = revealed,
             onCreate = { name -> viewModel.createCategory(name) },
             onDelete = { id -> viewModel.deleteCategory(id) },
             onUpdate = { id -> viewModel.updateCategory(id) },
@@ -2000,6 +2001,7 @@ private fun ManageCategoriesDialog(
     onDelete: (Long) -> Unit,
     onUpdate: (Long) -> Unit,
     onSetHidden: (Long, Boolean) -> Unit,
+    revealed: Boolean,
     onDismiss: () -> Unit
 ) {
     var newName by remember { mutableStateOf("") }
@@ -2052,6 +2054,14 @@ private fun ManageCategoriesDialog(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.outline
                     )
+                    // Shown whenever concealed, whether or not hidden categories exist.
+                    if (!revealed) {
+                        Text(
+                            text = "Hidden categories are listed here while the hidden library is shown.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
                 }
                 if (categories.any { it.hidden } && !AppLock.hasScreenLock(context)) {
                     Text(

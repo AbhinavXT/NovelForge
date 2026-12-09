@@ -190,9 +190,6 @@ fun List<Novel>.sortedByCounts(
     else -> this
 }
 
-/** Manage categories lists every category, hidden or not, so hidden ones can be unhidden. */
-fun manageableCategories(categories: List<CategoryEntity>): List<CategoryEntity> = categories
-
 /** The Manage categories empty text applies only when no category exists at all. */
 fun showNoCategoriesText(categories: List<CategoryEntity>): Boolean = categories.isEmpty()
 
@@ -236,9 +233,11 @@ class LibraryViewModel(
     /** Categories to show: hidden ones only while [HiddenLibrary.revealed]. */
     val categories: StateFlow<List<CategoryEntity>> = _categories.asStateFlow()
 
-    private val _manageCategories = MutableStateFlow<List<CategoryEntity>>(emptyList())
-    /** Every category, hidden included, for the Manage categories dialog. */
-    val manageCategories: StateFlow<List<CategoryEntity>> = _manageCategories.asStateFlow()
+    /**
+     * Categories for the Manage categories dialog. Hidden ones are listed only while the
+     * hidden library is revealed, so the lock cannot be bypassed from this dialog.
+     */
+    val manageCategories: StateFlow<List<CategoryEntity>> get() = categories
 
     private var hiddenNovelIds: Set<String> = emptySet()
     val revealed: StateFlow<Boolean> = HiddenLibrary.revealed
@@ -459,7 +458,6 @@ class LibraryViewModel(
     private fun publishCategories() {
         val visible = visibleCategories(allCategories, HiddenLibrary.revealed.value)
         _categories.value = visible
-        _manageCategories.value = manageableCategories(allCategories)
         // If the selected category was deleted or is now hidden, fall back to All
         if (_selectedCategoryId.value != null && visible.none { it.id == _selectedCategoryId.value }) {
             _selectedCategoryId.value = null

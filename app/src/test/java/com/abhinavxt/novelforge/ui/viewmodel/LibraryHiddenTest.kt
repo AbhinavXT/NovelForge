@@ -32,19 +32,27 @@ class LibraryHiddenTest {
     }
 
     @Test
-    fun manageListsHiddenCategoriesEvenWhenConcealed() {
+    fun manageHidesHiddenCategoriesWhileLocked() {
         val allHidden = listOf(
             CategoryEntity(id = 1, name = "A", hidden = true),
             CategoryEntity(id = 2, name = "B", hidden = true)
         )
-        assertEquals(emptyList<CategoryEntity>(), visibleCategories(allHidden, revealed = false))
-        assertEquals(listOf(1L, 2L), manageableCategories(allHidden).map { it.id })
-        assertFalse(showNoCategoriesText(manageableCategories(allHidden)))
+        val shown = visibleCategories(allHidden, revealed = false)
+        assertEquals(emptyList<CategoryEntity>(), shown)
+        assertTrue(showNoCategoriesText(shown))
     }
 
     @Test
-    fun noCategoriesTextOnlyWithZeroCategories() {
-        assertTrue(showNoCategoriesText(manageableCategories(emptyList())))
-        assertFalse(showNoCategoriesText(manageableCategories(cats)))
+    fun manageListsHiddenCategoriesWhenRevealed() {
+        val shown = visibleCategories(cats, revealed = true)
+        assertEquals(listOf(1L, 2L), shown.map { it.id })
+        assertTrue(shown.single { it.id == 2L }.hidden)
+        assertFalse(showNoCategoriesText(shown))
+    }
+
+    @Test
+    fun noCategoriesTextOnlyWhenShownListIsEmpty() {
+        assertTrue(showNoCategoriesText(visibleCategories(emptyList(), revealed = false)))
+        assertFalse(showNoCategoriesText(visibleCategories(cats, revealed = false)))
     }
 }
