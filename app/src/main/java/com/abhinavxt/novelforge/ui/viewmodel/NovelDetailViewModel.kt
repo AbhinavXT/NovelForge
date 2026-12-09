@@ -189,6 +189,16 @@ class NovelDetailViewModel(
         chapterSortPrefs.setDescending(novelId, next)
     }
 
+    private val _chapterSortMode = MutableStateFlow(chapterSortPrefs.sortMode(novelId))
+
+    /** Source order (default) or chapter number. Display only. */
+    val chapterSortMode: StateFlow<com.abhinavxt.novelforge.data.ChapterSortMode> = _chapterSortMode.asStateFlow()
+
+    fun setChapterSortMode(mode: com.abhinavxt.novelforge.data.ChapterSortMode) {
+        _chapterSortMode.value = mode
+        chapterSortPrefs.setSortMode(novelId, mode)
+    }
+
     private val _filters = MutableStateFlow(chapterSortPrefs.filters(novelId))
 
     /** This series' chapter filters (Unread, Downloaded, Bookmarked), remembered per series. */

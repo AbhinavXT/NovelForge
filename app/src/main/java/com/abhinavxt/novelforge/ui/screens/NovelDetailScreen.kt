@@ -279,6 +279,7 @@ fun NovelDetailScreen(
     val hasProgress by viewModel.hasProgress.collectAsState()
     val currentChapterNumber by viewModel.currentChapterNumber.collectAsState()
     val chaptersDescending by viewModel.chaptersDescending.collectAsState()
+    val chapterSortMode by viewModel.chapterSortMode.collectAsState()
     val groupPrefs by viewModel.groupPrefs.collectAsState()
     val currentPageIndex by viewModel.currentPageIndex.collectAsState()
     // Progress changes in the reader; pick it up when returning to this page.
@@ -677,6 +678,8 @@ fun NovelDetailScreen(
                         currentChapterNumber = currentChapterNumber,
                         currentPageIndex = currentPageIndex,
                         chaptersDescending = chaptersDescending,
+                        chapterSortMode = chapterSortMode,
+                        onChapterSortModeChange = viewModel::setChapterSortMode,
                         groupPrefs = groupPrefs,
                         onGroupPrefsChange = viewModel::setGroupPrefs,
                         onToggleChapterOrder = viewModel::toggleChapterOrder,
