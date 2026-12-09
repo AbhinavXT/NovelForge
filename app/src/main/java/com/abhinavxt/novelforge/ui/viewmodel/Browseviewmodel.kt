@@ -9,6 +9,9 @@ import com.abhinavxt.novelforge.data.source.BrowseFilters
 import com.abhinavxt.novelforge.data.source.BrowseSource
 import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.SourceManager
+import com.abhinavxt.novelforge.data.source.BrowsePreset
+import com.abhinavxt.novelforge.data.source.SourcePrefs
+import com.abhinavxt.novelforge.data.source.resolvePreset
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -65,6 +68,41 @@ class BrowseViewModel(
     private val _selectedTag = MutableStateFlow<String?>(null)
     val selectedTag: StateFlow<String?> = _selectedTag.asStateFlow()
 
+    // ── Saved filter presets (per source) ────────────────────────
+    private val sourcePrefs = SourcePrefs(appContext)
+    private val _presets = MutableStateFlow(sourcePrefs.presets(_selectedSource.value.id))
+    val presets: StateFlow<List<BrowsePreset>> = _presets.asStateFlow()
+
+    /** Saves the current category/sort/genre under [name] for this source. */
+    fun savePreset(name: String) {
+        if (name.isBlank()) return
+        _presets.value = sourcePrefs.savePreset(
+            _selectedSource.value.id,
+            BrowsePreset(
+                name = name.trim(),
+                category = _selectedCategory.value,
+                orderBy = _selectedOrderBy.value,
+                tag = _selectedTag.value,
+            )
+        )
+    }
+
+    fun deletePreset(name: String) {
+        _presets.value = sourcePrefs.deletePreset(_selectedSource.value.id, name)
+    }
+
+    /** Applies a preset; values the source no longer offers fall back to the default. */
+    fun applyPreset(preset: BrowsePreset) {
+        val r = resolvePreset(preset, _filters.value)
+        _selectedCategory.value = r.category
+        _selectedOrderBy.value = r.orderBy
+        _selectedTag.value = r.tag
+        reload()
+    }
+
+    /** True when applying [preset] would drop a value the source no longer offers. */
+    fun presetChanged(preset: BrowsePreset): Boolean = resolvePreset(preset, _filters.value).changed
+
     // ── Paging state ─────────────────────────────────────────────
     data class CatalogState(
         val items: List<NovelPreview> = emptyList(),
@@ -118,6 +156,7 @@ class BrowseViewModel(
         _selectedCategory.value = null
         _selectedOrderBy.value = null
         _selectedTag.value = null
+        _presets.value = sourcePrefs.presets(source.id)
         clearSearch()
         reload()
     }

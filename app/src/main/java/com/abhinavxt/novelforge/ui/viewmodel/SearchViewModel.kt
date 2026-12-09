@@ -7,6 +7,8 @@ import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.SourceManager
+import com.abhinavxt.novelforge.data.source.SourcePrefs
+import com.abhinavxt.novelforge.data.source.globalSearchSources
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -92,6 +94,31 @@ class SearchViewModel(
         prefs.getStringSet(PREF_PINNED, emptySet())!!.toSet()
     )
     val pinnedSourceIds: StateFlow<Set<String>> = _pinnedSourceIds.asStateFlow()
+
+    private val sourcePrefs = SourcePrefs(appContext)
+
+    // Search all scope: sources excluded from it, and whether only pinned ones run.
+    private val _excludedSourceIds = MutableStateFlow(sourcePrefs.excludedIds())
+    val excludedSourceIds: StateFlow<Set<String>> = _excludedSourceIds.asStateFlow()
+
+    private val _pinnedOnly = MutableStateFlow(sourcePrefs.pinnedOnly)
+    val pinnedOnly: StateFlow<Boolean> = _pinnedOnly.asStateFlow()
+
+    fun toggleExcluded(sourceId: String) {
+        val updated = _excludedSourceIds.value.toMutableSet().apply {
+            if (!add(sourceId)) remove(sourceId)
+        }
+        _excludedSourceIds.value = updated
+        sourcePrefs.setExcludedIds(updated)
+    }
+
+    fun setPinnedOnly(value: Boolean) {
+        if (_pinnedOnly.value == value) return
+        _pinnedOnly.value = value
+        sourcePrefs.pinnedOnly = value
+        // The scope changed: rerun the current global search.
+        if (_allSourcesMode.value && _searchQuery.value.isNotBlank()) searchNow()
+    }
 
     private val _recentSourceIds = MutableStateFlow(loadRecents())
     val recentSourceIds: StateFlow<List<String>> = _recentSourceIds.asStateFlow()
@@ -309,7 +336,12 @@ class SearchViewModel(
     private suspend fun performGlobalSearch(query: String) {
         cancelGlobalRetries()
         val gen = searchGeneration.begin()
-        val sources = globalSearchOrder(availableSources)
+        val sources = globalSearchOrder(
+            globalSearchSources(
+                availableSources, { it.id },
+                _pinnedSourceIds.value, _excludedSourceIds.value, _pinnedOnly.value,
+            )
+        )
         globalQuery = query
         globalResults = sources.map { SourceSearchResult(it.id, it.name, SourceSearchStatus.Searching) }
         publishGlobal()
