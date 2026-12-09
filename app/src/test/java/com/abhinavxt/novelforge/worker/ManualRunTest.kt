@@ -60,4 +60,45 @@ class ManualRunTest {
         assertEquals(listOf("Vis \u2014 2 new", "1 title updated"), c.lines)
         assertNull(c.summary)
     }
+
+    @Test fun contentHiddenOnly() {
+        val c = updateNotificationContent(emptyList(), 2, 5, emptyList())
+        assertFalse(c.single)
+        assertEquals(listOf("2 titles updated"), c.lines)
+        assertEquals("5 new chapters across 2 novels", c.title)
+    }
+
+    @Test fun contentCapKeepsHiddenLine() {
+        val ups = (1..7).map { "T$it" to 1 }
+        val c = updateNotificationContent(ups, 1, 1, List(7) { false }, maxLines = 3)
+        assertEquals(4, c.lines.size)
+        assertEquals("1 title updated", c.lines.last())
+        assertEquals("+4 more", c.summary)
+    }
+
+    @Test fun contentQueuedSuffix() {
+        val c = updateNotificationContent(listOf("A" to 2, "B" to 1), 0, 0, listOf(true, false))
+        assertEquals(listOf("A \u2014 2 new, queued to download", "B \u2014 1 new"), c.lines)
+    }
+
+    @Test fun contentNewlinesInTitleFlattened() {
+        val c = updateNotificationContent(listOf("A\nB" to 1, "C" to 1), 0, 0, listOf(false, false))
+        assertEquals(2, c.lines.size)
+        assertEquals("A B \u2014 1 new", c.lines[0])
+    }
+
+    @Test fun failedHiddenLookupHidesEverything() {
+        val all = listOf(Triple("1", "A", 1), Triple("2", "B", 2))
+        val (hidden, visible) = partitionHiddenUpdates(all, null)
+        assertEquals(2, hidden.size)
+        assertTrue(visible.isEmpty())
+        val (h2, v2) = partitionHiddenUpdates(all, setOf("1"))
+        assertEquals(1, h2.size)
+        assertEquals("2", v2[0].first)
+    }
+
+    @Test fun requestCodesAvoidSmallCodes() {
+        assertTrue(pendingRequestCode("novel") >= 10_000)
+        assertEquals(pendingRequestCode("x"), pendingRequestCode("x"))
+    }
 }

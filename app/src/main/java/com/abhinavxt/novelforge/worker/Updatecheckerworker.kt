@@ -217,9 +217,10 @@ class UpdateCheckerWorker(
             // Send notification if there are updates
             if (updatedNovels.isNotEmpty()) {
                 // Titles in hidden categories are never named on the lock screen or shade.
+                // If the lookup fails, fail closed: treat every title as hidden (count only, no cover).
                 val hiddenIds = runCatching { db.categoryDao().observeNovelIdsInHiddenCategories().first().toSet() }
-                    .getOrDefault(emptySet())
-                val (hiddenUpdates, visibleUpdates) = updatedNovels.partition { it.first in hiddenIds }
+                    .getOrNull()
+                val (hiddenUpdates, visibleUpdates) = partitionHiddenUpdates(updatedNovels, hiddenIds)
                 sendUpdateNotification(
                     updates = visibleUpdates.map { it.second to it.third },
                     novelIds = visibleUpdates.map { it.first },
@@ -265,17 +266,12 @@ class UpdateCheckerWorker(
             ) return
         }
 
-        val text = updateNotificationText(
-            updates, hiddenCount, hiddenChapters,
-            novelIds.map { autoDownloaded && it in queuedNovelIds }
-        )
-        val title = text.first
-        val body = text.second
-
         val content = updateNotificationContent(
             updates, hiddenCount, hiddenChapters,
             novelIds.map { autoDownloaded && it in queuedNovelIds }
         )
+        val title = content.title
+        val body = content.body
 
         // Deep-link: a single visible novel opens that novel; otherwise the Updates tab.
         val intent = Intent(context, com.abhinavxt.novelforge.MainActivity::class.java).apply {
@@ -286,8 +282,10 @@ class UpdateCheckerWorker(
                 action = com.abhinavxt.novelforge.widget.AppShortcuts.ACTION_OPEN_UPDATES
             }
         }
+        // Distinct request codes so these never collide with other workers' MainActivity intents.
+        val requestCode = if (content.single) pendingRequestCode(novelIds[0]) else REQUEST_OPEN_UPDATES
         val pendingIntent = PendingIntent.getActivity(
-            context, 0, intent,
+            context, requestCode, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -375,6 +373,7 @@ class UpdateCheckerWorker(
         const val PREF_AUTO_DL_MAX = "auto_dl_max"
         const val PREF_AUTO_DL_UNREAD_LIMIT = "auto_dl_unread_limit"
         const val PREF_UPDATED_NOVEL_IDS = "updated_novel_ids"
+        private const val REQUEST_OPEN_UPDATES = 9101
         const val EXTRA_NAVIGATE_NOVEL = "navigate_to_novel"
         const val SOURCE_NOT_INSTALLED = "Source not installed"
         private const val UNIQUE_NOW = "novel_update_checker_now"
@@ -509,14 +508,32 @@ fun updateNotificationText(
     } else {
         "$totalNew new chapters across $titles novels"
     }
-    val lines = updates.indices.map { i ->
-        val (name, count) = updates[i]
-        if (queued.getOrElse(i) { false }) "$name — $count new, queued to download" else "$name — $count new"
-    } + listOfNotNull(
-        if (hiddenCount > 0) "$hiddenCount ${if (hiddenCount == 1) "title" else "titles"} updated" else null
-    )
+    val lines = updateNotificationLines(updates, hiddenCount, queued)
     return title to lines.joinToString("\n")
 }
+
+private fun cleanName(name: String) = name.replace(Regex("\\s*[\\r\\n]+\\s*"), " ")
+
+private fun updateNotificationLines(
+    updates: List<Pair<String, Int>>,
+    hiddenCount: Int,
+    queued: List<Boolean>
+): List<String> = updates.indices.map { i ->
+    val (name, count) = updates[i]
+    if (queued.getOrElse(i) { false }) "$name — $count new, queued to download" else "$name — $count new"
+} + listOfNotNull(
+    if (hiddenCount > 0) "$hiddenCount ${if (hiddenCount == 1) "title" else "titles"} updated" else null
+)
+
+/** Stable PendingIntent request code for one title, kept clear of the small codes other workers use. */
+fun pendingRequestCode(novelId: String): Int = 10_000 + (novelId.hashCode() and 0x3FFFFFFF) % 1_000_000
+
+/** Splits updates into (hidden, visible). A null [hiddenIds] (lookup failed) hides everything. */
+fun partitionHiddenUpdates(
+    updated: List<Triple<String, String, Int>>,
+    hiddenIds: Set<String>?
+): Pair<List<Triple<String, String, Int>>, List<Triple<String, String, Int>>> =
+    if (hiddenIds == null) updated to emptyList() else updated.partition { it.first in hiddenIds }
 
 /**
  * Rich notification content. [single] is one visible title and nothing hidden. For several titles
@@ -538,9 +555,10 @@ fun updateNotificationContent(
     queued: List<Boolean>,
     maxLines: Int = 5
 ): UpdateNotificationContent {
-    val (title, body) = updateNotificationText(updates, hiddenCount, hiddenChapters, queued)
-    val single = updates.size == 1 && hiddenCount == 0
-    val all = body.split("\n")
+    val clean = updates.map { cleanName(it.first) to it.second }
+    val (title, body) = updateNotificationText(clean, hiddenCount, hiddenChapters, queued)
+    val single = clean.size == 1 && hiddenCount == 0
+    val all = updateNotificationLines(clean, hiddenCount, queued)
     val hiddenLine = if (hiddenCount > 0) all.last() else null
     val named = if (hiddenLine != null) all.dropLast(1) else all
     val shown = named.take(maxLines)
