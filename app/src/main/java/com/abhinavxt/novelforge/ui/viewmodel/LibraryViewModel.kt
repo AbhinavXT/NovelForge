@@ -22,6 +22,10 @@ import com.abhinavxt.novelforge.ui.components.describe
 import com.abhinavxt.novelforge.ui.components.toProblem
 import com.abhinavxt.novelforge.data.epub.LibraryFolder
 import com.abhinavxt.novelforge.data.model.Novel
+import com.abhinavxt.novelforge.data.LibraryGroup
+import com.abhinavxt.novelforge.data.LibraryGroupBy
+import com.abhinavxt.novelforge.data.groupsFor
+import com.abhinavxt.novelforge.data.source.SourceManager
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -222,6 +226,16 @@ class LibraryViewModel(
     val novelCategoryMap: StateFlow<Map<String, Set<Long>>> = _novelCategoryMap.asStateFlow()
 
     // null = "All" (no category filter)
+    private val _groupBy = MutableStateFlow(LibraryGroupBy.CATEGORIES)
+    val groupBy: StateFlow<LibraryGroupBy> = _groupBy.asStateFlow()
+
+    private val _groups = MutableStateFlow<List<LibraryGroup>>(emptyList())
+    /** Computed groups for the chip row when [groupBy] is not Categories. */
+    val groups: StateFlow<List<LibraryGroup>> = _groups.asStateFlow()
+
+    private val _selectedGroupKey = MutableStateFlow<String?>(null)
+    val selectedGroupKey: StateFlow<String?> = _selectedGroupKey.asStateFlow()
+
     private val _selectedCategoryId = MutableStateFlow<Long?>(null)
     val selectedCategoryId: StateFlow<Long?> = _selectedCategoryId.asStateFlow()
 
@@ -504,9 +518,30 @@ class LibraryViewModel(
             }
         }
 
-        // Category filter (composes with search and status filters)
+        // Computed groups (source / status / type) replace the category chips
+        val mode = _groupBy.value
+        val statuses = _readingStatuses.value
+        val statusOf: (Novel) -> ReadingStatus? = {
+            // Books read before statuses existed count as Reading
+            statuses[it.id] ?: if (it.id in beingRead) ReadingStatus.READING else null
+        }
+        val computed = groupsFor(
+            typed, mode,
+            sourceName = { SourceManager.getSourceFromNovelId(it.id)?.name },
+            statusOf = statusOf
+        )
+        _groups.value = computed
+        if (mode != LibraryGroupBy.CATEGORIES && computed.none { it.key == _selectedGroupKey.value }) {
+            _selectedGroupKey.value = null
+        }
+
+        // Category (or group) filter (composes with search and status filters)
         val categoryId = _selectedCategoryId.value
-        val categorized = if (categoryId == null) {
+        val groupKey = _selectedGroupKey.value
+        val categorized = if (mode != LibraryGroupBy.CATEGORIES) {
+            val ids = computed.firstOrNull { it.key == groupKey }?.novelIds?.toSet()
+            if (ids == null) searched else searched.filter { it.id in ids }
+        } else if (categoryId == null) {
             searched
         } else {
             val map = _novelCategoryMap.value
@@ -563,6 +598,17 @@ class LibraryViewModel(
     }
 
     // ── Category actions (Phase 6) ───────────────────────────────
+
+    fun setGroupBy(mode: LibraryGroupBy) {
+        _groupBy.value = mode
+        _selectedGroupKey.value = null
+        applyFilterAndSort()
+    }
+
+    fun setGroupFilter(key: String?) {
+        _selectedGroupKey.value = key
+        applyFilterAndSort()
+    }
 
     fun setCategoryFilter(categoryId: Long?) {
         _selectedCategoryId.value = categoryId

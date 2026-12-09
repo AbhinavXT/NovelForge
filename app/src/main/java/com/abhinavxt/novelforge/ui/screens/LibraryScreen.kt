@@ -88,6 +88,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import android.widget.Toast
@@ -104,6 +105,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.abhinavxt.novelforge.data.LibraryCoverSize
+import com.abhinavxt.novelforge.data.LibraryGridStyle
+import com.abhinavxt.novelforge.data.LibraryGroupBy
 import com.abhinavxt.novelforge.data.LibraryViewMode
 import com.abhinavxt.novelforge.data.database.CategoryEntity
 import com.abhinavxt.novelforge.data.NovelRepository
@@ -156,6 +159,10 @@ fun LibraryScreen(
     val searchQuery by viewModel.searchQuery.collectAsState()
     val viewMode by themePreferences.libraryViewMode.collectAsState()
     val coverSize by themePreferences.libraryCoverSize.collectAsState()
+    val gridStyle by themePreferences.libraryGridStyle.collectAsState()
+    val groupBy by viewModel.groupBy.collectAsState()
+    val groups by viewModel.groups.collectAsState()
+    val selectedGroupKey by viewModel.selectedGroupKey.collectAsState()
     val showUnread by themePreferences.libraryShowUnread.collectAsState()
     val showDownloaded by themePreferences.libraryShowDownloaded.collectAsState()
     val bookCounts by viewModel.bookCounts.collectAsState()
@@ -825,7 +832,24 @@ fun LibraryScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (categories.isNotEmpty()) {
+                        if (groupBy != LibraryGroupBy.CATEGORIES) {
+                            FilterChip(
+                                selected = selectedGroupKey == null,
+                                onClick = { viewModel.setGroupFilter(null) },
+                                label = { Text("All") }
+                            )
+                            groups.forEach { group ->
+                                FilterChip(
+                                    selected = selectedGroupKey == group.key,
+                                    onClick = {
+                                        viewModel.setGroupFilter(
+                                            if (selectedGroupKey == group.key) null else group.key
+                                        )
+                                    },
+                                    label = { Text("${group.label} (${group.novelIds.size})") }
+                                )
+                            }
+                        } else if (categories.isNotEmpty()) {
                             FilterChip(
                                 selected = selectedCategoryId == null,
                                 onClick = { viewModel.setCategoryFilter(null) },
@@ -846,7 +870,7 @@ fun LibraryScreen(
                                 )
                             }
                         }
-                        AssistChip(
+                        if (groupBy == LibraryGroupBy.CATEGORIES) AssistChip(
                             onClick = { showManageCategories = true },
                             label = { Text(if (categories.isEmpty()) "Add categories" else "Edit") },
                             leadingIcon = {
@@ -939,8 +963,57 @@ fun LibraryScreen(
                         }
                     }
 
-                    // Cover size: only meaningful for the grid, so it is hidden in list mode
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Group by:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LibraryGroupBy.entries.forEach { mode ->
+                            FilterChip(
+                                selected = groupBy == mode,
+                                onClick = { viewModel.setGroupBy(mode) },
+                                label = {
+                                    Text(mode.label, style = MaterialTheme.typography.labelSmall)
+                                },
+                                modifier = Modifier.height(28.dp)
+                            )
+                        }
+                    }
+
+                    // Cover size and style: only meaningful for the grid, so hidden in list mode
                     if (viewMode == LibraryViewMode.GRID) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Style:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LibraryGridStyle.entries.forEach { style ->
+                                FilterChip(
+                                    selected = gridStyle == style,
+                                    onClick = { themePreferences.setLibraryGridStyle(style) },
+                                    label = {
+                                        Text(style.label, style = MaterialTheme.typography.labelSmall)
+                                    },
+                                    modifier = Modifier.height(28.dp)
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
                             modifier = Modifier
@@ -1066,6 +1139,7 @@ fun LibraryScreen(
                                     novel = novel,
                                     progress = bookProgress[novel.id],
                                     compactTitle = coverSize == LibraryCoverSize.SMALL,
+                                    gridStyle = gridStyle,
                                     hasUpdate = novel.id in novelsWithUpdates,
                                     isArchived = novel.id in archivedIds,
                                     unreadCount = if (showUnread) unreadFor(bookCounts[novel.id], readingStatuses[novel.id]) else 0,
@@ -1251,6 +1325,7 @@ private fun LibraryGridItem(
     novel: Novel,
     progress: BookProgress?,
     compactTitle: Boolean = false,
+    gridStyle: LibraryGridStyle = LibraryGridStyle.COMFORTABLE,
     hasUpdate: Boolean,
     isArchived: Boolean = false,
     unreadCount: Int = 0,
@@ -1262,6 +1337,7 @@ private fun LibraryGridItem(
     Column(
         modifier = Modifier
             .selectionHighlight(selected)
+            .semantics(mergeDescendants = true) { contentDescription = novel.title }
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongPress
@@ -1278,6 +1354,30 @@ private fun LibraryGridItem(
                 width = coverWidth,
                 height = coverWidth * 1.4f
             )
+            if (gridStyle == LibraryGridStyle.COMPACT) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(
+                                    androidx.compose.ui.graphics.Color.Transparent,
+                                    androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.8f)
+                                )
+                            )
+                        )
+                        .padding(start = 6.dp, end = 6.dp, top = 24.dp, bottom = 8.dp)
+                ) {
+                    Text(
+                        text = novel.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = androidx.compose.ui.graphics.Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             if (progress != null && !progress.finished) {
                 CoverProgressBar(
                     fraction = progress.fraction,
@@ -1322,8 +1422,8 @@ private fun LibraryGridItem(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
+        if (gridStyle == LibraryGridStyle.COMFORTABLE) Spacer(modifier = Modifier.height(6.dp))
+        if (gridStyle == LibraryGridStyle.COMFORTABLE) Text(
             text = novel.title,
             // Smaller covers get smaller type so two lines still fit the width
             style = if (compactTitle) MaterialTheme.typography.labelSmall

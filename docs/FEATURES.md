@@ -466,7 +466,7 @@ Mentions, snippets, and the graph's bonds aren't stored - they're served live by
 
 The library is your collection of novels you've added. Find it in the bottom navigation bar.
 
-**How it looks:** the icon at the top right switches between a list and a grid of covers. In the grid, **Covers: Small / Medium / Large** sets how many fit across (4, 3 or 2 on a typical phone). Every book you've opened shows how far you are: a bar along the bottom of its cover in the grid, a bar with "12 / 340" in the list, and a check once you've finished it.
+**How it looks:** the icon at the top right switches between a list and a grid of covers. In the grid, **Covers: Small / Medium / Large** sets how many fit across (4, 3 or 2 on a typical phone). **Style: Comfortable / Compact / Cover only** picks where the title goes: under the cover, over a shadow at the bottom of it, or nowhere (the title is still read aloud by screen readers). **Group by: Categories / Source / Reading status / Type** changes the chip row: Categories shows yours, the others show groups worked out from your books (an imported book is under Imported, a book whose source is no longer installed under Unknown source), each with a count. Every book you've opened shows how far you are: a bar along the bottom of its cover in the grid, a bar with "12 / 340" in the list, and a check once you've finished it.
 
 **Adding a novel:** browse a source (Search tab → pick a source → search/browse), tap a novel, tap "Add to Library". Or import an EPUB (see below).
 
