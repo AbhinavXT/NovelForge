@@ -5,12 +5,14 @@ import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.data.merge.MergeRepository
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.data.model.Novel
 import com.google.gson.Gson
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -144,26 +146,40 @@ class BackupMergeTest {
     }
 
     @Test
-    fun aMemberThatIsAlreadyALibraryBookKeepsTheEntryOrdinary() = runBlocking {
+    fun anInvalidBackupMergeRestoresTheEntryOrdinaryWithoutForeignRows() = runBlocking {
         seedMerge()
+        db.bookmarkDao().insertBookmark(BookmarkEntity(novelId = E, chapterId = cid(M, 5), chapterUrl = "https://$M/5",
+            chapterNumber = 5, chapterTitle = "Chapter 5", paragraphIndex = 1, textSnippet = "s"))
+        db.bookmarkDao().insertBookmark(BookmarkEntity(novelId = E, chapterId = cid(E, 1), chapterUrl = "https://$E/1",
+            chapterNumber = 1, chapterTitle = "Chapter 1", paragraphIndex = 1, textSnippet = "s"))
         val f = file()
         manager.createBackup(uri(f))
         db.clearAllTables()
-        seed(M, 10..13) // the member exists as its own library book here
-        assertTrue(manager.restoreBackup(uri(f)) is BackupResult.Success)
+        seed(M, 10..13) // the member exists as its own library book here: the merge is not restorable
+        val result = manager.restoreBackup(uri(f))
+        assertTrue(result is BackupResult.Success)
+        assertTrue((result as BackupResult.Success).message.contains("another source"))
         assertTrue(db.mergeDao().getMembers(E).isEmpty())
+        val rows = db.chapterDao().getChaptersForNovelOnce(E)
+        // Only the entry's own chapters came back; none with a foreign url or id.
+        assertEquals(listOf(cid(E, 1), cid(E, 3)), rows.map { it.id }.sorted())
+        assertTrue(rows.all { it.url.contains(E) })
         assertTrue(db.mergeDao().getEntryRows(E).all { it.originNovelId == null })
         assertEquals(4, db.chapterDao().getChaptersForNovelOnce(M).size)
+        // The mark on the foreign chapter is dropped, the other kept.
+        val marks = db.bookmarkDao().getBookmarksForNovel(E).first()
+        assertEquals(listOf(cid(E, 1)), marks.map { it.chapterId })
     }
 
     @Test
-    fun restoringAnUnmergedBackupOverAMergedEntryMakesItOrdinary() = runBlocking {
+    fun anOlderBackupOverALocallyMergedEntryKeepsTheMerge() = runBlocking {
         seed(E, 1..3)
         val f = file()
         manager.createBackup(uri(f))
         merge.mergeInto(E, Novel(M, "Other", "Au2", null, "d", "src", "Ongoing", chapters(M, 2..5)))
+        val before = snapshot()
         assertTrue(manager.restoreBackup(uri(f)) is BackupResult.Success)
-        assertTrue(db.mergeDao().getMembers(E).isEmpty())
-        assertTrue(db.mergeDao().getEntryRows(E).all { it.originNovelId == null })
+        assertEquals(before, snapshot())
+        assertTrue(merge.isMerged(E))
     }
 }

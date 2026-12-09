@@ -567,8 +567,32 @@ class BackupManager(
                 novelsRestored++
             }
 
+            // Merged entries: which backup merges are restorable (needs the novels in place), and what to do
+            // with chapters of entries that are not. A restore never removes a merge already on this device.
+            val mergeMembers = backup.mergeMembers.orEmpty().map {
+                MergeMemberEntity(it.memberId, it.entryId, it.priority, it.title, it.author.orEmpty(), it.coverUrl,
+                    it.status.orEmpty(), it.addedAt, it.lastFetchedAt, it.lastError)
+            }
+            val validMerges = repository.validMergeEntriesForBackup(mergeMembers)
+            val keepLocalMerge = backup.novels.map { it.id }
+                .filter { it !in validMerges && repository.hasLocalMerge(it) }.toSet()
+            // Foreign rows of an entry restored as ordinary are not restored (their id and url belong to another
+            // source); their marks move to the same-number chapter of the entry, or are dropped.
+            val ownByNumber = backup.chapters.filter { it.originNovelId == null }.associateBy { it.novelId to it.number }
+            val foreignTarget = HashMap<String, ChapterBackup?>()
+            var marksDropped = 0
+
             // Restore chapters
             for (chapterBackup in backup.chapters) {
+                val entry = chapterBackup.novelId
+                if (entry !in validMerges) {
+                    // Entry keeps the merge it has here: its rows stay as they are.
+                    if (entry in keepLocalMerge) continue
+                    if (chapterBackup.originNovelId != null) {
+                        foreignTarget[chapterBackup.id] = ownByNumber[entry to chapterBackup.number]
+                        continue
+                    }
+                }
                 val chapterEntity = ChapterEntity(
                     id = chapterBackup.id,
                     novelId = chapterBackup.novelId,
@@ -589,13 +613,9 @@ class BackupManager(
                 }
             }
 
-            // Merged entries (absent in older backups). Rules: restoreMergesForBackup.
             repository.restoreMergesForBackup(
-                backup.novels.map { it.id },
-                backup.mergeMembers.orEmpty().map {
-                    MergeMemberEntity(it.memberId, it.entryId, it.priority, it.title, it.author.orEmpty(), it.coverUrl,
-                        it.status.orEmpty(), it.addedAt, it.lastFetchedAt, it.lastError)
-                },
+                validMerges,
+                mergeMembers,
                 backup.mergeChapters.orEmpty().map {
                     MergeChapterEntity(it.memberId, it.chapterId, it.position, it.number, it.numberDecimal, it.title, it.url, it.pinned)
                 }
@@ -616,10 +636,13 @@ class BackupManager(
 
             // Restore reading progress
             for (progressBackup in backup.readingProgress) {
+                val moved = foreignTarget.containsKey(progressBackup.currentChapterId)
+                val target = foreignTarget[progressBackup.currentChapterId]
+                if (moved && target == null) { marksDropped++; continue }
                 val progressEntity = ReadingProgressEntity(
                     novelId = progressBackup.novelId,
-                    currentChapterId = progressBackup.currentChapterId,
-                    currentChapterNumber = progressBackup.currentChapterNumber,
+                    currentChapterId = target?.id ?: progressBackup.currentChapterId,
+                    currentChapterNumber = target?.number ?: progressBackup.currentChapterNumber,
                     paragraphIndex = progressBackup.paragraphIndex,
                     chaptersRead = progressBackup.chaptersRead,
                     lastReadAt = progressBackup.lastReadAt,
@@ -653,7 +676,13 @@ class BackupManager(
 
             // Restore bookmarks
             var bookmarksRestored = 0
-            backup.bookmarks?.forEach { bm ->
+            backup.bookmarks?.forEach { bm0 ->
+                var bm = bm0
+                if (foreignTarget.containsKey(bm.chapterId)) {
+                    val t = foreignTarget[bm.chapterId]
+                    if (t == null) { marksDropped++; return@forEach }
+                    bm = bm.copy(chapterId = t.id, chapterUrl = t.url, chapterTitle = t.title, chapterNumber = t.number)
+                }
                 try {
                     repository.insertBookmarkForRestore(
                         BookmarkEntity(
@@ -707,7 +736,7 @@ class BackupManager(
                             novelId = it.novelId, source = it.source, target = it.target, note = it.note
                         )
                     },
-                    if (!includeDownloads) emptyList() else backup.chapterOriginals.orEmpty().map {
+                    if (!includeDownloads) emptyList() else backup.chapterOriginals.orEmpty().filter { it.chapterId !in foreignTarget }.map {
                         com.abhinavxt.novelforge.data.database.ChapterOriginalEntity(
                             it.chapterId, it.novelId, it.original, it.translatedHash, it.engine, it.translatedAt,
                             it.originalTitle
@@ -735,7 +764,13 @@ class BackupManager(
 
             // Restore reading stats
             var statsRestored = 0
-            backup.readingStats?.forEach { stat ->
+            backup.readingStats?.forEach { stat0 ->
+                var stat = stat0
+                if (foreignTarget.containsKey(stat.chapterId)) {
+                    val t = foreignTarget[stat.chapterId]
+                    if (t == null) { marksDropped++; return@forEach }
+                    stat = stat.copy(chapterId = t.id)
+                }
                 try {
                     readingStatsTracker?.insertForRestore(
                         com.abhinavxt.novelforge.data.database.ReadingStatEvent(
@@ -759,7 +794,8 @@ class BackupManager(
                         (if (downloadedRestored > 0) ", $downloadedRestored downloaded" else "") +
                         (if (bookmarksRestored > 0) ", $bookmarksRestored bookmarks" else "") +
                         (if (pronunciationsRestored > 0) ", $pronunciationsRestored pronunciations" else "") +
-                        (if (statsRestored > 0) ", $statsRestored reading sessions" else "")
+                        (if (statsRestored > 0) ", $statsRestored reading sessions" else "") +
+                        (if (marksDropped > 0) "\n$marksDropped bookmarks or reading positions pointed at chapters of another source and were skipped" else "")
             )
         } catch (e: com.google.gson.JsonSyntaxException) {
             Logger.e("BackupManager", "Invalid backup file format", e)

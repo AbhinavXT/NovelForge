@@ -1285,52 +1285,42 @@ class NovelRepository(
     suspend fun getAllMergeChaptersForBackup(): List<MergeChapterEntity> = database.mergeDao().getAllChapters()
 
     /**
-     * Recreates merged entries from a backup, after the novels and chapters were restored. An entry is
-     * restored whole or not at all: it needs its own library row and its primary and at least two members,
-     * and none of its members may already be a library book or belong to another entry (a book is never
-     * both). Otherwise the entry becomes an ordinary book (any merge rows it had here are dropped) and its chapters lose their origin, so nothing
-     * points at a member that is not there. An entry already merged on this device is replaced by the
-     * backup's, like a restored chapter replaces the chapter with the same id; one the backup does not
-     * carry as merged (older backup) becomes ordinary. Returns the entries restored.
+     * The entries whose merge a backup may restore, checked after the novels were restored and before
+     * the chapters. An entry needs its own library row, its primary and at least two members, and none
+     * of its members may already be a library book or belong to another entry (a book is never both).
      */
-    suspend fun restoreMergesForBackup(restoredNovelIds: List<String>, members: List<MergeMemberEntity>, chapters: List<MergeChapterEntity>): Int =
+    suspend fun validMergeEntriesForBackup(members: List<MergeMemberEntity>): Set<String> {
+        val mergeDao = database.mergeDao()
+        return members.groupBy { it.entryId }.filter { (entryId, group) ->
+            novelDao.getNovelById(entryId) != null &&
+                group.size >= 2 && group.any { it.memberId == entryId } &&
+                group.all { m ->
+                    (m.memberId == entryId || novelDao.getNovelById(m.memberId) == null) &&
+                        mergeDao.getMember(m.memberId)?.entryId.let { it == null || it == entryId }
+                }
+        }.keys
+    }
+
+    /** True when this device already merges [entryId]; a restore leaves such a merge alone unless it replaces it. */
+    suspend fun hasLocalMerge(entryId: String): Boolean = database.mergeDao().getMembers(entryId).isNotEmpty()
+
+    /**
+     * Recreates the merges of [entries] (from [validMergeEntriesForBackup]) after their chapters were
+     * restored. A merge already on this device for such an entry is replaced by the backup's, like a
+     * restored chapter replaces the chapter with the same id. A restore never removes a merge.
+     */
+    suspend fun restoreMergesForBackup(entries: Set<String>, members: List<MergeMemberEntity>, chapters: List<MergeChapterEntity>): Int =
         database.withTransaction {
             val mergeDao = database.mergeDao()
-            var restored = 0
-            // A restored book that the backup does not carry as merged is ordinary again: the restored
-            // chapter rows have no origin, so merge rows left behind would describe a list that is gone.
-            val mergedInBackup = members.map { it.entryId }.toSet()
-            for (id in restoredNovelIds) {
-                if (id !in mergedInBackup && mergeDao.getMembers(id).isNotEmpty()) {
-                    mergeDao.deleteChaptersOfEntry(id)
-                    mergeDao.deleteMembersOfEntry(id)
-                    mergeDao.clearOrigins(id)
-                }
-            }
-            for ((entryId, group) in members.groupBy { it.entryId }) {
-                val ok = novelDao.getNovelById(entryId) != null &&
-                    group.size >= 2 && group.any { it.memberId == entryId } &&
-                    group.all { m ->
-                        (m.memberId == entryId || novelDao.getNovelById(m.memberId) == null) &&
-                            mergeDao.getMember(m.memberId)?.entryId.let { it == null || it == entryId }
-                    }
-                if (!ok) {
-                    if (novelDao.getNovelById(entryId) != null) {
-                        mergeDao.deleteChaptersOfEntry(entryId)
-                        mergeDao.deleteMembersOfEntry(entryId)
-                        mergeDao.clearOrigins(entryId)
-                    }
-                    Logger.w("NovelRepository", "Merge of $entryId not restored")
-                    continue
-                }
+            for (entryId in entries) {
+                val group = members.filter { it.entryId == entryId }
                 mergeDao.deleteChaptersOfEntry(entryId)
                 mergeDao.deleteMembersOfEntry(entryId)
                 group.forEach { mergeDao.upsertMember(it) }
                 val ids = group.map { it.memberId }.toSet()
                 mergeDao.upsertChapters(chapters.filter { it.memberId in ids })
-                restored++
             }
-            restored
+            entries.size
         }
 
     suspend fun insertProgressForRestore(progress: ReadingProgressEntity) {
