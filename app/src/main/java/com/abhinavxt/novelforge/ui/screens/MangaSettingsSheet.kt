@@ -121,6 +121,8 @@ fun MangaSettingsSheet(
                         it.name.lowercase().replaceFirstChar(Char::uppercase)
                     }
                     SheetSwitch("Invert volume keys", view.volumeInvert) { onView(view.copy(volumeInvert = it)) }
+                    SheetSwitch("Panel by panel (paged)", view.panelByPanel) { onView(view.copy(panelByPanel = it)) }
+                    if (view.panelByPanel) Text("Tap steps through detected panels; pages without clear panels turn normally. Single pages only.", style = MaterialTheme.typography.bodySmall)
                     SheetSwitch("Double-tap to zoom", view.doubleTapZoom) { onView(view.copy(doubleTapZoom = it)) }
                     if (view.doubleTapZoom) {
                         Label("Double-tap zoom level")

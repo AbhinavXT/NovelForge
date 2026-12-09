@@ -16,6 +16,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import com.abhinavxt.novelforge.data.manga.MAX_ZOOM
 import com.abhinavxt.novelforge.data.manga.MangaZoomStart
+import com.abhinavxt.novelforge.data.manga.PanelRect
 import com.abhinavxt.novelforge.data.manga.clampPan
 import com.abhinavxt.novelforge.data.manga.fitSize
 import com.abhinavxt.novelforge.data.manga.zoomTranslation
@@ -45,6 +46,24 @@ fun startPan(position: MangaZoomStart, rtl: Boolean, contentW: Float, viewW: Flo
     }
 }
 
+/** Scale and translation that frame a panel. */
+data class PanelFraming(val scale: Float, val tx: Float, val ty: Float)
+
+/**
+ * Zoom that fits [panel] (fractions of the content) into a box of [boxW] x [boxH], where the content with
+ * [aspect] (w/h) is fitted in the box and centred. Scale is at least 1x and at most [MAX_ZOOM]; the pan is clamped
+ * so the content never leaves a gap.
+ */
+fun panelFraming(panel: PanelRect, boxW: Float, boxH: Float, aspect: Float): PanelFraming {
+    val (cw, ch) = fitSize(boxW, boxH, aspect)
+    val pw = (panel.width * cw).coerceAtLeast(1f)
+    val ph = (panel.height * ch).coerceAtLeast(1f)
+    val s = (minOf(boxW / pw, boxH / ph) * 0.96f).coerceIn(1f, MAX_ZOOM)
+    val cx = ((panel.left + panel.right) / 2f - 0.5f) * cw
+    val cy = ((panel.top + panel.bottom) / 2f - 0.5f) * ch
+    return PanelFraming(s, clampPan(-s * cx, s, boxW, cw), clampPan(-s * cy, s, boxH, ch))
+}
+
 /** Zoom and pan of one reader layer, applied with graphicsLayer about the layer's centre. */
 @Stable
 class MangaZoomState(private val minScale: Float = 1f) {
@@ -59,6 +78,21 @@ class MangaZoomState(private val minScale: Float = 1f) {
 
     fun reset() {
         scale = 1f; tx = 0f; ty = 0f
+    }
+
+    /** Jumps straight to [f] (a panel framing). */
+    fun set(f: PanelFraming) {
+        scale = f.scale; tx = f.tx; ty = f.ty
+    }
+
+    /** Animates to [f] over [millis] (0 = instant, for e-ink). */
+    suspend fun animateTo(f: PanelFraming, millis: Int) {
+        if (millis <= 0) { set(f); return }
+        val s0 = scale; val x0 = tx; val y0 = ty
+        androidx.compose.animation.core.animate(0f, 1f, animationSpec = androidx.compose.animation.core.tween(millis)) { t, _ ->
+            scale = s0 + (f.scale - s0) * t; tx = x0 + (f.tx - x0) * t; ty = y0 + (f.ty - y0) * t
+        }
+        set(f)
     }
 
     /**

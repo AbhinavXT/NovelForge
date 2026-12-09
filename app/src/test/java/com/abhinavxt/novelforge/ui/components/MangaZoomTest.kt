@@ -53,3 +53,19 @@ class MangaZoomTest {
         assertEquals(1f, z.scale, 0f)
     }
 }
+
+class PanelFramingTest {
+    @Test fun framesQuarterPanelAtTwoX() {
+        // Top-left quarter of content that fills a 1000x1000 box: 2x (x0.96 margin) -> scale 1.92, pan toward top-left.
+        val f = panelFraming(com.abhinavxt.novelforge.data.manga.PanelRect(0f, 0f, 0.5f, 0.5f), 1000f, 1000f, 1f)
+        assertEquals(1.92f, f.scale, 0.001f)
+        assertTrue(f.tx > 0f && f.ty > 0f)
+        assertTrue(f.tx <= (1000f * f.scale - 1000f) / 2f + 0.01f)
+    }
+
+    @Test fun fullPageStaysAtOneX() {
+        val f = panelFraming(com.abhinavxt.novelforge.data.manga.PanelRect(0f, 0f, 1f, 1f), 1000f, 1000f, 1f)
+        assertEquals(1f, f.scale, 0f)
+        assertEquals(0f, f.tx, 0f)
+    }
+}

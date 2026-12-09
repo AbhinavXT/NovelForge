@@ -50,7 +50,8 @@ class MangaPreferences(context: Context) {
             warmth = prefs.getInt(KEY_WARMTH, 0).coerceIn(0, WARMTH_MAX),
             preloadAhead = prefs.getInt(KEY_PRELOAD, PREFETCH_LAST_PAGES).let { if (it in PRELOAD_CHOICES) it else PREFETCH_LAST_PAGES },
             cropBorders = prefs.getBoolean(KEY_CROP, false),
-            splitWide = prefs.getBoolean(KEY_SPLIT, false)
+            splitWide = prefs.getBoolean(KEY_SPLIT, false),
+            panelByPanel = prefs.getBoolean(KEY_PANEL, false)
         )
         set(v) = prefs.edit()
             .putString(KEY_BG, v.background.name).putString(KEY_SCALE, v.scale.name)
@@ -65,6 +66,7 @@ class MangaPreferences(context: Context) {
             .putInt(KEY_WEBTOON_SIDE, if (v.webtoonSidePct in WEBTOON_SIDE_CHOICES) v.webtoonSidePct else 0)
             .putInt(KEY_WARMTH, v.warmth.coerceIn(0, WARMTH_MAX))
             .putBoolean(KEY_CROP, v.cropBorders).putBoolean(KEY_SPLIT, v.splitWide)
+            .putBoolean(KEY_PANEL, v.panelByPanel)
             .putInt(KEY_PRELOAD, if (v.preloadAhead in PRELOAD_CHOICES) v.preloadAhead else PREFETCH_LAST_PAGES)
             .apply {
                 if (v.brightness == null) remove(KEY_BRIGHTNESS)
@@ -180,6 +182,7 @@ class MangaPreferences(context: Context) {
         const val KEY_WEBTOON_SIDE = "view_webtoon_side"
         const val KEY_WARMTH = "view_warmth"
         const val KEY_CROP = "view_crop"
+        const val KEY_PANEL = "view_panel_by_panel"
         const val KEY_SPLIT = "view_split"
         const val KEY_PRELOAD = "view_preload_ahead"
         const val KEY_TAP_HINT = "tap_hint_key"
@@ -232,7 +235,9 @@ data class MangaViewSettings(
     /** Trim blank page margins. Stored now; the reader applies it in a later change. */
     val cropBorders: Boolean = false,
     /** Show each wide page as two halves in single-page paged modes. Stored now; applied later. */
-    val splitWide: Boolean = false
+    val splitWide: Boolean = false,
+    /** Guided view: single-page paged modes step through detected panels. Global, off by default. */
+    val panelByPanel: Boolean = false
 )
 
 /** The display fields a series can override; always a full snapshot, never partial. Everything else stays global. */
