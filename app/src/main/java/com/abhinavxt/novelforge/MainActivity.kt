@@ -68,7 +68,9 @@ import com.abhinavxt.novelforge.ui.theme.NovelReaderTheme
 import com.abhinavxt.novelforge.ui.theme.resolveDarkTheme
 import com.abhinavxt.novelforge.ui.viewmodel.AudioPlayerViewModel
 import com.abhinavxt.novelforge.util.NetworkMonitor
+import com.abhinavxt.novelforge.widget.AppShortcuts
 import com.abhinavxt.novelforge.widget.ContinueReadingWidget
+import com.abhinavxt.novelforge.ui.toRoute
 
 class MainActivity : ComponentActivity() {
 
@@ -348,6 +350,20 @@ private fun handleDeepLink(intent: Intent, navController: NavHostController): Bo
         return true
     }
 
+    // ── 1b. Launcher shortcut (Search / Library / Updates) ──────
+    AppShortcuts.targetForAction(intent.action)?.let { target ->
+        val route = AppShortcuts
+            .effectiveTarget(target, AppConfig.ONLINE_SOURCES_ENABLED)
+            .toRoute()
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+        intent.action = Intent.ACTION_MAIN
+        return true
+    }
+
     // ── 2. Continue-reading widget tap ──────────────────────────
     val widgetNovelId = intent.getStringExtra(ContinueReadingWidget.EXTRA_NOVEL_ID)
     val widgetNovelUrl = intent.getStringExtra(ContinueReadingWidget.EXTRA_NOVEL_URL)
@@ -355,7 +371,10 @@ private fun handleDeepLink(intent: Intent, navController: NavHostController): Bo
     val widgetChapterUrl = intent.getStringExtra(ContinueReadingWidget.EXTRA_CHAPTER_URL)
 
     if (widgetNovelId != null && widgetChapterId != null &&
-        widgetNovelUrl != null && widgetChapterUrl != null
+        widgetNovelUrl != null && widgetChapterUrl != null &&
+        AppShortcuts.areReaderExtrasValid(
+            widgetNovelId, widgetNovelUrl, widgetChapterId, widgetChapterUrl
+        )
     ) {
         // Detail first so Back from the reader lands on the novel page.
         navController.navigate(Screen.Detail.createRoute(widgetNovelId, widgetNovelUrl))

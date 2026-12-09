@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui
 
+import com.abhinavxt.novelforge.widget.ShortcutTarget
 import android.net.Uri
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.material.icons.Icons
@@ -44,6 +45,13 @@ import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.ui.viewmodel.AudioPlayerViewModel
 import com.abhinavxt.novelforge.util.NetworkMonitor
 
+
+/** Route for a launcher-shortcut target. */
+fun ShortcutTarget.toRoute(): String = when (this) {
+    ShortcutTarget.SEARCH -> Screen.Search.route
+    ShortcutTarget.LIBRARY -> Screen.Library.route
+    ShortcutTarget.UPDATES -> Screen.Updates.route
+}
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
     object Home : Screen("home", "Home", Icons.Default.Home)

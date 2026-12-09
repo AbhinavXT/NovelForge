@@ -50,6 +50,8 @@ object WidgetUpdater {
             } catch (e: Exception) {
                 Logger.e(TAG, "updateAll failed", e)
             }
+            // Shortcut and tile follow the same state as the widget.
+            AppShortcuts.refresh(context.applicationContext)
         }
     }
 }
