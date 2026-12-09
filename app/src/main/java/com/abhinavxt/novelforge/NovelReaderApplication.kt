@@ -275,6 +275,10 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         // Restore auto-backup schedule if it was enabled (Phase 7)
         AutoBackupWorker.schedule(this, AutoBackupWorker.isEnabled(this))
 
+        com.abhinavxt.novelforge.worker.LibraryFolderScanWorker.schedule(
+            this, com.abhinavxt.novelforge.data.epub.LibraryFolderScan.isAutoScanEnabled(this)
+        )
+
         // Source health check: preload persisted results (off-main) so the
         // source picker has badges immediately, then keep probing daily.
         appScope.launch(kotlinx.coroutines.Dispatchers.IO) {

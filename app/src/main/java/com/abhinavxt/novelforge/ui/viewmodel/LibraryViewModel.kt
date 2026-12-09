@@ -745,77 +745,24 @@ class LibraryViewModel(
 
         viewModelScope.launch {
             _importState.value = ImportState.Scanning
-
-            val listing = LibraryFolder.listNewBooks(
+            val outcome = com.abhinavxt.novelforge.data.epub.LibraryFolderScan.run(
                 context = context,
-                alreadyImported = repository.getImportedSourceUris()
-            )
-
-            when (listing) {
-                is LibraryFolder.ScanListing.Error -> {
-                    _importState.value = ImportState.Error(listing.message)
-                    return@launch
+                importer = importer,
+                alreadyImported = { repository.getImportedSourceUris() },
+                onProgress = { index, total ->
+                    _importState.value = ImportState.ImportingBatch(index, total)
                 }
-
-                is LibraryFolder.ScanListing.Found -> {
-                    if (listing.newFiles.isEmpty()) {
-                        LibraryFolder.setLastScanTime(context, System.currentTimeMillis())
-                        _importState.value = ImportState.BatchDone(
-                            imported = 0,
-                            failed = 0,
-                            firstError = null
-                        )
-                        return@launch
-                    }
-
-                    var imported = 0
-                    var failed = 0
-                    var duplicates = 0
-                    var firstError: String? = null
-                    // Read once per scan, so toggling it mid-run does not
-                    // leave a library half one way and half the other.
-                    val archived = LibraryFolder.importsArchived(context)
-
-                    listing.newFiles.forEachIndexed { index, file ->
-                        _importState.value =
-                            ImportState.ImportingBatch(index, listing.newFiles.size)
-
-                        // rememberSource so the next scan skips this file.
-                        val result = importer.importDocument(
-                            uri = file.uri,
-                            rememberSource = true,
-                            archived = archived
-                        )
-                        when (result) {
-                            is EpubImporter.ImportResult.Success -> imported++
-                            // The URI was new but the bytes were not — the
-                            // same book sitting in two folders, or one the
-                            // user picked by hand before the folder existed.
-                            //
-                            // Recorded here because a rejected file has
-                            // nowhere else to leave a trace: the novel row
-                            // it collided with is already spoken for. Without
-                            // this the scan would re-open and re-report the
-                            // same file on every run.
-                            is EpubImporter.ImportResult.Duplicate -> {
-                                duplicates++
-                                LibraryFolder.markDuplicate(
-                                    context, file.uri.toString()
-                                )
-                            }
-                            is EpubImporter.ImportResult.Error -> {
-                                failed++
-                                if (firstError == null) {
-                                    firstError = "${file.name}: ${result.message}"
-                                }
-                            }
-                        }
-                    }
-
-                    LibraryFolder.setLastScanTime(context, System.currentTimeMillis())
-                    loadNovelsWithDownloads()
+            )
+            when (outcome) {
+                is com.abhinavxt.novelforge.data.epub.LibraryFolderScan.Outcome.Error ->
+                    _importState.value = ImportState.Error(outcome.message)
+                com.abhinavxt.novelforge.data.epub.LibraryFolderScan.Outcome.AlreadyScanning ->
+                    _importState.value = ImportState.Error("Already scanning")
+                is com.abhinavxt.novelforge.data.epub.LibraryFolderScan.Outcome.Done -> {
+                    val s = outcome.summary
+                    if (s.imported + s.failed + s.duplicates > 0) loadNovelsWithDownloads()
                     _importState.value =
-                        ImportState.BatchDone(imported, failed, firstError, duplicates)
+                        ImportState.BatchDone(s.imported, s.failed, s.firstError, s.duplicates)
                 }
             }
         }

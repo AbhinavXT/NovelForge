@@ -410,6 +410,9 @@ fun SettingsScreen(
             var importArchived by remember {
                 mutableStateOf(LibraryFolder.importsArchived(context))
             }
+            var autoScan by remember {
+                mutableStateOf(com.abhinavxt.novelforge.data.epub.LibraryFolderScan.isAutoScanEnabled(context))
+            }
             val libraryFolderPicker = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocumentTree()
             ) { uri ->
@@ -476,6 +479,11 @@ fun SettingsScreen(
                             TextButton(
                                 onClick = {
                                     LibraryFolder.clearFolder(context)
+                                    com.abhinavxt.novelforge.data.epub.LibraryFolderScan
+                                        .setAutoScanEnabled(context, false)
+                                    com.abhinavxt.novelforge.worker.LibraryFolderScanWorker
+                                        .schedule(context, false)
+                                    autoScan = false
                                     libraryFolder = null
                                     libraryFolderAccessible = false
                                 }
@@ -483,6 +491,37 @@ fun SettingsScreen(
                                 Text("Forget")
                             }
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Scan automatically",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Once a day, when the battery isn't low, " +
+                                        "import new books and comics from the folder.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = autoScan,
+                            enabled = libraryFolder != null && libraryFolderAccessible,
+                            onCheckedChange = {
+                                autoScan = it
+                                com.abhinavxt.novelforge.data.epub.LibraryFolderScan
+                                    .setAutoScanEnabled(context, it)
+                                com.abhinavxt.novelforge.worker.LibraryFolderScanWorker
+                                    .schedule(context, it)
+                            }
+                        )
                     }
 
                     Row(
