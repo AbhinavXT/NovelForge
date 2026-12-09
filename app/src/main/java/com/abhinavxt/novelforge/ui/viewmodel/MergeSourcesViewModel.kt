@@ -61,10 +61,17 @@ class MergeSourcesViewModel(
 
     fun consumeMessage() { _message.value = null }
 
+    /** The original book's own source; it cannot be split off or removed, whatever its place in the order. */
+    fun isPrimary(m: MergeMemberEntity): Boolean = m.memberId == entryId
+
+    /** Split off and Remove are offered for every source except the primary. */
+    fun canSplitOrRemove(m: MergeMemberEntity): Boolean = !isPrimary(m)
+
     fun label(m: MergeMemberEntity): String = repository.mergeMemberLabel(m.memberId, m.title)
 
     private fun launchOp(block: suspend () -> Unit): Job = sc.launch {
         _busy.value = true
+        _message.value = null
         try {
             block()
         } catch (e: CancellationException) {

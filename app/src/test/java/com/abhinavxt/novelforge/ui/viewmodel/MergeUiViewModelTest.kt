@@ -298,4 +298,25 @@ class MergeUiViewModelTest {
         assertNull(vm.readFrom.value)
         assertEquals(cid(M, 2), db.mergeDao().getEntryRows(E).first { it.number == 2 }.id)
     }
+
+    @Test
+    fun sources_primaryHasNoSplitOrRemove_evenWhenMovedLast() = runBlocking {
+        mergedSetup()
+        val vm = sourcesVm()
+        vm.move(E, 1, true).join()
+        val members = await(vm.members) { it.size == 2 && it.last().memberId == E }
+        assertTrue(vm.isPrimary(members.last()))
+        assertFalse(vm.canSplitOrRemove(members.last()))
+        assertTrue(vm.canSplitOrRemove(members.first()))
+    }
+
+    @Test
+    fun sources_refusedSplitOffSurfacesAMessage() = runBlocking {
+        mergedSetup()
+        val vm = sourcesVm()
+        vm.splitOff(E).join()
+        assertNotNull(vm.message.value)
+        assertTrue(vm.message.value!!.contains("main source"))
+        assertTrue(repo.isMergedEntry(E))
+    }
 }

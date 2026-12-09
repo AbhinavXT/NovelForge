@@ -308,8 +308,9 @@ fun NovelDetailScreen(
     var showMergeSearch by remember { mutableStateOf(false) }
     var showSources by remember { mutableStateOf(false) }
     val mergeMessage by sourcesVm.message.collectAsState()
-    LaunchedEffect(mergeMessage) {
-        mergeMessage?.let {
+    LaunchedEffect(mergeMessage, showSources) {
+        // While the Sources sheet is open it shows the message itself (a snackbar would sit behind it).
+        if (!showSources) mergeMessage?.let {
             snackbarHostState.showSnackbar(it)
             sourcesVm.consumeMessage()
         }

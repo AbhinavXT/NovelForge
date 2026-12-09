@@ -51,6 +51,7 @@ internal fun MergeSourcesSheet(
     val members by vm.members.collectAsState()
     val busy by vm.busy.collectAsState()
     val pendingRemove by vm.pendingRemove.collectAsState()
+    val message by vm.message.collectAsState()
     var applyToExisting by remember { mutableStateOf(true) }
     var confirmSplit by remember { mutableStateOf<String?>(null) }
 
@@ -67,6 +68,8 @@ internal fun MergeSourcesSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            // The screen's snackbar sits behind this sheet, so results and refusals show here while it is open.
+            message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
             members.forEachIndexed { i, m ->
                 HorizontalDivider()
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -86,7 +89,7 @@ internal fun MergeSourcesSheet(
                         Icon(Icons.Default.ArrowDownward, contentDescription = "Move down")
                     }
                 }
-                if (i > 0) {
+                if (vm.canSplitOrRemove(m)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { confirmSplit = m.memberId }, enabled = !busy) { Text("Split off") }
                         TextButton(onClick = { vm.removeMember(m.memberId) }, enabled = !busy) { Text("Remove") }
