@@ -135,10 +135,10 @@ fun NovelDetailScreen(
         }
     }
 
-    // Custom cover (Change / Reset in the menu). The shown cover is overridden here because the view model holds a snapshot.
-    var coverOverride by remember { mutableStateOf<String?>(null) }
-    var hasCustomCover by remember { mutableStateOf(false) }
-    LaunchedEffect(novelId) { hasCustomCover = repository.getCustomCover(novelId) != null }
+    // Custom cover (Change / Reset in the menu, or Set as cover in the manga reader). Observed live because
+    // the view model's novel comes from the source, which knows nothing of the user's own cover.
+    val customCover by remember(novelId) { repository.observeCustomCover(novelId) }.collectAsState(initial = null)
+    val hasCustomCover = !customCover.isNullOrBlank()
     val coverScope = rememberCoroutineScope()
     val coverLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
@@ -161,7 +161,7 @@ fun NovelDetailScreen(
                 when (path) {
                     "too_large" -> toast("That image is too large (max 15 MB)")
                     null -> toast("Could not set that cover")
-                    else -> { coverOverride = path; hasCustomCover = true }
+                    else -> Unit
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -498,8 +498,6 @@ fun NovelDetailScreen(
                                     menuOpen = false
                                     coverScope.launch {
                                         repository.clearCustomCover(novelId)
-                                        hasCustomCover = false
-                                        coverOverride = repository.getLibraryNovels().first().firstOrNull { it.id == novelId }?.coverUrl
                                     }
                                 }
                             )
@@ -601,8 +599,8 @@ fun NovelDetailScreen(
                 is NovelDetailUiState.Success -> {
                     NovelDetailContent(
                         viewModel = viewModel,
-                        novel = remember(state.novel, pendingDeletes, coverOverride) {
-                            val shown = coverOverride?.let { state.novel.copy(coverUrl = it) } ?: state.novel
+                        novel = remember(state.novel, pendingDeletes, customCover) {
+                            val shown = customCover?.takeIf { it.isNotBlank() }?.let { state.novel.copy(coverUrl = it) } ?: state.novel
                             if (pendingDeletes.isEmpty()) shown else shown.copy(
                                 chapters = shown.chapters.map { if (it.id in pendingDeletes) it.copy(isDownloaded = false) else it }
                             )

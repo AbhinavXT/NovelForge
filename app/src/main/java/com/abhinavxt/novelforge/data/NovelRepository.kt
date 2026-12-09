@@ -260,6 +260,9 @@ class NovelRepository(
 
     suspend fun getCustomCover(novelId: String): String? = novelDao.getCustomCover(novelId)
 
+    /** The book's own cover path, live; null while it has none. */
+    fun observeCustomCover(novelId: String): Flow<String?> = novelDao.observeCustomCover(novelId)
+
     /** "NOVEL" or "MANGA"; a book with no row takes its source's type. */
     suspend fun getContentType(novelId: String): String =
         com.abhinavxt.novelforge.data.manga.contentTypeFor(novelId, novelDao.getNovelById(novelId)?.contentType)
