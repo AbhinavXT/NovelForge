@@ -417,6 +417,7 @@ fun NavigationHost(
                     }
 
                     composable(Screen.Search.route) {
+                        com.abhinavxt.novelforge.ui.components.ProvideMergedMemberIds(repository) {
                         SearchScreen(
                             repository = repository,
                             onNovelClick = { novelPreview ->
@@ -440,6 +441,7 @@ fun NavigationHost(
                                 navController.navigate(Screen.WebView.createRoute(url, title))
                             }
                         )
+                        }
                     }
 
                     composable(Screen.UpdateErrors.route) {
@@ -470,6 +472,7 @@ fun NavigationHost(
 
                     // ── Filterable per-source catalog browsing ───────────
                     composable(Screen.Browse.route) {
+                        com.abhinavxt.novelforge.ui.components.ProvideMergedMemberIds(repository) {
                         BrowseScreen(
                             onBackClick = { navController.popBackStack() },
                             onNovelClick = { novelPreview ->
@@ -482,6 +485,7 @@ fun NavigationHost(
                                 navController.navigate(Screen.WebView.createRoute(url, title))
                             }
                         )
+                        }
                     }
 
 

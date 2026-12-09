@@ -317,6 +317,24 @@ class NovelDetailViewModel(
         observeDownloadedChapters()
     }
 
+    /**
+     * Re-reads the saved chapter list after a merge change (order, pin, split, refresh) without going to the
+     * network, so the rows follow what the merge just stored.
+     */
+    fun reloadSavedChapters() {
+        viewModelScope.launch {
+            try {
+                val saved = repository.getSavedNovelWithChapters(novelId)?.takeIf { it.chapters.isNotEmpty() } ?: return@launch
+                clearChapterSelection()
+                showOnlineNovel(saved, repository.isInLibrary(novelId))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w("NovelDetailVM", "Reloading the merged list failed: ${e.message}")
+            }
+        }
+    }
+
     private fun loadNovel() {
         viewModelScope.launch {
             _uiState.value = NovelDetailUiState.Loading

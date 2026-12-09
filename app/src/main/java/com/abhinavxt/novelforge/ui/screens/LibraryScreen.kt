@@ -196,6 +196,8 @@ fun LibraryScreen(
     var categoriesNovel by remember { mutableStateOf<Novel?>(null) }
     var statusNovel by remember { mutableStateOf<Novel?>(null) }
     var migrateNovel by remember { mutableStateOf<Novel?>(null) }
+    // A merged book has no single source to move from.
+    val mergedIds by repository.observeMergedEntryIds().collectAsState(initial = emptySet())
     val readingStatuses by viewModel.readingStatuses.collectAsState()
     var removeNovel by remember { mutableStateOf<Novel?>(null) }
     var showManageCategories by remember { mutableStateOf(false) }
@@ -297,7 +299,7 @@ fun LibraryScreen(
                 optionsNovel = null
                 statusNovel = novel
             },
-            onMigrate = if (SourceManager.getSourceFromNovelId(novel.id) != null) {
+            onMigrate = if (SourceManager.getSourceFromNovelId(novel.id) != null && novel.id !in mergedIds) {
                 {
                     optionsNovel = null
                     migrateNovel = novel

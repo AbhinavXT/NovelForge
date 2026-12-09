@@ -49,6 +49,7 @@ If you just want a quick summary, see the [README](../README.md).
     - [Currently supported sources](#currently-supported-sources)
     - [Extensions](#extensions)
     - [Downloading chapters for offline](#downloading-chapters-for-offline)
+    - [Merging sources](#merging-sources)
     - [Update checking](#update-checking)
     - [Search within a source](#search-within-a-source)
     - [In-app WebView](#in-app-webview)
@@ -581,6 +582,18 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 **Delete read chapters** (the ⋮ menu on a book's or comic's detail screen). Removes the downloads and the temporary reader cache of every chapter before the one you are in, after a confirmation that shows how many. Chapters with highlights, bookmarks or a saved translation are kept. Your reading progress stays, and the chapters can be downloaded again. Imported books and comics are never touched, because their stored text or pages are the only copy.
 
 Downloading also feeds the rest of the app: downloaded chapters are what full-text search indexes and what the codex scans. More downloads, smarter app.
+
+### Merging sources
+
+One book, several sources: when a source is missing chapters or goes down, add another source to the same book instead of moving to it. Open a novel from a source (in your library), then ⋮ → **Merge with another source...**. NovelForge searches all your sources for the title (you can edit the search; results already in your library are marked), you pick the match, and a preview shows the chapter counts before and after (for example "Royal Road 200 ch + NovelBin 350 ch → 352 chapters (198 shared, NovelBin adds 152)"), how many chapters without a number won't be shown, and a warning when the other source's chapters can't be lined up by number (then there is no Merge button).
+
+- **How chapters line up.** Chapters are matched by their chapter number (the source's own, else the number in the title). Each chapter is read from the first source in priority order that has it. Chapters of a lower source that have no number are hidden, unless you have downloaded, bookmarked or read in them. Title, cover, description and status come from the first source.
+- **If the other book is in your library.** It is folded into this one like a source move: your furthest progress, bookmarks, highlights, stats, categories, text replacements and downloaded chapters join this book, and it is removed from your library here and on synced devices. If this book already has some of those chapters downloaded, the preview of the merge asks "N downloaded chapters will be discarded. Merge anyway?" before anything changes.
+- **The Sources sheet.** A merged book shows its sources on its detail screen (for example "Royal Road + NovelBin"; also ⋮ → **Sources...**). It lists them in priority order with up and down buttons, when each was last refreshed (or why it failed), **Split off** (the source becomes its own library book again with the chapters it supplies), **Remove** (asks first when it supplies downloaded chapters, which are then deleted; bookmarks and highlights on them move to the same chapter from another source), **Refresh sources** and **Add source**. The first source can't be split off or removed; move another source to the top first. A switch decides whether a new order also applies to chapters already listed (downloaded and pinned chapters always stay as they are).
+- **Chapter list.** A chapter read from a source other than the first shows that source's name under its title. Long-press a chapter, then **Read from...** to choose which source supplies it when more than one has it. Switching away from a downloaded copy asks first and deletes that copy.
+- **Elsewhere.** Browse and search results that are one of a merged book's sources say "In library (merged)". **Move to another source** isn't offered for a merged book. Updates check every source and announce only chapters that are new to the merged list.
+- **Not available for** imported, archived and Komga/Kavita books, or comics.
+- **Known limitation.** Merges are stored on this device only. Your reading progress, bookmarks and highlights sync by chapter number, so a second device that doesn't have the merge can open a different chapter than this one when chapters from a lower source were inserted before the first source's chapters.
 
 ### Update checking
 

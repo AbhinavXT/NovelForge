@@ -624,6 +624,10 @@ private fun NovelGridCard(novel: NovelPreview, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(6.dp)
             )
+            com.abhinavxt.novelforge.ui.components.MergedMemberLabel(
+                novelId = novel.id,
+                modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp)
+            )
         }
     }
 }

@@ -100,6 +100,8 @@ internal fun ChapterListItem(
     selectionMode: Boolean = false,
     selected: Boolean = false,
     bookmark: ChapterBookmarkMark = ChapterBookmarkMark.None,
+    /** Merged book: the source this chapter is read from, shown when it is not the main one. */
+    sourceLabel: String? = null,
     onDownload: () -> Unit,
     onExportAudio: () -> Unit,
     onCancelExport: () -> Unit
@@ -158,6 +160,14 @@ internal fun ChapterListItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (sourceLabel != null) {
+                    Text(
+                        text = sourceLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1
+                    )
+                }
                 val uploaded = remember(chapter.uploadDate) { formatChapterDate(chapter.uploadDate) }
                 if (uploaded != null) {
                     Text(
@@ -514,7 +524,9 @@ internal fun ChapterSelectionBar(
     onBookmark: (List<Chapter>) -> Unit,
     onMarkReadUpTo: (Chapter) -> Unit,
     onMarkUnreadFrom: (Chapter) -> Unit,
-    onStartReading: (Chapter) -> Unit
+    onStartReading: (Chapter) -> Unit,
+    /** Merged book: choose which source one chapter is read from. Null when the book is not merged. */
+    onReadFrom: ((Chapter) -> Unit)? = null
 ) {
     val (highest, lowest) = com.abhinavxt.novelforge.ui.viewmodel.bulkMarkTargets(allChapters, selected.map { it.id }.toSet())
     val toDownload = selected.filter { !it.isDownloaded }
@@ -561,6 +573,9 @@ internal fun ChapterSelectionBar(
             }
             if (selected.size == 1) {
                 AssistChip(onClick = { onStartReading(selected.first()) }, label = { Text("Start reading here") })
+                if (onReadFrom != null) {
+                    AssistChip(onClick = { onReadFrom(selected.first()) }, label = { Text("Read from...") })
+                }
             }
         }
         HorizontalDivider()

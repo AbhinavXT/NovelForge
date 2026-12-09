@@ -173,6 +173,8 @@ fun NovelDetailScreen(
 
     // Adding from a source when a similar title is already in the library: ask first.
     val libraryNovels by remember { repository.getLibraryNovels() }.collectAsState(initial = emptyList())
+    // A merged book has no single source to move from.
+    val mergedIds by repository.observeMergedEntryIds().collectAsState(initial = emptySet())
     var duplicatesToConfirm by remember { mutableStateOf<List<com.abhinavxt.novelforge.data.model.Novel>?>(null) }
     var moveOnto by remember { mutableStateOf<Pair<com.abhinavxt.novelforge.data.model.Novel, com.abhinavxt.novelforge.data.model.Novel>?>(null) }
     duplicatesToConfirm?.let { dups ->
@@ -204,7 +206,7 @@ fun NovelDetailScreen(
                         onOpenNovel(first.id, com.abhinavxt.novelforge.data.source.SourceManager.constructNovelUrl(first.id))
                     }) { Text("Open it") }
                     // Moving needs a source to move from: a local import cannot be moved.
-                    val movable = dups.firstOrNull { !it.id.startsWith("local_") }
+                    val movable = dups.firstOrNull { !it.id.startsWith("local_") && it.id !in mergedIds }
                     if (movable != null && candidate != null) {
                         androidx.compose.material3.TextButton(onClick = {
                             duplicatesToConfirm = null
@@ -293,6 +295,47 @@ fun NovelDetailScreen(
     }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // ── Merged sources (several sources behind one book) ──
+    val sourcesVm: com.abhinavxt.novelforge.ui.viewmodel.MergeSourcesViewModel = viewModel(
+        key = "merge-sources-$novelId",
+        factory = com.abhinavxt.novelforge.ui.viewmodel.MergeSourcesViewModel.Factory(repository, novelId)
+    )
+    val isMerged = novelId in mergedIds
+    val mergeMembers by sourcesVm.members.collectAsState()
+    val chapterSources by sourcesVm.chapterSources.collectAsState()
+    var showMergeSearch by remember { mutableStateOf(false) }
+    var showSources by remember { mutableStateOf(false) }
+    val mergeMessage by sourcesVm.message.collectAsState()
+    LaunchedEffect(mergeMessage) {
+        mergeMessage?.let {
+            snackbarHostState.showSnackbar(it)
+            sourcesVm.consumeMessage()
+        }
+    }
+    // The chapter rows follow every merge change (merge, order, pin, split, remove, refresh).
+    var mergeSeen by remember { mutableStateOf(false) }
+    LaunchedEffect(mergeMembers, chapterSources) {
+        if (mergeSeen) viewModel.reloadSavedChapters() else mergeSeen = true
+    }
+    val mergedLabel = if (isMerged) mergeMembers.joinToString(" + ") { sourcesVm.label(it) } else null
+
+    (uiState as? NovelDetailUiState.Success)?.takeIf { showMergeSearch }?.let { s ->
+        MigrateSourceDialog(
+            novel = s.novel,
+            repository = repository,
+            mergeMode = true,
+            onDismiss = { showMergeSearch = false }
+        )
+    }
+    if (showSources) {
+        MergeSourcesSheet(
+            vm = sourcesVm,
+            onAddSource = { showSources = false; showMergeSearch = true },
+            onDismiss = { showSources = false }
+        )
+    }
+    ReadFromSheet(sourcesVm)
     var showModelDownloadDialog by remember { mutableStateOf(false) }
 
     // Export as CBZ (comics): eligible chapter count, range choice, then the folder picker.
@@ -486,6 +529,22 @@ fun NovelDetailScreen(
                                     }
                                 }
                             )
+                            // Novels from a source only: not imported, archived, server (Komga/Kavita) books or comics.
+                            val canMerge = detailState?.isInLibrary == true && !isLocalBook && !isServerBook && !isComic && !isArchived
+                            if (canMerge && !isMerged) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Merge with another source...") },
+                                onClick = {
+                                    menuOpen = false
+                                    showMergeSearch = true
+                                }
+                            )
+                            if (canMerge && isMerged) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Sources...") },
+                                onClick = {
+                                    menuOpen = false
+                                    showSources = true
+                                }
+                            )
                             if (canChangeCover) androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("Change cover") },
                                 onClick = {
@@ -607,6 +666,10 @@ fun NovelDetailScreen(
                             )
                         },
                         isInLibrary = state.isInLibrary,
+                        chapterSources = chapterSources,
+                        onReadFrom = if (isMerged) { chapter -> sourcesVm.openReadFrom(chapter.id); Unit } else null,
+                        mergedSourcesLabel = mergedLabel,
+                        onOpenSources = { showSources = true },
                         onSetReadingPosition = { chapter ->
                             viewModel.startReadingFrom(chapter)
                         },

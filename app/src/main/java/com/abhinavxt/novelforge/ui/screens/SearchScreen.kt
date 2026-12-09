@@ -503,6 +503,7 @@ private fun NovelListItem(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
+                com.abhinavxt.novelforge.ui.components.MergedMemberLabel(novelId = novel.id)
 
                 Spacer(modifier = Modifier.height(4.dp))
 

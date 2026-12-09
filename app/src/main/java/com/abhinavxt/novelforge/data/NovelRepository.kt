@@ -37,6 +37,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import com.abhinavxt.novelforge.data.database.UpdateErrorEntity
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flatMapLatest
 import com.abhinavxt.novelforge.ui.screens.NovelDownloadInfo
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.flow.first
@@ -76,7 +77,8 @@ class NovelRepository(
     private val codexDao = database.codexDao()
     private val vocabularyDao = database.vocabularyDao()
     private val mergeDao = database.mergeDao()
-    private val mergeRepository by lazy { com.abhinavxt.novelforge.data.merge.MergeRepository(database, this) }
+    /** Operations of merged entries (sources sheet, merge flow). */
+    val mergeRepository by lazy { com.abhinavxt.novelforge.data.merge.MergeRepository(database, this) }
 
     // ============ NETWORK OPERATIONS ============
 
@@ -128,6 +130,55 @@ class NovelRepository(
     /** A book of its own, or a source that is part of a merged entry (docs/state/M17_MERGE.md 4.9). */
     suspend fun isInLibrary(novelId: String): Boolean {
         return novelDao.isNovelInLibrary(novelId) || mergeDao.getMember(novelId) != null
+    }
+
+    /** Ids of every source that is a member of a merged entry (live), for Browse/Search labels. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeMergedMemberIds(): Flow<Set<String>> = mergeDao.observeMergedEntryIds().flatMapLatest { entries ->
+        if (entries.isEmpty()) kotlinx.coroutines.flow.flowOf(emptySet())
+        else kotlinx.coroutines.flow.combine(entries.map { mergeDao.observeMembers(it) }) { lists ->
+            lists.flatMap { l -> l.map { it.memberId } }.toSet()
+        }
+    }
+
+    /** Ids of merged entries (live), for the library. */
+    fun observeMergedEntryIds(): Flow<Set<String>> = mergeDao.observeMergedEntryIds().map { it.toSet() }
+
+    /** Members of [entryId] in priority order (live). */
+    fun observeMergeMembers(entryId: String): Flow<List<com.abhinavxt.novelforge.data.database.MergeMemberEntity>> =
+        mergeDao.observeMembers(entryId)
+
+    /** A source that lists a chapter, for the "Read from..." choice. */
+    data class ReadFromOption(val memberId: String, val label: String, val chapterId: String, val serving: Boolean, val pinned: Boolean, val servingDownloaded: Boolean = false)
+
+    /** Display name of a merge member: its source's name, else its stored title. */
+    fun mergeMemberLabel(memberId: String, fallback: String): String =
+        SourceManager.getSourceFromNovelId(memberId)?.name ?: fallback
+
+    /**
+     * Live map of chapter id to source name for the rows of merged entry [entryId] that a non-primary source
+     * serves. Empty for a book that is not merged.
+     */
+    fun observeChapterSources(entryId: String): Flow<Map<String, String>> =
+        kotlinx.coroutines.flow.combine(chapterDao.getChaptersForNovel(entryId), mergeDao.observeMembers(entryId)) { _, members ->
+            if (members.size < 2) emptyMap()
+            else {
+                val labels = members.associate { it.memberId to mergeMemberLabel(it.memberId, it.title) }
+                mergeDao.getEntryRows(entryId).mapNotNull { c -> c.originNovelId?.let { o -> labels[o]?.let { c.id to it } } }.toMap()
+            }
+        }
+
+    /** The sources of merged entry [entryId] that list the same chapter as [chapterId]; the caller offers a choice when there are two or more. */
+    suspend fun readFromOptions(entryId: String, chapterId: String): List<ReadFromOption> {
+        val row = chapterDao.getChapterById(chapterId) ?: return emptyList()
+        val key = com.abhinavxt.novelforge.data.merge.MergeBuilder.chapterKey(row.chapterNumber, row.title) ?: return emptyList()
+        val serving = row.originNovelId ?: entryId
+        return mergeDao.getMembers(entryId).mapNotNull { m ->
+            val c = mergeDao.getChapters(m.memberId).firstOrNull {
+                com.abhinavxt.novelforge.data.merge.MergeBuilder.chapterKey(it.numberDecimal, it.title) == key
+            } ?: return@mapNotNull null
+            ReadFromOption(m.memberId, mergeMemberLabel(m.memberId, m.title), c.chapterId, m.memberId == serving, c.pinned, row.isDownloaded)
+        }
     }
 
     /** True when [novelId] is a merged entry (two or more sources). Its chapter list is not any one source's. */
