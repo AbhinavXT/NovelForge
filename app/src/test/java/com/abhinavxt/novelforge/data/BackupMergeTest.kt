@@ -225,7 +225,9 @@ class BackupMergeTest {
         seed(E, 1..3)
         merge.mergeInto(E, Novel(Z, "Z", "Au", null, "d", "src", "Ongoing", chapters(Z, 2..7)))
         assertTrue(db.mergeDao().getEntryRows(E).any { it.originNovelId == Z })
-        assertTrue(manager.restoreBackup(uri(f)) is BackupResult.Success)
+        db.chapterDao().markChapterDownloaded(cid(Z, 7), "z text", 5L)
+        val result = manager.restoreBackup(uri(f)) as BackupResult.Success
+        assertTrue(result.message, result.message.contains("1 chapters with downloads or bookmarks from sources no longer in this merge were removed"))
         val members = db.mergeDao().getMembers(E).map { it.memberId }.toSet()
         assertEquals(setOf(E, M), members)
         assertTrue(db.mergeDao().getEntryRows(E).all { it.originNovelId == null || it.originNovelId in members })

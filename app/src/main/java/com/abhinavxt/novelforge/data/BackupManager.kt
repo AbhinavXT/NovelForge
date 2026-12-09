@@ -632,7 +632,7 @@ class BackupManager(
                 }
             }
 
-            repository.restoreMergesForBackup(
+            val staleRemoved = repository.restoreMergesForBackup(
                 validMerges,
                 mergeMembers,
                 backup.mergeChapters.orEmpty().map {
@@ -814,6 +814,7 @@ class BackupManager(
                         (if (bookmarksRestored > 0) ", $bookmarksRestored bookmarks" else "") +
                         (if (pronunciationsRestored > 0) ", $pronunciationsRestored pronunciations" else "") +
                         (if (statsRestored > 0) ", $statsRestored reading sessions" else "") +
+                        (if (staleRemoved > 0) "\n$staleRemoved chapters with downloads or bookmarks from sources no longer in this merge were removed" else "") +
                         (if (foreignDownloadsSkipped > 0) "\n$foreignDownloadsSkipped downloaded chapters from other sources not restored" else "") +
                         (if (marksDropped > 0) "\n$marksDropped bookmarks or reading positions pointed at chapters of another source and were skipped" else "")
             )

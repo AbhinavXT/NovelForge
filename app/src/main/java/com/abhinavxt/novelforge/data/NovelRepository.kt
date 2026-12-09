@@ -1316,12 +1316,13 @@ class NovelRepository(
 
     /**
      * Recreates the merges of [entries] (from [validMergeEntriesForBackup]) after their chapters were
-     * restored. A merge already on this device for such an entry is replaced by the backup's, like a
+     * restored. Returns how many stale chapters with text or marks were removed. A merge already on this device for such an entry is replaced by the backup's, like a
      * restored chapter replaces the chapter with the same id. A restore never removes a merge.
      */
     suspend fun restoreMergesForBackup(entries: Set<String>, members: List<MergeMemberEntity>, chapters: List<MergeChapterEntity>): Int =
         database.withTransaction {
             val mergeDao = database.mergeDao()
+            var removedProtected = 0
             for (entryId in entries) {
                 val group = members.filter { it.entryId == entryId }
                 mergeDao.deleteChaptersOfEntry(entryId)
@@ -1339,12 +1340,13 @@ class NovelRepository(
                     for (r in stale) {
                         if (r.id in protectedIds && r.url in ownUrls) mergeDao.clearOrigin(r.id)
                         else {
+                            if (r.id in protectedIds) removedProtected++
                             mergeDao.deleteQueueRow(r.id); mergeDao.deleteOriginal(r.id); mergeDao.deleteChapterRow(entryId, r.id)
                         }
                     }
                 }
             }
-            entries.size
+            removedProtected
         }
 
     suspend fun insertProgressForRestore(progress: ReadingProgressEntity) {
