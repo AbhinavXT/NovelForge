@@ -8,7 +8,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.positionChange
 import com.abhinavxt.novelforge.data.Edge
-import com.abhinavxt.novelforge.data.edgeZone
 import com.abhinavxt.novelforge.data.fontStep
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -599,11 +598,11 @@ internal fun Modifier.readerEdgeGestures(
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         if (!enabled) return@awaitEachGesture
-        if (down.position.x < gestureInsetLeft || down.position.x > size.width - gestureInsetRight) return@awaitEachGesture
-        val zone = edgeZone(
-            down.position.x - gestureInsetLeft,
-            (size.width - gestureInsetLeft - gestureInsetRight).toFloat(), edgePx
-        ) ?: return@awaitEachGesture
+        // The zone covers the system gesture strip plus the usual edge width on each side, so a
+        // drag that starts right at the screen edge still counts.
+        val zone = if (down.position.x <= gestureInsetLeft + edgePx) Edge.LEFT
+        else if (down.position.x >= size.width - gestureInsetRight - edgePx) Edge.RIGHT
+        else return@awaitEachGesture
         if (zone == Edge.LEFT && (!leftBrightness || activity == null)) return@awaitEachGesture
         if (zone == Edge.RIGHT && !rightFontSize) return@awaitEachGesture
         var level = activity?.window?.attributes?.screenBrightness ?: 0.5f

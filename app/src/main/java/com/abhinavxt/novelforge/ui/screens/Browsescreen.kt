@@ -12,7 +12,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -301,26 +305,28 @@ fun BrowseScreen(
                     }
                     presets.forEach { preset ->
                         val changed = viewModel.presetChanged(preset)
-                        Box(
+                        // A real Surface rather than a disabled chip: a disabled chip
+                        // swallows touches before the click handlers see them.
+                        Surface(
+                            shape = AssistChipDefaults.shape,
+                            color = Color.Transparent,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.combinedClickable(
+                                onClickLabel = "Apply preset ${preset.name}",
                                 onClick = { viewModel.applyPreset(preset) },
+                                onLongClickLabel = "Delete preset ${preset.name}",
                                 onLongClick = { presetToDelete = preset.name },
                             )
                         ) {
-                            // The chip itself must not swallow the clicks.
-                            AssistChip(
-                                onClick = {},
-                                enabled = false,
-                                label = {
-                                    Text(
-                                        if (changed) "${preset.name} (changed)" else preset.name,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                colors = AssistChipDefaults.assistChipColors(
-                                    disabledLabelColor = MaterialTheme.colorScheme.onSurface
-                                ),
+                            Text(
+                                if (changed) "${preset.name} (changed)" else preset.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .heightIn(min = 32.dp)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }

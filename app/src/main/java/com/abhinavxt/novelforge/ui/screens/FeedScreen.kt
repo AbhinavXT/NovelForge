@@ -144,9 +144,8 @@ private fun FeedRowItem(
                     val site = WebCookies.siteUrlFor(SourceManager.getSource(row.sourceId))
                     if (site != null) {
                         OutlinedButton(onClick = { onOpenWebView(site, row.sourceName) }) { Text("Open in WebView") }
-                    } else {
-                        OutlinedButton(onClick = { onRetry(row.sourceId) }) { Text("Retry") }
                     }
+                    OutlinedButton(onClick = { onRetry(row.sourceId) }) { Text("Retry") }
                 }
             is SourceSearchStatus.Failed -> ProblemLine(s.message) {
                 OutlinedButton(onClick = { onRetry(row.sourceId) }) { Text("Retry") }
@@ -165,6 +164,6 @@ private fun ProblemLine(message: String, action: @Composable () -> Unit) {
             message, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.outline, modifier = Modifier.weight(1f),
         )
-        action()
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { action() }
     }
 }
