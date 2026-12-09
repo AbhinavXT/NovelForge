@@ -129,6 +129,19 @@ class DownloadQueue(
 
     suspend fun next(): DownloadQueueEntity? = queueDao.nextQueued()
 
+    /** The novel whose source serves [row]'s chapter: its merge origin, else the row's own novel. */
+    suspend fun sourceNovelId(row: DownloadQueueEntity): String =
+        chapterDao.getOriginNovelId(row.chapterId) ?: row.novelId
+
+    /** Throttling key of [row]: the source that will actually be asked for it. */
+    suspend fun sourceKeyOf(row: DownloadQueueEntity): String = sourceKey(sourceNovelId(row))
+
+    /** Fetches [row]'s text from the source serving it (the merge origin when set). */
+    suspend fun fetchText(
+        row: DownloadQueueEntity,
+        sourceFor: (String) -> com.abhinavxt.novelforge.data.source.Source? = com.abhinavxt.novelforge.data.source.SourceManager::getSourceFromNovelId
+    ): String? = sourceFor(sourceNovelId(row))?.getChapterContent(row.chapterUrl)
+
     /**
      * Picks the first waiting row whose source is not in [busySources] and marks it DOWNLOADING.
      * Callers that run several lanes must hold one lock around this and their busy-set update, so

@@ -115,7 +115,7 @@ class ChapterPrefetcher(
 
                 try {
                     Logger.d(TAG, "Prefetching chapter ${i + 1}: ${chapter.id}")
-                    val content = repository.fetchChapterContent(novelId, chapter.url)
+                    val content = repository.fetchChapterText(novelId, chapter.id, chapter.url)
                     if (content != null) {
                         synchronized(this@ChapterPrefetcher) {
                             cache[chapter.id] = content

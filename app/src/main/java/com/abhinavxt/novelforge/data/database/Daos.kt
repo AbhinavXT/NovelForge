@@ -355,6 +355,10 @@ interface ChapterDao {
     @Query("SELECT * FROM chapters WHERE id = :chapterId")
     suspend fun getChapterById(chapterId: String): ChapterEntity?
 
+    /** The member novel serving this chapter in a merged entry (v37); null for ordinary chapters. */
+    @Query("SELECT originNovelId FROM chapters WHERE id = :chapterId")
+    suspend fun getOriginNovelId(chapterId: String): String?
+
     /** Whether the chapter holds stored text; null when it has no row. Cheaper than loading the text to ask. */
     @Query("SELECT isDownloaded FROM chapters WHERE id = :chapterId")
     suspend fun isDownloaded(chapterId: String): Boolean?
@@ -1308,13 +1312,17 @@ interface DownloadQueueDao {
     suspend fun nextQueued(): DownloadQueueEntity?
 
     /**
-     * The first waiting row whose source (the id prefix before `_`) is not in [busy], or null.
+     * The first waiting row whose source (the id prefix before `_`, of the chapter's origin novel when it
+     * has one) is not in [busy], or null.
      * One indexed-order query, so lanes never load the whole queue to pick a row.
      */
     @Query(
         """
         SELECT * FROM download_queue
-        WHERE status = 'QUEUED' AND substr(novelId, 1, instr(novelId || '_', '_') - 1) NOT IN (:busy)
+        WHERE status = 'QUEUED' AND substr(
+            COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId), 1,
+            instr(COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) || '_', '_') - 1
+        ) NOT IN (:busy)
         ORDER BY addedAt, chapterNumber LIMIT 1
         """
     )

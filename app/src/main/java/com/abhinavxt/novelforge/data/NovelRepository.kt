@@ -89,10 +89,19 @@ class NovelRepository(
         return source.getNovelDetails(novelUrl)
     }
 
-    suspend fun fetchChapterContent(novelId: String, chapterUrl: String): String? {
-        val source = SourceManager.getSourceFromNovelId(novelId) ?: return null
+    /** [originNovelId] is the member novel serving the chapter in a merged entry; null uses [novelId]'s source. */
+    suspend fun fetchChapterContent(novelId: String, chapterUrl: String, originNovelId: String? = null): String? {
+        val source = SourceManager.getSourceFromNovelId(originNovelId ?: novelId) ?: return null
         return source.getChapterContent(chapterUrl)
     }
+
+    /** The novel whose source serves [chapterId]: its merge origin, else [novelId]. */
+    suspend fun sourceIdFor(novelId: String, chapterId: String): String =
+        chapterDao.getOriginNovelId(chapterId) ?: novelId
+
+    /** Fetches a chapter's text from the source that serves it (the merge origin when it has one). */
+    suspend fun fetchChapterText(novelId: String, chapterId: String, chapterUrl: String): String? =
+        fetchChapterContent(novelId, chapterUrl, chapterDao.getOriginNovelId(chapterId))
 
     // ============ LIBRARY OPERATIONS ============
 
@@ -343,7 +352,7 @@ class NovelRepository(
 
     suspend fun downloadChapter(novelId: String, chapterId: String, chapterUrl: String): Boolean {
         return try {
-            val content = fetchChapterContent(novelId, chapterUrl)
+            val content = fetchChapterText(novelId, chapterId, chapterUrl)
             if (content != null) {
                 chapterDao.markChapterDownloaded(
                     chapterId = chapterId,
@@ -1149,7 +1158,7 @@ class NovelRepository(
             return chapterDao.getChapterById(chapterId)?.content
         }
 
-        return fetchChapterContent(novelId, chapterUrl)
+        return fetchChapterContent(novelId, chapterUrl, downloadedChapter?.originNovelId)
     }
 
     suspend fun isArchived(novelId: String): Boolean =
