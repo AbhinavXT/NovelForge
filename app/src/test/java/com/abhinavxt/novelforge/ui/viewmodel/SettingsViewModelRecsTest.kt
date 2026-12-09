@@ -58,4 +58,18 @@ class SettingsViewModelRecsTest {
         idle()
         assertEquals(prefs.lastRun, m.recs.value.lastRun)
     }
+
+    @Test
+    fun disablingReturnsHomeToTheFindState() {
+        prefs.firstRunDone = true
+        prefs.lastRun = """{"time":1000}"""
+        val m = vm()
+        m.setRecsEnabled(false)
+        m.setRecsEnabled(true)
+        idle()
+        val home = HomeRecs(CoroutineScope(Dispatchers.Unconfined), FakeRecsStore(), prefs,
+            MutableStateFlow(false), MutableStateFlow(true), {})
+        assertEquals(RecsState.FIND_FIRST, home.ui.value.state)
+        assertNull(m.recs.value.lastRun)
+    }
 }

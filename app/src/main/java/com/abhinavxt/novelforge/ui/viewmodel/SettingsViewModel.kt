@@ -69,6 +69,11 @@ class SettingsViewModel(
 
     fun setRecsEnabled(on: Boolean) {
         recPrefs?.enabled = on
+        if (!on) {
+            // Back to the never-run state, so Home offers "Find recommendations" instead of "nothing found".
+            recPrefs?.firstRunDone = false
+            recPrefs?.lastRun = null
+        }
         if (on) onRecsSettingsChanged() else onRecsDisabled()
         _recs.value = readRecs()
     }
