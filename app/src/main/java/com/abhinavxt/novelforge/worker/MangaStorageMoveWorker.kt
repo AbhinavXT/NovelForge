@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
@@ -255,30 +256,53 @@ class MangaStorageMoveWorker(context: Context, params: WorkerParameters) : Corou
          * Leaves a missing SD card: switches the active root to internal and clears the downloaded flag and page rows of
          * every source comic chapter whose files are gone, so they can be downloaded again. Pages that still exist stay.
          */
-        suspend fun abandonCard(context: Context) = withContext(Dispatchers.IO) {
+        suspend fun abandonCard(context: Context): String = withContext(Dispatchers.IO) {
             val app = context.applicationContext
-            val db = com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(app)
-            val prefs = ComicStoragePrefs(app)
-            val moved = RemoteChapterDownloader.beginMove(5_000)
+            abandonCardWith(com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(app), ComicStoragePrefs(app), app.filesDir)
+        }
+
+        /** Core of [abandonCard]; returns a message for the user. Never throws except cancellation. */
+        internal suspend fun abandonCardWith(
+            db: com.abhinavxt.novelforge.data.database.AppDatabase, prefs: ComicStoragePrefs, filesDir: File, gateWaitMs: Long = 5_000
+        ): String {
+            if (!RemoteChapterDownloader.beginMove(gateWaitMs)) return "Comic storage is busy. Try again in a moment."
             try {
-                for (chapterId in db.mangaPageDao().chapterIdsWithPages()) {
-                    val novelId = db.chapterDao().getChapterById(chapterId)?.novelId ?: continue
-                    if (MangaPaths.internalOnly(novelId)) continue
-                    val dir = MangaPaths.dirFor(app.filesDir, novelId)
-                    val pages = db.mangaPageDao().pagesForChapter(chapterId)
-                    if (pages.none { java.io.File(dir, it.fileName).isFile }) {
-                        db.mangaPageDao().deleteForChapter(chapterId)
-                        db.chapterDao().deleteDownload(chapterId)
-                    }
-                }
+                val cleared = clearLostChapters(db, MangaPaths.internalRoot(filesDir))
                 prefs.externalBase = null
                 prefs.pendingMove = null
                 prefs.lastError = null
                 MangaPaths.configureRoot(null)
+                return "Switched to internal storage. $cleared chapters marked not downloaded."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e(TAG, "Leaving the SD card failed", e)
+                return "Could not switch storage: ${e.message ?: "unknown error"}. Nothing was changed."
             } finally {
-                if (moved) RemoteChapterDownloader.endMove()
+                RemoteChapterDownloader.endMove()
             }
         }
+
+        /**
+         * In one transaction, clears page rows and the downloaded flag of every source comic chapter that is not
+         * completely present under [internalRoot] (missing or partial). Returns how many were cleared.
+         */
+        internal suspend fun clearLostChapters(db: com.abhinavxt.novelforge.data.database.AppDatabase, internalRoot: File): Int =
+            db.withTransaction {
+                var n = 0
+                for (chapterId in db.mangaPageDao().chapterIdsWithPages()) {
+                    val novelId = db.chapterDao().getChapterById(chapterId)?.novelId ?: continue
+                    if (MangaPaths.internalOnly(novelId)) continue
+                    val dir = File(internalRoot, MangaPaths.segment(novelId))
+                    val pages = db.mangaPageDao().pagesForChapter(chapterId)
+                    if (pages.any { !File(dir, it.fileName).isFile }) {
+                        db.mangaPageDao().deleteForChapter(chapterId)
+                        db.chapterDao().deleteDownload(chapterId)
+                        n++
+                    }
+                }
+                n
+            }
 
         /** Re-enqueues an interrupted move; call at startup. */
         fun resumeIfPending(context: Context) {

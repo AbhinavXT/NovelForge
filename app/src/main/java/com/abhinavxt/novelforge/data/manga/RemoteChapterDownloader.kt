@@ -438,11 +438,11 @@ class RemoteChapterDownloader(
          */
         suspend fun beginMove(timeoutMs: Long = 60_000): Boolean {
             val mine = CompletableDeferred<Unit>()
-            val got = synchronized(sessions) { if (moveGate != null) false else { moveGate = mine; true } }
+            val got = synchronized(sessions) { if (moveGate != null || exportHolds > 0) false else { moveGate = mine; true } }
             if (!got) return false
             try {
                 var waited = 0L
-                while (synchronized(sessions) { sessions.isNotEmpty() }) {
+                while (synchronized(sessions) { sessions.isNotEmpty() || deleting.isNotEmpty() }) {
                     if (waited >= timeoutMs) { releaseMove(mine); return false }
                     delay(250); waited += 250
                 }
@@ -463,6 +463,13 @@ class RemoteChapterDownloader(
             val g = synchronized(sessions) { moveGate.also { moveGate = null } }
             g?.complete(Unit)
         }
+
+        private var exportHolds = 0
+
+        /** A CBZ export reads page files for a long time: false when a move is running, else a hold that makes a move wait. Pair with [endExport]. */
+        fun tryBeginExport(): Boolean = synchronized(sessions) { if (moveGate != null) false else { exportHolds++; true } }
+
+        fun endExport() { synchronized(sessions) { if (exportHolds > 0) exportHolds-- } }
 
         /** True while a storage move holds the gate. */
         fun isMoving(): Boolean = synchronized(sessions) { moveGate != null }

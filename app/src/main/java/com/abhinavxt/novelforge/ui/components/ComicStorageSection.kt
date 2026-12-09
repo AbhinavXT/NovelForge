@@ -43,6 +43,7 @@ fun ComicStorageSection() {
     var confirmBase by remember { mutableStateOf<String?>(null) }
     var confirmInternal by remember { mutableStateOf(false) }
     var confirmAbandon by remember { mutableStateOf(false) }
+    var abandonResult by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     // Poll the few values a move changes; cheap, and only while the section is on screen.
@@ -50,8 +51,9 @@ fun ComicStorageSection() {
     @Suppress("UNUSED_EXPRESSION") tick
     val volumes = prefs.removableVolumes()
     val activeBase = prefs.externalBase
-    val moving = prefs.pendingMove != null
     val cardMissing = activeBase != null && !MangaPaths.isRootAvailable()
+    // A pending move with the card gone is stuck, not running: leave the choices open so the user can switch anyway.
+    val moving = prefs.pendingMove != null && !cardMissing
     val error = prefs.lastError
 
     Text("Comic pages", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -77,6 +79,7 @@ fun ComicStorageSection() {
     when {
         moving -> Text("Moving comic pages… this continues in the background.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         cardMissing -> Text(MangaPaths.UNAVAILABLE_MESSAGE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        abandonResult != null -> Text(abandonResult!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         error != null -> Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     }
 
@@ -112,7 +115,7 @@ fun ComicStorageSection() {
             onDismissRequest = { confirmAbandon = false },
             title = { Text("SD card not available") },
             text = { Text("SD card not available — switch anyway and mark its downloads as not downloaded? Chapters whose pages were on the card can be downloaded again.") },
-            confirmButton = { TextButton(onClick = { confirmAbandon = false; scope.launch { MangaStorageMoveWorker.abandonCard(context) } }) { Text("Switch anyway") } },
+            confirmButton = { TextButton(onClick = { confirmAbandon = false; scope.launch { abandonResult = try { MangaStorageMoveWorker.abandonCard(context) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "Could not switch storage: ${e.message ?: "unknown error"}" } } }) { Text("Switch anyway") } },
             dismissButton = { TextButton(onClick = { confirmAbandon = false }) { Text("Cancel") } }
         )
     }

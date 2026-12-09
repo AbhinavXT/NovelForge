@@ -21,7 +21,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.manga.CbzPage
-import com.abhinavxt.novelforge.data.manga.ComicStoragePrefs
 import com.abhinavxt.novelforge.data.manga.MangaPaths
 import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
 import com.abhinavxt.novelforge.data.manga.MangaReaderMode
@@ -52,6 +51,16 @@ class CbzExportWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        // Source comics are read for the whole export: hold off a storage move meanwhile (imported comics never move).
+        if (inputData.getString(KEY_NOVEL_ID)?.startsWith("local_") != false) return export()
+        if (!RemoteChapterDownloader.tryBeginExport()) {
+            notifyDone("Export failed", "Comic pages are being moved to other storage. Try again when the move has finished.")
+            return Result.failure()
+        }
+        try { return export() } finally { RemoteChapterDownloader.endExport() }
+    }
+
+    private suspend fun export(): Result {
         val novelId = inputData.getString(KEY_NOVEL_ID) ?: return Result.failure()
         val tree = inputData.getString(KEY_TREE_URI)?.let(Uri::parse) ?: return Result.failure()
         val from = inputData.getInt(KEY_FROM, Int.MIN_VALUE)
@@ -69,10 +78,6 @@ class CbzExportWorker(
         val novel = db.novelDao().getNovelById(novelId) ?: return Result.failure()
         val isLocal = novelId.startsWith("local_")
         val rtl = MangaReaderMode.parse(novel.readerMode) in setOf(MangaReaderMode.PAGED_RTL, MangaReaderMode.SPREAD_RTL)
-        if (!isLocal && (RemoteChapterDownloader.isMoving() || ComicStoragePrefs(applicationContext).pendingMove != null)) {
-            notifyDone("Export failed", "Comic pages are being moved to other storage. Try again when the move has finished.")
-            return Result.failure()
-        }
         val bookDir = MangaPaths.dirFor(applicationContext.filesDir, novelId)
 
         // Resolve the work list first so progress has a total.
