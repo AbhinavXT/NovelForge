@@ -135,6 +135,7 @@ import com.abhinavxt.novelforge.ui.viewmodel.isComic
 import com.abhinavxt.novelforge.ui.viewmodel.LibrarySort
 import com.abhinavxt.novelforge.ui.viewmodel.unreadFor
 import com.abhinavxt.novelforge.ui.viewmodel.LibraryViewModel
+import com.abhinavxt.novelforge.ui.viewmodel.showNoCategoriesText
 import com.abhinavxt.novelforge.util.NetworkMonitor
 import java.io.File
 
@@ -176,6 +177,7 @@ fun LibraryScreen(
     val bookCounts by viewModel.bookCounts.collectAsState()
     val bookProgress by viewModel.bookProgress.collectAsState()
     val categories by viewModel.categories.collectAsState()
+    val manageCategories by viewModel.manageCategories.collectAsState()
     val selectedCategoryId by viewModel.selectedCategoryId.collectAsState()
     val novelCategoryMap by viewModel.novelCategoryMap.collectAsState()
     val archivedIds by viewModel.archivedIds.collectAsState()
@@ -481,7 +483,7 @@ fun LibraryScreen(
 
     if (showManageCategories) {
         ManageCategoriesDialog(
-            categories = categories,
+            categories = manageCategories,
             onCreate = { name -> viewModel.createCategory(name) },
             onDelete = { id -> viewModel.deleteCategory(id) },
             onUpdate = { id -> viewModel.updateCategory(id) },
@@ -2044,7 +2046,7 @@ private fun ManageCategoriesDialog(
                         }
                     }
                 }
-                if (categories.isEmpty()) {
+                if (showNoCategoriesText(categories)) {
                     Text(
                         text = "No categories yet",
                         style = MaterialTheme.typography.bodyMedium,
