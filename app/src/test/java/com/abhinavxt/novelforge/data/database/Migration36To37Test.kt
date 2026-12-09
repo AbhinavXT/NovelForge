@@ -39,10 +39,14 @@ class Migration36To37Test {
                 "INSERT INTO chapters (id, novelId, number, title, url, isDownloaded, content, downloadedAt, fetchedAt, chapterNumber, uploadDate) " +
                     "VALUES ('c1', 'n', 7, 'Seven', 'u7', 1, 'text body', 99, 5, 7.5, 123)"
             )
+            it.execSQL("PRAGMA writable_schema=ON")
+            val novelsDdl38 = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='novels'", null).use { c -> c.moveToFirst(); c.getString(0) }
+            it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='novels'", arrayOf(novelsDdl38.replace(Regex(",\\s*`genres` TEXT"), "")))
+            it.execSQL("PRAGMA writable_schema=OFF")
             it.version = 36
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_36_37).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_36_37, AppDatabase.MIGRATION_37_38).allowMainThreadQueries().build()
         try {
             val row = migrated.chapterDao().getChapterById("c1")!!
             assertEquals(7, row.number)

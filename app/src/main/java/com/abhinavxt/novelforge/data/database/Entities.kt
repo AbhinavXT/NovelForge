@@ -99,7 +99,10 @@ data class NovelEntity(
     val readerMode: String? = null,
 
     /** Device path of a user-chosen cover (v34); wins over [coverUrl] for display. Not synced. */
-    val customCover: String? = null
+    val customCover: String? = null,
+
+    /** v38: display genres joined by '\n'; null = never fetched, "" = the source has none. Not synced. */
+    val genres: String? = null
 )
 
 /** Values of [NovelEntity.contentType]. */
@@ -618,4 +621,35 @@ data class MergeChapterEntity(
     val title: String,
     val url: String,
     val pinned: Boolean = false
+)
+
+/** Cached recommendation for one candidate (v38); replaced per content type on each refresh. */
+@Entity(tableName = "recommendations", indices = [Index("contentType")])
+data class RecommendationEntity(
+    @PrimaryKey
+    val id: String,
+    val contentType: String,
+    val sourceId: String,
+    val title: String,
+    val author: String,
+    val coverUrl: String?,
+    val description: String,
+    val genres: String?,
+    val score: Double,
+    val rank: Int,
+    /** RELATED | AUTHOR | TAG | POPULAR | LATEST */
+    val reasonKind: String,
+    val reasonLabel: String,
+    val reasonNovelId: String?,
+    val createdAt: Long
+)
+
+/** A title the user marked "Not interested" (v38); key = contentType|normalizeTitle(title). */
+@Entity(tableName = "rec_dismissals")
+data class RecDismissalEntity(
+    @PrimaryKey
+    val key: String,
+    val novelId: String?,
+    val title: String,
+    val dismissedAt: Long
 )
