@@ -9,6 +9,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.SystemClock
+import android.view.WindowManager
+import androidx.lifecycle.lifecycleScope
+import com.abhinavxt.novelforge.data.HiddenLibrary
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,6 +70,10 @@ class AppLock(
 
     init {
         activity.lifecycle.addObserver(this)
+        // Revealed hidden titles must not end up in screenshots or the Recents thumbnail.
+        activity.lifecycleScope.launch {
+            HiddenLibrary.revealed.collect { applyRecents() }
+        }
     }
 
     override fun onStart(owner: LifecycleOwner) {
@@ -85,10 +93,16 @@ class AppLock(
         out.putLong(KEY_LEFT_AT, leftAt)
     }
 
-    /** Keeps the book off the Recents thumbnail while the lock is on (Android 13+). */
+    /**
+     * Keeps the book off the Recents thumbnail while the lock is on (Android 13+), and blocks screenshots
+     * and Recents entirely while hidden categories are revealed.
+     */
     fun applyRecents() {
+        val revealed = HiddenLibrary.revealed.value
+        if (revealed) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            activity.setRecentsScreenshotEnabled(!prefs.appLock.value)
+            activity.setRecentsScreenshotEnabled(!prefs.appLock.value && !revealed)
         }
     }
 

@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.abhinavxt.novelforge.data.DownloadManager
+import com.abhinavxt.novelforge.data.HiddenLibrary
+import com.abhinavxt.novelforge.data.filterHidden
 import com.abhinavxt.novelforge.data.DownloadSummary
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.database.DownloadQueueEntity
@@ -28,14 +30,16 @@ class DownloadsViewModel(
     private val _downloadedNovels = MutableStateFlow<List<NovelDownloadInfo>>(emptyList())
     val downloadedNovels: StateFlow<List<NovelDownloadInfo>> = _downloadedNovels.asStateFlow()
 
-    private val _totalStorageUsed = MutableStateFlow(0L)
-    val totalStorageUsed: StateFlow<Long> = _totalStorageUsed.asStateFlow()
-
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     // The background queue; lives in the manager, this only exposes it to the screen
-    val queueItems: StateFlow<List<DownloadQueueEntity>> = downloadManager.queueItems
+    private val hiddenIds: StateFlow<Set<String>> = repository.hiddenNovelIds()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    val queueItems: StateFlow<List<DownloadQueueEntity>> = combine(
+        downloadManager.queueItems, hiddenIds, HiddenLibrary.revealed
+    ) { items, hidden, shown -> filterHidden(items, { it.novelId }, hidden, shown) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val queueSummary: StateFlow<DownloadSummary> = downloadManager.summary
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadSummary(0, 0, 0, false))
@@ -58,10 +62,16 @@ class DownloadsViewModel(
     fun setSortBySize(bySize: Boolean) { _sortBySize.value = bySize }
 
     val sortedNovels: StateFlow<List<NovelDownloadInfo>> =
-        combine(_downloadedNovels, _sortBySize) { novels, bySize ->
+        combine(_downloadedNovels, _sortBySize, hiddenIds, HiddenLibrary.revealed) { all, bySize, hidden, shown ->
+            val novels = filterHidden(all, { it.novelId }, hidden, shown)
             if (bySize) novels.sortedByDescending { it.sizeBytes }
             else novels.sortedBy { it.novelTitle.lowercase() }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Storage of the titles on show; hidden ones do not count until revealed. */
+    val totalStorageUsed: StateFlow<Long> = sortedNovels
+        .map { list -> list.sumOf { it.sizeBytes } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
 
     private val _selected = MutableStateFlow<Set<String>>(emptySet())
     val selected: StateFlow<Set<String>> = _selected.asStateFlow()
@@ -117,8 +127,6 @@ class DownloadsViewModel(
                 val novels = repository.getNovelsWithDownloads()
                 _downloadedNovels.value = novels
 
-                // Calculate total storage
-                _totalStorageUsed.value = novels.sumOf { it.sizeBytes }
             } catch (e: Exception) {
                 Logger.e("Error", e)
             }

@@ -117,7 +117,8 @@ class ChapterDownloadWorker(
                         }
                         try {
                             val notification = progressNotification(
-                                claimed.novelTitle, done.get(), done.get() + queue.pendingCount()
+                                downloadNotificationTitle(claimed.novelTitle, isHiddenTitle(claimed.novelId)),
+                                done.get(), done.get() + queue.pendingCount()
                             )
                             if (foreground.compareAndSet(false, true)) {
                                 if (!promote(notification)) foreground.set(false)
@@ -220,11 +221,16 @@ class ChapterDownloadWorker(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+    /** Titles in hidden categories are never named in a notification. */
+    private suspend fun isHiddenTitle(novelId: String): Boolean = runCatching {
+        novelId in database.categoryDao().observeNovelIdsInHiddenCategories().first()
+    }.getOrDefault(false)
+
     private fun progressNotification(novelTitle: String, done: Int, total: Int): android.app.Notification {
         ensureChannel(applicationContext)
         return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Downloading $novelTitle")
+            .setContentTitle(if (novelTitle.isBlank()) "Downloading" else "Downloading $novelTitle")
             .setContentText("$done of $total")
             .setProgress(total.coerceAtLeast(1), done, false)
             .setContentIntent(openAppIntent())
@@ -287,3 +293,6 @@ class DownloadActionReceiver : BroadcastReceiver() {
         const val ACTION_CANCEL = "com.abhinavxt.novelforge.action.DOWNLOADS_CANCEL"
     }
 }
+
+/** Name shown in the download notification: blank (generic text) for a title in a hidden category. */
+fun downloadNotificationTitle(novelTitle: String, hidden: Boolean): String = if (hidden) "" else novelTitle

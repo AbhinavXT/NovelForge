@@ -95,12 +95,12 @@ class UpdateCheckerWorker(
             val inCategory = categoryId?.let { id ->
                 categoryDao.getAllCrossRefsOnce().filter { it.categoryId == id }.map { it.novelId }.toSet()
             }
-            val novels = titlesToCheck(
+            val novels = titlesForRun(
                 novelDao.getAllNovelsOnce().filter { !it.id.startsWith("local_") }
-                    .filter { onlyIds == null || it.id in onlyIds }
                     .filter { inCategory == null || it.id in inCategory },
-                startedIds, unreadForSkip, flags
+                onlyIds, startedIds, unreadForSkip, flags
             ).filter { n ->
+                onlyIds != null ||
                 !smartUpdate || isDue(
                     checkNow,
                     fetchTimes[n.id].orEmpty().take(12),
@@ -119,7 +119,14 @@ class UpdateCheckerWorker(
                 var requestCount = 0
 
                 for (novel in sourceNovels) {
-                    val source = SourceManager.getSourceFromNovelId(novel.id) ?: continue
+                    val source = SourceManager.getSourceFromNovelId(novel.id)
+                    if (source == null) {
+                        // A retry the user asked for must say why it did nothing.
+                        if (onlyIds != null) runCatching {
+                            app.repository.recordUpdateError(novel.id, novel.title, SOURCE_NOT_INSTALLED)
+                        }
+                        continue
+                    }
 
                     try {
                         // Per-source throttle: 2 seconds between requests to same host
@@ -207,9 +214,15 @@ class UpdateCheckerWorker(
 
             // Send notification if there are updates
             if (updatedNovels.isNotEmpty()) {
+                // Titles in hidden categories are never named on the lock screen or shade.
+                val hiddenIds = runCatching { db.categoryDao().observeNovelIdsInHiddenCategories().first().toSet() }
+                    .getOrDefault(emptySet())
+                val (hiddenUpdates, visibleUpdates) = updatedNovels.partition { it.first in hiddenIds }
                 sendUpdateNotification(
-                    updates = updatedNovels.map { it.second to it.third },
-                    novelIds = updatedNovels.map { it.first },
+                    updates = visibleUpdates.map { it.second to it.third },
+                    novelIds = visibleUpdates.map { it.first },
+                    hiddenCount = hiddenUpdates.size,
+                    hiddenChapters = hiddenUpdates.sumOf { it.third },
                     autoDownloaded = autoDownload,
                     queuedNovelIds = queuedIds
                 )
@@ -232,6 +245,8 @@ class UpdateCheckerWorker(
     private fun sendUpdateNotification(
         updates: List<Pair<String, Int>>,
         novelIds: List<String>,
+        hiddenCount: Int,
+        hiddenChapters: Int,
         autoDownloaded: Boolean,
         queuedNovelIds: Set<String>
     ) {
@@ -245,24 +260,18 @@ class UpdateCheckerWorker(
             ) return
         }
 
-        val totalNew = updates.sumOf { it.second }
-        val title = if (updates.size == 1) {
-            "${updates[0].first}: ${updates[0].second} new chapter${if (updates[0].second > 1) "s" else ""}"
-        } else {
-            "$totalNew new chapters across ${updates.size} novels"
-        }
-
-        val body = updates.indices.joinToString("\n") { i ->
-            val (name, count) = updates[i]
-            if (autoDownloaded && novelIds[i] in queuedNovelIds) "$name — $count new, queued to download"
-            else "$name — $count new"
-        }
+        val text = updateNotificationText(
+            updates, hiddenCount, hiddenChapters,
+            novelIds.map { autoDownloaded && it in queuedNovelIds }
+        )
+        val title = text.first
+        val body = text.second
 
         // Deep-link: tapping the notification opens the novel detail screen
         // Single novel → opens that novel. Multiple → opens library.
         val intent = Intent(context, com.abhinavxt.novelforge.MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (novelIds.size == 1) {
+            if (novelIds.size == 1 && hiddenCount == 0) {
                 putExtra(EXTRA_NAVIGATE_NOVEL, novelIds[0])
             }
         }
@@ -326,6 +335,10 @@ class UpdateCheckerWorker(
         const val PREF_AUTO_DL_UNREAD_LIMIT = "auto_dl_unread_limit"
         const val PREF_UPDATED_NOVEL_IDS = "updated_novel_ids"
         const val EXTRA_NAVIGATE_NOVEL = "navigate_to_novel"
+        const val SOURCE_NOT_INSTALLED = "Source not installed"
+        private const val UNIQUE_NOW = "novel_update_checker_now"
+        /** WorkManager input data is capped near 10 KB, so a run names at most this many titles. */
+        const val IDS_PER_REQUEST = 200
 
         /**
          * Schedule or cancel the periodic update checker.
@@ -379,20 +392,27 @@ class UpdateCheckerWorker(
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
 
-            val request = androidx.work.OneTimeWorkRequestBuilder<UpdateCheckerWorker>()
-                .setConstraints(constraints)
-                .setInputData(
-                    androidx.work.Data.Builder()
-                        .putBoolean(INPUT_FORCE, true)
-                        .putLong(INPUT_CATEGORY, categoryId ?: NO_CATEGORY)
-                        .apply { if (novelIds != null) putStringArray(INPUT_NOVEL_IDS, novelIds.toTypedArray()) }
-                        .build()
-                )
-                .build()
+            // Explicit ids are split into worker-sized requests, run one after another as a single chain.
+            val inputs: List<List<String>?> = novelIds?.let { manualBatches(it, IDS_PER_REQUEST) } ?: listOf(null)
+            val requests = inputs.map { ids ->
+                androidx.work.OneTimeWorkRequestBuilder<UpdateCheckerWorker>()
+                    .setConstraints(constraints)
+                    .setInputData(
+                        androidx.work.Data.Builder()
+                            .putBoolean(INPUT_FORCE, true)
+                            .putLong(INPUT_CATEGORY, categoryId ?: NO_CATEGORY)
+                            .apply { if (ids != null) putStringArray(INPUT_NOVEL_IDS, ids.toTypedArray()) }
+                            .build()
+                    )
+                    .build()
+            }
 
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                "novel_update_checker_now", androidx.work.ExistingWorkPolicy.REPLACE, request
+            // Queue behind a run in progress rather than cancelling it (REPLACE dropped earlier batches).
+            var chain = WorkManager.getInstance(context).beginUniqueWork(
+                UNIQUE_NOW, androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, requests.first()
             )
+            requests.drop(1).forEach { chain = chain.then(it) }
+            chain.enqueue()
             Logger.d(TAG, "One-time update check enqueued")
         }
     }
@@ -411,3 +431,48 @@ fun novelsToCheck(
     skipCompleted: Boolean
 ): List<com.abhinavxt.novelforge.data.database.NovelEntity> =
     if (skipCompleted) novels.filter { !isCompletedStatus(it.status) } else novels
+
+
+/** Ids deduplicated and split into requests of at most [size]. */
+fun manualBatches(ids: List<String>, size: Int): List<List<String>> =
+    ids.distinct().chunked(size).ifEmpty { listOf(emptyList()) }
+
+/**
+ * Titles a run visits. An explicit [explicitIds] list (a retry) bypasses every skip filter; otherwise
+ * the usual filters apply.
+ */
+fun titlesForRun(
+    novels: List<com.abhinavxt.novelforge.data.database.NovelEntity>,
+    explicitIds: Set<String>?,
+    startedIds: Set<String>,
+    unreadById: Map<String, Int>,
+    flags: UpdateFlags
+): List<com.abhinavxt.novelforge.data.database.NovelEntity> =
+    if (explicitIds != null) novels.filter { it.id in explicitIds }
+    else titlesToCheck(novels, startedIds, unreadById, flags)
+
+/**
+ * Notification title and body. Titles in hidden categories are only counted: [hiddenCount] titles with
+ * [hiddenChapters] new chapters between them. [queued] marks, per visible update, one queued to download.
+ */
+fun updateNotificationText(
+    updates: List<Pair<String, Int>>,
+    hiddenCount: Int,
+    hiddenChapters: Int,
+    queued: List<Boolean>
+): Pair<String, String> {
+    val totalNew = updates.sumOf { it.second } + hiddenChapters
+    val titles = updates.size + hiddenCount
+    val title = if (titles == 1 && hiddenCount == 0) {
+        "${updates[0].first}: ${updates[0].second} new chapter${if (updates[0].second > 1) "s" else ""}"
+    } else {
+        "$totalNew new chapters across $titles novels"
+    }
+    val lines = updates.indices.map { i ->
+        val (name, count) = updates[i]
+        if (queued.getOrElse(i) { false }) "$name — $count new, queued to download" else "$name — $count new"
+    } + listOfNotNull(
+        if (hiddenCount > 0) "$hiddenCount ${if (hiddenCount == 1) "title" else "titles"} updated" else null
+    )
+    return title to lines.joinToString("\n")
+}

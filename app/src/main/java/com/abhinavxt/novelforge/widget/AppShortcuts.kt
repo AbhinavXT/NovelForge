@@ -54,7 +54,9 @@ object AppShortcuts {
         isValidExtra(chapterId) && isValidExtra(chapterUrl)
 
     /** Short label for the dynamic shortcut. */
-    fun continueLabel(title: String): String {
+    fun continueLabel(title: String, locked: Boolean = false): String {
+        // With the app lock on, a launcher must not show what is being read.
+        if (locked) return "Continue reading"
         val t = title.trim().replace(Regex("\\s+"), " ")
         val clipped = if (t.length > MAX_LABEL_LENGTH) t.take(MAX_LABEL_LENGTH - 1) + "…" else t
         return "Continue: $clipped"
@@ -62,16 +64,18 @@ object AppShortcuts {
 
     /** Rebuilds the dynamic shortcut and nudges the tile. Safe to call from any thread. */
     suspend fun refresh(context: Context) {
+        val locked = (context.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication)
+            ?.themePreferences?.appLock?.value == true
         try {
             val state = WidgetStateRepository(context).getStateOnce()
             if (state is WidgetStateRepository.WidgetState.HasNovel &&
                 areReaderExtrasValid(state.novelId, state.novelUrl, state.chapterId, state.chapterUrl)
             ) {
                 val info = ShortcutInfoCompat.Builder(context, CONTINUE_ID)
-                    .setShortLabel(continueLabel(state.novelTitle))
+                    .setShortLabel(continueLabel(state.novelTitle, locked))
                     .setLongLabel(
-                        context.getString(R.string.shortcut_continue_long) + ": " +
-                            state.novelTitle.trim().take(60)
+                        context.getString(R.string.shortcut_continue_long) +
+                            if (locked) "" else ": " + state.novelTitle.trim().take(60)
                     )
                     .setIcon(IconCompat.createWithResource(context, R.drawable.ic_shortcut_play))
                     .setIntent(ContinueReadingWidget.resumeReadingIntent(context, state))

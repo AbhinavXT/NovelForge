@@ -4,13 +4,15 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.abhinavxt.novelforge.data.HiddenLibrary
 import com.abhinavxt.novelforge.data.NovelRepository
+import com.abhinavxt.novelforge.data.filterHidden
 import com.abhinavxt.novelforge.data.database.UpdateErrorEntity
 import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.worker.UpdateCheckerWorker
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -37,14 +39,17 @@ class UpdateErrorsViewModel(
     private val appContext: Context
 ) : ViewModel() {
 
-    val groups: StateFlow<List<UpdateErrorGroup>?> = repository.updateErrors()
-        .map { groupUpdateErrors(it) }
+    val groups: StateFlow<List<UpdateErrorGroup>?> = combine(
+        repository.updateErrors(), repository.hiddenNovelIds(), HiddenLibrary.revealed
+    ) { errors, hidden, shown -> groupUpdateErrors(filterHidden(errors, { it.novelId }, hidden, shown)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     fun retry(novelId: String) = retryAll(listOf(novelId))
 
     fun retryAll(ids: List<String>) {
-        retryBatches(ids).forEach { UpdateCheckerWorker.runNow(appContext, novelIds = it) }
+        if (ids.isEmpty()) return
+        // One request: the worker splits it into batches and runs them in order.
+        UpdateCheckerWorker.runNow(appContext, novelIds = ids)
     }
 
     fun dismiss(novelId: String) {
