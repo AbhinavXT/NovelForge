@@ -79,6 +79,50 @@ fun newChaptersByIds(
 
 private const val NEW_CHAPTER_CAP = 20
 
+/** What one update pass of a merged entry found. */
+data class MergedUpdate(
+    /** Chapters that are new slots of the merged list (not duplicate copies from a second source). */
+    val newChapters: List<com.abhinavxt.novelforge.data.model.Chapter>,
+    val latestNumber: Int,
+    val totalChapters: Int,
+    val allFailed: Boolean,
+)
+
+/**
+ * Update pass for a merged entry: refreshes every source through the merge (one failing source keeps its stored
+ * listing and the others still update), and reports only new slots as new chapters. When every source failed an
+ * update error is recorded for the entry, naming the failing sources; otherwise any earlier error is cleared.
+ */
+suspend fun updateMergedEntry(
+    repository: com.abhinavxt.novelforge.data.NovelRepository,
+    novelId: String,
+    title: String,
+    sourceName: (memberId: String) -> String,
+    fetch: suspend (memberId: String) -> com.abhinavxt.novelforge.data.model.Novel?,
+): MergedUpdate {
+    val before = repository.getChaptersOnce(novelId)
+    val beforeIds = before.mapTo(HashSet()) { it.id }
+    val beforeKeys = before.mapNotNullTo(HashSet()) {
+        com.abhinavxt.novelforge.data.merge.MergeBuilder.chapterKey(it.chapterNumber, it.title)
+    }
+    val outcome = repository.refreshMergedEntry(novelId, fetch)
+    if (outcome.allFailed) {
+        val message = outcome.failedMembers.entries.joinToString("; ") { (id, why) -> "${sourceName(id)}: $why" }
+            .ifBlank { "No source could be reached" }
+        repository.recordUpdateError(novelId, title, message)
+        return MergedUpdate(emptyList(), before.maxOfOrNull { it.number } ?: 0, outcome.totalChapters, true)
+    }
+    repository.clearUpdateError(novelId)
+    val after = repository.getChaptersOnce(novelId)
+    // A slot that was re-keyed to another source's chapter has a new id but an old key: not new.
+    val fresh = after.filter { c ->
+        c.id !in beforeIds &&
+            com.abhinavxt.novelforge.data.merge.MergeBuilder.chapterKey(c.chapterNumber, c.title)
+                .let { it == null || it !in beforeKeys }
+    }.sortedBy { it.number }.takeLast(outcome.newSlots)
+    return MergedUpdate(fresh, after.maxOfOrNull { it.number } ?: 0, outcome.totalChapters, false)
+}
+
 /**
  * Inserts [newEntities] without replacing existing rows, refreshes the listing fields (ordinal, title,
  * url, number, date) of [known] chapters, then re-aligns the saved reading position with its chapter id.
@@ -186,8 +230,10 @@ class UpdateCheckerWorker(
                 var requestCount = 0
 
                 for (novel in sourceNovels) {
-                    val source = SourceManager.getSourceFromNovelId(novel.id)
-                    if (source == null) {
+                    // A merged entry is refreshed through every one of its sources; its own source may be gone.
+                    val merged = runCatching { app.repository.isMergedEntry(novel.id) }.getOrDefault(false)
+                    val source = if (merged) null else SourceManager.getSourceFromNovelId(novel.id)
+                    if (source == null && !merged) {
                         // A retry the user asked for must say why it did nothing.
                         if (onlyIds != null) runCatching {
                             app.repository.recordUpdateError(novel.id, novel.title, SOURCE_NOT_INSTALLED)
@@ -203,49 +249,71 @@ class UpdateCheckerWorker(
                         requestCount++
                         smart.edit().putLong("checked_${novel.id}", System.currentTimeMillis()).apply()
 
-                        val novelUrl = SourceManager.constructNovelUrl(novel.id)
-                        if (novelUrl.isBlank() || novelUrl.startsWith("local://")) continue
-
-                        val freshNovel = source.getNovelDetails(novelUrl)
-                        if (freshNovel == null) {
-                            app.repository.recordUpdateError(novel.id, novel.title, "The source returned no details")
-                            continue
-                        }
-                        app.repository.clearUpdateError(novel.id)
-                        val existingMax = chapterDao.getMaxChapterNumber(novel.id) ?: 0
-                        val stored = chapterDao.getChapterRefs(novel.id)
-                        val storedIds = stored.mapTo(HashSet()) { it.id }
-
-                        // Keep the source status current so a title that just finished is skipped next run.
-                        val statusChanged = freshNovel.status.isNotBlank() && freshNovel.status != novel.status
-                        // Targeted UPDATEs: the row in hand is a snapshot from the start of the run.
-                        if (statusChanged) novelDao.setSourceStatus(novel.id, freshNovel.status)
-
-                        val newChapters = newChaptersByIds(freshNovel.chapters, stored, existingMax)
-                        if (newChapters.isEmpty()) continue
-
                         val now = System.currentTimeMillis()
-                        val newEntities = newChapters.map { ch ->
-                            ChapterEntity(
-                                id = ch.id,
-                                novelId = novel.id,
-                                number = ch.number,
-                                title = ch.title,
-                                url = ch.url,
-                                isDownloaded = false,
-                                fetchedAt = now,
-                                chapterNumber = ch.chapterNumber,
-                                uploadDate = ch.uploadDate
+                        val newChapters: List<com.abhinavxt.novelforge.data.model.Chapter>
+                        val latestNumber: Int
+                        val totalCount: Int
+                        if (merged) {
+                            val r = updateMergedEntry(
+                                app.repository, novel.id, novel.title,
+                                sourceName = { id -> SourceManager.getSourceFromNovelId(id)?.name ?: id.substringBefore("_") },
+                                fetch = { id ->
+                                    val src = SourceManager.getSourceFromNovelId(id)
+                                        ?: throw IllegalStateException(SOURCE_NOT_INSTALLED)
+                                    src.getNovelDetails(SourceManager.constructNovelUrl(id))
+                                }
                             )
-                        }
-                        db.withTransaction {
-                            storeFreshChapters(
-                                chapterDao, db.readingProgressDao(), novel.id, newEntities,
-                                freshNovel.chapters.filter { it.id in storedIds }
-                            )
+                            if (r.newChapters.isEmpty()) continue
+                            newChapters = r.newChapters
+                            latestNumber = r.latestNumber
+                            totalCount = r.totalChapters
+                        } else {
+                            val novelUrl = SourceManager.constructNovelUrl(novel.id)
+                            if (novelUrl.isBlank() || novelUrl.startsWith("local://")) continue
+
+                            val freshNovel = checkNotNull(source).getNovelDetails(novelUrl)
+                            if (freshNovel == null) {
+                                app.repository.recordUpdateError(novel.id, novel.title, "The source returned no details")
+                                continue
+                            }
+                            app.repository.clearUpdateError(novel.id)
+                            val existingMax = chapterDao.getMaxChapterNumber(novel.id) ?: 0
+                            val stored = chapterDao.getChapterRefs(novel.id)
+                            val storedIds = stored.mapTo(HashSet()) { it.id }
+
+                            // Keep the source status current so a title that just finished is skipped next run.
+                            val statusChanged = freshNovel.status.isNotBlank() && freshNovel.status != novel.status
+                            // Targeted UPDATEs: the row in hand is a snapshot from the start of the run.
+                            if (statusChanged) novelDao.setSourceStatus(novel.id, freshNovel.status)
+
+                            val found = newChaptersByIds(freshNovel.chapters, stored, existingMax)
+                            if (found.isEmpty()) continue
+
+                            val newEntities = found.map { ch ->
+                                ChapterEntity(
+                                    id = ch.id,
+                                    novelId = novel.id,
+                                    number = ch.number,
+                                    title = ch.title,
+                                    url = ch.url,
+                                    isDownloaded = false,
+                                    fetchedAt = now,
+                                    chapterNumber = ch.chapterNumber,
+                                    uploadDate = ch.uploadDate
+                                )
+                            }
+                            db.withTransaction {
+                                storeFreshChapters(
+                                    chapterDao, db.readingProgressDao(), novel.id, newEntities,
+                                    freshNovel.chapters.filter { it.id in storedIds }
+                                )
+                            }
+                            newChapters = found
+                            latestNumber = freshNovel.chapters.maxOf { it.number }
+                            totalCount = freshNovel.chapters.size
                         }
 
-                        novelDao.setChapterCount(novel.id, freshNovel.chapters.size, now)
+                        novelDao.setChapterCount(novel.id, totalCount, now)
 
                         // Feed row for the Updates screen.
                         updateDao.insertUpdate(
@@ -254,7 +322,7 @@ class UpdateCheckerWorker(
                                 title = novel.title,
                                 cover = effectiveCover(novel.customCover, novel.coverUrl),
                                 newChapters = newChapters.size,
-                                latestChapterNumber = freshNovel.chapters.maxOf { it.number },
+                                latestChapterNumber = latestNumber,
                                 now = now
                             )
                         )
