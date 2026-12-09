@@ -18,6 +18,7 @@ import com.abhinavxt.novelforge.util.Logger
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 
 /**
@@ -33,6 +34,8 @@ class RecommendationWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val prefs = RecPrefs(context)
         if (!prefs.enabled) return@withContext Result.success()
+        // One run at a time per process: a second concurrent run would double the request caps.
+        if (!runLock.tryLock()) return@withContext Result.success()
         try {
             SourceHealthStore.load(context)
             val db = AppDatabase.getDatabase(context)
@@ -61,8 +64,11 @@ class RecommendationWorker(
                 RecInput(input.books, input.members, input.dismissedKeys, candidates, input.sources, input.adultSources, input.now)
             )
             val now = System.currentTimeMillis()
+            // Turned off (or cancelled) while collecting: writing now would resurrect rows after the clear.
+            if (!writeAllowed(prefs)) return@withContext Result.success()
             // An empty result never wipes the previous rows.
             ranked.filterValues { it.isNotEmpty() }.forEach { (type, recs) ->
+                if (!writeAllowed(prefs)) return@withContext Result.success()
                 db.recommendationDao().replaceForType(type, recs.mapIndexed { i, r ->
                     RecommendationEntity(
                         id = r.candidate.id, contentType = type, sourceId = r.candidate.sourceId, title = r.candidate.title,
@@ -83,10 +89,15 @@ class RecommendationWorker(
         } catch (e: Exception) {
             Logger.e(TAG, "Recommendation run failed: ${e.message}")
             Result.success()
+        } finally {
+            runLock.unlock()
         }
     }
 
+    internal fun writeAllowed(prefs: RecPrefs) = prefs.enabled && !isStopped
+
     companion object {
+        internal val runLock = Mutex()
         private const val TAG = "RecommendationWorker"
         private const val MAX_RETRIES = 2
     }

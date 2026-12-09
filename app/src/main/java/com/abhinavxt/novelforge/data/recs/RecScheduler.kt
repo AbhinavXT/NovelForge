@@ -47,7 +47,12 @@ object RecScheduler {
             .setRequiredNetworkType(if (prefs.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
             .build()
-        val request = PeriodicWorkRequestBuilder<RecommendationWorker>(24, TimeUnit.HOURS).setConstraints(constraints).build()
+        // A new periodic job runs its first period at once, which would overlap the manual run: delay it a
+        // period. An existing schedule keeps its timing (UPDATE only changes constraints).
+        val exists = wm(context).getWorkInfosForUniqueWork(PERIODIC_WORK).get().any { !it.state.isFinished }
+        val builder = PeriodicWorkRequestBuilder<RecommendationWorker>(24, TimeUnit.HOURS).setConstraints(constraints)
+        if (!exists) builder.setInitialDelay(24, TimeUnit.HOURS)
+        val request = builder.build()
         wm(context).enqueueUniquePeriodicWork(PERIODIC_WORK, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
@@ -59,9 +64,10 @@ object RecScheduler {
         CoroutineScope(Dispatchers.IO).launch { db.recommendationDao().clearRecommendations() }
     }
 
+    /** A manual run counts while queued too (waiting for network or a retry); the periodic job is queued between runs. */
     fun isRunning(context: Context): Flow<Boolean> =
         combine(
             wm(context).getWorkInfosForUniqueWorkFlow(NOW_WORK),
             wm(context).getWorkInfosForUniqueWorkFlow(PERIODIC_WORK)
-        ) { a, b -> (a + b).any { it.state == WorkInfo.State.RUNNING } }
+        ) { a, b -> a.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED } || b.any { it.state == WorkInfo.State.RUNNING } }
 }

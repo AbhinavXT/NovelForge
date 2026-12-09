@@ -12,7 +12,11 @@ import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.RecommendationEntity
 import com.abhinavxt.novelforge.data.recs.RecPrefs
 import com.abhinavxt.novelforge.data.recs.RecScheduler
+import androidx.work.ListenableWorker
+import androidx.work.testing.TestListenableWorkerBuilder
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -80,6 +84,43 @@ class RecSchedulerTest {
         assertTrue(wm.getWorkInfosForUniqueWork(RecScheduler.NOW_WORK).get().all { it.state == WorkInfo.State.CANCELLED })
         repeat(100) { if (countRows() != 0) Thread.sleep(50) }
         assertEquals(0, countRows())
+    }
+
+    @Test fun `runNow delays the first daily run so it cannot overlap the manual one`() {
+        RecScheduler.runNow(context)
+        assertTrue(periodic().single().initialDelayMillis >= TimeUnit.HOURS.toMillis(23))
+        // A later settings change keeps the existing schedule instead of creating another.
+        RecScheduler.applySettings(context)
+        assertEquals(1, periodic().size)
+    }
+
+    @Test fun `a queued manual run counts as running, a queued daily job does not`() = runBlocking {
+        prefs.firstRunDone = true
+        RecScheduler.applySettings(context)
+        assertEquals(false, RecScheduler.isRunning(context).first())
+        RecScheduler.runNow(context)
+        assertEquals(true, RecScheduler.isRunning(context).first())
+    }
+
+    @Test fun `a second concurrent run does nothing`() = runBlocking {
+        val worker = TestListenableWorkerBuilder<RecommendationWorker>(context).build()
+        assertTrue(RecommendationWorker.runLock.tryLock())
+        try {
+            assertEquals(ListenableWorker.Result.success(), worker.doWork())
+            assertEquals(null, prefs.lastRun)
+        } finally {
+            RecommendationWorker.runLock.unlock()
+        }
+        worker.doWork()
+        assertTrue(prefs.lastRun != null)
+    }
+
+    @Test fun `no write once the feature is off`() {
+        val worker = TestListenableWorkerBuilder<RecommendationWorker>(context).build()
+        prefs.enabled = true
+        assertTrue(worker.writeAllowed(prefs))
+        prefs.enabled = false
+        assertEquals(false, worker.writeAllowed(prefs))
     }
 
     private fun countRows(): Int = AppDatabase.getDatabase(context).openHelper.readableDatabase
