@@ -10,6 +10,8 @@ import com.abhinavxt.novelforge.data.database.MergeChapterEntity
 import com.abhinavxt.novelforge.data.database.MergeMemberEntity
 import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.data.database.PronunciationEntry
+import com.abhinavxt.novelforge.data.database.RecDismissalEntity
+import com.abhinavxt.novelforge.data.database.RecommendationDao
 import com.abhinavxt.novelforge.data.database.TextReplacementEntity
 import com.abhinavxt.novelforge.data.database.ReadingProgressEntity
 import com.abhinavxt.novelforge.util.Logger
@@ -48,7 +50,9 @@ data class BackupData(
      * is merged; older apps ignore them and show the entry as one book.
      */
     val mergeMembers: List<MergeMemberBackup>? = null,
-    val mergeChapters: List<MergeChapterBackup>? = null
+    val mergeChapters: List<MergeChapterBackup>? = null,
+    /** "Not interested" titles (BACKUP_VERSION stays 3); absent in older backups, ignored by older apps. */
+    val recDismissals: List<RecDismissalBackup>? = null
 ) {
     companion object {
         const val BACKUP_VERSION = 3
@@ -122,7 +126,9 @@ data class NovelBackup(
     val contentType: String? = null,
     val readerMode: String? = null,
     // v3 user-chosen cover (device path); restored only when the file exists. Null in older backups.
-    val customCover: String? = null
+    val customCover: String? = null,
+    // v38 display genres joined by '\n'; null in older backups.
+    val genres: String? = null
 )
 
 data class CategoryBackup(val id: Long, val name: String, val createdAt: Long = 0L, val hidden: Boolean? = null)
@@ -144,6 +150,8 @@ data class ChapterBackup(
     /** Merged entries: the member whose source serves this chapter; null = the book's own source. */
     val originNovelId: String? = null
 )
+
+data class RecDismissalBackup(val key: String, val novelId: String?, val title: String, val dismissedAt: Long)
 
 data class MergeMemberBackup(
     val memberId: String,
@@ -273,7 +281,8 @@ class BackupManager(
     private val repository: NovelRepository,
     var pronunciationManager: PronunciationManager? = null,
     var textReplacements: TextReplacementManager? = null,
-    var readingStatsTracker: ReadingStatsTracker? = null
+    var readingStatsTracker: ReadingStatsTracker? = null,
+    private val recDao: RecommendationDao? = null
 ) {
     private val gson: Gson = GsonBuilder()
         .setPrettyPrinting()
@@ -331,7 +340,8 @@ class BackupManager(
                     translate = novel.translate,
                     contentType = novel.contentType,
                     readerMode = novel.readerMode,
-                    customCover = novel.customCover
+                    customCover = novel.customCover,
+                    genres = novel.genres
                 )
             }
 
@@ -450,7 +460,9 @@ class BackupManager(
                 }.ifEmpty { null },
                 mergeChapters = repository.getAllMergeChaptersForBackup().map {
                     MergeChapterBackup(it.memberId, it.chapterId, it.position, it.number, it.numberDecimal, it.title, it.url, it.pinned)
-                }.ifEmpty { null }
+                }.ifEmpty { null },
+                recDismissals = recDao?.getDismissals()?.map { RecDismissalBackup(it.key, it.novelId, it.title, it.dismissedAt) }
+                    ?.ifEmpty { null }
             ), selection)
 
             // Write to file
@@ -561,11 +573,18 @@ class BackupManager(
                     readerMode = novelBackup.readerMode,
                     customCover = novelBackup.customCover?.takeIf {
                         CustomCovers.isOwned(it, CustomCovers.dir(context)) && java.io.File(it).exists()
-                    }
+                    },
+                    // Never wipe: a backup without genres keeps what this device already fetched.
+                    genres = novelBackup.genres?.takeIf { it.isNotEmpty() }
+                        ?: recDao?.getGenres(novelBackup.id)
+                        ?: novelBackup.genres
                 )
                 repository.insertNovelForRestore(novelEntity)
                 novelsRestored++
             }
+
+            // Dismissals merge by key; REPLACE keeps one row per key, so restoring twice adds nothing.
+            backup.recDismissals?.forEach { recDao?.dismiss(RecDismissalEntity(it.key, it.novelId, it.title, it.dismissedAt)) }
 
             // Merged entries: which backup merges are restorable (needs the novels in place), and what to do
             // with chapters of entries that are not. A restore never removes a merge already on this device.
