@@ -5,7 +5,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import com.abhinavxt.novelforge.data.ComicHistoryRow
+import com.abhinavxt.novelforge.data.HiddenLibrary
 import com.abhinavxt.novelforge.data.HistoryHiddenStore
+import com.abhinavxt.novelforge.data.filterHidden
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.visibleHistory
 import kotlinx.coroutines.flow.combine
@@ -49,7 +51,11 @@ class HistoryViewModel(
 
     /** One row per comic series, newest first, minus entries the user removed. */
     val comics: StateFlow<List<ComicHistoryRow>> =
-        combine(repository.getComicHistory(), hidden) { rows, h -> visibleHistory(rows, h) }
+        combine(
+            repository.getComicHistory(), hidden, repository.hiddenNovelIds(), HiddenLibrary.revealed
+        ) { rows, h, hiddenNovels, shown ->
+            filterHidden(visibleHistory(rows, h), { it.novelId }, hiddenNovels, shown)
+        }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun removeComic(row: ComicHistoryRow) {
@@ -57,8 +63,11 @@ class HistoryViewModel(
         hidden.value = hiddenStore.all()
     }
 
-    private val _days = MutableStateFlow<List<HistoryDay>>(emptyList())
-    val days: StateFlow<List<HistoryDay>> = _days.asStateFlow()
+    private val _items = MutableStateFlow<List<HistoryItem>>(emptyList())
+    val days: StateFlow<List<HistoryDay>> =
+        combine(_items, repository.hiddenNovelIds(), HiddenLibrary.revealed) { items, hiddenNovels, shown ->
+            groupByDay(filterHidden(items, { it.novelId }, hiddenNovels, shown))
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -97,7 +106,7 @@ class HistoryViewModel(
                 )
             }
 
-            _days.value = groupByDay(items)
+            _items.value = items
             _isLoading.value = false
         }
     }

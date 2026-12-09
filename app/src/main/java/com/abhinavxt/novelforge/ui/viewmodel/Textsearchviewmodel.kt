@@ -3,7 +3,9 @@ package com.abhinavxt.novelforge.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.abhinavxt.novelforge.data.HiddenLibrary
 import com.abhinavxt.novelforge.data.NovelRepository
+import com.abhinavxt.novelforge.data.filterHidden
 import com.abhinavxt.novelforge.data.database.ChapterSearchResult
 import com.abhinavxt.novelforge.util.Logger
 import com.abhinavxt.novelforge.util.ParagraphSplitter
@@ -12,6 +14,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 
@@ -75,9 +79,9 @@ class TextSearchViewModel(
     @OptIn(FlowPreview::class)
     private fun observeQuery() {
         viewModelScope.launch {
-            _query
-                .debounce(300)
-                .collectLatest { q ->
+            // Revealing or concealing re-runs the current query so results never outlive the reveal.
+            combine(_query.debounce(300), HiddenLibrary.revealed) { q, shown -> q to shown }
+                .collectLatest { (q, shown) ->
                     val trimmed = q.trim()
                     if (trimmed.length < 2) {
                         // Single characters match half the library and
@@ -86,7 +90,11 @@ class TextSearchViewModel(
                         return@collectLatest
                     }
 
-                    val results = repository.searchDownloadedContent(trimmed)
+                    val results = filterSearchHits(
+                        repository.searchDownloadedContent(trimmed),
+                        repository.hiddenNovelIds().first(),
+                        shown
+                    )
 
                     // collectLatest cancels this block when a newer
                     // query arrives, so stale results never land.
@@ -153,3 +161,10 @@ class TextSearchViewModel(
         }
     }
 }
+
+/** Drops hits from titles in hidden categories unless [revealed]. */
+internal fun filterSearchHits(
+    hits: List<ChapterSearchResult>,
+    hiddenIds: Set<String>,
+    revealed: Boolean
+): List<ChapterSearchResult> = filterHidden(hits, { it.novelId }, hiddenIds, revealed)
