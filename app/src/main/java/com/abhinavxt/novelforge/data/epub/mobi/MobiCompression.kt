@@ -22,16 +22,19 @@ object MobiCompression {
         val huffRecordCount: Int,
     )
 
-    /** Reads, strips, decompresses and concatenates all text records. */
-    fun decompressText(pdb: PdbFile, p: TextParams): ByteArray {
+    /**
+     * Reads, strips, decompresses and concatenates all text records. [base] is the record index of
+     * the header record 0 (non-zero for the KF8 half of a combo file).
+     */
+    fun decompressText(pdb: PdbFile, p: TextParams, base: Int = 0): ByteArray {
         if (p.textLength > MAX_TEXT_BYTES) throw MobiParseException.tooLarge()
         val total = minOf(p.textLength + 4096, MAX_TEXT_BYTES.toLong()).toInt()
-        if (p.textRecordCount < 0 || p.textRecordCount >= pdb.recordCount) throw MobiParseException.damaged()
+        if (p.textRecordCount < 0 || base + p.textRecordCount >= pdb.recordCount) throw MobiParseException.damaged()
         val perRecord = 2 * maxOf(p.recordSize, 4096)
         val huff = if (p.compression == HUFF_CDIC) {
             if (p.huffRecordCount < 2 || p.huffRecordIndex < 1) throw MobiParseException.damaged()
-            val cdics = (1 until p.huffRecordCount).map { pdb.record(p.huffRecordIndex + it) }
-            HuffCdic(pdb.record(p.huffRecordIndex), cdics)
+            val cdics = (1 until p.huffRecordCount).map { pdb.record(base + p.huffRecordIndex + it) }
+            HuffCdic(pdb.record(base + p.huffRecordIndex), cdics)
         } else {
             null
         }
@@ -40,7 +43,7 @@ object MobiCompression {
         }
         val out = ByteArrayOutputStream(minOf(total, 1 shl 20))
         for (i in 1..p.textRecordCount) {
-            val raw = pdb.record(i)
+            val raw = pdb.record(base + i)
             val end = strippedLength(raw, p.extraFlags)
             val chunk = when (p.compression) {
                 NONE -> {
