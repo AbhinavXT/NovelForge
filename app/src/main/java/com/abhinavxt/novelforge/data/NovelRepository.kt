@@ -181,6 +181,12 @@ class NovelRepository(
         }
     }
 
+    /** The merge membership of [novelId] (it is a source of a merged book, or the book itself), or null. */
+    suspend fun mergeMemberOf(novelId: String) = mergeDao.getMember(novelId)
+
+    /** Title of a library book by id, for messages. */
+    suspend fun mergeEntryTitle(entryId: String): String? = novelDao.getNovelById(entryId)?.title
+
     /** True when [novelId] is a merged entry (two or more sources). Its chapter list is not any one source's. */
     suspend fun isMergedEntry(novelId: String): Boolean = mergeDao.getMembers(novelId).size >= 2
 
@@ -1047,6 +1053,13 @@ class NovelRepository(
     suspend fun migrateNovel(oldId: String, target: Novel): MigrationResult {
         if (target.id == oldId) throw UserFacingException("That's the same source the book already uses.")
         if (target.chapters.isEmpty()) throw UserFacingException("That source lists no chapters for this book.")
+        // A merged book has no single source to move from, and a merge member can't be the start or the end of a move.
+        if (mergeDao.getMember(oldId) != null) {
+            throw UserFacingException("This book is merged from several sources, so it can't be moved to another source.")
+        }
+        if (mergeDao.getMember(target.id) != null) {
+            throw UserFacingException("\"${target.title}\" is already part of a merged book.")
+        }
         if (novelDao.isNovelInLibrary(target.id)) {
             throw UserFacingException("\"${target.title}\" from that source is already in your library.")
         }

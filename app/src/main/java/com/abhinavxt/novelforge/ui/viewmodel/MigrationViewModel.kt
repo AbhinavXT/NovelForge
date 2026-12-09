@@ -164,7 +164,9 @@ class MigrationViewModel(
     private suspend fun mergePreviewFor(target: Novel, sourceName: String): MigrationState.MergePreview {
         val entry = repository.getChaptersOnce(novelId)
         val counts = mergePreviewCounts(entry, target)
+        val member = repository.mergeMemberOf(target.id)
         val refusal = when {
+            member != null -> "\"${target.title}\" is already part of ${repository.mergeEntryTitle(member.entryId)?.let { "\"$it\"" } ?: "another merged book"}."
             target.chapters.isEmpty() -> "That source lists no chapters for this book."
             !MergeBuilder.isAlignable(target.chapters.map { MergeChapter(it.id, it.chapterNumber, it.title) }) ->
                 "This source's chapters can't be lined up with yours by number, so they can't be merged."

@@ -165,6 +165,29 @@ class MergeUiViewModelTest {
         assertFalse(repo.isMergedEntry(E))
     }
 
+    @Test
+    fun mergePreview_refusesATargetThatIsAlreadyAMemberOfAnotherMergedBook() = runBlocking {
+        mergedSetup()
+        val other = "rr_2"
+        seed(other, 1..3)
+        val vm = MigrationViewModel(repo, other, "Book", novel(M, 2..5), "SrcB", mergeMode = true, scope = scope)
+        val p = await(vm.state) { it is MigrationState.MergePreview } as MigrationState.MergePreview
+        assertTrue(p.refusal!!.contains("already part of"))
+    }
+
+    @Test
+    fun migrateNovel_refusesMergedBooksAndMergeMembers() = runBlocking {
+        mergedSetup()
+        val other = "rr_2"
+        seed(other, 1..3)
+        fun refused(block: suspend () -> Unit): Boolean = try {
+            runBlocking { block() }; false
+        } catch (e: com.abhinavxt.novelforge.data.UserFacingException) { true }
+        assertTrue("merged book as the source of a move", refused { repo.migrateNovel(E, novel("x_1", 1..3)) })
+        assertTrue("merge member as the target", refused { repo.migrateNovel(other, novel(M, 1..3)) })
+        assertTrue(repo.isMergedEntry(E))
+    }
+
     // ── Sources sheet ───────────────────────────────────────
 
     @Test

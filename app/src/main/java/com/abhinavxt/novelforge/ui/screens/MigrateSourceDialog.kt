@@ -255,7 +255,8 @@ private fun MergePreviewPanel(novel: Novel, p: MigrationState.MergePreview, onBa
             if (p.inLibrary) {
                 Text(
                     "This book is also in your library. Its progress, bookmarks, highlights and downloads join this book, " +
-                        "and it is removed from your library here and on synced devices.",
+                        "and it is removed from your library here and on synced devices. Counts above come from the chapter lists " +
+                        "and may differ slightly for its downloaded or unnumbered chapters.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

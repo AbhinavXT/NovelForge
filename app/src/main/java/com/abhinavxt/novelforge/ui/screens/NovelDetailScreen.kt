@@ -174,7 +174,8 @@ fun NovelDetailScreen(
     // Adding from a source when a similar title is already in the library: ask first.
     val libraryNovels by remember { repository.getLibraryNovels() }.collectAsState(initial = emptyList())
     // A merged book has no single source to move from.
-    val mergedIds by repository.observeMergedEntryIds().collectAsState(initial = emptySet())
+    // Null until the first answer, so merge items don't flash for a book that is already merged.
+    val mergedIds by repository.observeMergedEntryIds().collectAsState(initial = null)
     var duplicatesToConfirm by remember { mutableStateOf<List<com.abhinavxt.novelforge.data.model.Novel>?>(null) }
     var moveOnto by remember { mutableStateOf<Pair<com.abhinavxt.novelforge.data.model.Novel, com.abhinavxt.novelforge.data.model.Novel>?>(null) }
     duplicatesToConfirm?.let { dups ->
@@ -206,7 +207,7 @@ fun NovelDetailScreen(
                         onOpenNovel(first.id, com.abhinavxt.novelforge.data.source.SourceManager.constructNovelUrl(first.id))
                     }) { Text("Open it") }
                     // Moving needs a source to move from: a local import cannot be moved.
-                    val movable = dups.firstOrNull { !it.id.startsWith("local_") && it.id !in mergedIds }
+                    val movable = dups.firstOrNull { !it.id.startsWith("local_") && mergedIds?.contains(it.id) == false }
                     if (movable != null && candidate != null) {
                         androidx.compose.material3.TextButton(onClick = {
                             duplicatesToConfirm = null
@@ -301,7 +302,7 @@ fun NovelDetailScreen(
         key = "merge-sources-$novelId",
         factory = com.abhinavxt.novelforge.ui.viewmodel.MergeSourcesViewModel.Factory(repository, novelId)
     )
-    val isMerged = novelId in mergedIds
+    val isMerged = mergedIds?.contains(novelId) == true
     val mergeMembers by sourcesVm.members.collectAsState()
     val chapterSources by sourcesVm.chapterSources.collectAsState()
     var showMergeSearch by remember { mutableStateOf(false) }
@@ -530,7 +531,7 @@ fun NovelDetailScreen(
                                 }
                             )
                             // Novels from a source only: not imported, archived, server (Komga/Kavita) books or comics.
-                            val canMerge = detailState?.isInLibrary == true && !isLocalBook && !isServerBook && !isComic && !isArchived
+                            val canMerge = mergedIds != null && detailState?.isInLibrary == true && !isLocalBook && !isServerBook && !isComic && !isArchived
                             if (canMerge && !isMerged) androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("Merge with another source...") },
                                 onClick = {

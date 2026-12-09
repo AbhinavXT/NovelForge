@@ -56,6 +56,8 @@ fun UpdateErrorsScreen(
     val groups by viewModel.groups.collectAsState()
     val scope = rememberCoroutineScope()
     var migrateNovel by remember { mutableStateOf<Novel?>(null) }
+    // A merged book has no single source to move from.
+    val mergedIds by repository.observeMergedEntryIds().collectAsState(initial = emptySet())
     val all = groups.orEmpty().flatMap { it.items }
 
     Scaffold(
@@ -107,7 +109,9 @@ fun UpdateErrorsScreen(
                             onRetry = { viewModel.retry(err.novelId) },
                             onDismiss = { viewModel.dismiss(err.novelId) },
                             onWebView = { url -> onOpenWebView(url, err.novelTitle) },
-                            onMove = { scope.launch { migrateNovel = viewModel.loadNovel(err.novelId) } }
+                            onMove = if (err.novelId in mergedIds) null else {
+                                { scope.launch { migrateNovel = viewModel.loadNovel(err.novelId) } }
+                            }
                         )
                     }
                 }
@@ -127,7 +131,7 @@ private fun ErrorRow(
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
     onWebView: (String) -> Unit,
-    onMove: () -> Unit
+    onMove: (() -> Unit)?
 ) {
     val siteUrl = remember(err.novelId) {
         WebCookies.siteUrlFor(SourceManager.getSourceFromNovelId(err.novelId))
@@ -138,7 +142,7 @@ private fun ErrorRow(
             OutlinedButton(onClick = onOpen) { Text("Open") }
             TextButton(onClick = onRetry) { Text("Retry") }
             if (siteUrl != null) TextButton(onClick = { onWebView(siteUrl) }) { Text("WebView") }
-            TextButton(onClick = onMove) { Text("Move") }
+            if (onMove != null) TextButton(onClick = onMove) { Text("Move") }
             TextButton(onClick = onDismiss) { Text("Dismiss") }
         }
     }
