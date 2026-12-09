@@ -188,7 +188,7 @@ private val changelogEntries = listOf(
             "Library: Library folder: Scan automatically (off by default) imports new books and comics once a day",
             "Library: Chapter list: sort by source order or by number, newest or oldest first, per book",
             "Browse and search: Saved filter presets per source in Browse",
-            "Browse and search: Source picker language filter, long-press a source to exclude it from Search all, and an All or Pinned only toggle",
+            "Browse and search: Source picker language filter, exclude a source from Search all from its ⋮ menu, and an All or Pinned only toggle",
             "Browse and search: Latest chip in Search: one row of recent titles per source, with Retry or Open in WebView per source",
             "Updates: Intervals from 6 hours to weekly, Only on Wi-Fi, Only while charging, and skip titles not started or with unread chapters",
             "Updates: Failed updates (N) in Settings, Updates: grouped by error with Retry, WebView, Move and Dismiss. The Updates feed is grouped by day",
