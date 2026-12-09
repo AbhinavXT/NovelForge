@@ -302,6 +302,11 @@ class LibraryViewModel(
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
+    // ── Bulk selection (#37) ─────────────────────────────────────
+    private val _selection = MutableStateFlow<Set<String>>(emptySet())
+    /** Selected title ids; survives filter and category changes. */
+    val selection: StateFlow<Set<String>> = _selection.asStateFlow()
+
     init {
         loadLibrary()
         loadNovelsWithDownloads()
@@ -898,10 +903,6 @@ class LibraryViewModel(
         }
     }
 
-    // ── Bulk selection (#37) ─────────────────────────────────────
-    private val _selection = MutableStateFlow<Set<String>>(emptySet())
-    /** Selected title ids; survives filter and category changes. */
-    val selection: StateFlow<Set<String>> = _selection.asStateFlow()
 
     fun toggleSelected(id: String) { _selection.value = toggleSelection(_selection.value, id) }
     fun selectAll() { _selection.value = selectAllVisible(_selection.value, _libraryNovels.value.map { it.id }) }

@@ -160,6 +160,18 @@ class SearchViewModel(
         _popularNovels.value = emptyList()
     }
 
+    // ── Global search: one entry per source, final ones in the order they arrived ──
+    private val globalSearcher = GlobalSearcher(
+        maxConcurrent = globalSearchConcurrency(
+            (appContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)
+                ?.isLowRamDevice == true
+        ),
+        search = { source, q -> repository.searchNovels(q, source = source) }
+    )
+    private var globalResults: List<SourceSearchResult> = emptyList()
+    private var globalQuery = ""
+    private val globalRetryJobs = mutableListOf<Job>()
+
     init {
         loadPopularNovels()
         // Saving a source's settings makes its popular list and results stale.
@@ -293,17 +305,6 @@ class SearchViewModel(
         }
     }
 
-    // ── Global search: one entry per source, final ones in the order they arrived ──
-    private val globalSearcher = GlobalSearcher(
-        maxConcurrent = globalSearchConcurrency(
-            (appContext.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)
-                ?.isLowRamDevice == true
-        ),
-        search = { source, q -> repository.searchNovels(q, source = source) }
-    )
-    private var globalResults: List<SourceSearchResult> = emptyList()
-    private var globalQuery = ""
-    private val globalRetryJobs = mutableListOf<Job>()
 
     private fun publishGlobal() {
         _uiState.value = buildGlobalState(globalResults, _pinnedSourceIds.value)
