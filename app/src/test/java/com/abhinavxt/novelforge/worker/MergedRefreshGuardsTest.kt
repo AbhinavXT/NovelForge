@@ -80,9 +80,25 @@ class MergedRefreshGuardsTest {
     }
 
     @Test
-    fun addToLibraryWithLongerSourceListRoutesIntoTheMerge() = runBlocking {
-        repo.addToLibrary(novel(E, 1..6))
-        assertEquals(6, count())
+    fun downloadOrAddOnMergedEntryWritesNoListing() = runBlocking {
+        val mergeDao = db.mergeDao()
+        val listingsBefore = listOf(E, M).map { mergeDao.getChapters(it) }
+        val rowsBefore = db.mergeDao().getEntryRows(E).map { Triple(it.id, it.url, it.originNovelId) }
+        // The detail screen hands over the stored merged list (possibly with other sources' ids).
+        repo.prepareForDownload(novel(E, 1..9).copy(chapters = chapters(M, 1..9)))
+        repo.addToLibrary(novel(E, 1..9).copy(chapters = chapters(M, 1..9)))
+        assertEquals(listingsBefore, listOf(E, M).map { mergeDao.getChapters(it) })
+        assertEquals(rowsBefore, db.mergeDao().getEntryRows(E).map { Triple(it.id, it.url, it.originNovelId) })
+    }
+
+    @Test
+    fun pureAppendDoesNotClearTheCodexButAShiftDoes() = runBlocking {
+        db.codexDao().upsertNames(listOf(com.abhinavxt.novelforge.data.database.CodexNameEntity(E, "Zed", 5, 2, 1)))
+        repo.refreshMergedEntry(E, fetcher(1..6, 1..6))
+        assertEquals(1, db.codexDao().getNamesOnce(E).size)
+        // A chapter appearing before existing ones renumbers them.
+        repo.refreshMergedEntry(E, fetcher(0..6, 0..6))
+        assertTrue(db.codexDao().getNamesOnce(E).isEmpty())
     }
 
     @Test

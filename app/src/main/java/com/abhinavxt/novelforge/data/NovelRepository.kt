@@ -145,19 +145,17 @@ class NovelRepository(
     ): com.abhinavxt.novelforge.data.merge.RefreshOutcome = mergeRepository.refreshEntry(novelId, fetch)
 
     /**
-     * Routes a single-source chapter listing for [novel] into the merge when it belongs to one. Returns true when it
-     * did (the caller must not write the list itself). Throws for a source that is a non-entry member: it can't be
-     * added on its own.
+     * True when [novel] is a merged entry, whose rows already exist and whose list is the merged one: nothing may be
+     * written from a Novel in hand (the detail screen shows the stored merged list). Only listings fetched from a
+     * source by MergeRepository.refreshEntry reach the merge. Throws for a non-entry member: it can't be added alone.
      */
-    private suspend fun routeMergedListing(novel: Novel): Boolean {
+    private suspend fun isMergedEntryGuard(novel: Novel): Boolean {
         val member = mergeDao.getMember(novel.id) ?: return false
         if (member.entryId != novel.id) {
             val title = novelDao.getNovelById(member.entryId)?.title ?: "another book"
             throw UserFacingException("Already part of \"$title\"")
         }
-        if (mergeDao.getMembers(novel.id).size < 2) return false
-        mergeRepository.applyMemberListing(novel.id, novel)
-        return true
+        return mergeDao.getMembers(novel.id).size >= 2
     }
 
     fun isInLibraryFlow(novelId: String): Flow<Boolean> {
@@ -165,8 +163,8 @@ class NovelRepository(
     }
 
     suspend fun addToLibrary(novel: Novel) {
-        // A merged entry's chapters are the merged list; a single source's list updates that source's listing only.
-        if (routeMergedListing(novel)) return
+        // A merged entry is already in the library with its rows; nothing is written from a Novel in hand.
+        if (isMergedEntryGuard(novel)) return
         database.withTransaction {
             // REPLACE would reset what a domain Novel cannot carry. MANGA wins:
             // a comic never downgrades, and a source may upgrade a row to MANGA.
@@ -366,7 +364,7 @@ class NovelRepository(
      * published since. Returns true if the book was added to the library.
      */
     suspend fun prepareForDownload(novel: Novel): Boolean {
-        if (routeMergedListing(novel)) return false
+        if (isMergedEntryGuard(novel)) return false
         if (!novelDao.isNovelInLibrary(novel.id)) {
             addToLibrary(novel)
             return true

@@ -581,6 +581,8 @@ class MergeRepository(
         })
         val before = rowsNow.associateBy { it.id }
         var changed = rekeys.isNotEmpty()
+        // Existing chapters moved, left or were re-keyed; plain appended chapters keep the codex valid.
+        var existingMoved = rekeys.isNotEmpty()
         for (r in built.rows) {
             val mc = listing[r.memberId to r.chapterId]
             val old = before[r.chapterId]
@@ -588,10 +590,11 @@ class MergeRepository(
             if (mc != null && old != null) chapterDao.updateChapterListing(r.chapterId, r.number, mc.title, mc.url, mc.numberDecimal, null)
             else mergeDao.setNumber(entryId, r.chapterId, r.number)
             if (old == null || old.number != r.number) changed = true
+            if (old != null && old.number != r.number) existingMoved = true
         }
 
         // Rows that fell out of the list: deleted only when nothing of the user's depends on them.
-        if (sweepStray(entryId, outIds, exclude, built.rows.size)) changed = true
+        if (sweepStray(entryId, outIds, exclude, built.rows.size)) { changed = true; existingMoved = true }
 
         if (changed) {
             // Numbers stored beside chapter ids follow the chapter rows (design 4.4). Recap and vocabulary keep the
@@ -600,9 +603,9 @@ class MergeRepository(
             mergeDao.syncHighlightNumbers(entryId)
             mergeDao.syncQueueNumbers(entryId)
             progressDao.resyncChapterNumber(entryId)
-            // Same full reset the codex rescan uses, so the next scan neither double counts nor leaks spoilers.
-            repository.clearCodex(entryId)
         }
+        // Same full reset the codex rescan uses, so the next scan neither double counts nor leaks spoilers.
+        if (existingMoved) repository.clearCodex(entryId)
         val total = chapterDao.getChapterCount(entryId)
         novelDao.getNovelById(entryId)?.let { mergeDao.setCounts(entryId, total, it.previousTotalChapters) }
         val inserted = built.rows.count { it.chapterId !in before && rekeys.none { k -> k.newChapterId == it.chapterId } }
