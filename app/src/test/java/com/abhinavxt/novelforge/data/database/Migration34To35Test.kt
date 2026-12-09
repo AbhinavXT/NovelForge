@@ -1,0 +1,59 @@
+package com.abhinavxt.novelforge.data.database
+
+import android.app.Application
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class Migration34To35Test {
+
+    @Test
+    fun migration34To35AddsHiddenColumnAndUpdateErrorsTable() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val name = "mig-34-35.db"
+        context.deleteDatabase(name)
+        // No exported schemas exist: build a "v34" file from the current schema by removing the new pieces.
+        val first = Room.databaseBuilder(context, AppDatabase::class.java, name).allowMainThreadQueries().build()
+        val catId = first.categoryDao().insertCategory(CategoryEntity(name = "Cultivation", createdAt = 5L))
+        first.close()
+        android.database.sqlite.SQLiteDatabase.openDatabase(
+            context.getDatabasePath(name).path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE
+        ).use {
+            it.execSQL("DROP TABLE update_errors")
+            it.execSQL("PRAGMA writable_schema=ON")
+            val ddl = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='categories'", null)
+                .use { c -> c.moveToFirst(); c.getString(0) }
+            val stripped = ddl.replace(Regex(",\\s*`hidden` INTEGER NOT NULL"), "")
+            assertTrue("hidden not found in categories", stripped != ddl)
+            it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='categories'", arrayOf(stripped))
+            it.execSQL("PRAGMA writable_schema=OFF")
+            it.version = 34
+        }
+        val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
+            .addMigrations(AppDatabase.MIGRATION_34_35).allowMainThreadQueries().build()
+        try {
+            val cat = migrated.categoryDao().getAllCategoriesOnce().single()
+            assertEquals(catId, cat.id)
+            assertEquals("Cultivation", cat.name)
+            assertFalse(cat.hidden)
+            assertEquals(0, migrated.updateErrorDao().count().first())
+            migrated.categoryDao().setHidden(catId, true)
+            assertEquals(listOf(catId), migrated.categoryDao().observeHiddenCategoryIds().first())
+            migrated.updateErrorDao().upsert(UpdateErrorEntity("n", "Book", "boom", 1L))
+            assertEquals("boom", migrated.updateErrorDao().observeAll().first().single().message)
+        } finally {
+            migrated.close()
+            context.deleteDatabase(name)
+        }
+    }
+}

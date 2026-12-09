@@ -117,7 +117,7 @@ data class NovelBackup(
     val customCover: String? = null
 )
 
-data class CategoryBackup(val id: Long, val name: String, val createdAt: Long = 0L)
+data class CategoryBackup(val id: Long, val name: String, val createdAt: Long = 0L, val hidden: Boolean? = null)
 
 data class CategoryLinkBackup(val novelId: String, val categoryId: Long)
 
@@ -402,7 +402,7 @@ class BackupManager(
                 chapterOriginals = repository.getAllChapterOriginalsForBackup().map {
                     ChapterOriginalBackup(it.chapterId, it.novelId, it.original, it.translatedHash, it.engine, it.translatedAt, it.originalTitle)
                 },
-                categories = repository.getAllCategoriesForBackup().map { CategoryBackup(it.id, it.name, it.createdAt) },
+                categories = repository.getAllCategoriesForBackup().map { CategoryBackup(it.id, it.name, it.createdAt, it.hidden) },
                 categoryLinks = repository.getAllCategoryLinksForBackup().map { CategoryLinkBackup(it.novelId, it.categoryId) }
             )
 
@@ -547,7 +547,8 @@ class BackupManager(
             backup.categories?.let { cats ->
                 repository.restoreCategoriesForBackup(
                     cats.map { it.id to it.name },
-                    backup.categoryLinks.orEmpty().map { it.novelId to it.categoryId }
+                    backup.categoryLinks.orEmpty().map { it.novelId to it.categoryId },
+                    cats.filter { it.hidden == true }.map { it.id }.toSet()
                 )
             }
 

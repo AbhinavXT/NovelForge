@@ -39,11 +39,14 @@ class Migration33To34Test {
             it.execSQL("PRAGMA writable_schema=ON")
             strip("novels", "customCover")
             strip("chapters", "fetchedAt")
+            it.execSQL("DROP TABLE update_errors")
+            val catDdl = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='categories'", null).use { c -> c.moveToFirst(); c.getString(0) }
+            it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='categories'", arrayOf(catDdl.replace(Regex(",\\s*`hidden` INTEGER NOT NULL"), "")))
             it.execSQL("PRAGMA writable_schema=OFF")
             it.version = 33
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_33_34).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_33_34, AppDatabase.MIGRATION_34_35).allowMainThreadQueries().build()
         try {
             val n = migrated.novelDao().getNovelById("n")!!
             assertNull(n.customCover)

@@ -330,7 +330,9 @@ data class CategoryEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
     val name: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /** Titles in a hidden category stay out of lists until revealed. NEW in v35. */
+    val hidden: Boolean = false
 )
 
 /**
@@ -571,4 +573,14 @@ data class DownloadQueueEntity(
     val attempts: Int = 0,
     val error: String? = null,
     val addedAt: Long = System.currentTimeMillis()
+)
+
+/** A title whose last update check failed; one row per title, removed on the next success. NEW in v35. */
+@Entity(tableName = "update_errors")
+data class UpdateErrorEntity(
+    @PrimaryKey
+    val novelId: String,
+    val novelTitle: String,
+    val message: String,
+    val failedAt: Long
 )
