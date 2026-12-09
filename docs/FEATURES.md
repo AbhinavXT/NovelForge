@@ -113,6 +113,12 @@ The reader is where you'll spend most of your time. The screen has three layers:
 
 **The chrome** - top bar (back, chapter title, contents, find, fullscreen toggle, auto-scroll, TTS) and bottom bar (previous chapter, settings, brightness, scroll-to-top, next chapter). Both can be hidden via the dedicated fullscreen button in the top bar.
 
+**Edge gestures** - in both scroll and paged mode, drag vertically along the left edge (the outer 28 dp) to change the screen brightness; drag up for brighter. A small pill shows the level while you drag. Horizontal swipes still turn pages. Optionally (off by default, Quick Settings -> More) the right edge changes the font size, one step per 24 dp, 12 to 32, saved when you let go.
+
+**Warm light** - Quick Settings -> More: an amber filter over the text, Off, On or Scheduled (default 21:00 to 07:00, across midnight), strength 10 to 80 %. It does not tint the bars or dialogs and is off in e-ink mode. Comics keep their own Warm filter.
+
+**Progress line** - Quick Settings -> More: a thin line at the bottom of the text showing your place in the chapter or in the book, with ticks at the chapter's contents entries (or at each chapter when the book has 60 or fewer). **Status footer** adds "45 % - 6 min left" while the bars are hidden. The bottom bar has a slider to jump within the chapter. These comfort options are app-wide and are not included in backups.
+
 **Quick Settings** - a bottom sheet reachable from the palette icon in the bottom bar. This is where you change reading mode, font, theme, font size, line spacing, margins, page-turn animation, tap zones, and a few toggles. See [Settings reference](#settings-reference) for the full list.
 
 ### Saving your position

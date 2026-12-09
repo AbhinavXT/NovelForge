@@ -70,6 +70,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
+import com.abhinavxt.novelforge.data.NightLightMode
+import kotlin.math.roundToInt
+import com.abhinavxt.novelforge.data.ProgressLineMode
+import com.abhinavxt.novelforge.data.ReaderComfortPrefs
+import com.abhinavxt.novelforge.data.bookProgressFraction
+import com.abhinavxt.novelforge.data.progressFraction
+import com.abhinavxt.novelforge.data.tickPositions
+import com.abhinavxt.novelforge.ui.components.readerEdgeGestures
+import com.abhinavxt.novelforge.util.NightLightSchedule
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -272,6 +281,18 @@ internal fun ReaderContent(
     // Activity handle for the left-edge brightness gesture (null-safe:
     // no-ops in previews or non-activity hosts)
     val readerActivity = LocalContext.current as? android.app.Activity
+
+    // Edge gestures, warm light and progress options (app-wide, SharedPreferences).
+    val comfortPrefs = LocalContext.current.applicationContext.let { ctx -> remember { ReaderComfortPrefs(ctx) } }
+    var comfort by remember { mutableStateOf(comfortPrefs.load()) }
+    var edgeFeedback by remember { mutableStateOf<String?>(null) }
+    var nowMinutes by remember { mutableIntStateOf(minutesOfDay()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMinutes = minutesOfDay()
+            delay(60_000)
+        }
+    }
 
     // ── Stitched-window segment model ───────────────────────────
     // The LazyColumn renders the anchor chapter plus any stitched
@@ -520,6 +541,24 @@ internal fun ReaderContent(
         ceil(remaining / wpm.toFloat()).toInt().coerceAtLeast(1)
     }
 
+    // ── Progress line, status footer and in-chapter slider ──────
+    val pagedMode = settings.readingMode == ReadingMode.PAGED
+    val progressParagraphs = if (pagedMode) segments.first().paragraphs.size else activeSegment.paragraphs.size
+    val progressWithin = if (pagedMode) pagedParagraph else resolvePosition(listState.firstVisibleItemIndex).second
+    val chapterFraction = progressFraction(progressWithin, progressParagraphs - 1)
+    val chapterIndexZero = (activeSegment.number - 1).coerceAtLeast(0)
+    val lineFraction = if (comfort.progressLine == ProgressLineMode.BOOK) {
+        bookProgressFraction(chapterIndexZero, chapter.totalChapters, chapterFraction)
+    } else chapterFraction
+    val lineTicks = when (comfort.progressLine) {
+        ProgressLineMode.CHAPTER -> tickPositions(
+            contents.entries.filter { it.chapterId == activeSegment.chapterId }.map { it.paragraph },
+            progressParagraphs, 200
+        )
+        ProgressLineMode.BOOK -> tickPositions((1 until chapter.totalChapters).toList(), chapter.totalChapters, 60)
+        ProgressLineMode.OFF -> emptyList()
+    }
+
     // ── Auto-scroll controller (teleprompter-style continuous drift) ──
     // Standalone of TTS — auto-scroll is for hands-free *reading*. TTS
     // already does its own current-paragraph-tracking scroll (see the
@@ -634,6 +673,8 @@ internal fun ReaderContent(
             onSettingsChanged = { newSettings -> onUpdateSettings(newSettings) },
             bookLookOn = bookLookOn,
             onBookLookChange = onBookLookChange,
+            comfort = comfort,
+            onComfortChange = { comfort = it; comfortPrefs.save(it) },
             onNavigateToPronunciation = null, // Wire up if nav controller is available
             onOpenTextReplacements = {
                 showAppearanceSheet = false
@@ -739,6 +780,15 @@ internal fun ReaderContent(
             ) {
                 ReaderBottomBar(
                     settings = settings,
+                    chapterProgress = if (progressParagraphs > 1) chapterFraction else null,
+                    onSeekChapter = { f ->
+                        val target = (f * (progressParagraphs - 1)).roundToInt().coerceIn(0, progressParagraphs - 1)
+                        if (pagedMode) {
+                            pagedFindRequest = ((pagedFindRequest?.first ?: 0) + 1) to target
+                        } else {
+                            findScope.launch { listState.scrollToItem(activeSegment.startIndex + target) }
+                        }
+                    },
                     canGoPrevious = canGoPrevious,
                     canGoNext = canGoNext,
                     onPreviousClick = onPreviousChapter,
@@ -819,6 +869,15 @@ internal fun ReaderContent(
                         .then(
                             if (colors.isPaper) paperBackgroundModifier()
                             else Modifier.background(colors.background)
+                        )
+                        .readerEdgeGestures(
+                            leftBrightness = comfort.leftEdgeBrightness,
+                            rightFontSize = comfort.rightEdgeFontSize,
+                            enabled = !findActive && !isTextSelectionActive,
+                            activity = readerActivity,
+                            fontSize = settings.fontSize,
+                            onFontSizeCommit = { onUpdateSettings(settings.copy(fontSize = it)) },
+                            onFeedback = { edgeFeedback = it }
                         )
                 )
             } else {
@@ -913,31 +972,15 @@ internal fun ReaderContent(
                                 )
                             }
                         }
-                        .pointerInput(Unit) {
-                            // ── Left-edge brightness gesture ────────
-                            // Vertical drag starting in the leftmost
-                            // 28dp adjusts window brightness (drag up =
-                            // brighter). Consuming each change keeps
-                            // the list from scrolling underneath; drags
-                            // starting elsewhere are ignored entirely,
-                            // so normal scrolling is unaffected.
-                            val edgeWidth = 28.dp.toPx()
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                if (down.position.x > edgeWidth) return@awaitEachGesture
-                                val activity = readerActivity ?: return@awaitEachGesture
-                                var level = activity.window.attributes.screenBrightness
-                                if (level < 0f) level = 0.5f  // -1 = "system" sentinel
-                                drag(down.id) { change ->
-                                    val delta = change.position.y - change.previousPosition.y
-                                    level = (level - delta / size.height).coerceIn(0.02f, 1f)
-                                    val lp = activity.window.attributes
-                                    lp.screenBrightness = level
-                                    activity.window.attributes = lp
-                                    change.consume()
-                                }
-                            }
-                        }
+                        .readerEdgeGestures(
+                            leftBrightness = comfort.leftEdgeBrightness,
+                            rightFontSize = comfort.rightEdgeFontSize,
+                            enabled = !findActive && !isTextSelectionActive,
+                            activity = readerActivity,
+                            fontSize = settings.fontSize,
+                            onFontSizeCommit = { onUpdateSettings(settings.copy(fontSize = it)) },
+                            onFeedback = { edgeFeedback = it }
+                        )
                         .padding(horizontal = settings.horizontalMargin.dp, vertical = 8.dp)
                 ) {
                     segments.forEachIndexed { segIdx, seg ->
@@ -1095,6 +1138,62 @@ internal fun ReaderContent(
                     }
                 }
             } // end reading mode if/else
+
+            // ── Warm light: amber multiply over the text area only ──
+            val warmOn = !eink && when (comfort.nightLight) {
+                NightLightMode.OFF -> false
+                NightLightMode.ON -> true
+                NightLightMode.SCHEDULED -> NightLightSchedule.isActive(
+                    nowMinutes, comfort.nightLightStartMinutes, comfort.nightLightEndMinutes
+                )
+            }
+            if (warmOn) {
+                val warm = NightLightSchedule.warmColor(comfort.nightLightStrength)
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                    drawRect(warm, blendMode = androidx.compose.ui.graphics.BlendMode.Multiply)
+                }
+            }
+
+            // ── Progress line (2dp, bottom of the text area) ────────
+            if (comfort.progressLine != ProgressLineMode.OFF) {
+                val lineColor = colors.text
+                androidx.compose.foundation.Canvas(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)
+                ) {
+                    drawRect(lineColor.copy(alpha = 0.12f))
+                    drawRect(lineColor.copy(alpha = 0.55f), size = androidx.compose.ui.geometry.Size(size.width * lineFraction, size.height))
+                    lineTicks.forEach { t ->
+                        drawRect(lineColor.copy(alpha = 0.8f), topLeft = androidx.compose.ui.geometry.Offset(size.width * t, 0f),
+                            size = androidx.compose.ui.geometry.Size(1.dp.toPx(), size.height))
+                    }
+                }
+            }
+
+            // ── Status footer: only while the bars are hidden ───────
+            if (comfort.statusFooter && isImmersive) {
+                val pct = (chapterFraction * 100).roundToInt()
+                Text(
+                    text = if (dynamicMinutesLeft != null) "$pct % \u00B7 $dynamicMinutesLeft min left" else "$pct %",
+                    color = colors.secondaryText,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 4.dp)
+                        .background(colors.background.copy(alpha = 0.85f))
+                        .padding(horizontal = 6.dp)
+                )
+            }
+
+            // ── Edge gesture feedback pill (no animation: e-ink safe) ──
+            edgeFeedback?.let { label ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Black.copy(alpha = 0.7f),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    Text(label, color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+                }
+            }
 
             // ── Immersive mode: "tap to exit" pill at top ───────
             // Visible in BOTH scroll and paged modes. A hint, not a fixture:
@@ -1783,4 +1882,8 @@ private fun StitchChapterDivider(
         Spacer(modifier = Modifier.height(20.dp))
         HorizontalDivider(color = colors.secondaryText.copy(alpha = 0.3f))
     }
+}
+private fun minutesOfDay(): Int {
+    val c = java.util.Calendar.getInstance()
+    return c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE)
 }

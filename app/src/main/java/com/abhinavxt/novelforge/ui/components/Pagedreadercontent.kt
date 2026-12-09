@@ -2,6 +2,14 @@ package com.abhinavxt.novelforge.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChange
+import com.abhinavxt.novelforge.data.Edge
+import com.abhinavxt.novelforge.data.edgeZone
+import com.abhinavxt.novelforge.data.fontStep
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -543,4 +551,66 @@ internal fun findPageForParagraph(
         }
     }
     return 0
+}
+
+
+/**
+ * Vertical drags along the left edge (brightness) and the right edge (font
+ * size). Only vertical movement is taken, in the initial pass so the list or
+ * pager underneath does not also react; a mostly horizontal start is left to
+ * them, so page swipes and chapter swipes still work.
+ */
+internal fun Modifier.readerEdgeGestures(
+    leftBrightness: Boolean,
+    rightFontSize: Boolean,
+    enabled: Boolean,
+    activity: android.app.Activity?,
+    fontSize: Int,
+    onFontSizeCommit: (Int) -> Unit,
+    onFeedback: (String?) -> Unit
+): Modifier = pointerInput(leftBrightness, rightFontSize, enabled, activity, fontSize) {
+    val edgePx = 28.dp.toPx()
+    val stepPx = 24.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (!enabled) return@awaitEachGesture
+        val zone = edgeZone(down.position.x, size.width.toFloat(), edgePx) ?: return@awaitEachGesture
+        if (zone == Edge.LEFT && (!leftBrightness || activity == null)) return@awaitEachGesture
+        if (zone == Edge.RIGHT && !rightFontSize) return@awaitEachGesture
+        var level = activity?.window?.attributes?.screenBrightness ?: 0.5f
+        if (level < 0f) level = 0.5f  // -1 = "system" sentinel
+        var total = Offset.Zero
+        var fontDrag = 0f
+        var newSize = fontSize
+        var engaged = false
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) break
+            val delta = change.positionChange()
+            total += delta
+            if (!engaged) {
+                if (abs(total.x) > viewConfiguration.touchSlop && abs(total.x) > abs(total.y)) break
+                if (abs(total.y) > viewConfiguration.touchSlop) engaged = true else continue
+            }
+            if (zone == Edge.LEFT) {
+                level = (level - delta.y / size.height).coerceIn(0.02f, 1f)
+                activity?.let {
+                    val lp = it.window.attributes
+                    lp.screenBrightness = level
+                    it.window.attributes = lp
+                }
+                onFeedback("Brightness ${(level * 100).toInt()} %")
+            } else {
+                fontDrag += delta.y
+                newSize = (fontSize + fontStep(fontDrag, stepPx)).coerceIn(12, 32)
+                onFeedback("Font $newSize")
+            }
+            change.consume()
+        }
+        if (engaged) {
+            if (zone == Edge.RIGHT && newSize != fontSize) onFontSizeCommit(newSize)
+            onFeedback(null)
+        }
+    }
 }
