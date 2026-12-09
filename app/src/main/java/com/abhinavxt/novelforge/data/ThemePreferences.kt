@@ -166,6 +166,9 @@ class ThemePreferences(context: Context) {
     private val _libraryGridStyle = MutableStateFlow(loadLibraryGridStyle())
     val libraryGridStyle: StateFlow<LibraryGridStyle> = _libraryGridStyle.asStateFlow()
 
+    private val _libraryGroupBy = MutableStateFlow(loadLibraryGroupBy())
+    val libraryGroupBy: StateFlow<LibraryGroupBy> = _libraryGroupBy.asStateFlow()
+
     private val _libraryCoverSize = MutableStateFlow(loadLibraryCoverSize())
     val libraryCoverSize: StateFlow<LibraryCoverSize> = _libraryCoverSize.asStateFlow()
 
@@ -343,6 +346,15 @@ class ThemePreferences(context: Context) {
         _libraryGridStyle.value = style
     }
 
+    fun setLibraryGroupBy(mode: LibraryGroupBy) {
+        prefs.edit().putString(KEY_LIBRARY_GROUP_BY, mode.name).apply()
+        _libraryGroupBy.value = mode
+    }
+
+    private fun loadLibraryGroupBy(): LibraryGroupBy =
+        LibraryGroupBy.entries.firstOrNull { it.name == prefs.getString(KEY_LIBRARY_GROUP_BY, null) }
+            ?: LibraryGroupBy.CATEGORIES
+
     private fun loadLibraryGridStyle(): LibraryGridStyle {
         val name = prefs.getString(KEY_LIBRARY_GRID_STYLE, LibraryGridStyle.COMFORTABLE.name)
         return try {
@@ -387,6 +399,7 @@ class ThemePreferences(context: Context) {
         private const val KEY_LIBRARY_VIEW_MODE = "library_view_mode"
         private const val KEY_LIBRARY_COVER_SIZE = "library_cover_size"
         private const val KEY_LIBRARY_GRID_STYLE = "library_grid_style"
+        private const val KEY_LIBRARY_GROUP_BY = "library_group_by"
         private const val KEY_LIBRARY_SHOW_UNREAD = "library_show_unread"
         private const val KEY_LIBRARY_SHOW_DOWNLOADED = "library_show_downloaded"
         private const val KEY_DAILY_GOAL_MINUTES = "daily_goal_minutes"

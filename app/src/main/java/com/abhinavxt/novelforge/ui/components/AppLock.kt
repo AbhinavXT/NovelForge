@@ -183,3 +183,41 @@ fun LockScreen(onUnlock: () -> Unit, onLeave: () -> Unit) {
         }
     }
 }
+
+/**
+ * Asks for the device credential (biometric or PIN) for a one-off check, e.g. revealing hidden titles.
+ * Calls [onSuccess] on success and [onFail] when cancelled or the prompt cannot run. Returns false,
+ * calling neither, below Android 11, where the caller must launch [credentialIntent] itself.
+ */
+fun requestDeviceCredential(
+    activity: Activity,
+    title: String,
+    onSuccess: () -> Unit,
+    onFail: () -> Unit
+): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+    try {
+        BiometricPrompt.Builder(activity)
+            .setTitle(title)
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            .build()
+            .authenticate(CancellationSignal(), activity.mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = onFail()
+                })
+    } catch (e: Exception) {
+        onFail()
+    }
+    return true
+}
+
+/** The system's confirm-credential screen for the pre-Android 11 path, or null if there is none. */
+fun credentialIntent(context: Context, title: String): android.content.Intent? {
+    @Suppress("DEPRECATION")
+    return context.getSystemService(KeyguardManager::class.java)
+        ?.createConfirmDeviceCredentialIntent(title, null)
+}

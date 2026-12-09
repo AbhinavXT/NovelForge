@@ -484,6 +484,12 @@ The library is your collection of novels you've added. Find it in the bottom nav
 
 **Count badges:** a small pill on the top-left of each cover shows how many chapters you have left to read. A second pill, off by default, shows how many chapters are downloaded. Turn either on or off under **Badges** in the library display options; both settings are remembered.
 
+**Group by:** the Group by chips (Categories, Source, Reading status, Type) remember your choice between launches.
+
+**Update one category:** Library, Categories **Edit**, then the refresh icon on a category row checks only that category's titles for new chapters.
+
+**Hidden categories:** in the same Categories dialog, the eye icon hides a category. Titles in at least one hidden category, and the hidden category's chip, are left out of the library until you reveal them with the top-right menu, **Show hidden**. Revealing asks for your fingerprint, face or screen lock; with no screen lock set it reveals without asking, and the dialog says "Hidden, not locked". They stay revealed until the app goes to the background, or until **Hide again**. A title also in a visible category is still hidden; deleting a hidden category unhides its titles. Hidden titles are also left out of the home widget and shortcut. Reading stats still count them and they still sync and back up.
+
 **Searching inside books:** the search-in-books icon in the header opens [full-text search](#full-text-library-search) across everything you've downloaded. The filter field below it matches titles only.
 
 **Update badges:** when a source has new chapters since you last opened a novel, the library card shows an "N new" badge. Tap into the novel and the new chapters are at the bottom of the chapter list.

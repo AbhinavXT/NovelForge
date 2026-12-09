@@ -41,6 +41,14 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import com.abhinavxt.novelforge.data.HiddenLibrary
+import com.abhinavxt.novelforge.ui.components.AppLock
+import com.abhinavxt.novelforge.ui.components.credentialIntent
+import com.abhinavxt.novelforge.ui.components.requestDeviceCredential
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
@@ -197,6 +205,28 @@ fun LibraryScreen(
 
     val exportScope = rememberCoroutineScope()
     val exportContext = LocalContext.current
+
+    // Hidden titles: revealing asks for the device credential (nothing to ask when no screen lock is set).
+    val revealed by viewModel.revealed.collectAsState()
+    var libraryMenu by remember { mutableStateOf(false) }
+    val credentialLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == android.app.Activity.RESULT_OK) HiddenLibrary.reveal(exportContext)
+    }
+    val revealHidden = {
+        val activity = generateSequence(exportContext) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<android.app.Activity>().firstOrNull()
+        if (activity == null || !AppLock.hasScreenLock(exportContext)) {
+            HiddenLibrary.reveal(exportContext)
+        } else {
+            val handled = requestDeviceCredential(
+                activity, "Show hidden titles",
+                onSuccess = { HiddenLibrary.reveal(exportContext) },
+                onFail = {}
+            )
+            if (!handled) credentialIntent(exportContext, "Show hidden titles")
+                ?.let { credentialLauncher.launch(it) } ?: HiddenLibrary.reveal(exportContext)
+        }
+    }
 
     // ── Archive prompts ──────────────────────────────────────────
     // A restore that needs the user (file missing, file changed) arrives as
@@ -454,6 +484,8 @@ fun LibraryScreen(
             categories = categories,
             onCreate = { name -> viewModel.createCategory(name) },
             onDelete = { id -> viewModel.deleteCategory(id) },
+            onUpdate = { id -> viewModel.updateCategory(id) },
+            onSetHidden = { id, hidden -> viewModel.setCategoryHidden(id, hidden) },
             onDismiss = { showManageCategories = false }
         )
     }
@@ -770,6 +802,26 @@ fun LibraryScreen(
                                     imageVector = Icons.Default.Translate,
                                     contentDescription = "Vocabulary"
                                 )
+                            }
+                            Box {
+                                IconButton(onClick = { libraryMenu = true }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "More")
+                                }
+                                DropdownMenu(expanded = libraryMenu, onDismissRequest = { libraryMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (revealed) "Hide again" else "Show hidden") },
+                                        leadingIcon = {
+                                            Icon(
+                                                if (revealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            libraryMenu = false
+                                            if (revealed) HiddenLibrary.conceal() else revealHidden()
+                                        }
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = {
@@ -1933,9 +1985,12 @@ private fun ManageCategoriesDialog(
     categories: List<CategoryEntity>,
     onCreate: (String) -> Unit,
     onDelete: (Long) -> Unit,
+    onUpdate: (Long) -> Unit,
+    onSetHidden: (Long, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     var newName by remember { mutableStateOf("") }
+    val context = LocalContext.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1955,6 +2010,20 @@ private fun ManageCategoriesDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        IconButton(onClick = { onUpdate(category.id) }) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Update this category"
+                            )
+                        }
+                        IconButton(onClick = { onSetHidden(category.id, !category.hidden) }) {
+                            Icon(
+                                imageVector = if (category.hidden) Icons.Default.VisibilityOff
+                                else Icons.Default.Visibility,
+                                contentDescription = if (category.hidden) "Unhide ${category.name}"
+                                else "Hide this category: ${category.name}"
+                            )
+                        }
                         IconButton(onClick = { onDelete(category.id) }) {
                             Icon(
                                 imageVector = Icons.Default.Delete,
@@ -1968,6 +2037,13 @@ private fun ManageCategoriesDialog(
                     Text(
                         text = "No categories yet",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                if (categories.any { it.hidden } && !AppLock.hasScreenLock(context)) {
+                    Text(
+                        text = "Hidden, not locked: set a screen lock to lock it",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.outline
                     )
                 }

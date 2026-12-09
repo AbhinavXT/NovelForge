@@ -25,6 +25,9 @@ import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.data.LibraryGroup
 import com.abhinavxt.novelforge.data.LibraryGroupBy
 import com.abhinavxt.novelforge.data.groupsFor
+import com.abhinavxt.novelforge.data.HiddenLibrary
+import com.abhinavxt.novelforge.data.filterHidden
+import com.abhinavxt.novelforge.worker.UpdateCheckerWorker
 import com.abhinavxt.novelforge.data.source.SourceManager
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -187,6 +190,10 @@ fun List<Novel>.sortedByCounts(
     else -> this
 }
 
+/** Categories to show: hidden ones only while [revealed]. */
+fun visibleCategories(categories: List<CategoryEntity>, revealed: Boolean): List<CategoryEntity> =
+    if (revealed) categories else categories.filter { !it.hidden }
+
 class LibraryViewModel(
     private val repository: NovelRepository,
     private val epubImporter: EpubImporter? = null,
@@ -218,15 +225,21 @@ class LibraryViewModel(
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     // ── Categories (Phase 6) ─────────────────────────────────────
+    private var allCategories: List<CategoryEntity> = emptyList()
     private val _categories = MutableStateFlow<List<CategoryEntity>>(emptyList())
+    /** Categories to show: hidden ones only while [HiddenLibrary.revealed]. */
     val categories: StateFlow<List<CategoryEntity>> = _categories.asStateFlow()
+
+    private var hiddenNovelIds: Set<String> = emptySet()
+    val revealed: StateFlow<Boolean> = HiddenLibrary.revealed
 
     // novelId → set of category ids, folded from the cross-ref table
     private val _novelCategoryMap = MutableStateFlow<Map<String, Set<Long>>>(emptyMap())
     val novelCategoryMap: StateFlow<Map<String, Set<Long>>> = _novelCategoryMap.asStateFlow()
 
     // null = "All" (no category filter)
-    private val _groupBy = MutableStateFlow(LibraryGroupBy.CATEGORIES)
+    private val themePrefs = (appContext as? NovelReaderApplication)?.themePreferences
+    private val _groupBy = MutableStateFlow(themePrefs?.libraryGroupBy?.value ?: LibraryGroupBy.CATEGORIES)
     val groupBy: StateFlow<LibraryGroupBy> = _groupBy.asStateFlow()
 
     private val _groups = MutableStateFlow<List<LibraryGroup>>(emptyList())
@@ -295,6 +308,18 @@ class LibraryViewModel(
         loadNovelsBeingRead()
         loadUpdateBadges()
         loadCategories()
+        viewModelScope.launch {
+            repository.hiddenNovelIds().collect {
+                hiddenNovelIds = it
+                applyFilterAndSort()
+            }
+        }
+        viewModelScope.launch {
+            HiddenLibrary.revealed.collect {
+                publishCategories()
+                applyFilterAndSort()
+            }
+        }
         viewModelScope.launch {
             repository.getArchivedNovelIds().collect { _archivedIds.value = it }
         }
@@ -416,16 +441,20 @@ class LibraryViewModel(
         }
     }
 
+    private fun publishCategories() {
+        val visible = visibleCategories(allCategories, HiddenLibrary.revealed.value)
+        _categories.value = visible
+        // If the selected category was deleted or is now hidden, fall back to All
+        if (_selectedCategoryId.value != null && visible.none { it.id == _selectedCategoryId.value }) {
+            _selectedCategoryId.value = null
+        }
+    }
+
     private fun loadCategories() {
         viewModelScope.launch {
             repository.getCategories().collect { cats ->
-                _categories.value = cats
-                // If the selected category was deleted, fall back to All
-                if (_selectedCategoryId.value != null &&
-                    cats.none { it.id == _selectedCategoryId.value }
-                ) {
-                    _selectedCategoryId.value = null
-                }
+                allCategories = cats
+                publishCategories()
                 applyFilterAndSort()
             }
         }
@@ -497,7 +526,9 @@ class LibraryViewModel(
     }
 
     private fun applyFilterAndSort() {
-        val novels = _allNovels.value
+        val novels = filterHidden(_allNovels.value, { it.id }, hiddenNovelIds, HiddenLibrary.revealed.value)
+        val keep = novels.mapTo(HashSet()) { it.id }
+        if (_selection.value.any { it !in keep }) _selection.value = _selection.value.filterTo(HashSet()) { it in keep }
         val filter = _currentFilter.value
         val sort = _currentSort.value
         val withDownloads = _novelsWithDownloads.value
@@ -601,6 +632,7 @@ class LibraryViewModel(
 
     fun setGroupBy(mode: LibraryGroupBy) {
         _groupBy.value = mode
+        themePrefs?.setLibraryGroupBy(mode)
         _selectedGroupKey.value = null
         applyFilterAndSort()
     }
@@ -625,15 +657,37 @@ class LibraryViewModel(
         }
     }
 
+    fun setCategoryHidden(categoryId: Long, hidden: Boolean) {
+        viewModelScope.launch {
+            repository.setCategoryHidden(categoryId, hidden)
+            refreshWidget()
+        }
+    }
+
+    /** The widget, tile and shortcut skip hidden titles, so rebuild them after category changes. */
+    private suspend fun refreshWidget() {
+        val widgets = (appContext as? NovelReaderApplication)?.widgetStateRepository ?: return
+        withContext(kotlinx.coroutines.Dispatchers.IO) { widgets.rebuildFromRepository(repository) }
+    }
+
+    /** Runs an update check for the titles in one category. */
+    fun updateCategory(categoryId: Long) {
+        val ctx = appContext ?: return
+        UpdateCheckerWorker.runNow(ctx, categoryId = categoryId)
+        say("Checking this category for new chapters")
+    }
+
     fun deleteCategory(categoryId: Long) {
         viewModelScope.launch {
             repository.deleteCategory(categoryId)
+            refreshWidget()
         }
     }
 
     fun setNovelCategories(novelId: String, categoryIds: Set<Long>) {
         viewModelScope.launch {
             repository.setNovelCategories(novelId, categoryIds)
+            refreshWidget()
         }
     }
 
@@ -866,6 +920,7 @@ class LibraryViewModel(
             try {
                 repository.addNovelsToCategories(ids, add)
                 repository.removeNovelsFromCategories(ids, remove)
+                refreshWidget()
                 say("Categories updated for ${plural(ids.size)}")
             } catch (e: CancellationException) {
                 throw e
