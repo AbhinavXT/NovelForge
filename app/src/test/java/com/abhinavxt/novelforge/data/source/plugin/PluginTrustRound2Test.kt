@@ -64,6 +64,8 @@ class PluginTrustRound2Test {
         PluginManager.fetcher = { url, _ -> files[url] ?: throw java.io.IOException("404 $url") }
         PluginManager.httpForTests = PluginHttp { PluginResponse(200, it.url, "", emptyMap()) }
         PluginManager.init(context)
+        // Let init's background work finish before the test body starts.
+        runBlocking { PluginManager.awaitInitForTests() }
     }
 
     @Before

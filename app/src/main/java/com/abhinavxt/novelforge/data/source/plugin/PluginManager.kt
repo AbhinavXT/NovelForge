@@ -43,6 +43,7 @@ import com.abhinavxt.novelforge.data.source.net.USER_AGENT
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -481,6 +482,8 @@ object PluginManager {
         officialIndexIds = emptySet()
         officialEntries = emptyMap()
         hashCacheField = null
+        // A leftover init job must not touch the next test's state (trust store, fetcher).
+        verification?.let { kotlinx.coroutines.runBlocking { it.cancelAndJoin() } }
         verification = null
         crashPointForTests = null
         trustStoreField = null
