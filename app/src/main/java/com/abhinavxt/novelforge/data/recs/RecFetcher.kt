@@ -1,0 +1,258 @@
+package com.abhinavxt.novelforge.data.recs
+
+import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.ContentType
+import com.abhinavxt.novelforge.data.model.Novel
+import com.abhinavxt.novelforge.data.model.NovelPreview
+import com.abhinavxt.novelforge.data.normalizeTitle
+import com.abhinavxt.novelforge.data.server.ServerSource
+import com.abhinavxt.novelforge.data.source.BrowseSource
+import com.abhinavxt.novelforge.data.source.Source
+import com.abhinavxt.novelforge.data.source.SourceManager
+import com.abhinavxt.novelforge.data.source.plugin.JsPluginSource
+import com.abhinavxt.novelforge.data.source.plugin.PluginManager
+import com.abhinavxt.novelforge.ui.viewmodel.GlobalSearcher
+import com.abhinavxt.novelforge.ui.viewmodel.SourceSearchStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicReference
+
+/** Counts of the last run, stored as JSON in [RecPrefs.lastRun]. [skipped] = sources that asked for a browser check. */
+data class RecLastRun(
+    val time: Long,
+    val answered: Int,
+    val browserCheck: Int,
+    val failed: Int,
+    val requests: Int,
+    val recommended: Int
+)
+
+/**
+ * One run's candidate collection (design: docs/state/M18_RECS.md section 3). Create one per run:
+ * the request budget and the browser-check list live in the instance.
+ *
+ * Komga/Kavita servers are never candidate sources. Every request goes through [call], which
+ * enforces the source filters, the budget (total and per source), 4 at once and the per-call timeout.
+ */
+class RecFetcher(
+    private val sources: List<Source>,
+    private val adultSources: Boolean,
+    private val isNsfw: (String) -> Boolean,
+    private val isUnhealthy: (String) -> Boolean,
+    private val urlFor: (String) -> String,
+    private val related: suspend (Source, String) -> List<NovelPreview>? = { s, u -> (s as? JsPluginSource)?.related(u) },
+    private val typeOf: (Source) -> String = { if ((it as? JsPluginSource)?.isManga == true) ContentType.MANGA else ContentType.NOVEL },
+    private val timeoutMs: Long = CALL_TIMEOUT_MS,
+    private val runBudgetMs: Long = RUN_BUDGET_MS,
+    private val maxCalls: Int = MAX_CALLS,
+    private val maxPerSource: Int = MAX_PER_SOURCE,
+    concurrency: Int = CONCURRENCY,
+    private val now: () -> Long = System::currentTimeMillis
+) {
+    private val started = now()
+    private val gate = Semaphore(concurrency)
+    private val locks = HashMap<String, Mutex>()
+    private val state = Any()
+    private var used = 0
+    private var cap = maxCalls
+    private val perSource = HashMap<String, Int>()
+    private val blocked = HashSet<String>()
+    private val answered = HashSet<String>()
+    private val failed = HashSet<String>()
+    private val candidates = LinkedHashMap<String, RecCandidate>()
+
+    val requests: Int get() = synchronized(state) { used }
+
+    fun stats(recommended: Int, at: Long = now()) = synchronized(state) {
+        RecLastRun(at, answered.size, blocked.size, failed.size, used, recommended)
+    }
+
+    private fun usable(s: Source) =
+        s !is ServerSource && !isUnhealthy(s.id) && (adultSources || !isNsfw(s.id))
+
+    private fun take(id: String): Boolean = synchronized(state) {
+        if (id in blocked || used >= cap || (perSource[id] ?: 0) >= maxPerSource) return false
+        used++
+        perSource.merge(id, 1, Int::plus)
+        true
+    }
+
+    private fun remainingMs() = (runBudgetMs - (now() - started)).coerceAtLeast(1)
+
+    /** One timed request ([GlobalSearcher] semantics: a timeout frees the slot, a Cloudflare hit blocks the source). */
+    private suspend fun <T> call(source: Source, empty: T, block: suspend (Source) -> T): T {
+        if (!usable(source)) return empty
+        val lock = synchronized(locks) { locks.getOrPut(source.id) { Mutex() } }
+        return lock.withLock {
+            gate.withPermit {
+                if (!take(source.id)) return@withPermit empty
+                val out = AtomicReference<T?>(null)
+                val r = GlobalSearcher(1, timeoutMs, Dispatchers.IO) { s, _ -> out.set(block(s)); emptyList() }
+                    .searchOne(source, "")
+                synchronized(state) {
+                    when (r.status) {
+                        SourceSearchStatus.NeedsBrowserCheck -> blocked += source.id
+                        SourceSearchStatus.Empty -> answered += source.id
+                        else -> failed += source.id
+                    }
+                }
+                if (r.status == SourceSearchStatus.Empty) out.get() ?: empty else empty
+            }
+        }
+    }
+
+    private fun add(source: Source, type: String, list: List<NovelPreview>, hit: RecHit, genres: List<String> = emptyList()) {
+        synchronized(candidates) {
+            for (p in list) {
+                val old = candidates[p.id]
+                candidates[p.id] = old?.copy(hits = old.hits + hit, genres = (old.genres + genres).distinct())
+                    ?: RecCandidate(p.id, source.id, p.title, p.author, type, p.coverUrl, p.description, genres, listOf(hit))
+            }
+        }
+    }
+
+    private suspend fun <T> par(items: List<T>, f: suspend (T) -> Unit) =
+        coroutineScope { items.map { async { f(it) } }.awaitAll() }
+
+    /** Genres for library books that have none yet; at most [BACKFILL_MAX] requests. An empty list means "fetched, none". */
+    suspend fun backfillGenres(books: List<RecBook>): Map<String, List<String>> {
+        val out = HashMap<String, List<String>>()
+        withTimeoutOrNull(remainingMs()) {
+            par(books.take(BACKFILL_MAX)) { b ->
+                val src = sources.firstOrNull { it.id == b.sourceIds.firstOrNull() } ?: return@par
+                val url = urlFor(b.id).takeIf { it.isNotBlank() } ?: return@par
+                val n = call<Novel?>(src, null) { it.getNovelDetails(url) }
+                if (n != null) synchronized(out) { out[b.id] = n.genres }
+            }
+        }
+        return out
+    }
+
+    /** Related, author, tag browse, popular/latest, enrichment, per content type; partial results survive the run limit. */
+    suspend fun collect(input: RecInput, profiles: Map<String, RecProfile>): List<RecCandidate> {
+        withTimeoutOrNull(remainingMs()) {
+            var left = profiles.size
+            for ((type, p) in profiles) {
+                // Each type gets an even share of what is left, so the first one cannot starve the second.
+                synchronized(state) { cap = minOf(maxCalls, used + (maxCalls - used) / left) }
+                left--
+                runType(type, p, input)
+            }
+        }
+        return synchronized(candidates) { candidates.values.toList() }
+    }
+
+    private suspend fun runType(type: String, p: RecProfile, input: RecInput) {
+        val byId = sources.filter { typeOf(it) == type && usable(it) }.associateBy { it.id }
+
+        par(p.seeds) { seed ->
+            val src = byId[seed.book.sourceIds.firstOrNull()] ?: return@par
+            val url = urlFor(seed.book.id).takeIf { it.isNotBlank() } ?: return@par
+            val list = call(src, emptyList()) { related(it, url).orEmpty() }
+            add(src, type, list, RecHit("RELATED", seed.book.title, seed.book.id))
+        }
+
+        // Author search only goes to the sources that served that author's own books.
+        val authors = p.authorScore.filterValues { it > 0 }.entries.sortedByDescending { it.value }.take(AUTHORS).map { it.key }
+        par(authors.flatMap { key ->
+            val own = input.books.filter { it.contentType == type && normalizeTitle(it.author) == key }
+            own.flatMap { it.sourceIds }.distinct().mapNotNull { byId[it] }.map { it to own.first().author }
+        }) { (src, author) ->
+            val key = normalizeTitle(author)
+            val list = call(src, emptyList()) { it.search(author) }
+                .filter { it.author.isBlank() || normalizeTitle(it.author) == key }
+            add(src, type, list, RecHit("AUTHOR", author))
+        }
+
+        val top = p.sourceScore.entries.sortedByDescending { it.value }
+            .mapNotNull { byId[it.key] as? BrowseSource }.filter { it.canBrowse }.take(TOP_SOURCES)
+        val tags = p.tagScore.filterValues { it > 0 }.entries.sortedByDescending { it.value }.take(TAGS).map { it.key }
+        par(top.flatMap { s ->
+            tags.mapNotNull { t ->
+                s.filters.tags.firstOrNull { Recommender.genreKey(it.label) == t || Recommender.genreKey(it.value) == t }?.let { s to it }
+            }
+        }) { (s, opt) ->
+            add(s, type, call(s, emptyList()) { s.browse(1, null, null, opt.value) }, RecHit("TAG", opt.label), listOf(opt.label))
+        }
+
+        par(top) { s ->
+            add(s, type, call(s, emptyList()) { s.getPopular(1) }, RecHit("POPULAR", s.name))
+            s.filters.orderBys.firstOrNull { LATEST.containsMatchIn(it.label) }?.let { o ->
+                add(s, type, call(s, emptyList()) { s.browse(1, null, o.value, null) }, RecHit("LATEST", s.name))
+            }
+        }
+
+        val bare = synchronized(candidates) {
+            candidates.values.filter { it.contentType == type && it.genres.isEmpty() }
+        }.sortedByDescending { it.hits.size }.take(ENRICH_MAX)
+        par(bare) { c ->
+            val src = byId[c.sourceId] ?: return@par
+            val url = urlFor(c.id).takeIf { it.isNotBlank() } ?: return@par
+            val n = call<Novel?>(src, null) { it.getNovelDetails(url) } ?: return@par
+            synchronized(candidates) {
+                candidates[c.id]?.let {
+                    candidates[c.id] = it.copy(
+                        genres = n.genres, author = it.author.ifBlank { n.author }, description = it.description.ifBlank { n.description }
+                    )
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val MAX_CALLS = 60
+        const val MAX_PER_SOURCE = 8
+        const val CONCURRENCY = 4
+        const val CALL_TIMEOUT_MS = 15_000L
+        const val RUN_BUDGET_MS = 4 * 60_000L
+        const val BACKFILL_MAX = 12
+        private const val AUTHORS = 4
+        private const val TOP_SOURCES = 4
+        private const val TAGS = 3
+        private const val ENRICH_MAX = 12
+        private val LATEST = Regex("latest|newest|new release|recent|updated", RegexOption.IGNORE_CASE)
+    }
+}
+
+/** The library as the recommender sees it, plus the sources available to this run (no candidates yet). */
+suspend fun loadRecInput(db: AppDatabase, adultSources: Boolean, now: Long = System.currentTimeMillis()): RecInput {
+    val novels = db.novelDao().getAllNovelsOnce()
+    val progress = db.novelDao().getAllProgressOnce().associateBy { it.novelId }
+    val hidden = db.categoryDao().observeNovelIdsInHiddenCategories().first().toSet()
+    val members = db.mergeDao().getAllMembers()
+    val membersOf = members.groupBy { it.entryId }
+    val typeOf = novels.associate { it.id to it.contentType }
+    val sourceOf = { id: String -> SourceManager.getSourceFromNovelId(id)?.id }
+    val plugins = PluginManager.installed.value.associateBy { it.sourceId }
+    val books = novels.map { n ->
+        val p = progress[n.id]
+        RecBook(
+            id = n.id,
+            sourceIds = (listOfNotNull(sourceOf(n.id)) + membersOf[n.id].orEmpty().mapNotNull { sourceOf(it.memberId) }).distinct(),
+            title = n.title, author = n.author, contentType = n.contentType, readingStatus = n.readingStatus,
+            hasProgress = p != null, currentChapter = p?.currentChapterNumber ?: 0, totalChapters = n.totalChapters,
+            lastReadAt = p?.lastReadAt ?: n.addedToLibraryAt,
+            genres = n.genres.orEmpty().split('\n').filter { it.isNotBlank() },
+            hidden = n.id in hidden
+        )
+    }
+    return RecInput(
+        books = books,
+        members = members.map { RecMember(it.memberId, it.title, typeOf[it.entryId] ?: ContentType.NOVEL) },
+        dismissedKeys = db.recommendationDao().getDismissals().map { it.key }.toSet(),
+        candidates = emptyList(),
+        sources = SourceManager.getAllSources().associate {
+            it.id to RecSource(it.id, it.name, plugins[it.id]?.lang, plugins[it.id]?.nsfw == true)
+        },
+        adultSources = adultSources,
+        now = now
+    )
+}
