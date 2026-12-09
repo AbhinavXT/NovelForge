@@ -285,6 +285,7 @@ class UpdateCheckerWorker(
                             val statusChanged = freshNovel.status.isNotBlank() && freshNovel.status != novel.status
                             // Targeted UPDATEs: the row in hand is a snapshot from the start of the run.
                             if (statusChanged) novelDao.setSourceStatus(novel.id, freshNovel.status)
+                            db.recommendationDao().setGenres(novel.id, freshNovel.genres)
 
                             val found = newChaptersByIds(freshNovel.chapters, stored, existingMax)
                             if (found.isEmpty()) continue

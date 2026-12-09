@@ -66,6 +66,7 @@ class NovelRepository(
 ) {
 
     private val novelDao = database.novelDao()
+    private val recommendationDao = database.recommendationDao()
     private val chapterDao = database.chapterDao()
     private val progressDao = database.readingProgressDao()
     private val settingsDao = database.readerSettingsDao()
@@ -92,7 +93,12 @@ class NovelRepository(
 
     suspend fun fetchNovelDetails(novelId: String, novelUrl: String): Novel? {
         val source = SourceManager.getSourceFromNovelId(novelId) ?: return null
-        return source.getNovelDetails(novelUrl)
+        return source.getNovelDetails(novelUrl)?.also { saveGenres(it) }
+    }
+
+    /** Stores a fetched book's genres on its library row, if it has one; empty never wipes stored genres. */
+    private suspend fun saveGenres(novel: Novel) {
+        if (novelDao.getNovelById(novel.id) != null) recommendationDao.setGenres(novel.id, novel.genres)
     }
 
     /** [originNovelId] is the member novel serving the chapter in a merged entry; null uses [novelId]'s source. */
@@ -232,11 +238,13 @@ class NovelRepository(
                     contentType = if (it.contentType == ContentType.MANGA) ContentType.MANGA else existing.contentType,
                     readerMode = existing.readerMode,
                     customCover = existing.customCover,
+                    genres = existing.genres,
                     // A Novel read back from the database shows the custom cover as its coverUrl; keep the source's.
                     coverUrl = if (existing.customCover != null && it.coverUrl == existing.customCover) existing.coverUrl else it.coverUrl
                 )
             }
             novelDao.insertNovel(novelEntity)
+            recommendationDao.setGenres(novel.id, novel.genres)
 
             val chapterEntities = novel.chapters.map { chapter ->
                 ChapterEntity(
@@ -1083,6 +1091,7 @@ class NovelRepository(
                     customCover = old.customCover
                 )
             )
+            recommendationDao.setGenres(target.id, target.genres)
             upsertChapterListing(target.chapters.map {
                 ChapterEntity(
                     id = it.id, novelId = target.id, number = it.number, title = it.title, url = it.url,
