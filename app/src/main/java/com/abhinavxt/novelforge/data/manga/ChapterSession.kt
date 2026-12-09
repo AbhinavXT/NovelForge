@@ -98,6 +98,8 @@ open class ChapterSession internal constructor(
     private var reResolved = false
     private var fatal: String? = null
     private var committed = false
+    /** A commit is in flight: concurrent finish() calls (two pumps seeing the last page) must not each commit. */
+    private var committing = false
     private var stopped = false
     private var lastReady = -1
     private var lastTotal = -1
@@ -400,12 +402,13 @@ open class ChapterSession internal constructor(
     private suspend fun finish() {
         // Decided under the lock from current state: a retry that re-queued a page wins, and its own pump finishes later.
         val rows = synchronized(lock) {
-            if (stopped || committed || states.any { it is PageLoad.Queued || it is PageLoad.Loading }) return
+            if (stopped || committed || committing || states.any { it is PageLoad.Queued || it is PageLoad.Loading }) return
             if (states.any { it !is PageLoad.Ready }) {
                 errorText = fatal ?: states.filterIsInstance<PageLoad.Failed>().firstOrNull()?.message ?: "Some pages failed"
                 _status.value = SessionStatus.INCOMPLETE
                 return
             }
+            committing = true
             states.mapIndexed { i, p ->
                 val r = p as PageLoad.Ready
                 MangaPageEntity(chapterId, i, novelId, r.fileName, r.width, r.height)
@@ -429,7 +432,7 @@ open class ChapterSession internal constructor(
             throw e
         } catch (e: Exception) {
             Logger.e(TAG, "Could not commit chapter", e)
-            synchronized(lock) { errorText = "Could not store the chapter"; _status.value = SessionStatus.INCOMPLETE }
+            synchronized(lock) { committing = false; errorText = "Could not store the chapter"; _status.value = SessionStatus.INCOMPLETE }
         }
     }
 

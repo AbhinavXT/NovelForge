@@ -55,6 +55,8 @@ class MangaReaderRemoteTest {
     @Volatile private var listFails = false
     @Volatile private var failUrlEnding: String? = null
     @Volatile private var listDelayMs = 0L
+    /** When set, each image also waits for a permit after the gate, so a test can free exactly one download slot at a time. */
+    @Volatile private var permits: java.util.concurrent.Semaphore? = null
 
     private val source = object : PageSource {
         override val id = "fake"
@@ -82,6 +84,7 @@ class MangaReaderRemoteTest {
         downloader = RemoteChapterDownloader(filesDir, db, { source }, ImageHttp { req, dest, _ ->
             requested += req.url
             gate[0].await()
+            permits?.acquire()
             if (failUrlEnding?.let { req.url.endsWith(it) } == true) return@ImageHttp ImageResult(500)
             if (status.get() != 200) return@ImageHttp ImageResult(status.get())
             dest.writeBytes(jpeg); ImageResult(200)
@@ -96,6 +99,7 @@ class MangaReaderRemoteTest {
     fun tearDown() {
         // Sessions parked on the gate ignore coroutine cancellation; release them or the next setUp's reset waits on them.
         gate[0].countDown()
+        permits?.release(1000)
         RemoteChapterDownloader.resetLocksForTests()
         db.close()
         filesDir.deleteRecursively()
@@ -135,6 +139,9 @@ class MangaReaderRemoteTest {
     fun focusFollowsTheVisiblePageDebounced() {
         pageCount.set(10)
         gate[0] = CountDownLatch(1)
+        // Parked after the gate too, so we can free one slot and see exactly which page the session starts next.
+        val slots = java.util.concurrent.Semaphore(0)
+        permits = slots
         val vm = vm()
         await("Ready") { vm.state.value is MangaReaderUiState.Ready }
         await("first three in flight") { requested.size >= 3 }
@@ -142,8 +149,12 @@ class MangaReaderRemoteTest {
         (4..8).forEach { vm.onPosition(it, 0f) }
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
         gate[0].countDown()
-        await("all pages") { (vm.state.value as MangaReaderUiState.Ready).pageLoads.all { it is PageLoad.Ready } }
+        slots.release(1)
+        await("one more page started") { requested.size >= 4 }
         fun at(i: Int) = requested.indexOfFirst { it.endsWith("/${i + 1}.jpg") }
+        assertEquals(3, at(8))
+        slots.release(1000)
+        await("all pages") { (vm.state.value as MangaReaderUiState.Ready).pageLoads.all { it is PageLoad.Ready } }
         assertTrue(at(8) < at(3))
     }
 
