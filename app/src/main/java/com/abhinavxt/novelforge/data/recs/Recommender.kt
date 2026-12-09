@@ -1,0 +1,255 @@
+package com.abhinavxt.novelforge.data.recs
+
+import com.abhinavxt.novelforge.data.normalizeTitle
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sqrt
+
+/** One library entry (a novels row; a merged entry lists every member's source in [sourceIds]). */
+data class RecBook(
+    val id: String,
+    val sourceIds: List<String>,
+    val title: String,
+    val author: String,
+    /** NOVEL | MANGA */
+    val contentType: String,
+    /** READING | PLAN_TO_READ | ON_HOLD | COMPLETED | DROPPED, or null. */
+    val readingStatus: String?,
+    val hasProgress: Boolean,
+    val currentChapter: Int,
+    val totalChapters: Int,
+    val lastReadAt: Long,
+    val genres: List<String>,
+    /** In a hidden category: never a seed, never contributes to the profile. */
+    val hidden: Boolean = false
+)
+
+/** A merge member (merge_members row): its id and title still count as "already owned". */
+data class RecMember(val memberId: String, val title: String, val contentType: String)
+
+data class RecSource(val id: String, val name: String, val language: String? = null, val nsfw: Boolean = false)
+
+/** One list (source x call kind) that returned a candidate. [seedId] is the library book id for RELATED. */
+data class RecHit(val kind: String, val label: String, val seedId: String? = null)
+
+data class RecCandidate(
+    val id: String,
+    val sourceId: String,
+    val title: String,
+    val author: String,
+    val contentType: String,
+    val coverUrl: String?,
+    val description: String,
+    val genres: List<String>,
+    val hits: List<RecHit>
+)
+
+data class RecSeed(val book: RecBook, val weight: Double)
+
+class RecProfile(
+    val tagScore: Map<String, Double>,
+    val authorScore: Map<String, Double>,
+    val sourceScore: Map<String, Double>,
+    val languages: Set<String>,
+    /** Top 5 positive books by weight. */
+    val seeds: List<RecSeed>
+)
+
+data class Rec(
+    val candidate: RecCandidate,
+    val score: Double,
+    val rank: Int,
+    /** RELATED | AUTHOR | TAG | POPULAR | LATEST */
+    val reasonKind: String,
+    val reasonLabel: String,
+    val reasonNovelId: String?
+)
+
+class RecInput(
+    val books: List<RecBook>,
+    val members: List<RecMember>,
+    /** Keys from [Recommender.dismissalKey] (rec_dismissals.key). */
+    val dismissedKeys: Set<String>,
+    val candidates: List<RecCandidate>,
+    val sources: Map<String, RecSource>,
+    val adultSources: Boolean,
+    val now: Long
+)
+
+/** Pure ranking for the Recommended section (design: docs/state/M18_RECS.md, sections 1 and 4). */
+object Recommender {
+    const val PER_TYPE = 20
+    private const val DAY_MS = 86_400_000.0
+    private val IGNORED_AUTHORS = setOf("unknown", "various", "anonymous")
+    private val ALIASES = mapOf(
+        "sci fi" to "science fiction", "scifi" to "science fiction",
+        "sliceoflife" to "slice of life", "rom com" to "romantic comedy", "romcom" to "romantic comedy"
+    )
+    private val PRIORITY = listOf("RELATED", "AUTHOR", "TAG", "POPULAR", "LATEST")
+    private val NOT_ABANDONED = setOf("COMPLETED", "ON_HOLD", "PLAN_TO_READ")
+    private val PUNCT = Regex("[^\\p{L}\\p{N}\\s]")
+    private val SPACES = Regex("\\s+")
+
+    fun dismissalKey(contentType: String, title: String) = "$contentType|${normalizeTitle(title)}"
+
+    fun genreKey(g: String): String {
+        val k = g.lowercase().replace("&", " and ").replace(PUNCT, " ").replace(SPACES, " ").trim()
+        return ALIASES[k] ?: k
+    }
+
+    private fun authorKey(a: String): String {
+        val k = normalizeTitle(a)
+        return if (k in IGNORED_AUTHORS) "" else k
+    }
+
+    private fun lang(l: String) = l.lowercase().substringBefore('-').substringBefore('_')
+
+    private fun fraction(b: RecBook) =
+        if (b.totalChapters <= 0) 0.0 else (b.currentChapter.toDouble() / b.totalChapters).coerceIn(0.0, 1.0)
+
+    /** Implicit drop: stale, barely started, plenty left, and not an explicit keeper. */
+    fun isAbandoned(b: RecBook, now: Long): Boolean =
+        b.hasProgress && b.readingStatus !in NOT_ABANDONED &&
+            (now - b.lastReadAt) / DAY_MS > 60 && fraction(b) < 0.3 &&
+            b.totalChapters - b.currentChapter >= 5
+
+    /** Section 1 weight table, first match wins. */
+    fun bookWeight(b: RecBook, now: Long): Double {
+        val f = fraction(b)
+        return when {
+            b.readingStatus == "DROPPED" -> -1.0
+            isAbandoned(b, now) -> -0.5
+            b.readingStatus == "COMPLETED" || f >= 0.9 -> 1.0
+            b.hasProgress -> {
+                val days = max(0.0, (now - b.lastReadAt) / DAY_MS)
+                (0.3 + 0.7 * f) * max(0.25, 0.5.pow(days / 90))
+            }
+            b.readingStatus == "ON_HOLD" -> 0.2
+            else -> 0.1
+        }
+    }
+
+    private fun usable(b: RecBook, i: RecInput) =
+        !b.hidden && (i.adultSources || b.sourceIds.none { i.sources[it]?.nsfw == true })
+
+    /** Per content type; a type with no positive book is absent (cold start). */
+    fun profiles(i: RecInput): Map<String, RecProfile> =
+        i.books.filter { usable(it, i) }.groupBy { it.contentType }.mapNotNull { (type, books) ->
+            val weighted = books.map { it to bookWeight(it, i.now) }
+            val positive = weighted.filter { it.second > 0 }
+            if (positive.isEmpty()) return@mapNotNull null
+            val tags = HashMap<String, Double>()
+            val authors = HashMap<String, Double>()
+            val sources = HashMap<String, Double>()
+            for ((b, w) in weighted) {
+                b.genres.map(::genreKey).filter { it.isNotEmpty() }.distinct().forEach { tags.merge(it, w, Double::plus) }
+                authorKey(b.author).takeIf { it.isNotEmpty() }?.let { authors.merge(it, w, Double::plus) }
+                if (w > 0) b.sourceIds.distinct().forEach { sources.merge(it, w, Double::plus) }
+            }
+            val langs = positive.flatMap { (b, _) -> b.sourceIds.mapNotNull { i.sources[it]?.language } }
+                .map(::lang).toSet()
+            val seeds = positive.sortedByDescending { it.second }.take(5).map { RecSeed(it.first, it.second) }
+            type to RecProfile(tags, authors, sources, langs, seeds)
+        }.toMap()
+
+    /** Ranked recommendations per content type (at most [PER_TYPE] each), best first. */
+    fun rank(i: RecInput): Map<String, List<Rec>> {
+        val ownedIds = i.books.map { it.id }.toSet() + i.members.map { it.memberId }
+        val ownedKeys = (i.books.map { dismissalKey(it.contentType, it.title) } +
+            i.members.map { dismissalKey(it.contentType, it.title) }).toSet()
+        val eligible = i.candidates.filter { c ->
+            val key = dismissalKey(c.contentType, c.title)
+            normalizeTitle(c.title).isNotEmpty() && c.id !in ownedIds && key !in ownedKeys &&
+                key !in i.dismissedKeys && (i.adultSources || i.sources[c.sourceId]?.nsfw != true)
+        }
+        return profiles(i).mapValues { (type, p) ->
+            val scored = dedupe(eligible.filter { it.contentType == type }, p)
+                .mapNotNull { c -> score(c, p, i)?.let { c to it } }
+                .sortedByDescending { it.second }
+            diversify(scored.map { (c, s) -> toRec(c, s, p, i) })
+        }
+    }
+
+    /** Same type and title key merge unless both authors are known and differ. */
+    private fun dedupe(cands: List<RecCandidate>, p: RecProfile): List<RecCandidate> {
+        val clusters = ArrayList<MutableList<RecCandidate>>()
+        for (c in cands) {
+            val t = normalizeTitle(c.title)
+            val a = authorKey(c.author)
+            val home = clusters.firstOrNull { cl ->
+                normalizeTitle(cl[0].title) == t &&
+                    cl.all { o -> authorKey(o.author).let { it.isEmpty() || a.isEmpty() || it == a } }
+            }
+            if (home != null) home += c else clusters += mutableListOf(c)
+        }
+        return clusters.map { cl ->
+            val best = cl.maxByOrNull { p.sourceScore[it.sourceId] ?: 0.0 }!!
+            best.copy(
+                author = best.author.ifBlank { cl.firstOrNull { it.author.isNotBlank() }?.author ?: "" },
+                genres = cl.flatMap { it.genres }.distinctBy(::genreKey),
+                hits = cl.flatMap { it.hits }
+            )
+        }
+    }
+
+    private fun score(c: RecCandidate, p: RecProfile, i: RecInput): Double? {
+        val tags = c.genres.map(::genreKey).filter { it.isNotEmpty() }.distinct()
+        val maxTag = p.tagScore.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+        val tagPart = if (tags.isEmpty()) 0.0
+        else tags.sumOf { (p.tagScore[it] ?: 0.0) / maxTag } / sqrt(tags.size.toDouble())
+        val maxAuthor = p.authorScore.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+        val a = authorKey(c.author)
+        // Negative when the author is mostly in dropped books; the design only states 0..1.
+        val authorMatch = if (a.isEmpty()) 0.0 else ((p.authorScore[a] ?: 0.0) / maxAuthor).coerceIn(-1.0, 1.0)
+        val seedWeights = p.seeds.associate { it.book.id to it.weight }
+        val related = min(3.0, c.hits.filter { it.kind == "RELATED" }.mapNotNull { it.seedId }.distinct()
+            .sumOf { seedWeights[it] ?: 0.0 })
+        val popular = if (c.hits.any { it.kind == "POPULAR" || it.kind == "LATEST" }) 1.0 else 0.0
+        var s = tagPart + 1.5 * authorMatch + 2.0 * related + 0.3 * ln(1.0 + c.hits.size) + 0.2 * popular
+        val l = i.sources[c.sourceId]?.language
+        if (l != null && p.languages.isNotEmpty() && lang(l) !in p.languages) s *= 0.5
+        return s.takeIf { it > 0 }
+    }
+
+    /** Strongest hit wins (RELATED by heaviest seed, then AUTHOR, TAG, POPULAR, LATEST); else derive one. */
+    private fun toRec(c: RecCandidate, s: Double, p: RecProfile, i: RecInput): Rec {
+        val seedWeights = p.seeds.associate { it.book.id to it.weight }
+        val hit = c.hits.filter { it.kind in PRIORITY }.minWithOrNull(
+            compareBy<RecHit> { PRIORITY.indexOf(it.kind) }.thenByDescending { seedWeights[it.seedId] ?: 0.0 }
+        )
+        if (hit != null) return Rec(c, s, 0, hit.kind, hit.label, hit.seedId)
+        val a = authorKey(c.author)
+        if (a.isNotEmpty() && (p.authorScore[a] ?: 0.0) > 0) return Rec(c, s, 0, "AUTHOR", c.author, null)
+        val tag = c.genres.maxByOrNull { p.tagScore[genreKey(it)] ?: 0.0 }
+        if (tag != null && (p.tagScore[genreKey(tag)] ?: 0.0) > 0) return Rec(c, s, 0, "TAG", tag, null)
+        return Rec(c, s, 0, "POPULAR", i.sources[c.sourceId]?.name ?: c.sourceId, null)
+    }
+
+    /** Greedy caps (3 per reason, 2 per author, 40% per source), then a fill pass that ignores them. */
+    private fun diversify(sorted: List<Rec>): List<Rec> {
+        val picked = ArrayList<Rec>()
+        val seed = HashMap<String, Int>()
+        val auth = HashMap<String, Int>()
+        val src = HashMap<String, Int>()
+        val srcCap = (PER_TYPE * 0.4).toInt()
+        fun seedKey(r: Rec) = r.reasonNovelId ?: "${r.reasonKind}:${r.reasonLabel}"
+        for (r in sorted) {
+            if (picked.size >= PER_TYPE) break
+            val a = authorKey(r.candidate.author)
+            if ((seed[seedKey(r)] ?: 0) >= 3 || (a.isNotEmpty() && (auth[a] ?: 0) >= 2) ||
+                (src[r.candidate.sourceId] ?: 0) >= srcCap) continue
+            picked += r
+            seed.merge(seedKey(r), 1, Int::plus)
+            src.merge(r.candidate.sourceId, 1, Int::plus)
+            if (a.isNotEmpty()) auth.merge(a, 1, Int::plus)
+        }
+        for (r in sorted) {
+            if (picked.size >= PER_TYPE) break
+            if (r !in picked) picked += r
+        }
+        // Capped picks first, fill after: the caps hold for as long as the pool allows.
+        return picked.mapIndexed { n, r -> r.copy(rank = n) }
+    }
+}
