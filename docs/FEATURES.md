@@ -1101,7 +1101,8 @@ Whatever's set here is the starting point for new novels; per-novel changes are 
 
 - **Download on wifi only** - toggle
 - **Sources at once** - 1 (default), 2 or 3, in the Downloads screen's queue menu (⋮). Chapters of different sources download side by side; one source never has two chapters at once
-- **Download path** - internal storage (default) or external SD card if available
+- **Comic pages stored on** - internal storage (default) or an SD card (Settings > Storage, shown only when a removable card is mounted). Switching copies the pages, checks every file, then removes the old copy; it resumes if interrupted. The card keeps pages in the app's own folder (removed on uninstall) and downloads fail with a clear message while it is out. Imported comics stay internal
+- **Shrink downloaded pages** - Off (default), 1080 px or 1440 px wide: new source-comic downloads wider than that are re-encoded as smaller WebP (kept only when smaller; GIFs and very tall strips are left alone)
 
 ### Updates
 

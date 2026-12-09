@@ -588,6 +588,9 @@ fun SettingsScreen(
                 LibraryStorageSection(storage = it)
 
                 Spacer(modifier = Modifier.height(24.dp))
+                com.abhinavxt.novelforge.ui.components.ComicStorageSection()
+
+                Spacer(modifier = Modifier.height(24.dp))
                 HorizontalDivider()
                 Spacer(modifier = Modifier.height(24.dp))
             }

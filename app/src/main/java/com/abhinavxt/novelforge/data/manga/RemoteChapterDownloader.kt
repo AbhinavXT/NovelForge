@@ -111,11 +111,11 @@ class RemoteChapterDownloader(
     private val filesDir: File,
     internal val database: AppDatabase,
     internal val sourceFor: (novelId: String) -> Source? = SourceManager::getSourceFromNovelId,
-    internal val http: ImageHttp = OkHttpImageHttp { PluginManager.imageClient },
+    internal val http: ImageHttp = ShrinkingImageHttp(OkHttpImageHttp { PluginManager.imageClient }),
     internal val imageSize: (File) -> Pair<Int, Int>? = ::decodeBounds,
     internal val maxPageBytes: Long = MAX_PAGE_BYTES,
     internal val maxChapterBytes: Long = MAX_CHAPTER_BYTES,
-    internal val freeSpace: () -> Long = { filesDir.usableSpace },
+    internal val freeSpace: () -> Long = { MangaPaths.usableSpace(filesDir) },
     internal val pause: suspend (Long) -> Unit = { delay(it) },
 ) {
     constructor(context: Context) : this(context.filesDir, AppDatabase.getDatabase(context))
@@ -172,6 +172,7 @@ class RemoteChapterDownloader(
             if (chapterDao.isDownloaded(chapterId) == true && pageDao.pagesForChapter(chapterId).isNotEmpty()) {
                 return@withContext Outcome(true)
             }
+            if (!MangaPaths.isRootAvailable()) return@withContext Outcome(false, MangaPaths.UNAVAILABLE_MESSAGE)
             // A reader-fetched chapter with its pages on disk: promote, no refetch.
             if (chapterDao.readerCacheAt(chapterId) != null && pageDao.pagesForChapter(chapterId).isNotEmpty()) {
                 // Under the slot claim, so a concurrent deleteTransient cannot remove the pages mid-promotion.
@@ -401,6 +402,8 @@ class RemoteChapterDownloader(
         private val localHolds = HashMap<String, Int>()
         /** Books whose [deleteBook] is running; [acquire] waits for the entry to complete. Guarded by the [sessions] monitor. */
         private val deleting = HashMap<String, CompletableDeferred<Unit>>()
+        /** Set while the storage move worker copies the comic tree; [acquire] waits on it. Guarded by the [sessions] monitor. */
+        private var moveGate: CompletableDeferred<Unit>? = null
         private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val sweepLock = Mutex()
         private var swept = false
@@ -410,6 +413,28 @@ class RemoteChapterDownloader(
             val live = synchronized(sessions) { localHolds.clear(); sessions.values.toList().also { sessions.clear() } }
             runBlocking { live.forEach { it.stop(removeFiles = false) } }
             swept = false
+        }
+
+        /**
+         * Blocks new sessions and waits (up to [timeoutMs]) for live ones to end, so the comic tree is
+         * quiet while it is copied. Returns false (gate released) when it could not get quiet or another
+         * move holds the gate. Pair with [endMove].
+         */
+        suspend fun beginMove(timeoutMs: Long = 60_000): Boolean {
+            val mine = CompletableDeferred<Unit>()
+            val got = synchronized(sessions) { if (moveGate != null) false else { moveGate = mine; true } }
+            if (!got) return false
+            var waited = 0L
+            while (synchronized(sessions) { sessions.isNotEmpty() }) {
+                if (waited >= timeoutMs) { endMove(); return false }
+                delay(250); waited += 250
+            }
+            return true
+        }
+
+        fun endMove() {
+            val g = synchronized(sessions) { moveGate.also { moveGate = null } }
+            g?.complete(Unit)
         }
 
         /** Readers and workers currently holding the chapter's session; 0 when none is open. */
@@ -432,7 +457,7 @@ class RemoteChapterDownloader(
                 val found = synchronized(sessions) {
                     val ex = sessions[chapterId]
                     when {
-                        deleting[novelId] != null -> { gate = deleting[novelId]; null }
+                        deleting[novelId] != null || moveGate != null -> { gate = deleting[novelId] ?: moveGate; null }
                         ex == null -> ChapterSession(d, novelId, chapterId, chapterUrl).also { created = it; sessions[chapterId] = it }
                         ex.closing -> { closing = ex; null }
                         else -> ex
