@@ -19,6 +19,8 @@ data class ExistingRow(
     val isDownloaded: Boolean,
     val title: String,
     val chapterNumber: Double?,
+    /** Something of the user's points at this row (mark, position, stat); an unnumbered one is kept like a downloaded one. */
+    val keep: Boolean = false,
 )
 
 /** A row of the merged list. [key] is null for kept keyless chapters. [number] is the sequential position (1..N). */
@@ -139,7 +141,7 @@ object MergeBuilder {
             for (c in m.chapters) {
                 val k = keyOf[m.memberId to c.id]
                 if (k != null) { last = k; continue }
-                val keep = i == 0 || existingById[c.id]?.let { it.isDownloaded && it.servingMemberId == m.memberId } == true
+                val keep = i == 0 || existingById[c.id]?.let { (it.isDownloaded || it.keep) && it.servingMemberId == m.memberId } == true
                 if (keep) anchored.getOrPut(last) { mutableListOf() }.add(c.id to m.memberId)
                 else hidden.merge(m.memberId, 1, Int::plus)
             }

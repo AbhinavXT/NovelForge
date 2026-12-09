@@ -1532,6 +1532,15 @@ class NovelRepository(
     suspend fun saveCodexScanInfo(info: com.abhinavxt.novelforge.data.database.CodexScanInfoEntity) =
         codexDao.saveScanInfo(info)
 
+    /** Tells the widget (and anything else that follows progress) that a book's position or chapters changed. */
+    suspend fun notifyProgressChanged(novelId: String) {
+        try {
+            onProgressSaved?.invoke(novelId)
+        } catch (e: Exception) {
+            Logger.e("NovelRepository", "widget hook failed", e)
+        }
+    }
+
     suspend fun clearCodex(novelId: String) {
         codexDao.clearNames(novelId)
         codexDao.clearScanInfo(novelId)

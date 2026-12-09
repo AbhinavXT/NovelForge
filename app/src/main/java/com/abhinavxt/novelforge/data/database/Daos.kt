@@ -1478,21 +1478,21 @@ interface MergeDao {
     """)
     suspend fun protectedAmong(ids: List<String>): List<String>
 
-    @Query("DELETE FROM chapters WHERE id = :id")
-    suspend fun deleteChapterRow(id: String)
+    @Query("DELETE FROM chapters WHERE id = :id AND novelId = :novelId")
+    suspend fun deleteChapterRow(novelId: String, id: String)
 
     @Query("DELETE FROM download_queue WHERE chapterId = :id")
     suspend fun deleteQueueRow(id: String)
 
-    @Query("UPDATE chapters SET number = :number WHERE id = :id AND number <> :number")
-    suspend fun setNumber(id: String, number: Int)
+    @Query("UPDATE chapters SET number = :number WHERE id = :id AND novelId = :novelId AND number <> :number")
+    suspend fun setNumber(novelId: String, id: String, number: Int)
 
     /** Re-ids a row without text: its url, title, declared number and serving member change with it. */
-    @Query("UPDATE chapters SET id = :newId, url = :url, title = :title, chapterNumber = :chapterNumber, originNovelId = :origin WHERE id = :old")
-    suspend fun renameChapter(old: String, newId: String, url: String, title: String, chapterNumber: Double?, origin: String?)
+    @Query("UPDATE chapters SET id = :newId, url = :url, title = :title, chapterNumber = :chapterNumber, originNovelId = :origin WHERE id = :old AND novelId = :novelId")
+    suspend fun renameChapter(novelId: String, old: String, newId: String, url: String, title: String, chapterNumber: Double?, origin: String?)
 
-    @Query("UPDATE chapters SET isDownloaded = 0, content = NULL, downloadedAt = NULL WHERE id = :id")
-    suspend fun clearChapterText(id: String)
+    @Query("UPDATE chapters SET isDownloaded = 0, content = NULL, downloadedAt = NULL WHERE id = :id AND novelId = :novelId")
+    suspend fun clearChapterText(novelId: String, id: String)
 
     @Query("UPDATE chapters SET originNovelId = NULL WHERE novelId = :entryId")
     suspend fun clearOrigins(entryId: String)
@@ -1546,8 +1546,8 @@ interface MergeDao {
 
     // ── Moving rows between a merged entry and one of its members (absorb, split off) ──
 
-    @Query("UPDATE chapters SET novelId = :to, originNovelId = :origin, number = :number WHERE id = :id")
-    suspend fun moveChapterRow(id: String, to: String, origin: String?, number: Int)
+    @Query("UPDATE chapters SET novelId = :to, originNovelId = :origin, number = :number WHERE id = :id AND novelId = :from")
+    suspend fun moveChapterRow(id: String, from: String, to: String, origin: String?, number: Int)
 
     @Query("UPDATE bookmarks SET novelId = :to WHERE chapterId IN (:ids)")
     suspend fun moveBookmarksOfChapters(ids: List<String>, to: String)

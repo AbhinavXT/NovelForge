@@ -348,9 +348,9 @@ class MergeRepositoryTest {
         db.mergeDao().upsertMember(MergeMemberEntity(M, E, 1, "t", addedAt = 1))
         db.mergeDao().upsertChapters(listOf(MergeChapterEntity(M, cid(M, 2), 0, 2, 2.0, "Chapter 2", "u")))
         // Text on the old row would normally block a rekey; do the raw rename the way the helper does for a row without text.
-        db.mergeDao().renameChapter(cid(E, 1), cid(M, 1), "u", "Chapter 1", 1.0, M)
+        db.mergeDao().renameChapter(E, cid(E, 1), cid(M, 1), "u", "Chapter 1", 1.0, M)
         db.chapterDao().insertChapter(db.chapterDao().getChapterById(cid(M, 1))!!.copy(isDownloaded = true, content = "zebra story"))
-        db.mergeDao().renameChapter(cid(M, 1), cid(E, 1), "u", "Chapter 1", 1.0, null)
+        db.mergeDao().renameChapter(E, cid(M, 1), cid(E, 1), "u", "Chapter 1", 1.0, null)
         val hits = db.chapterDao().searchChapterContent("zebra")
         assertEquals(listOf(cid(E, 1)), hits.map { it.chapterId })
     }
@@ -470,6 +470,138 @@ class MergeRepositoryTest {
         assertEquals(0, scalar("SELECT COUNT(*) FROM merge_members"))
         assertEquals(0, scalar("SELECT COUNT(*) FROM merge_chapters"))
         assertEquals(0, scalar("SELECT COUNT(*) FROM chapters"))
+    }
+
+    // ── QA fixes ────────────────────────────────────────────
+
+    private fun mixed(id: String) = Novel(id, "Book", "Au", null, "d", "src", "Ongoing", listOf(
+        Chapter("$id:p", 1, "Prologue", "u0"),
+        Chapter("$id:c1", 2, "Chapter 1", "u1"), Chapter("$id:c2", 3, "Chapter 2", "u2"),
+        Chapter("$id:x", 4, "Interlude", "ux"), Chapter("$id:c3", 5, "Chapter 3", "u3"),
+        Chapter("$id:c4", 6, "Chapter 4", "u4"), Chapter("$id:c5", 7, "Chapter 5", "u5"),
+        Chapter("$id:c6", 8, "Chapter 6", "u6"), Chapter("$id:c7", 9, "Chapter 7", "u7"), Chapter("$id:c8", 10, "Chapter 8", "u8"),
+    ))
+
+    private suspend fun seedMixed(id: String) {
+        val n = mixed(id)
+        db.novelDao().insertNovel(entity(id).copy(totalChapters = n.chapters.size))
+        db.chapterDao().insertChapters(n.chapters.map { ChapterEntity(id = it.id, novelId = id, number = it.number, title = it.title, url = it.url) })
+    }
+
+    @Test
+    fun absorb_progressOnAnUnnumberedChapterAnchorsToThePreviousNumberedOne_andNeverGoesBackwards() = runBlocking {
+        seed(E, 1..5)
+        seedMixed(M)
+        db.readingProgressDao().saveProgress(ReadingProgressEntity(M, "$M:x", 4, 7, 2, lastReadAt = 900))
+        db.readingProgressDao().saveProgress(ReadingProgressEntity(E, cid(E, 1), 1, 0, 0, lastReadAt = 100))
+        bookmark(M, "$M:x", 4, para = 5)
+        merge.mergeInto(E, mixed(M))
+        val p = db.readingProgressDao().getProgress(E)!!
+        assertEquals(cid(E, 2), p.currentChapterId) // after Chapter 2, not the top
+        assertEquals(0, p.paragraphIndex)
+        assertEquals(cid(E, 2), db.bookmarkDao().getBookmarksForNovelOnce(E).single().chapterId)
+    }
+
+    @Test
+    fun absorb_keepsTheLaterPosition() = runBlocking {
+        seed(E, 1..5); seed(M, 1..5)
+        db.readingProgressDao().saveProgress(ReadingProgressEntity(E, cid(E, 4), 4, 2, 3, lastReadAt = 100))
+        db.readingProgressDao().saveProgress(ReadingProgressEntity(M, cid(M, 2), 2, 1, 1, lastReadAt = 900))
+        merge.mergeInto(E, novel(M, 1..5))
+        assertEquals(cid(E, 4), db.readingProgressDao().getProgress(E)!!.currentChapterId)
+    }
+
+    @Test
+    fun absorb_movesGlossary_entryTermsWin_andKeepsTheCoverFile() = runBlocking {
+        val cover = java.io.File.createTempFile("cover", ".jpg").also { it.writeText("x") }
+        seed(E, 1..3); seed(M, 1..3)
+        db.novelDao().setCustomCover(M, cover.path)
+        val tr = db.translationDao()
+        tr.saveTerm(com.abhinavxt.novelforge.data.database.GlossaryTermEntity(novelId = E, source = "A", target = "mine"))
+        tr.saveTerm(com.abhinavxt.novelforge.data.database.GlossaryTermEntity(novelId = M, source = "A", target = "theirs"))
+        tr.saveTerm(com.abhinavxt.novelforge.data.database.GlossaryTermEntity(novelId = M, source = "B", target = "bee"))
+        merge.mergeInto(E, novel(M, 1..3))
+        val g = tr.getGlossary(E).associate { it.source to it.target }
+        assertEquals(mapOf("A" to "mine", "B" to "bee"), g)
+        assertEquals(0, tr.getGlossary(M).size)
+        assertTrue(cover.exists())
+        cover.delete()
+        Unit
+    }
+
+    @Test
+    fun absorb_duplicateDownloadsNeedConfirmation() = runBlocking {
+        seed(E, 1..3); seed(M, 1..3)
+        download(cid(E, 2), "mine"); download(cid(M, 2), "theirs")
+        val preview = merge.mergeInto(E, novel(M, 1..3))
+        assertFalse(preview.applied); assertEquals(1, preview.downloadsDiscarded)
+        assertNotNull(db.novelDao().getNovelById(M))
+        assertTrue(db.mergeDao().getMembers(E).isEmpty())
+        assertEquals("theirs", db.chapterDao().getChapterById(cid(M, 2))!!.content)
+        val done = merge.mergeInto(E, novel(M, 1..3), confirmDiscardDownloads = true)
+        assertTrue(done.applied); assertNull(db.novelDao().getNovelById(M))
+    }
+
+    @Test
+    fun absorb_keepsARowWhoseHighlightHasNoCounterpart() = runBlocking {
+        seed(E, 1..3); seedMixed(M)
+        highlight(M, "$M:x", 4)
+        merge.mergeInto(E, mixed(M))
+        val h = db.highlightDao().getHighlightsForNovelOnce(E).single()
+        assertEquals("$M:x", h.chapterId)
+        assertNotNull(db.chapterDao().getChapterById("$M:x")) // still openable
+        assertEquals(E, db.chapterDao().getChapterById("$M:x")!!.novelId)
+    }
+
+    @Test
+    fun removeMember_keepsARowThatAHighlightStillPointsAt() = runBlocking {
+        seed(E, 1..3)
+        merge.mergeInto(E, novel(M, 1..5))
+        highlight(E, cid(M, 5), 5) // only M has chapter 5
+        merge.removeMember(E, M)
+        val h = db.highlightDao().getHighlightsForNovelOnce(E).single()
+        assertNotNull(db.chapterDao().getChapterById(h.chapterId))
+        assertNull(db.chapterDao().getChapterById(cid(M, 4))) // nothing pointed at this one
+    }
+
+    @Test
+    fun priorityChange_keepsAnUnnumberedRowWithMarksInPlace() = runBlocking {
+        seed(E, 1..5)
+        db.chapterDao().insertChapter(ChapterEntity(id = "$E:x", novelId = E, number = 3, title = "Interlude", url = "ux"))
+        db.chapterDao().getChaptersForNovelOnce(E).sortedBy { it.number }.forEachIndexed { i, c -> db.mergeDao().setNumber(E, c.id, i + 1) }
+        bookmark(E, "$E:x", 3)
+        db.readingProgressDao().saveProgress(ReadingProgressEntity(E, "$E:x", 3, 0, 1, lastReadAt = 1))
+        merge.mergeInto(E, novel(M, 1..5))
+        val numberBefore = rows(E).first { it.id == "$E:x" }.number
+        merge.setPriority(E, listOf(M, E), applyToExisting = true)
+        val row = rows(E).first { it.id == "$E:x" }
+        assertEquals(numberBefore, row.number)
+        assertTrue(row.number <= 6) // not past the end
+        assertEquals("$E:x", db.readingProgressDao().getProgress(E)!!.currentChapterId)
+    }
+
+    @Test
+    fun numberChanges_resetTheCodex_andNotifyTheWidgetHook() = runBlocking {
+        val notified = mutableListOf<String>()
+        val r2 = NovelRepository(db, onProgressSaved = { notified += it })
+        val m2 = MergeRepository(db, r2) { now }
+        seed(E, 1..3)
+        db.codexDao().upsertNames(listOf(com.abhinavxt.novelforge.data.database.CodexNameEntity(novelId = E, name = "Zed", occurrences = 3, chapterCount = 1, firstChapterNumber = 1)))
+        db.codexDao().saveScanInfo(com.abhinavxt.novelforge.data.database.CodexScanInfoEntity(E, 3, 3, 1L))
+        m2.mergeInto(E, novel(M, 0..2)) // chapter 0 goes in front: everything renumbers
+        assertTrue(db.codexDao().getNamesOnce(E).isEmpty())
+        assertNull(db.codexDao().getScanInfo(E))
+        assertTrue(E in notified)
+    }
+
+    @Test
+    fun mutatingDaoCallsAreScopedToTheEntry_andPublicRekeyChecksOwnership() = runBlocking {
+        seed(E, 1..3); seed("zz_5", 1..3)
+        db.mergeDao().setNumber(E, "zz_5:c1", 42)
+        assertEquals(1, db.chapterDao().getChapterById("zz_5:c1")!!.number)
+        db.mergeDao().upsertMember(MergeMemberEntity(M, E, 1, "t", addedAt = 1))
+        refused { merge.rekey(E, "zz_5:c1", M, cid(M, 1)) }
+        Unit
     }
 
     @Test

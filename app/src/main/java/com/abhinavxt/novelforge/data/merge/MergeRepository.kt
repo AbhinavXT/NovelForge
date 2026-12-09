@@ -1,7 +1,6 @@
 package com.abhinavxt.novelforge.data.merge
 
 import androidx.room.withTransaction
-import com.abhinavxt.novelforge.data.CustomCovers
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.UserFacingException
 import com.abhinavxt.novelforge.data.database.AppDatabase
@@ -33,6 +32,8 @@ data class MergeOutcome(
     val downloadsKept: Int,
     /** Downloaded chapters of the absorbed book dropped because the entry already had that chapter downloaded. */
     val downloadsDiscarded: Int,
+    /** False for a preview: nothing was changed because [downloadsDiscarded] needs `confirmDiscardDownloads`. */
+    val applied: Boolean = true,
 )
 
 data class RefreshOutcome(
@@ -89,9 +90,11 @@ class MergeRepository(
      * Adds [target] (its details and chapter list, fetched by the caller) as a member of [entryId]. When [target] is
      * itself a library book it is absorbed like a source move (D8): progress if more recent, bookmarks,
      * highlights, stats, categories, text replacements and downloads join the entry and its row is removed (sync
-     * then removes it on other devices, as for a move).
+     * then removes it on other devices, as for a move). If absorbing would discard downloaded text (the entry already
+     * has that chapter downloaded) nothing is changed and a preview outcome (`applied = false`, with the count) is
+     * returned unless [confirmDiscardDownloads] is true.
      */
-    suspend fun mergeInto(entryId: String, target: Novel): MergeOutcome {
+    suspend fun mergeInto(entryId: String, target: Novel, confirmDiscardDownloads: Boolean = false): MergeOutcome {
         var absorbedEntity: NovelEntity? = null
         val outcome = database.withTransaction {
             val entry = novelDao.getNovelById(entryId) ?: refuse("The book is no longer in your library.")
@@ -112,6 +115,28 @@ class MergeRepository(
             }
             val now = clock()
 
+            // Library book: which of its downloaded chapters the entry cannot take (it has that chapter downloaded).
+            val absorbedKeys = HashMap<String, KeyRef>()
+            val absorbedRows = if (absorbed != null) mergeDao.getEntryRows(target.id) else emptyList()
+            val move = ArrayList<EntryChapterRow>()
+            val discard = ArrayList<EntryChapterRow>()
+            if (absorbed != null) {
+                absorbedKeys += anchoredRefs(absorbedRows.map { it.id to MergeBuilder.chapterKey(it.chapterNumber, it.title) })
+                anchoredRefs(target.chapters.map { it.id to MergeBuilder.chapterKey(it.chapterNumber, it.title) })
+                    .forEach { (k, v) -> absorbedKeys.putIfAbsent(k, v) }
+                val entryDownloadedKeys = mergeDao.getEntryRows(entryId).filter { it.isDownloaded }
+                    .mapNotNull { MergeBuilder.chapterKey(it.chapterNumber, it.title) }.toSet()
+                for (r in absorbedRows.filter { it.isDownloaded }) {
+                    val k = MergeBuilder.chapterKey(r.chapterNumber, r.title)
+                    if (k != null && k in entryDownloadedKeys) discard += r else move += r
+                }
+                if (discard.isNotEmpty() && !confirmDiscardDownloads) {
+                    return@withTransaction MergeOutcome(
+                        MergeReport(0, emptyMap(), emptyMap(), 0), chapterDao.getChapterCount(entryId), true, move.size, discard.size, applied = false,
+                    )
+                }
+            }
+
             // The entry's own listing becomes member 0 the first time.
             if (mergeDao.getMembers(entryId).isEmpty()) {
                 val rows = mergeDao.getEntryRows(entryId)
@@ -126,38 +151,39 @@ class MergeRepository(
             mergeDao.upsertChapters(listingOf(target))
 
             // Library book: its downloaded text joins the entry before the list is built, so the builder keeps it.
-            var kept = 0
-            var discarded = 0
-            val absorbedKeys = HashMap<String, Double?>()
-            var absorbedRows = emptyList<EntryChapterRow>()
             if (absorbed != null) {
-                absorbedRows = mergeDao.getEntryRows(target.id)
-                absorbedRows.forEach { absorbedKeys[it.id] = MergeBuilder.chapterKey(it.chapterNumber, it.title) }
-                target.chapters.forEach { absorbedKeys.putIfAbsent(it.id, MergeBuilder.chapterKey(it.chapterNumber, it.title)) }
-                val entryDownloadedKeys = mergeDao.getEntryRows(entryId).filter { it.isDownloaded }
-                    .mapNotNull { MergeBuilder.chapterKey(it.chapterNumber, it.title) }.toSet()
-                val move = ArrayList<EntryChapterRow>()
-                for (r in absorbedRows.filter { it.isDownloaded }) {
-                    val k = absorbedKeys[r.id]
-                    if (k != null && k in entryDownloadedKeys) discarded++ else move += r
-                }
+                val moved = move.map { it.id }.toSet()
                 for (r in move) {
                     // MAX_VALUE sorts after the entry's own rows until the build numbers it.
-                    mergeDao.moveChapterRow(r.id, entryId, target.id, Int.MAX_VALUE)
-                    if (absorbedKeys[r.id] != null) mergeDao.setPinned(target.id, r.id, true)
-                    kept++
+                    mergeDao.moveChapterRow(r.id, target.id, entryId, target.id, Int.MAX_VALUE)
+                    if (absorbedKeys[r.id]?.exact == true) mergeDao.setPinned(target.id, r.id, true)
                 }
                 moveChildren(move.map { it.id }, entryId)
-                // The absorbed book's other rows have no text worth keeping (or the entry has its own copy) and hold ids
-                // the build must be free to insert for the entry; marks pointing at them are remapped below.
-                val moved = move.map { it.id }.toSet()
-                absorbedRows.filter { it.id !in moved }.forEach { mergeDao.deleteChapterRow(it.id) }
+                // Text the entry already has a copy of is dropped (confirmed above); its row then follows the same
+                // rule as the other rows. A row something of the user's points at (highlight, bookmark, position) is
+                // kept in the entry as a stray row until its marks are remapped; the rest hold ids the build must be
+                // free to insert for the entry.
+                for (r in discard) { mergeDao.clearChapterText(target.id, r.id); mergeDao.deleteOriginal(r.id) }
+                val rest = absorbedRows.filter { it.id !in moved }
+                val protectedIds = rest.map { it.id }.chunked(500).flatMap { mergeDao.protectedAmong(it) }.toSet()
+                for (r in rest) {
+                    if (r.id in protectedIds) {
+                        // Its marks stay with the absorbed book until they are remapped (or re-homed) below.
+                        mergeDao.moveChapterRow(r.id, target.id, entryId, target.id, Int.MAX_VALUE)
+                    } else mergeDao.deleteChapterRow(target.id, r.id)
+                }
             }
 
-            val built = applyBuild(entryId)
+            // An absorbed book's unnumbered chapters stay hidden like any lower-priority one; their marks are anchored below.
+            val built = applyBuild(entryId, noKeep = absorbedRows.map { it.id }.toSet())
 
             if (absorbed != null) {
-                absorbBookData(entryId, entry, absorbed, absorbedRows, absorbedKeys)
+                absorbBookData(entryId, entry, absorbed, absorbedRows, absorbedKeys, built.built.rows.map { it.chapterId }.toSet())
+                // Marks are on their final rows now; strays nobody points at any more can go.
+                sweepStray(entryId, built.built.rows.map { it.chapterId }.toSet(), emptySet(), built.built.rows.size)
+                // Glossary: the entry's own terms win; the absorbed book's other terms join (removal deletes its rows).
+                val tr = database.translationDao()
+                tr.addTerms(tr.getGlossary(absorbed.id).map { it.copy(id = 0, novelId = entryId) })
                 codexDao.clearNames(target.id)
                 codexDao.clearScanInfo(target.id)
                 repository.removeRowsFromLibrary(target.id)
@@ -166,12 +192,13 @@ class MergeRepository(
             val total = chapterDao.getChapterCount(entryId)
             // The merge itself must not be announced as new chapters.
             mergeDao.setCounts(entryId, total, total)
-            codexDao.clearScanInfo(entryId)
-            MergeOutcome(built.built.report, total, absorbed != null, kept, discarded)
+            repository.clearCodex(entryId)
+            MergeOutcome(built.built.report, total, absorbed != null, move.size, discard.size)
         }
-        absorbedEntity?.let {
-            repository.cleanupAfterRemoval(it.id)
-            CustomCovers.deleteOwned(it.customCover)
+        if (outcome.applied) {
+            // The absorbed book's custom cover file is left alone, as a source move leaves it.
+            absorbedEntity?.let { repository.cleanupAfterRemoval(it.id) }
+            repository.notifyProgressChanged(entryId)
         }
         return outcome
     }
@@ -183,12 +210,18 @@ class MergeRepository(
         MergeChapterEntity(n.id, c.id, i, c.number, c.chapterNumber, c.title, c.url)
     }
 
-    /** Progress (if more recent), marks, stats, categories, replacements and status of an absorbed book. */
+    /**
+     * Progress, marks, stats, categories, replacements and status of an absorbed book. A chapter without a number is
+     * anchored to the nearest previous numbered chapter of its own list (the first numbered one when none precedes it),
+     * so nothing falls back to the top of the entry. The entry's position is never moved backwards: the later of the
+     * two positions is kept.
+     */
     private suspend fun absorbBookData(
         entryId: String, entry: NovelEntity, absorbed: NovelEntity, absorbedRows: List<EntryChapterRow>,
-        keyById: Map<String, Double?>,
+        keyById: Map<String, KeyRef>, listIds: Set<String>,
     ) {
-        val rows = mergeDao.getEntryRows(entryId)
+        // Only rows of the merged list are targets; strays kept for their marks are not.
+        val rows = mergeDao.getEntryRows(entryId).filter { it.id in listIds }
         val index = SlotIndex(rows)
         val rowIds = rows.map { it.id }.toSet()
         val keyByNumber = absorbedRows.associate { it.number to keyById[it.id] }
@@ -196,17 +229,26 @@ class MergeRepository(
             bookmarkDao.getBookmarksForNovelOnce(absorbed.id), highlightDao.getHighlightsForNovelOnce(absorbed.id),
             entryId, rowIds, { id -> keyById[id] }, index,
         )
+        // Stats follow their chapter to the slot with the same number, so they don't pin a stray row.
+        for (r in absorbedRows) {
+            if (r.id in rowIds) continue
+            index.slotFor(keyById[r.id]?.key)?.let { mergeDao.repointStats(r.id, it.row.id) }
+        }
         val pm = progressDao.getProgress(absorbed.id)
         val pe = progressDao.getProgress(entryId)
-        if (pm != null && (pe == null || pm.lastReadAt > pe.lastReadAt)) {
+        if (pm != null) {
             val row = rows.firstOrNull { it.id == pm.currentChapterId }
-            val key = keyById[pm.currentChapterId] ?: keyByNumber[pm.currentChapterNumber]
-            val slot = row?.let { Slot(it, true) } ?: index.slotFor(key)
+            val ref = keyById[pm.currentChapterId] ?: keyByNumber[pm.currentChapterNumber]
+            val slot = row?.let { Slot(it, true) } ?: index.slotFor(ref?.key)
             if (slot != null) {
-                progressDao.saveProgress(pm.copy(
-                    novelId = entryId, currentChapterId = slot.row.id, currentChapterNumber = slot.row.number,
-                    paragraphIndex = if (slot.exact) pm.paragraphIndex else 0,
-                ))
+                val better = pe == null || slot.row.number > pe.currentChapterNumber ||
+                    (slot.row.number == pe.currentChapterNumber && pm.lastReadAt > pe.lastReadAt)
+                if (better) {
+                    progressDao.saveProgress(pm.copy(
+                        novelId = entryId, currentChapterId = slot.row.id, currentChapterNumber = slot.row.number,
+                        paragraphIndex = if (slot.exact && (row != null || ref?.exact != false)) pm.paragraphIndex else 0,
+                    ))
+                }
             }
         }
         progressDao.deleteProgress(absorbed.id)
@@ -241,12 +283,12 @@ class MergeRepository(
                 }
             }.awaitAll()
         }
-        return applyFetched(entryId, fetched.toMap())
+        return applyFetched(entryId, fetched.toMap()).also { if (it.merged) repository.notifyProgressChanged(entryId) }
     }
 
     /** One member's fresh listing, e.g. from a detail screen that just loaded it. Routes a single-source write into the merge. */
     suspend fun applyMemberListing(entryId: String, novel: Novel): RefreshOutcome =
-        applyFetched(entryId, mapOf(novel.id to Result.success(novel)))
+        applyFetched(entryId, mapOf(novel.id to Result.success(novel))).also { if (it.merged) repository.notifyProgressChanged(entryId) }
 
     private suspend fun applyFetched(entryId: String, fetched: Map<String, Result<Novel?>>): RefreshOutcome =
         database.withTransaction {
@@ -307,6 +349,7 @@ class MergeRepository(
             val pinnedIds = members.flatMap { mergeDao.getChapters(it.memberId) }.filter { it.pinned }.map { it.chapterId }.toSet()
             applyBuild(entryId, repick = { r -> applyToExisting && !r.isDownloaded && r.chapterId !in pinnedIds })
         }
+        repository.notifyProgressChanged(entryId)
     }
 
     /**
@@ -328,7 +371,7 @@ class MergeRepository(
             val downloaded = foreign.filter { it.isDownloaded }
             if (downloaded.isNotEmpty()) {
                 if (!deleteDownload) refuse("This chapter is downloaded from another source. Delete that download first.")
-                downloaded.forEach { mergeDao.clearChapterText(it.id); mergeDao.deleteOriginal(it.id) }
+                downloaded.forEach { mergeDao.clearChapterText(entryId, it.id); mergeDao.deleteOriginal(it.id) }
             }
             for (m in mergeDao.getMembers(entryId)) {
                 for (c in mergeDao.getChapters(m.memberId)) {
@@ -339,6 +382,7 @@ class MergeRepository(
             val foreignIds = foreign.map { it.id }.toSet()
             applyBuild(entryId, repick = { it.chapterId in foreignIds })
         }
+        repository.notifyProgressChanged(entryId)
     }
 
     /** Clears a pin. The slot keeps its current member (slots are sticky); only future re-picks change. */
@@ -379,7 +423,7 @@ class MergeRepository(
         val rows = mergeDao.getEntryRows(entryId)
         val served = rows.filter { it.originNovelId == memberId }
         val servedIds = served.map { it.id }.toSet()
-        val servedKey = served.associate { it.id to MergeBuilder.chapterKey(it.chapterNumber, it.title) }
+        val keyRefs = anchoredRefs(rows.map { it.id to MergeBuilder.chapterKey(it.chapterNumber, it.title) })
         val downloadedCount = served.count { it.isDownloaded }
         if (!asBook && downloadedCount > 0 && !confirmDeleteDownloads) {
             refuse("$downloadedCount downloaded chapters from this source would be deleted.")
@@ -400,7 +444,7 @@ class MergeRepository(
             ))
             var extra = (listing.maxOfOrNull { it.number } ?: 0)
             for (r in served) {
-                mergeDao.moveChapterRow(r.id, memberId, null, ownNumber[r.id] ?: ++extra)
+                mergeDao.moveChapterRow(r.id, entryId, memberId, null, ownNumber[r.id] ?: ++extra)
             }
             moveChildren(served.map { it.id }, memberId)
             chapterDao.insertChaptersIfAbsent(listing.map {
@@ -420,14 +464,14 @@ class MergeRepository(
 
         mergeDao.deleteChapters(memberId)
         mergeDao.deleteMember(memberId)
-        applyBuild(entryId, exclude = if (asBook) emptySet() else servedIds)
+        val built = applyBuild(entryId, exclude = if (asBook) emptySet() else servedIds).built
 
         // The entry's position or marks that sat on a row that left: same chapter number from another source, else nearest.
         val finalRows = mergeDao.getEntryRows(entryId).filter { it.id !in servedIds || asBook }
         val index = SlotIndex(finalRows)
         if (positionMoves) {
             // The copy given to the split-off book was saved under its own id; the entry's row is still the original.
-            val slot = index.slotFor(servedKey[progress!!.currentChapterId])
+            val slot = index.slotFor(keyRefs[progress!!.currentChapterId]?.key)
             if (slot != null) {
                 progressDao.saveProgress(progress.copy(
                     currentChapterId = slot.row.id, currentChapterNumber = slot.row.number, paragraphIndex = 0))
@@ -436,12 +480,15 @@ class MergeRepository(
         if (!asBook) {
             val sb = bookmarkDao.getBookmarksForNovelOnce(entryId).filter { it.chapterId in servedIds }
             val sh = highlightDao.getHighlightsForNovelOnce(entryId).filter { it.chapterId in servedIds }
-            remapMarks(sb, sh, entryId, finalRows.map { it.id }.toSet(), { servedKey[it] }, index)
+            remapMarks(sb, sh, entryId, finalRows.map { it.id }.toSet(), { keyRefs[it] }, index)
+            // The member is gone: its rows go with it, unless a highlight or bookmark still points at one (a
+            // highlight whose offsets fit no other chapter). Those stay, without their text, listed after the others.
             for (r in served) {
+                mergeDao.clearChapterText(entryId, r.id)
                 mergeDao.deleteQueueRow(r.id)
                 mergeDao.deleteOriginal(r.id)
-                mergeDao.deleteChapterRow(r.id)
             }
+            sweepStray(entryId, built.rows.map { it.chapterId }.toSet(), emptySet(), built.rows.size)
         }
 
         var ordinary = false
@@ -453,8 +500,11 @@ class MergeRepository(
         }
         val total = chapterDao.getChapterCount(entryId)
         mergeDao.setCounts(entryId, total, minOf(total, entry.previousTotalChapters))
-        codexDao.clearScanInfo(entryId)
+        repository.clearCodex(entryId)
         SplitOutcome(memberId, served.size, total, ordinary)
+    }.also {
+        repository.notifyProgressChanged(entryId)
+        if (asBook) repository.notifyProgressChanged(memberId)
     }
 
     // ============ Shared: build, apply, rekey, renumber ============
@@ -482,11 +532,19 @@ class MergeRepository(
         entryId: String,
         repick: (ExistingRow) -> Boolean = { false },
         exclude: Set<String> = emptySet(),
+        noKeep: Set<String> = emptySet(),
     ): BuildResult {
         val members = loadMembers(entryId)
         val rowsNow = mergeDao.getEntryRows(entryId).filter { it.id !in exclude }
-        val all = rowsNow.map { ExistingRow(it.id, it.originNovelId ?: entryId, it.number, it.isDownloaded, it.title, it.chapterNumber) }
-        val repicked = all.filter(repick)
+        val protectedNow = rowsNow.map { it.id }.chunked(500).flatMap { mergeDao.protectedAmong(it) }.toSet()
+        val all = rowsNow.map {
+            ExistingRow(it.id, it.originNovelId ?: entryId, it.number, it.isDownloaded, it.title, it.chapterNumber, keep = it.id in protectedNow && it.id !in noKeep)
+        }
+        // Only a numbered row whose number some member still lists can be re-picked; any other stays where it is.
+        val listedKeys = members.flatMap { m -> m.chapters.mapNotNull { MergeBuilder.chapterKey(it.chapterNumber, it.title) } }.toSet()
+        val repicked = all.filter { r ->
+            repick(r) && MergeBuilder.chapterKey(r.chapterNumber, r.title)?.let { it in listedKeys } == true
+        }
         val repickedIds = repicked.map { it.chapterId }.toSet()
         val built = when (val result = MergeBuilder.build(members, all.filter { it.chapterId !in repickedIds })) {
             is MergeResult.Refused -> throw MergeRefusedException(
@@ -528,21 +586,12 @@ class MergeRepository(
             val old = before[r.chapterId]
             // Listing fields of rows that are already there follow the source; text and download state are not touched.
             if (mc != null && old != null) chapterDao.updateChapterListing(r.chapterId, r.number, mc.title, mc.url, mc.numberDecimal, null)
-            else mergeDao.setNumber(r.chapterId, r.number)
+            else mergeDao.setNumber(entryId, r.chapterId, r.number)
             if (old == null || old.number != r.number) changed = true
         }
 
         // Rows that fell out of the list: deleted only when nothing of the user's depends on them.
-        val stray = mergeDao.getEntryRows(entryId).filter { it.id !in outIds && it.id !in exclude }
-        if (stray.isNotEmpty()) {
-            val protectedIds = stray.map { it.id }.chunked(500).flatMap { mergeDao.protectedAmong(it) }.toSet()
-            var next = built.rows.size
-            for (s in stray) {
-                if (s.id in protectedIds) mergeDao.setNumber(s.id, ++next)
-                else { mergeDao.deleteQueueRow(s.id); mergeDao.deleteOriginal(s.id); mergeDao.deleteChapterRow(s.id) }
-            }
-            changed = true
-        }
+        if (sweepStray(entryId, outIds, exclude, built.rows.size)) changed = true
 
         if (changed) {
             // Numbers stored beside chapter ids follow the chapter rows (design 4.4). Recap and vocabulary keep the
@@ -551,12 +600,30 @@ class MergeRepository(
             mergeDao.syncHighlightNumbers(entryId)
             mergeDao.syncQueueNumbers(entryId)
             progressDao.resyncChapterNumber(entryId)
-            codexDao.clearScanInfo(entryId)
+            // Same full reset the codex rescan uses, so the next scan neither double counts nor leaks spoilers.
+            repository.clearCodex(entryId)
         }
         val total = chapterDao.getChapterCount(entryId)
         novelDao.getNovelById(entryId)?.let { mergeDao.setCounts(entryId, total, it.previousTotalChapters) }
         val inserted = built.rows.count { it.chapterId !in before && rekeys.none { k -> k.newChapterId == it.chapterId } }
         return BuildResult(built, inserted)
+    }
+
+    /**
+     * Rows of [entryId] that are not in [outIds]: deleted unless text or something of the user's (bookmark, highlight,
+     * stat, position) depends on them, in which case they are kept and numbered after the list, in their old order.
+     * Returns whether any row was touched.
+     */
+    private suspend fun sweepStray(entryId: String, outIds: Set<String>, exclude: Set<String>, listSize: Int): Boolean {
+        val stray = mergeDao.getEntryRows(entryId).filter { it.id !in outIds && it.id !in exclude }
+        if (stray.isEmpty()) return false
+        val protectedIds = stray.map { it.id }.chunked(500).flatMap { mergeDao.protectedAmong(it) }.toSet()
+        var next = listSize
+        for (s in stray) {
+            if (s.id in protectedIds) mergeDao.setNumber(entryId, s.id, ++next)
+            else { mergeDao.deleteQueueRow(s.id); mergeDao.deleteOriginal(s.id); mergeDao.deleteChapterRow(entryId, s.id) }
+        }
+        return true
     }
 
     /**
@@ -579,9 +646,9 @@ class MergeRepository(
         mergeDao.repointOriginals(old, new)
         mergeDao.repointPages(old, new)
         if (chapterDao.isDownloaded(new) != null) {
-            mergeDao.deleteChapterRow(old)
+            mergeDao.deleteChapterRow(entryId, old)
         } else {
-            mergeDao.renameChapter(old, new, mc.url, mc.title, mc.numberDecimal, rk.newMemberId.takeIf { it != entryId })
+            mergeDao.renameChapter(entryId, old, new, mc.url, mc.title, mc.numberDecimal, rk.newMemberId.takeIf { it != entryId })
         }
     }
 
@@ -591,14 +658,32 @@ class MergeRepository(
      */
     suspend fun rekey(entryId: String, oldChapterId: String, newMemberId: String, newChapterId: String) {
         database.withTransaction {
+            if (chapterDao.getChapterById(oldChapterId)?.novelId != entryId) refuse("That chapter isn't part of this book.")
+            if (mergeDao.getMember(newMemberId)?.entryId != entryId) refuse("That source isn't part of this book.")
             val listing = mergeDao.getChapters(newMemberId).associateBy { newMemberId to it.chapterId }
             rekeyChapter(entryId, Rekey(oldChapterId, newChapterId, newMemberId), listing)
             mergeDao.syncBookmarkNumbers(entryId)
             mergeDao.syncHighlightNumbers(entryId)
         }
+        repository.notifyProgressChanged(entryId)
     }
 
     // ============ Marks ============
+
+    /** A chapter's number key; [exact] is false when it was borrowed from a neighbour (the chapter has no number). */
+    private class KeyRef(val key: Double?, val exact: Boolean)
+
+    /** Keys in list order; an unnumbered item takes the previous numbered key, else the first numbered one. */
+    private fun anchoredRefs(items: List<Pair<String, Double?>>): Map<String, KeyRef> {
+        val out = LinkedHashMap<String, KeyRef>()
+        val first = items.firstNotNullOfOrNull { it.second }
+        var last: Double? = null
+        for ((id, k) in items) {
+            if (k != null) last = k
+            out[id] = KeyRef(k ?: last ?: first, k != null)
+        }
+        return out
+    }
 
     private class Slot(val row: EntryChapterRow, val exact: Boolean)
 
@@ -624,11 +709,12 @@ class MergeRepository(
      */
     private suspend fun remapMarks(
         bookmarks: List<BookmarkEntity>, highlights: List<HighlightEntity>, entryId: String, rowIds: Set<String>,
-        keyOf: (chapterId: String) -> Double?, index: SlotIndex,
+        keyOf: (chapterId: String) -> KeyRef?, index: SlotIndex,
     ) {
         for (b in bookmarks) {
             if (b.chapterId in rowIds) { bookmarkDao.insertBookmarkReplace(b.copy(novelId = entryId)); continue }
-            val slot = index.slotFor(keyOf(b.chapterId))
+            val ref = keyOf(b.chapterId)
+            val slot = index.slotFor(ref?.key)?.let { Slot(it.row, it.exact && ref?.exact != false) }
             bookmarkDao.insertBookmarkReplace(
                 if (slot == null) b.copy(novelId = entryId)
                 else b.copy(
@@ -640,7 +726,8 @@ class MergeRepository(
         }
         for (h in highlights) {
             if (h.chapterId in rowIds) { highlightDao.insertHighlightReplace(h.copy(novelId = entryId)); continue }
-            val slot = index.slotFor(keyOf(h.chapterId))?.takeIf { it.exact }
+            val ref = keyOf(h.chapterId)
+            val slot = index.slotFor(ref?.key)?.takeIf { it.exact && ref?.exact != false }
             highlightDao.insertHighlightReplace(
                 if (slot == null) h.copy(novelId = entryId)
                 else h.copy(novelId = entryId, chapterId = slot.row.id, chapterNumber = slot.row.number, chapterTitle = slot.row.title)
