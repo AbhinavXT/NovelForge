@@ -21,7 +21,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +47,21 @@ fun AutoBackupSection() {
     var interval by remember { mutableIntStateOf(AutoBackupWorker.getIntervalHours(context)) }
     var keep by remember { mutableIntStateOf(AutoBackupWorker.getKeepCount(context)) }
     var lastError by remember { mutableStateOf(AutoBackupWorker.getLastError(context)) }
+    var last by remember { mutableLongStateOf(AutoBackupWorker.getLastBackupTime(context)) }
+
+    // The worker writes these from the background; follow them so the status updates while the screen is open.
+    DisposableEffect(context) {
+        val prefs = context.getSharedPreferences(AutoBackupWorker.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            last = AutoBackupWorker.getLastBackupTime(context)
+            lastError = AutoBackupWorker.getLastError(context)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        // Catch a write that landed between composition and registration.
+        last = AutoBackupWorker.getLastBackupTime(context)
+        lastError = AutoBackupWorker.getLastError(context)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -75,7 +92,6 @@ fun AutoBackupSection() {
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Medium
                     )
-                    val last = AutoBackupWorker.getLastBackupTime(context)
                     Text(
                         text = when {
                             folder == null -> "Choose a folder to enable"
