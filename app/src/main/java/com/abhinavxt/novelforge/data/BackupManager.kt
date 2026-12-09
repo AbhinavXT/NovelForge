@@ -581,15 +581,34 @@ class BackupManager(
             val ownByNumber = backup.chapters.filter { it.originNovelId == null }.associateBy { it.novelId to it.number }
             val foreignTarget = HashMap<String, ChapterBackup?>()
             var marksDropped = 0
+            var foreignDownloadsSkipped = 0
 
             // Restore chapters
             for (chapterBackup in backup.chapters) {
                 val entry = chapterBackup.novelId
                 if (entry !in validMerges) {
-                    // Entry keeps the merge it has here: its rows stay as they are.
-                    if (entry in keepLocalMerge) continue
+                    val own = chapterBackup.originNovelId == null || chapterBackup.originNovelId == entry
+                    if (entry in keepLocalMerge) {
+                        // Entry keeps the merge it has here: its rows stay as they are; only own-source rows that
+                        // are missing here (with their text) are added.
+                        if (!own) continue
+                        val added = repository.restoreMissingChapterForBackup(ChapterEntity(
+                            id = chapterBackup.id, novelId = entry, number = chapterBackup.number,
+                            title = chapterBackup.title, url = chapterBackup.url,
+                            isDownloaded = if (includeDownloads) chapterBackup.isDownloaded else false,
+                            content = if (includeDownloads) chapterBackup.content else null,
+                            downloadedAt = if (includeDownloads) chapterBackup.downloadedAt else null,
+                            chapterNumber = chapterBackup.chapterNumber, uploadDate = chapterBackup.uploadDate
+                        ))
+                        if (added) {
+                            chaptersRestored++
+                            if (chapterBackup.isDownloaded && includeDownloads) downloadedRestored++
+                        }
+                        continue
+                    }
                     if (chapterBackup.originNovelId != null) {
                         foreignTarget[chapterBackup.id] = ownByNumber[entry to chapterBackup.number]
+                        if (chapterBackup.isDownloaded && includeDownloads) foreignDownloadsSkipped++
                         continue
                     }
                 }
@@ -795,6 +814,7 @@ class BackupManager(
                         (if (bookmarksRestored > 0) ", $bookmarksRestored bookmarks" else "") +
                         (if (pronunciationsRestored > 0) ", $pronunciationsRestored pronunciations" else "") +
                         (if (statsRestored > 0) ", $statsRestored reading sessions" else "") +
+                        (if (foreignDownloadsSkipped > 0) "\n$foreignDownloadsSkipped downloaded chapters from other sources not restored" else "") +
                         (if (marksDropped > 0) "\n$marksDropped bookmarks or reading positions pointed at chapters of another source and were skipped" else "")
             )
         } catch (e: com.google.gson.JsonSyntaxException) {

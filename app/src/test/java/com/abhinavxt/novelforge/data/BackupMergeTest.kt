@@ -182,4 +182,52 @@ class BackupMergeTest {
         assertEquals(before, snapshot())
         assertTrue(merge.isMerged(E))
     }
+
+    @Test
+    fun skippedForeignDownloadsAreCountedInTheSummary() = runBlocking {
+        seedMerge()
+        db.chapterDao().markChapterDownloaded(cid(M, 4), "foreign text", 5L)
+        val f = file()
+        manager.createBackup(uri(f))
+        db.clearAllTables()
+        seed(M, 10..13) // the member is a library book here: merge not restorable
+        val result = manager.restoreBackup(uri(f)) as BackupResult.Success
+        assertTrue(result.message, result.message.contains("1 downloaded chapters from other sources not restored"))
+    }
+
+    @Test
+    fun aKeptLocalMergeStillGetsMissingOwnRowsWithTheirTextAndNeverOverwritesExistingOnes() = runBlocking {
+        seed(E, 1..3)
+        db.chapterDao().markChapterDownloaded(cid(E, 3), "backup text", 5L)
+        val f = file()
+        manager.createBackup(uri(f))
+        merge.mergeInto(E, Novel(M, "Other", "Au2", null, "d", "src", "Ongoing", chapters(M, 4..6)))
+        db.chapterDao().markChapterDownloaded(cid(E, 1), "local text", 6L)
+        db.mergeDao().deleteChapterRow(E, cid(E, 3)) // missing here, number 3 free
+        val before = snapshot()
+        assertTrue(manager.restoreBackup(uri(f)) is BackupResult.Success)
+        val back = db.chapterDao().getChapterById(cid(E, 3))!!
+        assertEquals("backup text", back.content)
+        assertEquals("local text", db.chapterDao().getChapterById(cid(E, 1))!!.content)
+        assertEquals(before.first, db.mergeDao().getMembers(E))
+        assertEquals(before.second, db.mergeDao().getChapters(E) + db.mergeDao().getChapters(M))
+        assertTrue(merge.isMerged(E))
+        assertEquals(1, db.mergeDao().getEntryRows(E).count { it.id == cid(E, 3) })
+    }
+
+    @Test
+    fun replacingAMergeNeverLeavesRowsPointingAtAMemberThatIsGone() = runBlocking {
+        seedMerge()
+        val f = file()
+        manager.createBackup(uri(f))
+        db.clearAllTables()
+        val Z = "zz_7"
+        seed(E, 1..3)
+        merge.mergeInto(E, Novel(Z, "Z", "Au", null, "d", "src", "Ongoing", chapters(Z, 2..7)))
+        assertTrue(db.mergeDao().getEntryRows(E).any { it.originNovelId == Z })
+        assertTrue(manager.restoreBackup(uri(f)) is BackupResult.Success)
+        val members = db.mergeDao().getMembers(E).map { it.memberId }.toSet()
+        assertEquals(setOf(E, M), members)
+        assertTrue(db.mergeDao().getEntryRows(E).all { it.originNovelId == null || it.originNovelId in members })
+    }
 }

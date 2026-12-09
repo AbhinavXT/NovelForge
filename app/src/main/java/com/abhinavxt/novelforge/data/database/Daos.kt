@@ -1497,6 +1497,9 @@ interface MergeDao {
     @Query("UPDATE chapters SET originNovelId = NULL WHERE novelId = :entryId")
     suspend fun clearOrigins(entryId: String)
 
+    @Query("UPDATE chapters SET originNovelId = NULL WHERE id = :id")
+    suspend fun clearOrigin(id: String)
+
     // Every table that stores a chapter id; the one place that list lives (design 4.4).
     @Query("UPDATE bookmarks SET chapterId = :newId, chapterUrl = :url, chapterTitle = :title WHERE chapterId = :old")
     suspend fun repointBookmarks(old: String, newId: String, url: String, title: String)

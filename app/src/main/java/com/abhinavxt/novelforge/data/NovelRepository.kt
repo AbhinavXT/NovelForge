@@ -1299,6 +1299,18 @@ class NovelRepository(
         }.keys
     }
 
+    /**
+     * Restores one own-source chapter of an entry that keeps its local merge: only when no row has this id and
+     * the entry's list has no row with this number yet (that slot is served by something else here). Never
+     * overwrites. Returns whether the row was added.
+     */
+    suspend fun restoreMissingChapterForBackup(chapter: ChapterEntity): Boolean {
+        if (database.chapterDao().getChapterById(chapter.id) != null) return false
+        if (database.mergeDao().getEntryRows(chapter.novelId).any { it.number == chapter.number }) return false
+        database.chapterDao().insertChaptersIfAbsent(listOf(chapter))
+        return true
+    }
+
     /** True when this device already merges [entryId]; a restore leaves such a merge alone unless it replaces it. */
     suspend fun hasLocalMerge(entryId: String): Boolean = database.mergeDao().getMembers(entryId).isNotEmpty()
 
@@ -1317,6 +1329,20 @@ class NovelRepository(
                 group.forEach { mergeDao.upsertMember(it) }
                 val ids = group.map { it.memberId }.toSet()
                 mergeDao.upsertChapters(chapters.filter { it.memberId in ids })
+                // Rows that still point at a member of the replaced merge that is no longer in it: a row with
+                // text or marks whose url is in the entry's own listing goes back to the entry's source; any
+                // other is removed (its url belongs to a source this entry no longer reads from).
+                val stale = mergeDao.getEntryRows(entryId).filter { it.originNovelId != null && it.originNovelId !in ids }
+                if (stale.isNotEmpty()) {
+                    val protectedIds = stale.map { it.id }.chunked(500).flatMap { mergeDao.protectedAmong(it) }.toSet()
+                    val ownUrls = mergeDao.getChapters(entryId).map { it.url }.toSet()
+                    for (r in stale) {
+                        if (r.id in protectedIds && r.url in ownUrls) mergeDao.clearOrigin(r.id)
+                        else {
+                            mergeDao.deleteQueueRow(r.id); mergeDao.deleteOriginal(r.id); mergeDao.deleteChapterRow(entryId, r.id)
+                        }
+                    }
+                }
             }
             entries.size
         }
