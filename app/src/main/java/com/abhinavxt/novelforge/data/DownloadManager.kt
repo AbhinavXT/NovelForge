@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -134,7 +135,7 @@ class DownloadQueue(
      * two lanes can never take the same row.
      */
     suspend fun claimNext(busySources: Set<String>): DownloadQueueEntity? {
-        val row = pickNext(queueDao.queuedInOrder(), busySources) ?: return null
+        val row = queueDao.nextQueuedExcluding(busySources.toList()) ?: return null
         queueDao.markDownloading(row.chapterId)
         return row
     }
@@ -327,7 +328,7 @@ class DownloadManager(
             .onEach { states ->
                 // A novel with nothing pending starts its next batch from zero.
                 val stale = completed.value.keys.filter { it !in states }
-                if (stale.isNotEmpty()) completed.value = completed.value - stale.toSet()
+                if (stale.isNotEmpty()) completed.update { it - stale.toSet() }
             }
             .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
@@ -352,6 +353,7 @@ class DownloadManager(
         if (added > 0 || pending > 0) {
             setPaused(false)
             schedule(ExistingWorkPolicy.KEEP)
+            signalWork()
         }
         return added
     }
@@ -386,15 +388,18 @@ class DownloadManager(
             queue.retryFailed()
             setPaused(false)
             schedule(ExistingWorkPolicy.KEEP)
+            signalWork()
         }
     }
 
-    /** Retries one failed chapter and wakes the queue. */
+    /** Re-queues one failed chapter. A paused queue stays paused; the row waits for the user to resume. */
     fun retryOne(chapterId: String) {
         scope.launch(Dispatchers.IO) {
             queue.retryOne(chapterId)
-            setPaused(false)
-            schedule(ExistingWorkPolicy.KEEP)
+            if (!isPaused) {
+                schedule(ExistingWorkPolicy.KEEP)
+                signalWork()
+            }
         }
     }
 
@@ -426,7 +431,17 @@ class DownloadManager(
 
     /** Called by the worker for each chapter it saves. */
     internal fun noteCompleted(novelId: String) {
-        completed.value = completed.value + (novelId to ((completed.value[novelId] ?: 0) + 1))
+        completed.update { it + (novelId to ((it[novelId] ?: 0) + 1)) }
+    }
+
+    private val _wake = MutableStateFlow(0)
+
+    /** Ticks whenever rows are added or a source is released, so idle download lanes wake without polling. */
+    val wake: StateFlow<Int> = _wake.asStateFlow()
+
+    /** Tells waiting download lanes to look for work again. */
+    fun signalWork() {
+        _wake.update { it + 1 }
     }
 
     fun setWifiOnly(enabled: Boolean) {

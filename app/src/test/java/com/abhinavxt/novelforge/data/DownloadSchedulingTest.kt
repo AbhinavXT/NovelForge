@@ -132,4 +132,16 @@ class DownloadSchedulingTest {
         queue.retryOne("a_1-2")
         assertEquals(listOf("a_1-2"), dao.queuedInOrder().map { it.chapterId })
     }
+
+    @Test
+    fun nextQueuedExcludingSkipsBusySourcesInQueueOrder() = runBlocking {
+        val dao = db.downloadQueueDao()
+        dao.insertAll(listOf(row("a_1", 1), row("a_2", 2), row("b_1", 3), row("c_1", 4)))
+        assertEquals("a_1-1", dao.nextQueuedExcluding(emptyList())!!.chapterId)
+        assertEquals("b_1-3", dao.nextQueuedExcluding(listOf("a"))!!.chapterId)
+        assertEquals("c_1-4", dao.nextQueuedExcluding(listOf("a", "b"))!!.chapterId)
+        assertNull(dao.nextQueuedExcluding(listOf("a", "b", "c")))
+        dao.markDownloading("c_1-4")
+        assertNull(dao.nextQueuedExcluding(listOf("a", "b")))
+    }
 }

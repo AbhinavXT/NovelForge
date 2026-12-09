@@ -1277,6 +1277,19 @@ interface DownloadQueueDao {
     @Query("SELECT * FROM download_queue WHERE status = 'QUEUED' ORDER BY addedAt, chapterNumber LIMIT 1")
     suspend fun nextQueued(): DownloadQueueEntity?
 
+    /**
+     * The first waiting row whose source (the id prefix before `_`) is not in [busy], or null.
+     * One indexed-order query, so lanes never load the whole queue to pick a row.
+     */
+    @Query(
+        """
+        SELECT * FROM download_queue
+        WHERE status = 'QUEUED' AND substr(novelId, 1, instr(novelId || '_', '_') - 1) NOT IN (:busy)
+        ORDER BY addedAt, chapterNumber LIMIT 1
+        """
+    )
+    suspend fun nextQueuedExcluding(busy: List<String>): DownloadQueueEntity?
+
     /** Every waiting row in the order the worker takes them. */
     @Query("SELECT * FROM download_queue WHERE status = 'QUEUED' ORDER BY addedAt, chapterNumber")
     suspend fun queuedInOrder(): List<DownloadQueueEntity>
