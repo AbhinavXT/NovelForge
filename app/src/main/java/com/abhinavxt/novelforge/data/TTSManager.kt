@@ -13,6 +13,7 @@ import com.abhinavxt.novelforge.data.tts.Speakers
 import com.abhinavxt.novelforge.data.tts.VoiceCast
 import com.abhinavxt.novelforge.data.tts.VoiceCasting
 import com.abhinavxt.novelforge.data.tts.SherpaOnnxEngine
+import com.abhinavxt.novelforge.data.tts.SpokenOffsetMap
 import com.abhinavxt.novelforge.data.tts.TTSEngine
 import com.abhinavxt.novelforge.data.tts.TTSModelManager
 import com.abhinavxt.novelforge.data.tts.VoiceInfo
@@ -69,7 +70,10 @@ data class TTSSettings(
      * routinely with the screen off -- that was the bug where playback died
      * and the reader vanished mid-chapter.
      */
-    val continueOnExit: Boolean = true
+    val continueOnExit: Boolean = true,
+
+    /** Mark the word being spoken, on top of the sentence highlight. Only engines with word timings (system TTS, Android 8+) can. */
+    val highlightWords: Boolean = true
 )
 
 private data class TextSegment(
@@ -78,7 +82,9 @@ private data class TextSegment(
     val sentenceIndexInParagraph: Int,
     val isParagraphEnd: Boolean = false,
     /** Who reads it: a speaker number, a Piper model or a system voice name (see CastKind); blank = the narrator. */
-    val voice: String = ""
+    val voice: String = "",
+    /** Where [text] starts in its paragraph (stored text), or -1 when it cannot be found. */
+    val offsetInParagraph: Int = -1
 )
 
 /**
@@ -200,6 +206,14 @@ class TTSManager(private val context: Context) {
 
     private val _currentSentenceInParagraph = MutableStateFlow(0)
     val currentSentenceInParagraph: StateFlow<Int> = _currentSentenceInParagraph.asStateFlow()
+
+    private val _currentWordRange = MutableStateFlow<IntRange?>(null)
+
+    /**
+     * The word being spoken, as a range in the current paragraph's stored text (the same offsets the
+     * sentence highlight uses), or null: between words, paused, off, or an engine with no word timings.
+     */
+    val currentWordRange: StateFlow<IntRange?> = _currentWordRange.asStateFlow()
 
     private val _availableVoices = MutableStateFlow<List<VoiceInfo>>(emptyList())
     val availableVoices: StateFlow<List<VoiceInfo>> = _availableVoices.asStateFlow()
@@ -509,6 +523,7 @@ class TTSManager(private val context: Context) {
         val engineId = prefs.getString("tts_engine", GoogleTTSEngine.ENGINE_ID)
             ?: GoogleTTSEngine.ENGINE_ID
         val continueOnExit = prefs.getBoolean("tts_continue_on_exit", true)
+        val highlightWords = prefs.getBoolean("tts_highlight_words", true)
 
         _settings.value = TTSSettings(
             speed = speed,
@@ -518,7 +533,8 @@ class TTSManager(private val context: Context) {
             paragraphPauseMs = paragraphPause,
             volume = volume,
             engineId = engineId,
-            continueOnExit = continueOnExit
+            continueOnExit = continueOnExit,
+            highlightWords = highlightWords
         )
     }
 
@@ -532,6 +548,7 @@ class TTSManager(private val context: Context) {
             .putFloat("tts_volume", _settings.value.volume)
             .putString("tts_engine", _settings.value.engineId)
             .putBoolean("tts_continue_on_exit", _settings.value.continueOnExit)
+            .putBoolean("tts_highlight_words", _settings.value.highlightWords)
             .apply()
     }
 
@@ -542,13 +559,21 @@ class TTSManager(private val context: Context) {
             text, cast?.characters?.keys?.toList().orEmpty(), voiced = cast?.enabled == true
         )
         val lastParagraph = pieces.lastOrNull()?.paragraph ?: 0
+        // The same paragraph split Dialogue makes; each piece is a trimmed slice of its paragraph, in order.
+        val paragraphs = text.split(Regex("\n\n+|\n")).map { it.trim() }.filter { it.isNotBlank() }
+        var cursorParagraph = -1
+        var cursor = 0
         return pieces.map {
+            if (it.paragraph != cursorParagraph) { cursorParagraph = it.paragraph; cursor = 0 }
+            val at = paragraphs.getOrNull(it.paragraph)?.indexOf(it.text, cursor) ?: -1
+            if (at >= 0) cursor = at + it.text.length
             TextSegment(
                 text = it.text,
                 paragraphIndex = it.paragraph,
                 sentenceIndexInParagraph = it.sentence,
                 isParagraphEnd = it.paragraphEnd && it.paragraph != lastParagraph,
-                voice = cast?.voiceFor(it) ?: ""
+                voice = cast?.voiceFor(it) ?: "",
+                offsetInParagraph = at
             )
         }
     }
@@ -728,6 +753,22 @@ class TTSManager(private val context: Context) {
             else -> Unit
         }
 
+        // Word highlight: only system TTS reports word ranges; map them from the spoken text back to the paragraph.
+        _currentWordRange.value = null
+        val wordMap = if (s.highlightWords && active is GoogleTTSEngine && segment.offsetInParagraph >= 0) {
+            SpokenOffsetMap.build(segment.text, textToSpeak)
+        } else null
+        val spokenIndex = currentIndex
+        active.setOnRangeListener(
+            if (wordMap == null) null
+            else { start, end ->
+                if (spokenIndex == currentIndex && _state.value == TTSState.PLAYING) {
+                    _currentWordRange.value = wordMap.toDisplay(start, end)
+                        ?.let { (it.first + segment.offsetInParagraph)..(it.last + segment.offsetInParagraph) }
+                }
+            }
+        )
+
         active.speak(
             text = textToSpeak,
             utteranceId = "sentence_$currentIndex",
@@ -792,6 +833,7 @@ class TTSManager(private val context: Context) {
     }
 
     private fun onUtteranceDone() {
+        _currentWordRange.value = null
         val currentSegment = segments.getOrNull(currentIndex)
         currentIndex++
         _currentSentenceIndex.value = currentIndex
@@ -951,6 +993,7 @@ class TTSManager(private val context: Context) {
         if (_state.value == TTSState.PLAYING) {
             cancelPendingPause()
             activeEngine.stop()
+            _currentWordRange.value = null
             _state.value = TTSState.PAUSED
         }
     }
@@ -976,6 +1019,7 @@ class TTSManager(private val context: Context) {
         pendingSpeak?.cancel()
         pendingSpeak = null
         activeEngine.stop()
+        _currentWordRange.value = null
         currentIndex = 0
         _currentSentenceIndex.value = 0
         _currentParagraphIndex.value = 0
@@ -1001,6 +1045,7 @@ class TTSManager(private val context: Context) {
         _sleepTimerMode.value = SleepTimerMode.NONE
         _sleepTimerRemainingMs.value = 0L
         activeEngine.stop()
+        _currentWordRange.value = null
         currentIndex = 0
         _currentSentenceIndex.value = 0
         _currentParagraphIndex.value = 0
@@ -1047,6 +1092,12 @@ class TTSManager(private val context: Context) {
     }
 
     // ── Settings setters ─────────────────────────────────────────
+
+    fun setHighlightWords(enabled: Boolean) {
+        _settings.value = _settings.value.copy(highlightWords = enabled)
+        if (!enabled) _currentWordRange.value = null
+        saveSettings()
+    }
 
     /**
      * Persisted immediately so the value survives even if the process is

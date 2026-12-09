@@ -861,6 +861,7 @@ In the TTS panel:
 - **Volume** - independent of system media volume
 - **Sentence pause** - extra silence between sentences (0–500 ms)
 - **Paragraph pause** - extra silence between paragraphs (0–2000 ms)
+- **Highlight words** - on by default; marks the word being spoken on top of the sentence highlight, in scroll and paged modes. Needs word timings, so it works with the system voice on Android 8+ (and follows text replacements and the pronunciation dictionary). Piper and Kokoro voices give no word timings and keep the whole-sentence highlight; the switch is greyed out for them
 - **Sleep timer** - end of chapter, 15/30/45/60 minutes
 
 The reader auto-scrolls to keep the currently-spoken paragraph in view, and highlights the current sentence in the accent color.

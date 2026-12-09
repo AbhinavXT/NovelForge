@@ -855,6 +855,8 @@ internal fun ReaderContent(
                     activeSearchParagraph = activeFindMatch?.paragraphIndex ?: -1,
                     activeSearchRange = activeFindMatch?.range,
                     searchJumpRequest = pagedFindRequest,
+                    ttsManager = ttsManager,
+                    ttsParagraph = if (ttsState == TTSState.PLAYING) currentTTSParagraph else -1,
                     onParagraphIndexChanged = { index ->
                         pagedParagraph = index
                         onSaveParagraphIndex(index)
@@ -1389,6 +1391,8 @@ private fun BookmarkableParagraph(
                     val ttsSentence = if (isCurrentTTSParagraph) {
                         ttsManager.currentSentenceInParagraph.collectAsState().value
                     } else -1
+                    val ttsWord = if (isCurrentTTSParagraph) ttsManager.currentWordRange.collectAsState().value else null
+                    val wordColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
 
                     // One AnnotatedString, layered bottom to top: the
                     // book's own formatting, the TTS sentence, highlights,
@@ -1416,6 +1420,14 @@ private fun BookmarkableParagraph(
                                     SpanStyle(background = colors.text.copy(alpha = 0.15f)),
                                     d.first, d.last + 1
                                 )
+                            }
+                        }
+                        // The word being spoken, on top of its sentence (style only).
+                        ttsWord?.let { w ->
+                            val ws = w.first.coerceIn(0, stored.length)
+                            val we = (w.last + 1).coerceIn(ws, stored.length)
+                            onScreen(ws, we)?.let { d ->
+                                addStyle(SpanStyle(background = wordColor), d.first, d.last + 1)
                             }
                         }
                         highlights.forEach { hl ->

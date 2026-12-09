@@ -18,6 +18,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -108,6 +110,9 @@ fun PagedReaderContent(
     activeSearchParagraph: Int = -1,
     activeSearchRange: IntRange? = null,
     searchJumpRequest: Pair<Int, Int>? = null,
+    // Read-along: the spoken sentence and word are drawn as styles only, so pages never re-flow.
+    ttsManager: com.abhinavxt.novelforge.data.TTSManager? = null,
+    ttsParagraph: Int = -1,
     onParagraphIndexChanged: (Int) -> Unit,
     onToggleImmersive: () -> Unit,
     onPreviousChapter: () -> Unit,
@@ -398,11 +403,26 @@ fun PagedReaderContent(
                                 val bionicRanges = remember(paragraph, settings.bionicReading) {
                                     if (settings.bionicReading) BionicReading.ranges(paragraph) else emptyList()
                                 }
+                                val spoken = ttsManager != null && index == ttsParagraph
+                                val ttsSentence = if (spoken) ttsManager!!.currentSentenceInParagraph.collectAsState().value else -1
+                                val ttsWord = if (spoken) ttsManager!!.currentWordRange.collectAsState().value else null
+                                val sentenceColor = colors.text.copy(alpha = 0.15f)
+                                val wordColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
                                 val annotated = buildAnnotatedString {
                                     append(paragraph)
                                     addBookFormatting(format, noteColor, onFootnoteClick)
                                     if (settings.bionicReading) with(BionicReading) { add(bionicRanges) }
                                     if (index == dropCapIndex) with(DropCap) { add(paragraph, dropCapColor) }
+                                    if (spoken) {
+                                        sentenceRange(paragraph, ttsSentence)?.let {
+                                            addStyle(SpanStyle(background = sentenceColor), it.first, it.last + 1)
+                                        }
+                                        ttsWord?.let { w ->
+                                            val ws = w.first.coerceIn(0, paragraph.length)
+                                            val we = (w.last + 1).coerceIn(ws, paragraph.length)
+                                            if (ws < we) addStyle(SpanStyle(background = wordColor), ws, we)
+                                        }
+                                    }
                                     if (searchQuery.length >= MatchHighlight.MIN_QUERY_LENGTH) {
                                         with(MatchHighlight) {
                                             addSearchSpans(
