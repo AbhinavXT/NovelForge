@@ -20,6 +20,9 @@ class Kf8Fragment(val insertPos: Long, val start: Int, val length: Int)
 object Kf8Converter {
     const val MAX_IMAGE_BYTES = Mobi6Converter.MAX_IMAGE_BYTES
 
+    /** Cap on all assembled skeleton, fragment and CSS flow text together (twice the text cap). */
+    const val MAX_ASSEMBLED_BYTES = 2L * MobiCompression.MAX_TEXT_BYTES
+
     private val POS_LINK = Regex("kindle:pos:fid:([0-9A-Va-v]{1,8}):off:([0-9A-Va-v]{1,12})")
     private val EMBED = Regex("kindle:embed:([0-9A-Va-v]{1,8})(\\?mime=[^\"'\\s)<>&]*)?")
     private val FLOW = Regex("kindle:flow:([0-9A-Va-v]{1,8})(\\?mime=[^\"'\\s)<>&]*)?")
@@ -79,11 +82,14 @@ object Kf8Converter {
         val fragLocal = IntArray(fragments.size)
         val firstFragOfPart = IntArray(skeletons.size) { -1 }
         var fi = 0
+        var assembled = 0L // chars produced so far, across all skeletons
         for ((si, sk) in skeletons.withIndex()) {
             val skEnd = sk.start.toLong() + sk.length
             if (sk.start < 0 || sk.length < 0 || skEnd > flow0End || sk.fragmentCount < 0 ||
                 fi + sk.fragmentCount > fragments.size
             ) throw MobiParseException.damaged()
+            assembled += sk.length.toLong()
+            if (assembled > MAX_ASSEMBLED_BYTES) throw MobiParseException.tooLarge()
             val skel = s.substring(sk.start, skEnd.toInt())
             val out = StringBuilder(skel.length + 1024)
             var tail = 0 // chars of the skeleton already copied into out
@@ -95,8 +101,10 @@ object Kf8Converter {
                 if (f.start < 0 || f.length < 0 || to > flow0End || at < 0 || at > out.length + (skel.length - tail)) {
                     throw MobiParseException.damaged()
                 }
+                assembled += f.length
+                if (assembled > MAX_ASSEMBLED_BYTES) throw MobiParseException.tooLarge()
                 if (at >= out.length) {
-                    val take = (at - out.length).toInt()
+                    val take = (at - out.length).toIntChecked()
                     out.append(skel, tail, tail + take)
                     tail += take
                     out.append(s, from.toInt(), to.toInt())
@@ -154,8 +162,9 @@ object Kf8Converter {
             val ext = Mobi6Converter.imageExtension(body) ?: return@getOrPut null
             if (imageBytes + body.size > MAX_IMAGE_BYTES) return@getOrPut null
             imageBytes += body.size
-            "images/%05d.%s".format(n, ext).also { images[it] = body }
+            "images/%05d.%s".format(java.util.Locale.ROOT, n, ext).also { images[it] = body }
         }
+        var flowBytes = 0L
         val styles = LinkedHashMap<String, ByteArray>()
         val styleName = HashMap<Int, String?>()
         fun flowFor(n: Int, mime: String?): String? = styleName.getOrPut(n) {
@@ -163,6 +172,8 @@ object Kf8Converter {
             val isCss = mime?.contains("css", ignoreCase = true) ?: true
             if (!isCss) return@getOrPut null
             val r = flows[n]
+            flowBytes += (r.last - r.first + 1).toLong()
+            if (flowBytes + assembled > MAX_ASSEMBLED_BYTES) throw MobiParseException.tooLarge()
             val text = String(raw, r.first, r.last - r.first + 1, Charsets.ISO_8859_1)
             val css = String(rewriteEmbeds(text, ::imageFor).toByteArray(Charsets.ISO_8859_1), charset)
             "styles/flow$n.css".also { styles[it] = css.toByteArray(Charsets.UTF_8) }
@@ -233,9 +244,10 @@ object Kf8Converter {
     private fun insertAnchors(s: String, positions: Set<Int>): String {
         if (positions.isEmpty()) return s
         class Ins(val at: Int, val id: Int)
+        val tags = TagIndex(s)
         val list = positions.map { p ->
-            val out = outsideTag(s, p)
-            Ins(openingTagEnd(s, out), p)
+            val out = tags.outsideTag(p)
+            Ins(openingTagEnd(s, out, tags), p)
         }.sortedWith(compareBy({ it.at }, { it.id }))
         val sb = StringBuilder(s.length + list.size * 24)
         var pos = 0
@@ -247,20 +259,9 @@ object Kf8Converter {
         return sb.toString()
     }
 
-    private fun outsideTag(s: String, p: Int): Int {
-        if (p <= 0) return 0
-        val lt = s.lastIndexOf('<', p - 1)
-        val gt = s.lastIndexOf('>', p - 1)
-        if (lt > gt) {
-            val end = s.indexOf('>', p)
-            return if (end < 0) s.length else end + 1
-        }
-        return p
-    }
-
-    private fun openingTagEnd(s: String, at: Int): Int {
+    private fun openingTagEnd(s: String, at: Int, tags: TagIndex): Int {
         if (at + 1 >= s.length || s[at] != '<' || s[at + 1] in "/!?") return at
-        val end = s.indexOf('>', at)
+        val end = tags.gtFrom(at)
         return if (end < 0) at else end + 1
     }
 

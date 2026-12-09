@@ -18,7 +18,6 @@ object Mobi6Converter {
     private val RECINDEX = Regex("(?<![A-Za-z])recindex\\s*=\\s*[\"']?0*(\\d+)[\"']?", RegexOption.IGNORE_CASE)
     private val HI_LO_RECINDEX = Regex("(?<![A-Za-z])(hi|lo)recindex\\s*=\\s*[\"']?\\d+[\"']?", RegexOption.IGNORE_CASE)
     private val IMG_TAG = Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE)
-    private val HEAD = Regex("<head\\b.*?</head\\s*>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val WRAPPER_TAGS = Regex("</?(html|body)\\b[^>]*>", RegexOption.IGNORE_CASE)
     private val PAGEBREAK = Regex("<mbp:pagebreak", RegexOption.IGNORE_CASE)
     private val HEADING = Regex("<h[12][\\s>/]", RegexOption.IGNORE_CASE)
@@ -69,11 +68,12 @@ object Mobi6Converter {
         for (a in FILEPOS.findAll(s)) a.groupValues[1].toIntOrNull()?.takeIf { it < len }?.let { targets.add(it) }
 
         val inserts = ArrayList<Insert>(splits.size + targets.size)
-        for (p in splits) inserts.add(Insert(outsideTag(s, p), 0, SPLIT))
+        val tags = TagIndex(s)
+        for (p in splits) inserts.add(Insert(tags.outsideTag(p), 0, SPLIT))
         for (p in targets) {
-            val at = outsideTag(s, p)
+            val at = tags.outsideTag(p)
             // Inside the element that starts here, so a note's anchor lands in the note's own block.
-            inserts.add(Insert(openingTagEnd(s, at), 1, "<a id=\"fp$p\"></a>"))
+            inserts.add(Insert(openingTagEnd(s, at, tags), 1, "<a id=\"fp$p\"></a>"))
         }
         inserts.sortWith(compareBy({ it.at }, { it.order }))
         val sb = StringBuilder(len + inserts.size * 24)
@@ -85,7 +85,7 @@ object Mobi6Converter {
         sb.append(s, pos, len)
 
         // Head and the whole-document wrappers go; positions have been used up by now.
-        var text = HEAD.replace(sb.toString(), "")
+        var text = stripHead(sb.toString())
         text = WRAPPER_TAGS.replace(text, "")
         text = FILEPOS.replace(text) { "href=\"#fp${it.groupValues[1]}\"" }
 
@@ -99,7 +99,7 @@ object Mobi6Converter {
             val ext = imageExtension(bytes) ?: return@getOrPut null
             if (imageBytes + bytes.size > MAX_IMAGE_BYTES) return@getOrPut null
             imageBytes += bytes.size
-            "images/%05d.%s".format(n, ext).also { images[it] = bytes }
+            "images/%05d.%s".format(java.util.Locale.ROOT, n, ext).also { images[it] = bytes }
         }
         text = IMG_TAG.replace(text) { tag ->
             val m = RECINDEX.find(tag.value) ?: return@replace tag.value
@@ -136,22 +136,41 @@ object Mobi6Converter {
         return VirtualBook(parts, images, toc = toc, cover = cover)
     }
 
-    /** Moves [p] past the end of the tag it falls inside, if any. */
-    private fun outsideTag(s: String, p: Int): Int {
-        if (p <= 0) return 0
-        val lt = s.lastIndexOf('<', p - 1)
-        val gt = s.lastIndexOf('>', p - 1)
-        if (lt > gt) {
-            val end = s.indexOf('>', p)
-            return if (end < 0) s.length else end + 1
+    /** Removes every `<head ...>...</head>` block. Linear: no regex backtracking on unterminated tags. */
+    internal fun stripHead(s: String): String {
+        var from = 0
+        var sb: StringBuilder? = null
+        var copied = 0
+        while (true) {
+            val start = s.indexOf("<head", from, ignoreCase = true)
+            if (start < 0) break
+            val after = start + 5
+            if (after < s.length && (s[after].isLetterOrDigit() || s[after] == '_')) { from = after; continue }
+            var end = -1
+            var search = after
+            while (true) {
+                val close = s.indexOf("</head", search, ignoreCase = true)
+                if (close < 0) break
+                var k = close + 6
+                while (k < s.length && s[k].isWhitespace()) k++
+                if (k < s.length && s[k] == '>') { end = k + 1; break }
+                search = close + 6
+            }
+            if (end < 0) break // no closing tag anywhere after this point
+            if (sb == null) sb = StringBuilder(s.length)
+            sb.append(s, copied, start)
+            copied = end
+            from = end
         }
-        return p
+        if (sb == null) return s
+        sb.append(s, copied, s.length)
+        return sb.toString()
     }
 
     /** If an opening tag starts at [at], the offset just after it; else [at]. */
-    private fun openingTagEnd(s: String, at: Int): Int {
+    private fun openingTagEnd(s: String, at: Int, tags: TagIndex): Int {
         if (at + 1 >= s.length || s[at] != '<' || s[at + 1] in "/!?") return at
-        val end = s.indexOf('>', at)
+        val end = tags.gtFrom(at)
         return if (end < 0) at else end + 1
     }
 

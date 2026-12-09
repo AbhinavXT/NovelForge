@@ -236,4 +236,38 @@ class MobiImportTest {
             assertNull(db.novelDao().getNovelById(id)!!.archivedAt)
         }
     }
+
+    // ---- header sniffing and linear-time helpers ----
+
+    private fun head(name: String, type: String) =
+        ByteArray(68).also {
+            name.toByteArray(Charsets.ISO_8859_1).copyInto(it)
+            type.toByteArray(Charsets.ISO_8859_1).copyInto(it, 60)
+        }
+
+    @Test
+    fun `a book whose name starts with CONT is not mistaken for KFX`() {
+        MobiHeader.sniffFile(head("CONTACT", "BOOKMOBI"))
+        val e = runCatching { MobiHeader.sniffFile(head("CONT", "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000")) }
+            .exceptionOrNull() as MobiParseException
+        assertEquals(MobiParseException.KFX, e.userMessage)
+    }
+
+    @Test
+    fun `head stripping and tag lookup stay fast on hostile input`() {
+        assertEquals("a<p>b</p>", Mobi6Converter.stripHead("a<HEAD x=1><title>t</title></head ><p>b</p>"))
+        assertEquals("<header>x</header>", Mobi6Converter.stripHead("<header>x</header>"))
+        val hostile = "<head".repeat(1_000_000)
+        val t0 = System.nanoTime()
+        assertEquals(hostile, Mobi6Converter.stripHead(hostile))
+        val idx = TagIndex(hostile)
+        var sum = 0L
+        for (p in 0 until hostile.length step 5) sum += idx.outsideTag(p)
+        assertTrue(sum > 0)
+        assertTrue("took ${(System.nanoTime() - t0) / 1_000_000} ms", (System.nanoTime() - t0) < 2_000_000_000L)
+        val tiny = TagIndex("ab<cd>ef")
+        assertEquals(1, tiny.outsideTag(1))
+        assertEquals(6, tiny.outsideTag(4))
+        assertEquals(0, tiny.outsideTag(0))
+    }
 }

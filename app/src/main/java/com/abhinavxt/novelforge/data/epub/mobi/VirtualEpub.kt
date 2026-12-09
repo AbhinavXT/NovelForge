@@ -25,7 +25,7 @@ class VirtualMeta(
 
 /** Writes container.xml, content.opf and toc.ncx around a [VirtualBook]. Everything from the file is XML-escaped. */
 object VirtualEpub {
-    fun partName(index: Int) = "part%04d.html".format(index + 1)
+    fun partName(index: Int) = "part%04d.html".format(java.util.Locale.ROOT, index + 1)
 
     fun mediaType(name: String): String = when (name.substringAfterLast('.').lowercase()) {
         "jpg", "jpeg" -> "image/jpeg"

@@ -57,12 +57,14 @@ data class MobiHeader(
                 head.size >= s.length && s.indices.all { head[it].toInt() == s[it].code }
             val drmion = "êDRMIONî"
             if (startsWith("TPZ0")) throw MobiParseException(MobiParseException.TOPAZ)
+            val type = if (head.size >= 68) String(head, 60, 8, Charsets.ISO_8859_1) else ""
+            if (type == "BOOKMOBI" || type == "TEXtREAd") return
+            // Not a Palm book: KFX containers start with CONT or carry the DRMION marker. Checked only
+            // here so a MOBI whose PDB name happens to start with "CONT" is not mistaken for KFX.
             if (startsWith("CONT") || String(head, 0, minOf(head.size, 64), Charsets.ISO_8859_1).contains(drmion)) {
                 throw MobiParseException(MobiParseException.KFX)
             }
-            if (head.size < 68) throw MobiParseException(MobiParseException.NOT_MOBI)
-            val type = String(head, 60, 8, Charsets.ISO_8859_1)
-            if (type != "BOOKMOBI" && type != "TEXtREAd") throw MobiParseException(MobiParseException.NOT_MOBI)
+            throw MobiParseException(MobiParseException.NOT_MOBI)
         }
 
         /** Parses record 0 (a plain book, or the KF8 half of a combo file). */

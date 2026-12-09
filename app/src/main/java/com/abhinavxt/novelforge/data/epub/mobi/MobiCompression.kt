@@ -10,6 +10,7 @@ object MobiCompression {
 
     const val MAX_TEXT_BYTES = 40 * 1024 * 1024
     private const val MAX_HUFF_DEPTH = 32
+    private const val MAX_MEMO_BYTES = 16L * 1024 * 1024
 
     /** Everything needed to turn text records 1..[textRecordCount] into the raw text. */
     class TextParams(
@@ -137,8 +138,7 @@ object MobiCompression {
      * offset u32 @12 (64 u32: min/max code pairs for lengths 1..32). CDIC records: "CDIC",
      * entry count u32 @8, code bits u32 @12, then u16 entry offsets from @16; each entry is a
      * u16 header (0x8000 = literal bytes, else the low 15 bits give the length of a nested
-     * HUFF-coded string) followed by data. Huffman records are not described on the
-     * MobileRead wiki pages; this follows the published layout as understood by the design.
+     * HUFF-coded string) followed by data. Implemented from the MobileRead wiki format description.
      */
     class HuffCdic(huff: ByteArray, private val cdics: List<ByteArray>) {
         private val cache = LongArray(256)
@@ -147,6 +147,7 @@ object MobiCompression {
         private val codeBits: Int
         private val entryCount: Long
         private val memo = HashMap<Long, ByteArray>()
+        private var memoBytes = 0L
 
         init {
             if (huff.size < 16 || String(huff, 0, 4, Charsets.ISO_8859_1) != "HUFF") {
@@ -223,7 +224,10 @@ object MobiCompression {
                 decodeInto(rec.copyOfRange(off + 2, off + 2 + len), len, depth + 1, sub, MAX_TEXT_BYTES)
                 sub.toByteArray()
             }
-            memo[index] = result
+            if (memoBytes + result.size <= MAX_MEMO_BYTES) {
+                memo[index] = result
+                memoBytes += result.size
+            }
             return result
         }
 
