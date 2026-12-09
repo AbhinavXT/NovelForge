@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.abhinavxt.novelforge.data.BackupInfo
 import com.abhinavxt.novelforge.data.BackupManager
 import com.abhinavxt.novelforge.data.BackupResult
+import com.abhinavxt.novelforge.data.BackupSelection
 import com.abhinavxt.novelforge.data.AppFont
 import com.abhinavxt.novelforge.data.AppTheme
 import com.abhinavxt.novelforge.data.ColorScheme
@@ -34,6 +35,14 @@ class SettingsViewModel(
 
     private val _backupState = MutableStateFlow<BackupUiState>(BackupUiState.Idle)
     val backupState: StateFlow<BackupUiState> = _backupState.asStateFlow()
+
+    // Survives activity recreation while the file picker is open.
+    private val _backupSelection = MutableStateFlow(BackupSelection.ALL)
+    val backupSelection: StateFlow<BackupSelection> = _backupSelection.asStateFlow()
+    private val _showBackupOptions = MutableStateFlow(false)
+    val showBackupOptions: StateFlow<Boolean> = _showBackupOptions.asStateFlow()
+    fun setBackupSelection(selection: BackupSelection) { _backupSelection.value = selection }
+    fun setShowBackupOptions(show: Boolean) { _showBackupOptions.value = show }
 
     // Theme state — delegates to ThemePreferences StateFlows
     val themeMode: StateFlow<ThemeMode> = themePreferences.themeMode
@@ -81,11 +90,11 @@ class SettingsViewModel(
         return backupManager.generateBackupFilename()
     }
 
-    fun createBackup(uri: Uri) {
+    fun createBackup(uri: Uri, selection: BackupSelection = BackupSelection.ALL) {
         viewModelScope.launch {
             _backupState.value = BackupUiState.Loading
 
-            when (val result = backupManager.createBackup(uri)) {
+            when (val result = backupManager.createBackup(uri, selection)) {
                 is BackupResult.Success -> {
                     _backupState.value = BackupUiState.BackupSuccess(result.message)
                 }

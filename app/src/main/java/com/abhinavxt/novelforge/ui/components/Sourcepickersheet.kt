@@ -1,7 +1,14 @@
 package com.abhinavxt.novelforge.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import com.abhinavxt.novelforge.data.source.availableLanguages
+import com.abhinavxt.novelforge.data.source.sourceLanguage
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,10 +22,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,14 +70,22 @@ fun SourcePickerSheet(
     onSelect: (Source) -> Unit,
     onTogglePin: (String) -> Unit,
     onDismiss: () -> Unit,
+    /** Search-all exclusions; null hides the long-press "Exclude from Search all" action. */
+    excludedIds: Set<String>? = null,
+    onToggleExcluded: (String) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var filter by remember { mutableStateOf("") }
+    var language by remember { mutableStateOf<String?>(null) }
+    val languages = remember(sources) { availableLanguages(sources) }
+    val shown = remember(sources, language) {
+        if (language == null) sources else sources.filter { sourceLanguage(it) == language }
+    }
 
     // remember(inputs) — recomputed only when sources/pins/recents/filter change.
     val sections: List<Pair<String, List<Source>>> =
-        remember(sources, pinnedIds, recentIds, health, filter) {
-            buildSections(sources, pinnedIds, recentIds, health, filter)
+        remember(shown, pinnedIds, recentIds, health, filter) {
+            buildSections(shown, pinnedIds, recentIds, health, filter)
         }
 
     ModalBottomSheet(
@@ -91,6 +109,29 @@ fun SourcePickerSheet(
                 },
                 singleLine = true,
             )
+
+            if (languages.size > 1) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    FilterChip(
+                        selected = language == null,
+                        onClick = { language = null },
+                        label = { Text("All languages") }
+                    )
+                    languages.forEach { lang ->
+                        FilterChip(
+                            selected = language == lang,
+                            onClick = { language = if (language == lang) null else lang },
+                            label = { Text(lang.uppercase()) }
+                        )
+                    }
+                }
+            }
 
             LazyColumn(
                 modifier = Modifier
@@ -119,7 +160,11 @@ fun SourcePickerSheet(
                             selected = source.id == selectedSourceId,
                             pinned = source.id in pinnedIds,
                             health = health[source.id],
+                            excluded = excludedIds?.contains(source.id) == true,
                             onClick = { onSelect(source) },
+                            onLongClick = if (excludedIds != null) {
+                                { onToggleExcluded(source.id) }
+                            } else null,
                             onTogglePin = { onTogglePin(source.id) },
                         )
                     }
@@ -174,13 +219,16 @@ private fun buildSections(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SourceRow(
     source: Source,
     selected: Boolean,
     pinned: Boolean,
     health: SourceHealth?,
+    excluded: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
     onTogglePin: () -> Unit,
 ) {
     val effectivelyDown = health?.isEffectivelyDown == true
@@ -189,7 +237,13 @@ private fun SourceRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = if (onLongClick != null) {
+                    if (excluded) "Include in Search all" else "Exclude from Search all"
+                } else null,
+            )
             .then(
                 if (selected) Modifier.background(
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
@@ -209,7 +263,8 @@ private fun SourceRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = subtitleFor(source, health),
+                text = subtitleFor(source, health) +
+                    if (excluded) " · excluded from Search all" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline,
                 maxLines = 1,
@@ -223,6 +278,24 @@ private fun SourceRow(
                 tint = if (pinned) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.outline,
             )
+        }
+        if (onLongClick != null) {
+            var menuOpen by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "More options for ${source.name}",
+                        tint = MaterialTheme.colorScheme.outline,
+                    )
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (excluded) "Include in Search all" else "Exclude from Search all") },
+                        onClick = { menuOpen = false; onLongClick() },
+                    )
+                }
+            }
         }
     }
 }

@@ -20,6 +20,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.foundation.layout.WindowInsets
@@ -68,7 +71,9 @@ import com.abhinavxt.novelforge.ui.theme.NovelReaderTheme
 import com.abhinavxt.novelforge.ui.theme.resolveDarkTheme
 import com.abhinavxt.novelforge.ui.viewmodel.AudioPlayerViewModel
 import com.abhinavxt.novelforge.util.NetworkMonitor
+import com.abhinavxt.novelforge.widget.AppShortcuts
 import com.abhinavxt.novelforge.widget.ContinueReadingWidget
+import com.abhinavxt.novelforge.ui.toRoute
 
 class MainActivity : ComponentActivity() {
 
@@ -348,6 +353,20 @@ private fun handleDeepLink(intent: Intent, navController: NavHostController): Bo
         return true
     }
 
+    // ── 1b. Launcher shortcut (Search / Library / Updates) ──────
+    AppShortcuts.targetForAction(intent.action)?.let { target ->
+        val route = AppShortcuts
+            .effectiveTarget(target, AppConfig.ONLINE_SOURCES_ENABLED)
+            .toRoute()
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+        intent.action = Intent.ACTION_MAIN
+        return true
+    }
+
     // ── 2. Continue-reading widget tap ──────────────────────────
     val widgetNovelId = intent.getStringExtra(ContinueReadingWidget.EXTRA_NOVEL_ID)
     val widgetNovelUrl = intent.getStringExtra(ContinueReadingWidget.EXTRA_NOVEL_URL)
@@ -355,7 +374,10 @@ private fun handleDeepLink(intent: Intent, navController: NavHostController): Bo
     val widgetChapterUrl = intent.getStringExtra(ContinueReadingWidget.EXTRA_CHAPTER_URL)
 
     if (widgetNovelId != null && widgetChapterId != null &&
-        widgetNovelUrl != null && widgetChapterUrl != null
+        widgetNovelUrl != null && widgetChapterUrl != null &&
+        AppShortcuts.areReaderExtrasValid(
+            widgetNovelId, widgetNovelUrl, widgetChapterId, widgetChapterUrl
+        )
     ) {
         // Detail first so Back from the reader lands on the novel page.
         navController.navigate(Screen.Detail.createRoute(widgetNovelId, widgetNovelUrl))
@@ -529,6 +551,10 @@ fun NovelReaderApp(
         restoreState = true
     }
 
+    val useRail = com.abhinavxt.novelforge.ui.useNavigationRail(
+        androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    )
+
     Scaffold(
         // The reader paints its own theme behind the system bars; padding
         // here would show the app background there (light strips on dark
@@ -536,7 +562,7 @@ fun NovelReaderApp(
         contentWindowInsets = if (currentRoute?.startsWith("reader/") == true) WindowInsets(0)
             else ScaffoldDefaults.contentWindowInsets,
         bottomBar = {
-            if (showBottomNav) {
+            if (showBottomNav && !useRail) {
                 NavigationBar {
                     bottomNavScreens.forEach { screen ->
                         val isSelected = currentDestination?.hierarchy?.any {
@@ -559,6 +585,32 @@ fun NovelReaderApp(
             }
         },
         content = { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+            ) {
+                if (showBottomNav && useRail) {
+                    NavigationRail {
+                        bottomNavScreens.forEach { screen ->
+                            val isSelected = currentDestination?.hierarchy?.any {
+                                it.route == screen.route
+                            } == true
+                            NavigationRailItem(
+                                icon = {
+                                    Icon(
+                                        imageVector = screen.icon,
+                                        contentDescription = screen.title
+                                    )
+                                },
+                                label = { Text(screen.title) },
+                                selected = isSelected,
+                                onClick = { navigateToTab(screen.route) }
+                            )
+                        }
+                    }
+                }
             NavigationHost(
                 navController = navController,
                 repository = repository,
@@ -576,10 +628,9 @@ fun NovelReaderApp(
                 // 11 screens carry their own nested Scaffold, and without
                 // marking these insets as consumed each inner Scaffold
                 // would apply status/navigation-bar padding a second time.
-                modifier = Modifier
-                    .padding(innerPadding)
-                    .consumeWindowInsets(innerPadding)
+                modifier = Modifier.weight(1f).fillMaxSize()
             )
+            }
         }
     )
 

@@ -12,7 +12,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,6 +43,12 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -85,7 +95,7 @@ import com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckMessage
  * source supports them — see BrowseSource). Plain sources show their popular
  * list unfiltered.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun BrowseScreen(
     onBackClick: () -> Unit,
@@ -106,6 +116,10 @@ fun BrowseScreen(
     val searchResults by viewModel.searchResults.collectAsState()
     val submittedQuery by viewModel.searchQuery.collectAsState()
     val pinnedIds by viewModel.pinnedSourceIds.collectAsState()
+    val presets by viewModel.presets.collectAsState()
+    var presetToDelete by remember { mutableStateOf<String?>(null) }
+    var showSavePreset by rememberSaveable { mutableStateOf(false) }
+    var presetName by rememberSaveable { mutableStateOf("") }
     val recentIds by viewModel.recentSourceIds.collectAsState()
     val sourceHealth by SourceHealthStore.health.collectAsState()
 
@@ -273,6 +287,52 @@ fun BrowseScreen(
                 }
             }
 
+            val canSavePreset = !searching &&
+                (selectedCategory != null || selectedOrderBy != null || selectedTag != null)
+            if (!searching && (presets.isNotEmpty() || canSavePreset)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                ) {
+                    if (canSavePreset) {
+                        AssistChip(
+                            onClick = { presetName = ""; showSavePreset = true },
+                            label = { Text("Save as preset") }
+                        )
+                    }
+                    presets.forEach { preset ->
+                        val changed = viewModel.presetChanged(preset)
+                        // A real Surface rather than a disabled chip: a disabled chip
+                        // swallows touches before the click handlers see them.
+                        Surface(
+                            shape = AssistChipDefaults.shape,
+                            color = Color.Transparent,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.combinedClickable(
+                                onClickLabel = "Apply preset ${preset.name}",
+                                onClick = { viewModel.applyPreset(preset) },
+                                onLongClickLabel = "Delete preset ${preset.name}",
+                                onLongClick = { presetToDelete = preset.name },
+                            )
+                        ) {
+                            Text(
+                                if (changed) "${preset.name} (changed)" else preset.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .heightIn(min = 32.dp)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
 
             // ── Catalog grid ─────────────────────────────────────
@@ -401,6 +461,41 @@ fun BrowseScreen(
             },
             onTogglePin = { viewModel.togglePin(it) },
             onDismiss = { showSourcePicker = false }
+        )
+    }
+
+    if (showSavePreset) {
+        AlertDialog(
+            onDismissRequest = { showSavePreset = false },
+            title = { Text("Save filters as preset") },
+            text = {
+                OutlinedTextField(
+                    value = presetName,
+                    onValueChange = { presetName = it },
+                    singleLine = true,
+                    label = { Text("Name") }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = presetName.isNotBlank(),
+                    onClick = { viewModel.savePreset(presetName); showSavePreset = false }
+                ) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showSavePreset = false }) { Text("Cancel") } }
+        )
+    }
+    presetToDelete?.let { name ->
+        AlertDialog(
+            onDismissRequest = { presetToDelete = null },
+            title = { Text("Delete preset?") },
+            text = { Text("\"$name\" will be removed.") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.deletePreset(name); presetToDelete = null }) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = { TextButton(onClick = { presetToDelete = null }) { Text("Cancel") } }
         )
     }
 

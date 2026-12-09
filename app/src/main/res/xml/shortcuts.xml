@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="open_search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="com.abhinavxt.novelforge.action.OPEN_SEARCH"
+            android:targetPackage="com.abhinavxt.novelforge"
+            android:targetClass="com.abhinavxt.novelforge.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_library"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_library"
+        android:shortcutShortLabel="@string/shortcut_library">
+        <intent
+            android:action="com.abhinavxt.novelforge.action.OPEN_LIBRARY"
+            android:targetPackage="com.abhinavxt.novelforge"
+            android:targetClass="com.abhinavxt.novelforge.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_updates"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_updates"
+        android:shortcutShortLabel="@string/shortcut_updates">
+        <intent
+            android:action="com.abhinavxt.novelforge.action.OPEN_UPDATES"
+            android:targetPackage="com.abhinavxt.novelforge"
+            android:targetClass="com.abhinavxt.novelforge.MainActivity" />
+    </shortcut>
+</shortcuts>

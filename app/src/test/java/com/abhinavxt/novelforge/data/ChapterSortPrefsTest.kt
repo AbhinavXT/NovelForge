@@ -51,6 +51,17 @@ class ChapterSortPrefsTest {
     }
 
     @Test
+    fun sortModeDefaultsToSourceAndIsRememberedPerBook() {
+        val prefs = ChapterSortPrefs(context)
+        assertEquals(ChapterSortMode.SOURCE, prefs.sortMode("a"))
+        prefs.setSortMode("a", ChapterSortMode.NUMBER)
+        assertEquals(ChapterSortMode.NUMBER, ChapterSortPrefs(context).sortMode("a"))
+        assertEquals(ChapterSortMode.SOURCE, ChapterSortPrefs(context).sortMode("b"))
+        prefs.setSortMode("a", ChapterSortMode.SOURCE)
+        assertEquals(ChapterSortMode.SOURCE, ChapterSortPrefs(context).sortMode("a"))
+    }
+
+    @Test
     fun keepsSourceOrderAscendingAndReversesItDescending() {
         // Zero and repeated numbers must not be shuffled: the list follows the source.
         val chapters = listOf(0, 3, 3, 1)

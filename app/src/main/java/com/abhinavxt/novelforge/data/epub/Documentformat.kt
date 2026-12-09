@@ -25,6 +25,9 @@ enum class DocumentFormat {
     COMIC_ARCHIVE,
     MARKDOWN,
 
+    /** FictionBook 2: .fb2, or .fb2.zip holding one. */
+    FB2,
+
     /**
      * Recognised but deliberately not supported.
      *
@@ -58,6 +61,7 @@ enum class DocumentFormat {
             "application/vnd.rar",
             "application/x-7z-compressed",
             "application/x-cb7",
+            "application/x-fictionbook+xml",
             // Providers that cannot classify a file fall back to this. Without
             // it, .epub files on Google Drive are greyed out and unpickable.
             "application/octet-stream"
@@ -77,8 +81,10 @@ enum class DocumentFormat {
          * [detect], which also consults the MIME type.
          */
         fun fromFileName(fileName: String): DocumentFormat =
-            when (fileName.lowercase().substringAfterLast('.', "")) {
+            if (fileName.endsWith(".fb2.zip", ignoreCase = true)) FB2
+            else when (fileName.lowercase().substringAfterLast('.', "")) {
                 "epub" -> EPUB
+                "fb2" -> FB2
                 in MARKDOWN_EXTENSIONS -> MARKDOWN
                 in TEXT_EXTENSIONS -> TEXT
                 "pdf" -> PDF
@@ -95,6 +101,7 @@ enum class DocumentFormat {
             return when (val mime = context.contentResolver.getType(uri)) {
                 "application/epub+zip", "application/x-epub" -> EPUB
                 "text/markdown", "text/x-markdown" -> MARKDOWN
+                "application/x-fictionbook+xml", "application/x-fictionbook", "text/fb2+xml" -> FB2
                 "application/pdf" -> PDF
                 "application/vnd.comicbook+zip", "application/x-cbz", "application/zip",
                 "application/x-zip-compressed" -> CBZ

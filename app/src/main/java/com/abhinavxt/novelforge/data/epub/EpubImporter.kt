@@ -101,7 +101,8 @@ class EpubImporter(
         val contentHash = when (format) {
             DocumentFormat.EPUB,
             DocumentFormat.TEXT,
-            DocumentFormat.MARKDOWN -> hashFile(uri)
+            DocumentFormat.MARKDOWN,
+            DocumentFormat.FB2 -> hashFile(uri)
             else -> null
         }
 
@@ -154,7 +155,7 @@ class EpubImporter(
                         "(Calibre does this well) gives a much better import."
             )
             DocumentFormat.UNSUPPORTED -> return ImportResult.Error(
-                "Unsupported file type. Supported: .epub, .txt, .md"
+                "Unsupported file type. Supported: .epub, .fb2, .txt, .md"
             )
             else -> Unit
         }
@@ -237,11 +238,12 @@ class EpubImporter(
             DocumentFormat.EPUB -> parseEpub(uri, if (oldText) oldParser else parser)
             DocumentFormat.TEXT -> parseTextLike(uri, markdown = false)
             DocumentFormat.MARKDOWN -> parseTextLike(uri, markdown = true)
+            DocumentFormat.FB2 -> parseFb2(uri)
             DocumentFormat.PDF,
             DocumentFormat.CBZ,
             DocumentFormat.COMIC_ARCHIVE,
             DocumentFormat.UNSUPPORTED ->
-                ParseResult.Failed("Unsupported file type. Supported: .epub, .txt, .md")
+                ParseResult.Failed("Unsupported file type. Supported: .epub, .fb2, .txt, .md")
         }
     }
 
@@ -269,6 +271,26 @@ class EpubImporter(
         throw e
     } catch (e: Exception) {
         Logger.e("EpubImporter", "EPUB parse failed", e)
+        ParseResult.Failed("Import failed: ${e.message ?: "Unknown error"}")
+    }
+
+    private fun parseFb2(uri: Uri): ParseResult = try {
+        val fileName = DocumentFormat.displayName(context, uri)
+        val stream = context.contentResolver.openInputStream(uri)
+        if (stream == null) ParseResult.Failed("Could not open file.")
+        else stream.use {
+            val book = if (fileName.endsWith(".zip", ignoreCase = true)) Fb2Parser.parseZip(it, fileName)
+            else Fb2Parser.parse(it, fileName)
+            ParseResult.Parsed(book)
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Fb2ParseException) {
+        ParseResult.Failed(e.message ?: "Could not read this FB2 file.")
+    } catch (e: OutOfMemoryError) {
+        ParseResult.Failed("File is too large to import.")
+    } catch (e: Exception) {
+        Logger.e("EpubImporter", "FB2 parse failed", e)
         ParseResult.Failed("Import failed: ${e.message ?: "Unknown error"}")
     }
 

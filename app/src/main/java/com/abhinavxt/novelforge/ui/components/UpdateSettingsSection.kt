@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.ui.components
 
 import android.content.Context
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,7 +33,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.CategoryEntity
+import com.abhinavxt.novelforge.worker.UPDATE_INTERVAL_HOURS
 import com.abhinavxt.novelforge.worker.UpdateCheckerWorker as W
+import com.abhinavxt.novelforge.worker.intervalLabel
+
+/** Opens the Failed updates screen; provided by the navigation host. */
+val LocalOpenUpdateErrors = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /** The "Chapter Updates" block of Settings: checking, smart update, auto-download and its limits. */
 @Composable
@@ -42,6 +49,10 @@ fun UpdateSettingsSection() {
     var autoDownload by remember { mutableStateOf(prefs.getBoolean(W.PREF_AUTO_DOWNLOAD, false)) }
     var skipCompleted by remember { mutableStateOf(prefs.getBoolean(W.PREF_SKIP_COMPLETED, true)) }
     var smart by remember { mutableStateOf(prefs.getBoolean(W.PREF_SMART_UPDATE, false)) }
+    var wifiOnly by remember { mutableStateOf(prefs.getBoolean(W.PREF_WIFI_ONLY, false)) }
+    var chargingOnly by remember { mutableStateOf(prefs.getBoolean(W.PREF_CHARGING_ONLY, false)) }
+    var skipNotStarted by remember { mutableStateOf(prefs.getBoolean(W.PREF_SKIP_NOT_STARTED, false)) }
+    var skipUnread by remember { mutableStateOf(prefs.getBoolean(W.PREF_SKIP_UNREAD, false)) }
     var interval by remember { mutableStateOf(prefs.getLong(W.PREF_INTERVAL_HOURS, 12)) }
     var include by remember { mutableStateOf(prefs.getStringSet(W.PREF_AUTO_DL_INCLUDE, emptySet()).orEmpty()) }
     var exclude by remember { mutableStateOf(prefs.getStringSet(W.PREF_AUTO_DL_EXCLUDE, emptySet()).orEmpty()) }
@@ -58,6 +69,13 @@ fun UpdateSettingsSection() {
     Text("Chapter Updates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(8.dp))
 
+    val openErrors = LocalOpenUpdateErrors.current
+    val failed by remember { AppDatabase.getDatabase(context).updateErrorDao().observeAll() }
+        .collectAsState(initial = emptyList())
+    if (openErrors != null && failed.isNotEmpty()) {
+        TextButton(onClick = openErrors) { Text("Failed updates (${failed.size})") }
+    }
+
     SwitchRow(
         "Check for new chapters", "Periodically check library novels for updates", enabled
     ) {
@@ -71,8 +89,8 @@ fun UpdateSettingsSection() {
     Spacer(Modifier.height(8.dp))
     Text("Check every", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(6L, 12L, 24L).forEach { hours ->
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        UPDATE_INTERVAL_HOURS.forEach { hours ->
             FilterChip(
                 selected = interval == hours,
                 onClick = {
@@ -80,7 +98,7 @@ fun UpdateSettingsSection() {
                     prefs.edit().putLong(W.PREF_INTERVAL_HOURS, hours).apply()
                     W.schedule(context, true, hours)
                 },
-                label = { Text("${hours}h") }
+                label = { Text(intervalLabel(hours)) }
             )
         }
     }
@@ -89,6 +107,24 @@ fun UpdateSettingsSection() {
     SwitchRow("Skip completed series", "Don't check titles the source marks Completed", skipCompleted) {
         skipCompleted = it
         prefs.edit().putBoolean(W.PREF_SKIP_COMPLETED, it).apply()
+    }
+    SwitchRow("Skip titles not started", "Don't check titles you have not opened yet", skipNotStarted) {
+        skipNotStarted = it
+        prefs.edit().putBoolean(W.PREF_SKIP_NOT_STARTED, it).apply()
+    }
+    SwitchRow("Skip titles with unread chapters", "Don't check titles you are behind on", skipUnread) {
+        skipUnread = it
+        prefs.edit().putBoolean(W.PREF_SKIP_UNREAD, it).apply()
+    }
+    SwitchRow("Only on Wi-Fi", "Wait for an unmetered connection (Check Now ignores this)", wifiOnly) {
+        wifiOnly = it
+        prefs.edit().putBoolean(W.PREF_WIFI_ONLY, it).apply()
+        W.schedule(context, true, interval)
+    }
+    SwitchRow("Only while charging", "Wait until the device is charging (Check Now ignores this)", chargingOnly) {
+        chargingOnly = it
+        prefs.edit().putBoolean(W.PREF_CHARGING_ONLY, it).apply()
+        W.schedule(context, true, interval)
     }
     SwitchRow(
         "Smart update", "Skips titles that are not expected to have a new chapter yet", smart

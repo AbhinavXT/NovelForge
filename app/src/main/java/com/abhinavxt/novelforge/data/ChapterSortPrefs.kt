@@ -23,6 +23,15 @@ class ChapterSortPrefs(private val prefs: SharedPreferences) {
         prefs.edit().apply { if (descending) putBoolean(key(novelId), true) else remove(key(novelId)) }.apply()
     }
 
+    fun sortMode(novelId: String): ChapterSortMode =
+        if (prefs.getString("mode_$novelId", null) == "number") ChapterSortMode.NUMBER else ChapterSortMode.SOURCE
+
+    fun setSortMode(novelId: String, mode: ChapterSortMode) {
+        prefs.edit().apply {
+            if (mode == ChapterSortMode.NUMBER) putString("mode_$novelId", "number") else remove("mode_$novelId")
+        }.apply()
+    }
+
     fun groupPrefs(novelId: String): GroupPrefs = GroupPrefs(
         hidden = prefs.getString("hidden_$novelId", null)?.split(SEP)?.filter { it.isNotEmpty() }?.toSet().orEmpty(),
         preferred = prefs.getString("pref_$novelId", null)?.split(SEP)?.filter { it.isNotEmpty() }.orEmpty(),

@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -127,6 +128,25 @@ class DownloadQueue(
     }
 
     suspend fun next(): DownloadQueueEntity? = queueDao.nextQueued()
+
+    /**
+     * Picks the first waiting row whose source is not in [busySources] and marks it DOWNLOADING.
+     * Callers that run several lanes must hold one lock around this and their busy-set update, so
+     * two lanes can never take the same row.
+     */
+    suspend fun claimNext(busySources: Set<String>): DownloadQueueEntity? {
+        val row = queueDao.nextQueuedExcluding(busySources.toList()) ?: return null
+        queueDao.markDownloading(row.chapterId)
+        return row
+    }
+
+    /** Puts a series' waiting and failed rows ahead of everything else. */
+    suspend fun moveToTop(novelId: String) {
+        val first = queueDao.minAddedAt() ?: return
+        queueDao.setAddedAtForNovel(novelId, first - 1)
+    }
+
+    suspend fun retryOne(chapterId: String) = queueDao.retryOne(chapterId)
 
     suspend fun pendingCount(): Int = queueDao.countPending()
 
@@ -308,7 +328,7 @@ class DownloadManager(
             .onEach { states ->
                 // A novel with nothing pending starts its next batch from zero.
                 val stale = completed.value.keys.filter { it !in states }
-                if (stale.isNotEmpty()) completed.value = completed.value - stale.toSet()
+                if (stale.isNotEmpty()) completed.update { it - stale.toSet() }
             }
             .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
@@ -333,6 +353,7 @@ class DownloadManager(
         if (added > 0 || pending > 0) {
             setPaused(false)
             schedule(ExistingWorkPolicy.KEEP)
+            signalWork()
         }
         return added
     }
@@ -367,12 +388,60 @@ class DownloadManager(
             queue.retryFailed()
             setPaused(false)
             schedule(ExistingWorkPolicy.KEEP)
+            signalWork()
         }
+    }
+
+    /** Re-queues one failed chapter. A paused queue stays paused; the row waits for the user to resume. */
+    fun retryOne(chapterId: String) {
+        scope.launch(Dispatchers.IO) {
+            queue.retryOne(chapterId)
+            if (!isPaused) {
+                schedule(ExistingWorkPolicy.KEEP)
+                signalWork()
+            }
+        }
+    }
+
+    fun moveToTop(novelId: String) {
+        scope.launch(Dispatchers.IO) { queue.moveToTop(novelId) }
+    }
+
+    private val _sourcesAtOnce = MutableStateFlow(
+        prefs.getInt(PREF_SOURCES_AT_ONCE, MIN_SOURCES_AT_ONCE).coerceIn(MIN_SOURCES_AT_ONCE, MAX_SOURCES_AT_ONCE)
+    )
+    val sourcesAtOnce: StateFlow<Int> = _sourcesAtOnce.asStateFlow()
+
+    /** Takes effect the next time the worker starts. */
+    fun setSourcesAtOnce(count: Int) {
+        val value = count.coerceIn(MIN_SOURCES_AT_ONCE, MAX_SOURCES_AT_ONCE)
+        prefs.edit().putInt(PREF_SOURCES_AT_ONCE, value).apply()
+        _sourcesAtOnce.value = value
+    }
+
+    /** Chapters read without downloading that are kept only temporarily. */
+    suspend fun tempCacheChapterCount(): Int = withContext(Dispatchers.IO) {
+        chapterDao.novelIdsWithCachedChapters().sumOf { chapterDao.getCachedChapterIds(it).size }
+    }
+
+    /** Deletes every temporary reader-cache chapter; call only when no reader is open. */
+    suspend fun clearTempCache() = withContext(Dispatchers.IO) {
+        for (novelId in chapterDao.novelIdsWithCachedChapters()) remote.deleteTransientExcept(novelId, emptySet())
     }
 
     /** Called by the worker for each chapter it saves. */
     internal fun noteCompleted(novelId: String) {
-        completed.value = completed.value + (novelId to ((completed.value[novelId] ?: 0) + 1))
+        completed.update { it + (novelId to ((it[novelId] ?: 0) + 1)) }
+    }
+
+    private val _wake = MutableStateFlow(0)
+
+    /** Ticks whenever rows are added or a source is released, so idle download lanes wake without polling. */
+    val wake: StateFlow<Int> = _wake.asStateFlow()
+
+    /** Tells waiting download lanes to look for work again. */
+    fun signalWork() {
+        _wake.update { it + 1 }
     }
 
     fun setWifiOnly(enabled: Boolean) {
@@ -480,6 +549,7 @@ class DownloadManager(
         const val PREFS_NAME = "chapter_downloads"
         const val PREF_PAUSED = "paused"
         const val PREF_WIFI_ONLY = "wifi_only"
+        const val PREF_SOURCES_AT_ONCE = "sources_at_once"
         const val PREF_DELETE_AFTER_READING = "delete_after_reading"
     }
 }

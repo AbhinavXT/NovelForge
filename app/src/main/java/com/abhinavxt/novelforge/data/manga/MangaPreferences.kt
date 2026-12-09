@@ -36,6 +36,8 @@ class MangaPreferences(context: Context) {
             fullscreen = prefs.getBoolean(KEY_FULLSCREEN, true),
             drawUnderCutout = prefs.getBoolean(KEY_CUTOUT, false),
             doubleTapZoom = prefs.getBoolean(KEY_DOUBLE_TAP, true),
+            doubleTapLevel = prefs.getInt(KEY_DOUBLE_TAP_LEVEL, 2).let { if (it in DOUBLE_TAP_LEVELS) it else 2 },
+            zoomStart = enumOr(KEY_ZOOM_START, MangaZoomStart.AUTOMATIC),
             tapLayout = enumOr(KEY_TAP_LAYOUT, MangaTapLayout.THIRDS),
             tapInvert = enumOr(KEY_TAP_INVERT, MangaTapInvert.NONE),
             volumeInvert = prefs.getBoolean(KEY_VOLUME_INVERT, false),
@@ -48,12 +50,15 @@ class MangaPreferences(context: Context) {
             warmth = prefs.getInt(KEY_WARMTH, 0).coerceIn(0, WARMTH_MAX),
             preloadAhead = prefs.getInt(KEY_PRELOAD, PREFETCH_LAST_PAGES).let { if (it in PRELOAD_CHOICES) it else PREFETCH_LAST_PAGES },
             cropBorders = prefs.getBoolean(KEY_CROP, false),
-            splitWide = prefs.getBoolean(KEY_SPLIT, false)
+            splitWide = prefs.getBoolean(KEY_SPLIT, false),
+            panelByPanel = prefs.getBoolean(KEY_PANEL, false)
         )
         set(v) = prefs.edit()
             .putString(KEY_BG, v.background.name).putString(KEY_SCALE, v.scale.name)
             .putBoolean(KEY_PAGE_NUM, v.showPageNumber).putBoolean(KEY_FULLSCREEN, v.fullscreen)
             .putBoolean(KEY_CUTOUT, v.drawUnderCutout).putBoolean(KEY_DOUBLE_TAP, v.doubleTapZoom)
+            .putInt(KEY_DOUBLE_TAP_LEVEL, if (v.doubleTapLevel in DOUBLE_TAP_LEVELS) v.doubleTapLevel else 2)
+            .putString(KEY_ZOOM_START, v.zoomStart.name)
             .putString(KEY_TAP_LAYOUT, v.tapLayout.name).putString(KEY_TAP_INVERT, v.tapInvert.name)
             .putBoolean(KEY_VOLUME_INVERT, v.volumeInvert).putBoolean(KEY_WIFI_ONLY, v.loadAheadWifiOnly)
             .putBoolean(KEY_GRAYSCALE, v.grayscale).putBoolean(KEY_INVERT, v.invertColors)
@@ -61,6 +66,7 @@ class MangaPreferences(context: Context) {
             .putInt(KEY_WEBTOON_SIDE, if (v.webtoonSidePct in WEBTOON_SIDE_CHOICES) v.webtoonSidePct else 0)
             .putInt(KEY_WARMTH, v.warmth.coerceIn(0, WARMTH_MAX))
             .putBoolean(KEY_CROP, v.cropBorders).putBoolean(KEY_SPLIT, v.splitWide)
+            .putBoolean(KEY_PANEL, v.panelByPanel)
             .putInt(KEY_PRELOAD, if (v.preloadAhead in PRELOAD_CHOICES) v.preloadAhead else PREFETCH_LAST_PAGES)
             .apply {
                 if (v.brightness == null) remove(KEY_BRIGHTNESS)
@@ -163,6 +169,8 @@ class MangaPreferences(context: Context) {
         const val KEY_FULLSCREEN = "view_fullscreen"
         const val KEY_CUTOUT = "view_cutout"
         const val KEY_DOUBLE_TAP = "view_double_tap"
+        const val KEY_DOUBLE_TAP_LEVEL = "view_double_tap_level"
+        const val KEY_ZOOM_START = "view_zoom_start"
         const val KEY_TAP_LAYOUT = "view_tap_layout"
         const val KEY_TAP_INVERT = "view_tap_invert"
         const val KEY_VOLUME_INVERT = "view_volume_invert"
@@ -174,6 +182,7 @@ class MangaPreferences(context: Context) {
         const val KEY_WEBTOON_SIDE = "view_webtoon_side"
         const val KEY_WARMTH = "view_warmth"
         const val KEY_CROP = "view_crop"
+        const val KEY_PANEL = "view_panel_by_panel"
         const val KEY_SPLIT = "view_split"
         const val KEY_PRELOAD = "view_preload_ahead"
         const val KEY_TAP_HINT = "tap_hint_key"
@@ -187,6 +196,9 @@ class MangaPreferences(context: Context) {
 }
 
 enum class MangaBackground { BLACK, GRAY, WHITE, THEME }
+enum class MangaZoomStart { AUTOMATIC, LEFT, RIGHT, CENTRE }
+val DOUBLE_TAP_LEVELS = listOf(2, 3)
+
 enum class MangaScale { FIT_SCREEN, FIT_WIDTH }
 enum class MangaTapLayout { THIRDS, L_SHAPED, KINDLE, EDGE, OFF }
 enum class MangaTapInvert { NONE, HORIZONTAL, VERTICAL, BOTH }
@@ -200,6 +212,10 @@ data class MangaViewSettings(
     val fullscreen: Boolean = true,
     val drawUnderCutout: Boolean = false,
     val doubleTapZoom: Boolean = true,
+    /** Double-tap zoom target in x, one of [DOUBLE_TAP_LEVELS]. */
+    val doubleTapLevel: Int = 2,
+    /** Where a paged page lands horizontally after a double-tap zoom. */
+    val zoomStart: MangaZoomStart = MangaZoomStart.AUTOMATIC,
     val tapLayout: MangaTapLayout = MangaTapLayout.THIRDS,
     val tapInvert: MangaTapInvert = MangaTapInvert.NONE,
     val volumeInvert: Boolean = false,
@@ -219,7 +235,9 @@ data class MangaViewSettings(
     /** Trim blank page margins. Stored now; the reader applies it in a later change. */
     val cropBorders: Boolean = false,
     /** Show each wide page as two halves in single-page paged modes. Stored now; applied later. */
-    val splitWide: Boolean = false
+    val splitWide: Boolean = false,
+    /** Guided view: single-page paged modes step through detected panels. Global, off by default. */
+    val panelByPanel: Boolean = false
 )
 
 /** The display fields a series can override; always a full snapshot, never partial. Everything else stays global. */

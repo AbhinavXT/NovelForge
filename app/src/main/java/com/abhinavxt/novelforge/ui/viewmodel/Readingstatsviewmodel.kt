@@ -6,7 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.YearInReview
+import com.abhinavxt.novelforge.data.HiddenLibrary
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -113,7 +117,16 @@ class ReadingStatsViewModel(
 
     init {
         loadStats()
+        // Hidden titles drop out of sessions and the year's top books until revealed.
+        viewModelScope.launch {
+            combine(repository.hiddenNovelIds(), HiddenLibrary.revealed) { h, r -> h to r }
+                .drop(1)
+                .collect { loadStats() }
+        }
     }
+
+    private suspend fun hiddenToDrop(): Set<String> =
+        if (HiddenLibrary.revealed.value) emptySet() else repository.hiddenNovelIds().first()
 
     /** Opens on the current year when it has data, otherwise the newest year that does. */
     private suspend fun loadYears() {
@@ -133,7 +146,8 @@ class ReadingStatsViewModel(
 
     private suspend fun selectYear(year: Int, years: List<Int>) {
         val review = tracker.getYearInReview(year)
-        val books = review.topBooks.map { top ->
+        val hidden = hiddenToDrop()
+        val books = review.topBooks.filter { it.novelId !in hidden }.map { top ->
             val novel = repository.getNovelById(top.novelId)
             YearBook(
                 novelId = top.novelId,
@@ -155,7 +169,8 @@ class ReadingStatsViewModel(
             val dailyWords = tracker.getDailyWordCounts(14)
             val dailyTime = tracker.getDailyReadingTime(14)
             val wpm = tracker.getUserWPM()
-            val recent = tracker.getRecentSessions(15)
+            val hidden = hiddenToDrop()
+            val recent = tracker.getRecentSessions(15).filter { it.novelId !in hidden }
             val records = tracker.getPersonalRecords()
             val weekly = tracker.getWeeklyComparison()
             val heatmap = tracker.getHeatmapData(12)

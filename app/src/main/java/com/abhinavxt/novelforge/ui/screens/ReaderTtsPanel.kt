@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.FilterChip
 import androidx.compose.ui.semantics.Role
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.novelforge.data.TTSManager
+import com.abhinavxt.novelforge.data.tts.GoogleTTSEngine
 import com.abhinavxt.novelforge.data.TTSState
 import com.abhinavxt.novelforge.data.SleepTimerMode
 import com.abhinavxt.novelforge.data.tts.VoiceInfo
@@ -496,6 +498,27 @@ internal fun TTSControlsPanel(
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
+
+                    // Word highlight needs word timings: only the system engine has them
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Highlight words", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                if (engineId == GoogleTTSEngine.ENGINE_ID) "Marks the word being spoken"
+                                else "Neural voices highlight whole sentences",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        Switch(
+                            checked = ttsSettings.highlightWords,
+                            onCheckedChange = { ttsManager.setHighlightWords(it) },
+                            enabled = engineId == GoogleTTSEngine.ENGINE_ID
+                        )
+                    }
 
                     // Chapter export format; read when an export starts
                     val exportFormat by ttsManager.exportFormatFlow.collectAsState()

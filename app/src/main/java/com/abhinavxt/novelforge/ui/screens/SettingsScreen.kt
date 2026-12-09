@@ -130,11 +130,13 @@ fun SettingsScreen(
     val currentCustomPrimary by viewModel.customPrimaryColor.collectAsState()
     val currentDictionaryLanguage by viewModel.dictionaryLanguage.collectAsState()
 
+    val showBackupOptions by viewModel.showBackupOptions.collectAsState()
+    val backupSelection by viewModel.backupSelection.collectAsState()
     // File picker for creating backup
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        uri?.let { viewModel.createBackup(it) }
+        uri?.let { viewModel.createBackup(it, backupSelection) }
     }
 
     // File picker for restoring backup
@@ -410,6 +412,9 @@ fun SettingsScreen(
             var importArchived by remember {
                 mutableStateOf(LibraryFolder.importsArchived(context))
             }
+            var autoScan by remember {
+                mutableStateOf(com.abhinavxt.novelforge.data.epub.LibraryFolderScan.isAutoScanEnabled(context))
+            }
             val libraryFolderPicker = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocumentTree()
             ) { uri ->
@@ -476,6 +481,11 @@ fun SettingsScreen(
                             TextButton(
                                 onClick = {
                                     LibraryFolder.clearFolder(context)
+                                    com.abhinavxt.novelforge.data.epub.LibraryFolderScan
+                                        .setAutoScanEnabled(context, false)
+                                    com.abhinavxt.novelforge.worker.LibraryFolderScanWorker
+                                        .schedule(context, false)
+                                    autoScan = false
                                     libraryFolder = null
                                     libraryFolderAccessible = false
                                 }
@@ -483,6 +493,37 @@ fun SettingsScreen(
                                 Text("Forget")
                             }
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Scan automatically",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Once a day, when the battery isn't low, " +
+                                        "import new books and comics from the folder.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = autoScan,
+                            enabled = libraryFolder != null && libraryFolderAccessible,
+                            onCheckedChange = {
+                                autoScan = it
+                                com.abhinavxt.novelforge.data.epub.LibraryFolderScan
+                                    .setAutoScanEnabled(context, it)
+                                com.abhinavxt.novelforge.worker.LibraryFolderScanWorker
+                                    .schedule(context, it)
+                            }
+                        )
                     }
 
                     Row(
@@ -547,6 +588,9 @@ fun SettingsScreen(
                 LibraryStorageSection(storage = it)
 
                 Spacer(modifier = Modifier.height(24.dp))
+                com.abhinavxt.novelforge.ui.components.ComicStorageSection()
+
+                Spacer(modifier = Modifier.height(24.dp))
                 HorizontalDivider()
                 Spacer(modifier = Modifier.height(24.dp))
             }
@@ -609,8 +653,7 @@ fun SettingsScreen(
 
                     Button(
                         onClick = {
-                            val filename = viewModel.generateBackupFilename()
-                            createBackupLauncher.launch(filename)
+                            viewModel.setShowBackupOptions(true)
                         },
                         enabled = backupState !is BackupUiState.Loading
                     ) {
@@ -1232,6 +1275,18 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    if (showBackupOptions) {
+        com.abhinavxt.novelforge.ui.components.BackupOptionsDialog(
+            initial = backupSelection,
+            onConfirm = {
+                viewModel.setBackupSelection(it)
+                viewModel.setShowBackupOptions(false)
+                createBackupLauncher.launch(viewModel.generateBackupFilename())
+            },
+            onDismiss = { viewModel.setShowBackupOptions(false) }
+        )
     }
 
     // Handle different states
@@ -2055,6 +2110,10 @@ private fun RestoreConfirmDialog(
                         }
                         if (info.readingStatsCount > 0) {
                             InfoRow("Reading Sessions", "${info.readingStatsCount}")
+                        }
+                        com.abhinavxt.novelforge.data.BackupSection.values().forEach { section ->
+                            val count = info.sections[section]
+                            InfoRow(section.label, if (count == null) "Not in file (kept)" else "$count")
                         }
                         InfoRow("Created", info.createdAt)
                         InfoRow("Size", info.sizeFormatted)

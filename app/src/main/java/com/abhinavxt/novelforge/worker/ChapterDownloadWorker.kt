@@ -19,6 +19,8 @@ import androidx.work.WorkerParameters
 import com.abhinavxt.novelforge.MainActivity
 import com.abhinavxt.novelforge.NovelReaderApplication
 import com.abhinavxt.novelforge.data.DownloadQueue
+import com.abhinavxt.novelforge.data.database.DownloadQueueEntity
+import com.abhinavxt.novelforge.data.sourceKey
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ContentType
 import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
@@ -26,11 +28,20 @@ import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.withContext
 
 /**
- * Drains the download queue, oldest chapter first, outside any screen.
+ * Drains the download queue in queue order, outside any screen, with up to "sources at once" lanes.
+ * A source never has two chapters in flight, so its own rate limit and politeness delay hold.
  *
  * Run as unique work, so there is only ever one; enqueuing more chapters while it
  * runs just adds rows it will pick up. State lives in the table, not here: if the
@@ -49,55 +60,117 @@ class ChapterDownloadWorker(
     override suspend fun doWork(): Result {
         if (manager.isPaused) return Result.success()
 
-        // Rows still DOWNLOADING belong to a run that never finished.
-        queue.requeueInterrupted()
-
-        var done = 0
-        var failed = 0
-        var foreground = false
+        val done = AtomicInteger(0)
+        val failed = AtomicInteger(0)
+        val foreground = AtomicBoolean(false)
         try {
+            // Rows added after the last lane left but before we return would wait until the next launch,
+            // so look again before finishing.
             while (true) {
-                val row = queue.next() ?: break
-                val total = done + queue.pendingCount()
-                val notification = progressNotification(row.novelTitle, done, total)
-                if (!foreground) {
-                    foreground = promote(notification)
-                } else {
-                    notify(PROGRESS_ID, notification)
-                }
-
-                val isManga = com.abhinavxt.novelforge.data.manga.contentTypeFor(
-                    row.novelId, database.novelDao().getNovelById(row.novelId)?.contentType
-                ) == ContentType.MANGA
-                val result = if (isManga) {
-                    queue.attemptRemote(row) { downloader.download(it.novelId, it.chapterId, it.chapterUrl) }
-                } else {
-                    queue.attempt(row) { fetch(it) }
-                }
-                when (val outcome = result) {
-                    DownloadQueue.Outcome.Done -> {
-                        done++
-                        manager.noteCompleted(row.novelId)
-                    }
-                    DownloadQueue.Outcome.WillRetry -> delay(RETRY_DELAY_MS * (row.attempts + 1))
-                    is DownloadQueue.Outcome.GaveUp -> {
-                        failed++
-                        Logger.d(TAG, "Gave up on ${row.chapterTitle}: ${outcome.error}")
-                    }
-                }
-
-                // Be polite to the source.
-                delay(POLITENESS_DELAY_MS)
+                // No lane is running here, so anything still DOWNLOADING belongs to a run that never finished.
+                queue.requeueInterrupted()
+                runLanes(done, failed, foreground)
+                if (manager.isPaused || queue.pendingCount() == 0) break
             }
-            if (failed > 0) notifyResult(done, failed)
+            if (failed.get() > 0) notifyResult(done.get(), failed.get())
             return Result.success()
-        } catch (e: CancellationException) {
-            // Paused, cancelled or the network went: the chapter in flight goes back in line.
-            withContext(NonCancellable) { queue.requeueInterrupted() }
-            throw e
         } finally {
-            NotificationManagerCompat.from(applicationContext).cancel(PROGRESS_ID)
+            // Paused, cancelled, the network went or a lane crashed: every chapter in flight goes back in line.
+            withContext(NonCancellable) {
+                runCatching { queue.requeueInterrupted() }
+                NotificationManagerCompat.from(applicationContext).cancel(PROGRESS_ID)
+            }
         }
+    }
+
+    private suspend fun runLanes(done: AtomicInteger, failed: AtomicInteger, foreground: AtomicBoolean) {
+        // Guards row claiming and the busy set, so no row is taken twice and no source runs two at once.
+        val lock = Mutex()
+        val busy = HashSet<String>()
+        var active = 0
+        coroutineScope {
+            repeat(manager.sourcesAtOnce.value) {
+                launch {
+                    while (true) {
+                        // Read before looking, so a signal that lands after the look is not missed.
+                        val seen = manager.wake.value
+                        var key: String? = null
+                        var exit = false
+                        val claimed = lock.withLock {
+                            val row = queue.claimNext(busy)
+                            if (row == null) {
+                                // Leave only when nothing waits and no lane can add more by failing and retrying.
+                                exit = active == 0 && queue.next() == null
+                            } else {
+                                key = sourceKey(row.novelId)
+                                busy += key!!
+                                active++
+                            }
+                            row
+                        }
+                        if (claimed == null) {
+                            if (exit) break
+                            // Either every waiting chapter belongs to a busy source or other lanes are still
+                            // working: sleep until a source frees up or rows are added.
+                            withTimeoutOrNull(IDLE_WAIT_MS) { manager.wake.first { it != seen } }
+                            continue
+                        }
+                        try {
+                            val notification = progressNotification(
+                                downloadNotificationTitle(claimed.novelTitle, isHiddenTitle(claimed.novelId)),
+                                done.get(), done.get() + queue.pendingCount()
+                            )
+                            if (foreground.compareAndSet(false, true)) {
+                                if (!promote(notification)) foreground.set(false)
+                            } else notify(PROGRESS_ID, notification)
+                            try {
+                                process(claimed, done, failed)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // A database error on one row must not take the other lanes down with it.
+                                Logger.e(TAG, "Could not download ${claimed.chapterTitle}", e)
+                                val outcome = runCatching {
+                                    queue.recordFailure(claimed, e.message ?: e.javaClass.simpleName)
+                                }.getOrNull()
+                                if (outcome is DownloadQueue.Outcome.GaveUp) failed.incrementAndGet()
+                            }
+                        } finally {
+                            withContext(NonCancellable) {
+                                lock.withLock { busy -= key!!; active-- }
+                                manager.signalWork()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Downloads one claimed row and holds its source for the retry and politeness delays. */
+    private suspend fun process(row: DownloadQueueEntity, done: AtomicInteger, failed: AtomicInteger) {
+        val isManga = com.abhinavxt.novelforge.data.manga.contentTypeFor(
+            row.novelId, database.novelDao().getNovelById(row.novelId)?.contentType
+        ) == ContentType.MANGA
+        val result = if (isManga) {
+            queue.attemptRemote(row) { downloader.download(it.novelId, it.chapterId, it.chapterUrl) }
+        } else {
+            queue.attempt(row) { fetch(it) }
+        }
+        when (val outcome = result) {
+            DownloadQueue.Outcome.Done -> {
+                done.incrementAndGet()
+                manager.noteCompleted(row.novelId)
+            }
+            DownloadQueue.Outcome.WillRetry -> delay(RETRY_DELAY_MS * (row.attempts + 1))
+            is DownloadQueue.Outcome.GaveUp -> {
+                failed.incrementAndGet()
+                Logger.d(TAG, "Gave up on ${row.chapterTitle}: ${outcome.error}")
+            }
+        }
+
+        // Be polite to the source.
+        delay(POLITENESS_DELAY_MS)
     }
 
     private suspend fun fetch(row: com.abhinavxt.novelforge.data.database.DownloadQueueEntity): String? =
@@ -148,11 +221,16 @@ class ChapterDownloadWorker(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+    /** Titles in hidden categories are never named in a notification. */
+    private suspend fun isHiddenTitle(novelId: String): Boolean = runCatching {
+        novelId in database.categoryDao().observeNovelIdsInHiddenCategories().first()
+    }.getOrDefault(false)
+
     private fun progressNotification(novelTitle: String, done: Int, total: Int): android.app.Notification {
         ensureChannel(applicationContext)
         return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Downloading $novelTitle")
+            .setContentTitle(if (novelTitle.isBlank()) "Downloading" else "Downloading $novelTitle")
             .setContentText("$done of $total")
             .setProgress(total.coerceAtLeast(1), done, false)
             .setContentIntent(openAppIntent())
@@ -186,6 +264,7 @@ class ChapterDownloadWorker(
         private const val RESULT_ID = 7_100_001
         private const val POLITENESS_DELAY_MS = 500L
         private const val RETRY_DELAY_MS = 2_000L
+        private const val IDLE_WAIT_MS = 5_000L
 
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -214,3 +293,6 @@ class DownloadActionReceiver : BroadcastReceiver() {
         const val ACTION_CANCEL = "com.abhinavxt.novelforge.action.DOWNLOADS_CANCEL"
     }
 }
+
+/** Name shown in the download notification: blank (generic text) for a title in a hidden category. */
+fun downloadNotificationTitle(novelTitle: String, hidden: Boolean): String = if (hidden) "" else novelTitle

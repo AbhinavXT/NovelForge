@@ -63,6 +63,11 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+
+            <!-- Launcher long-press shortcuts (Search, Library, Updates). -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- TTS Foreground Service -->
@@ -113,6 +118,19 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/continue_reading_widget_info" />
         </receiver>
+
+        <!-- Quick Settings tile. exported=true is required for the system to
+             bind it; BIND_QUICK_SETTINGS_TILE restricts binding to the system. -->
+        <service
+            android:name=".widget.ContinueReadingTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_shortcut_play"
+            android:label="@string/tile_continue_reading"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
     </application>
 

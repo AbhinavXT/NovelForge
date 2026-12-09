@@ -206,6 +206,10 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         com.abhinavxt.novelforge.data.server.ServerManager.init(this)
         com.abhinavxt.novelforge.data.Onboarding.init(this)
 
+        // Comic page location and shrink setting, before anything reads a page; then resume an interrupted move.
+        com.abhinavxt.novelforge.data.manga.ComicStoragePrefs(this).apply(filesDir)
+        com.abhinavxt.novelforge.worker.MangaStorageMoveWorker.resumeIfPending(this)
+
         // Chapters the manga reader fetched are temporary; drop the ones a previous run left behind.
         appScope.launch {
             try {
@@ -274,6 +278,10 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
 
         // Restore auto-backup schedule if it was enabled (Phase 7)
         AutoBackupWorker.schedule(this, AutoBackupWorker.isEnabled(this))
+
+        com.abhinavxt.novelforge.worker.LibraryFolderScanWorker.schedule(
+            this, com.abhinavxt.novelforge.data.epub.LibraryFolderScan.isAutoScanEnabled(this)
+        )
 
         // Source health check: preload persisted results (off-main) so the
         // source picker has badges immediately, then keep probing daily.

@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui
 
+import com.abhinavxt.novelforge.widget.ShortcutTarget
 import android.net.Uri
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.material.icons.Icons
@@ -44,6 +45,13 @@ import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.ui.viewmodel.AudioPlayerViewModel
 import com.abhinavxt.novelforge.util.NetworkMonitor
 
+
+/** Route for a launcher-shortcut target. */
+fun ShortcutTarget.toRoute(): String = when (this) {
+    ShortcutTarget.SEARCH -> Screen.Search.route
+    ShortcutTarget.LIBRARY -> Screen.Library.route
+    ShortcutTarget.UPDATES -> Screen.Updates.route
+}
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
     object Home : Screen("home", "Home", Icons.Default.Home)
@@ -257,6 +265,18 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.MenuBook
     )
 
+    object Feed : Screen(
+        route = "feed",
+        title = "Latest",
+        icon = Icons.Default.MenuBook
+    )
+
+    object UpdateErrors : Screen(
+        route = "update_errors",
+        title = "Failed updates",
+        icon = Icons.Default.MenuBook
+    )
+
     object ImportFromUrl : Screen(
         route = "import_from_url/{url}",
         title = "Add Novel",
@@ -302,7 +322,10 @@ fun NavigationHost(
     val eink = com.abhinavxt.novelforge.ui.theme.LocalEinkMode.current
     androidx.compose.animation.SharedTransitionLayout(modifier = modifier) {
         androidx.compose.runtime.CompositionLocalProvider(
-            com.abhinavxt.novelforge.ui.components.LocalSharedTransitionScope provides this@SharedTransitionLayout
+            com.abhinavxt.novelforge.ui.components.LocalSharedTransitionScope provides this@SharedTransitionLayout,
+            com.abhinavxt.novelforge.ui.components.LocalOpenUpdateErrors provides {
+                navController.navigate(Screen.UpdateErrors.route)
+            }
         ) {
             NavHost(
                 navController = navController,
@@ -409,6 +432,35 @@ fun NavigationHost(
                             },
                             onCatalogsClick = {
                                 navController.navigate(Screen.Opds.route)
+                            },
+                            onLatestClick = {
+                                navController.navigate(Screen.Feed.route)
+                            },
+                            onOpenWebView = { url, title ->
+                                navController.navigate(Screen.WebView.createRoute(url, title))
+                            }
+                        )
+                    }
+
+                    composable(Screen.UpdateErrors.route) {
+                        UpdateErrorsScreen(
+                            repository = repository,
+                            onBackClick = { navController.popBackStack() },
+                            onNovelClick = { id ->
+                                navController.navigate(Screen.Detail.createRoute(id, constructNovelUrl(id)))
+                            },
+                            onOpenWebView = { url, title ->
+                                navController.navigate(Screen.WebView.createRoute(url, title))
+                            }
+                        )
+                    }
+
+                    composable(Screen.Feed.route) {
+                        FeedScreen(
+                            onBackClick = { navController.popBackStack() },
+                            onNovelClick = { novelPreview ->
+                                val url = constructNovelUrl(novelPreview.id)
+                                navController.navigate(Screen.Detail.createRoute(novelPreview.id, url))
                             },
                             onOpenWebView = { url, title ->
                                 navController.navigate(Screen.WebView.createRoute(url, title))

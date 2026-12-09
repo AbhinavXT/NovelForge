@@ -9,6 +9,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.SystemClock
+import android.view.WindowManager
+import androidx.lifecycle.lifecycleScope
+import com.abhinavxt.novelforge.data.HiddenLibrary
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,6 +70,10 @@ class AppLock(
 
     init {
         activity.lifecycle.addObserver(this)
+        // Revealed hidden titles must not end up in screenshots or the Recents thumbnail.
+        activity.lifecycleScope.launch {
+            HiddenLibrary.revealed.collect { applyRecents() }
+        }
     }
 
     override fun onStart(owner: LifecycleOwner) {
@@ -85,10 +93,16 @@ class AppLock(
         out.putLong(KEY_LEFT_AT, leftAt)
     }
 
-    /** Keeps the book off the Recents thumbnail while the lock is on (Android 13+). */
+    /**
+     * Keeps the book off the Recents thumbnail while the lock is on (Android 13+), and blocks screenshots
+     * and Recents entirely while hidden categories are revealed.
+     */
     fun applyRecents() {
+        val revealed = HiddenLibrary.revealed.value
+        if (revealed) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            activity.setRecentsScreenshotEnabled(!prefs.appLock.value)
+            activity.setRecentsScreenshotEnabled(!prefs.appLock.value && !revealed)
         }
     }
 
@@ -182,4 +196,42 @@ fun LockScreen(onUnlock: () -> Unit, onLeave: () -> Unit) {
             Button(onClick = onUnlock) { Text("Unlock") }
         }
     }
+}
+
+/**
+ * Asks for the device credential (biometric or PIN) for a one-off check, e.g. revealing hidden titles.
+ * Calls [onSuccess] on success and [onFail] when cancelled or the prompt cannot run. Returns false,
+ * calling neither, below Android 11, where the caller must launch [credentialIntent] itself.
+ */
+fun requestDeviceCredential(
+    activity: Activity,
+    title: String,
+    onSuccess: () -> Unit,
+    onFail: () -> Unit
+): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+    try {
+        BiometricPrompt.Builder(activity)
+            .setTitle(title)
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            .build()
+            .authenticate(CancellationSignal(), activity.mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = onFail()
+                })
+    } catch (e: Exception) {
+        onFail()
+    }
+    return true
+}
+
+/** The system's confirm-credential screen for the pre-Android 11 path, or null if there is none. */
+fun credentialIntent(context: Context, title: String): android.content.Intent? {
+    @Suppress("DEPRECATION")
+    return context.getSystemService(KeyguardManager::class.java)
+        ?.createConfirmDeviceCredentialIntent(title, null)
 }

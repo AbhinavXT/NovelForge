@@ -79,10 +79,28 @@ class UpdateCheckerWorker(
             val fetchTimes: Map<String, List<Long>> = if (smartUpdate) {
                 chapterDao.allFetchTimes().groupBy({ it.novelId }, { it.fetchedAt })
             } else emptyMap()
-            val novels = novelsToCheck(
-                novelDao.getAllNovelsOnce().filter { !it.id.startsWith("local_") },
-                skipCompleted
+            val flags = UpdateFlags(
+                skipCompleted = skipCompleted,
+                skipNotStarted = prefs.getBoolean(PREF_SKIP_NOT_STARTED, false),
+                skipWithUnread = prefs.getBoolean(PREF_SKIP_UNREAD, false)
+            )
+            val unreadForSkip = if (flags.skipWithUnread) {
+                chapterDao.getLibraryCounts().first().associate { it.novelId to it.unread }
+            } else emptyMap()
+            val startedIds = if (flags.skipNotStarted) {
+                db.readingProgressDao().getAllProgress().first().map { it.novelId }.toSet()
+            } else emptySet()
+            val onlyIds = inputData.getStringArray(INPUT_NOVEL_IDS)?.filterNotNull()?.toSet()
+            val categoryId = inputData.getLong(INPUT_CATEGORY, NO_CATEGORY).takeIf { it != NO_CATEGORY }
+            val inCategory = categoryId?.let { id ->
+                categoryDao.getAllCrossRefsOnce().filter { it.categoryId == id }.map { it.novelId }.toSet()
+            }
+            val novels = titlesForRun(
+                novelDao.getAllNovelsOnce().filter { !it.id.startsWith("local_") }
+                    .filter { inCategory == null || it.id in inCategory },
+                onlyIds, startedIds, unreadForSkip, flags
             ).filter { n ->
+                onlyIds != null ||
                 !smartUpdate || isDue(
                     checkNow,
                     fetchTimes[n.id].orEmpty().take(12),
@@ -101,7 +119,14 @@ class UpdateCheckerWorker(
                 var requestCount = 0
 
                 for (novel in sourceNovels) {
-                    val source = SourceManager.getSourceFromNovelId(novel.id) ?: continue
+                    val source = SourceManager.getSourceFromNovelId(novel.id)
+                    if (source == null) {
+                        // A retry the user asked for must say why it did nothing.
+                        if (onlyIds != null) runCatching {
+                            app.repository.recordUpdateError(novel.id, novel.title, SOURCE_NOT_INSTALLED)
+                        }
+                        continue
+                    }
 
                     try {
                         // Per-source throttle: 2 seconds between requests to same host
@@ -114,7 +139,12 @@ class UpdateCheckerWorker(
                         val novelUrl = SourceManager.constructNovelUrl(novel.id)
                         if (novelUrl.isBlank() || novelUrl.startsWith("local://")) continue
 
-                        val freshNovel = source.getNovelDetails(novelUrl) ?: continue
+                        val freshNovel = source.getNovelDetails(novelUrl)
+                        if (freshNovel == null) {
+                            app.repository.recordUpdateError(novel.id, novel.title, "The source returned no details")
+                            continue
+                        }
+                        app.repository.clearUpdateError(novel.id)
                         val existingMax = chapterDao.getMaxChapterNumber(novel.id) ?: 0
 
                         // Keep the source status current so a title that just finished is skipped next run.
@@ -172,15 +202,27 @@ class UpdateCheckerWorker(
                         }
                     } catch (e: Exception) {
                         Logger.e(TAG, "Failed checking ${novel.title}", e)
+                        runCatching {
+                            app.repository.recordUpdateError(
+                                novel.id, novel.title,
+                                e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                            )
+                        }
                     }
                 }
             }
 
             // Send notification if there are updates
             if (updatedNovels.isNotEmpty()) {
+                // Titles in hidden categories are never named on the lock screen or shade.
+                val hiddenIds = runCatching { db.categoryDao().observeNovelIdsInHiddenCategories().first().toSet() }
+                    .getOrDefault(emptySet())
+                val (hiddenUpdates, visibleUpdates) = updatedNovels.partition { it.first in hiddenIds }
                 sendUpdateNotification(
-                    updates = updatedNovels.map { it.second to it.third },
-                    novelIds = updatedNovels.map { it.first },
+                    updates = visibleUpdates.map { it.second to it.third },
+                    novelIds = visibleUpdates.map { it.first },
+                    hiddenCount = hiddenUpdates.size,
+                    hiddenChapters = hiddenUpdates.sumOf { it.third },
                     autoDownloaded = autoDownload,
                     queuedNovelIds = queuedIds
                 )
@@ -203,6 +245,8 @@ class UpdateCheckerWorker(
     private fun sendUpdateNotification(
         updates: List<Pair<String, Int>>,
         novelIds: List<String>,
+        hiddenCount: Int,
+        hiddenChapters: Int,
         autoDownloaded: Boolean,
         queuedNovelIds: Set<String>
     ) {
@@ -216,24 +260,18 @@ class UpdateCheckerWorker(
             ) return
         }
 
-        val totalNew = updates.sumOf { it.second }
-        val title = if (updates.size == 1) {
-            "${updates[0].first}: ${updates[0].second} new chapter${if (updates[0].second > 1) "s" else ""}"
-        } else {
-            "$totalNew new chapters across ${updates.size} novels"
-        }
-
-        val body = updates.indices.joinToString("\n") { i ->
-            val (name, count) = updates[i]
-            if (autoDownloaded && novelIds[i] in queuedNovelIds) "$name — $count new, queued to download"
-            else "$name — $count new"
-        }
+        val text = updateNotificationText(
+            updates, hiddenCount, hiddenChapters,
+            novelIds.map { autoDownloaded && it in queuedNovelIds }
+        )
+        val title = text.first
+        val body = text.second
 
         // Deep-link: tapping the notification opens the novel detail screen
         // Single novel → opens that novel. Multiple → opens library.
         val intent = Intent(context, com.abhinavxt.novelforge.MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (novelIds.size == 1) {
+            if (novelIds.size == 1 && hiddenCount == 0) {
                 putExtra(EXTRA_NAVIGATE_NOVEL, novelIds[0])
             }
         }
@@ -284,17 +322,28 @@ class UpdateCheckerWorker(
         const val PREF_SMART_UPDATE = "update_checker_smart"
         const val SMART_PREFS_NAME = "smart_update"
         private const val INPUT_FORCE = "force"
+        private const val INPUT_CATEGORY = "category_id"
+        private const val INPUT_NOVEL_IDS = "novel_ids"
+        private const val NO_CATEGORY = -1L
+        const val PREF_WIFI_ONLY = "update_checker_wifi_only"
+        const val PREF_CHARGING_ONLY = "update_checker_charging_only"
+        const val PREF_SKIP_NOT_STARTED = "update_checker_skip_not_started"
+        const val PREF_SKIP_UNREAD = "update_checker_skip_unread"
         const val PREF_AUTO_DL_INCLUDE = "auto_dl_include"
         const val PREF_AUTO_DL_EXCLUDE = "auto_dl_exclude"
         const val PREF_AUTO_DL_MAX = "auto_dl_max"
         const val PREF_AUTO_DL_UNREAD_LIMIT = "auto_dl_unread_limit"
         const val PREF_UPDATED_NOVEL_IDS = "updated_novel_ids"
         const val EXTRA_NAVIGATE_NOVEL = "navigate_to_novel"
+        const val SOURCE_NOT_INSTALLED = "Source not installed"
+        private const val UNIQUE_NOW = "novel_update_checker_now"
+        /** WorkManager input data is capped near 10 KB, so a run names at most this many titles. */
+        const val IDS_PER_REQUEST = 200
 
         /**
          * Schedule or cancel the periodic update checker.
          *
-         * @param intervalHours How often to check (6, 12, 24). Minimum is 6 per WorkManager.
+         * @param intervalHours How often to check (6, 12, 24, 48 or 168). Minimum is 6 per WorkManager.
          */
         fun schedule(context: Context, enabled: Boolean, intervalHours: Long = 12) {
             val workManager = WorkManager.getInstance(context)
@@ -305,8 +354,12 @@ class UpdateCheckerWorker(
                 return
             }
 
+            val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiredNetworkType(
+                    if (p.getBoolean(PREF_WIFI_ONLY, false)) NetworkType.UNMETERED else NetworkType.CONNECTED
+                )
+                .setRequiresCharging(p.getBoolean(PREF_CHARGING_ONLY, false))
                 .build()
 
             // Clamp to minimum 6 hours (WorkManager PeriodicWork minimum is 15 min,
@@ -330,19 +383,36 @@ class UpdateCheckerWorker(
         }
 
         /**
-         * Run a one-time check immediately.
+         * Run a one-time check immediately. Ignores the Wi-Fi and charging restrictions (the user asked
+         * for it) but keeps the skip filters. [categoryId] limits the run to one category, [novelIds]
+         * to specific titles (retrying failures). Forced runs skip smart update.
          */
-        fun runNow(context: Context) {
+        fun runNow(context: Context, categoryId: Long? = null, novelIds: List<String>? = null) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
 
-            val request = androidx.work.OneTimeWorkRequestBuilder<UpdateCheckerWorker>()
-                .setConstraints(constraints)
-                .setInputData(androidx.work.workDataOf(INPUT_FORCE to true))
-                .build()
+            // Explicit ids are split into worker-sized requests, run one after another as a single chain.
+            val inputs: List<List<String>?> = novelIds?.let { manualBatches(it, IDS_PER_REQUEST) } ?: listOf(null)
+            val requests = inputs.map { ids ->
+                androidx.work.OneTimeWorkRequestBuilder<UpdateCheckerWorker>()
+                    .setConstraints(constraints)
+                    .setInputData(
+                        androidx.work.Data.Builder()
+                            .putBoolean(INPUT_FORCE, true)
+                            .putLong(INPUT_CATEGORY, categoryId ?: NO_CATEGORY)
+                            .apply { if (ids != null) putStringArray(INPUT_NOVEL_IDS, ids.toTypedArray()) }
+                            .build()
+                    )
+                    .build()
+            }
 
-            WorkManager.getInstance(context).enqueue(request)
+            // Queue behind a run in progress rather than cancelling it (REPLACE dropped earlier batches).
+            var chain = WorkManager.getInstance(context).beginUniqueWork(
+                UNIQUE_NOW, androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, requests.first()
+            )
+            requests.drop(1).forEach { chain = chain.then(it) }
+            chain.enqueue()
             Logger.d(TAG, "One-time update check enqueued")
         }
     }
@@ -361,3 +431,48 @@ fun novelsToCheck(
     skipCompleted: Boolean
 ): List<com.abhinavxt.novelforge.data.database.NovelEntity> =
     if (skipCompleted) novels.filter { !isCompletedStatus(it.status) } else novels
+
+
+/** Ids deduplicated and split into requests of at most [size]. */
+fun manualBatches(ids: List<String>, size: Int): List<List<String>> =
+    ids.distinct().chunked(size).ifEmpty { listOf(emptyList()) }
+
+/**
+ * Titles a run visits. An explicit [explicitIds] list (a retry) bypasses every skip filter; otherwise
+ * the usual filters apply.
+ */
+fun titlesForRun(
+    novels: List<com.abhinavxt.novelforge.data.database.NovelEntity>,
+    explicitIds: Set<String>?,
+    startedIds: Set<String>,
+    unreadById: Map<String, Int>,
+    flags: UpdateFlags
+): List<com.abhinavxt.novelforge.data.database.NovelEntity> =
+    if (explicitIds != null) novels.filter { it.id in explicitIds }
+    else titlesToCheck(novels, startedIds, unreadById, flags)
+
+/**
+ * Notification title and body. Titles in hidden categories are only counted: [hiddenCount] titles with
+ * [hiddenChapters] new chapters between them. [queued] marks, per visible update, one queued to download.
+ */
+fun updateNotificationText(
+    updates: List<Pair<String, Int>>,
+    hiddenCount: Int,
+    hiddenChapters: Int,
+    queued: List<Boolean>
+): Pair<String, String> {
+    val totalNew = updates.sumOf { it.second } + hiddenChapters
+    val titles = updates.size + hiddenCount
+    val title = if (titles == 1 && hiddenCount == 0) {
+        "${updates[0].first}: ${updates[0].second} new chapter${if (updates[0].second > 1) "s" else ""}"
+    } else {
+        "$totalNew new chapters across $titles novels"
+    }
+    val lines = updates.indices.map { i ->
+        val (name, count) = updates[i]
+        if (queued.getOrElse(i) { false }) "$name — $count new, queued to download" else "$name — $count new"
+    } + listOfNotNull(
+        if (hiddenCount > 0) "$hiddenCount ${if (hiddenCount == 1) "title" else "titles"} updated" else null
+    )
+    return title to lines.joinToString("\n")
+}

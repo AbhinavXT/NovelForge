@@ -22,6 +22,13 @@ import com.abhinavxt.novelforge.ui.components.describe
 import com.abhinavxt.novelforge.ui.components.toProblem
 import com.abhinavxt.novelforge.data.epub.LibraryFolder
 import com.abhinavxt.novelforge.data.model.Novel
+import com.abhinavxt.novelforge.data.LibraryGroup
+import com.abhinavxt.novelforge.data.LibraryGroupBy
+import com.abhinavxt.novelforge.data.groupsFor
+import com.abhinavxt.novelforge.data.HiddenLibrary
+import com.abhinavxt.novelforge.data.filterHidden
+import com.abhinavxt.novelforge.worker.UpdateCheckerWorker
+import com.abhinavxt.novelforge.data.source.SourceManager
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -183,6 +190,10 @@ fun List<Novel>.sortedByCounts(
     else -> this
 }
 
+/** Categories to show: hidden ones only while [revealed]. */
+fun visibleCategories(categories: List<CategoryEntity>, revealed: Boolean): List<CategoryEntity> =
+    if (revealed) categories else categories.filter { !it.hidden }
+
 class LibraryViewModel(
     private val repository: NovelRepository,
     private val epubImporter: EpubImporter? = null,
@@ -214,14 +225,30 @@ class LibraryViewModel(
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     // ── Categories (Phase 6) ─────────────────────────────────────
+    private var allCategories: List<CategoryEntity> = emptyList()
     private val _categories = MutableStateFlow<List<CategoryEntity>>(emptyList())
+    /** Categories to show: hidden ones only while [HiddenLibrary.revealed]. */
     val categories: StateFlow<List<CategoryEntity>> = _categories.asStateFlow()
+
+    private var hiddenNovelIds: Set<String> = emptySet()
+    val revealed: StateFlow<Boolean> = HiddenLibrary.revealed
 
     // novelId → set of category ids, folded from the cross-ref table
     private val _novelCategoryMap = MutableStateFlow<Map<String, Set<Long>>>(emptyMap())
     val novelCategoryMap: StateFlow<Map<String, Set<Long>>> = _novelCategoryMap.asStateFlow()
 
     // null = "All" (no category filter)
+    private val themePrefs = (appContext as? NovelReaderApplication)?.themePreferences
+    private val _groupBy = MutableStateFlow(themePrefs?.libraryGroupBy?.value ?: LibraryGroupBy.CATEGORIES)
+    val groupBy: StateFlow<LibraryGroupBy> = _groupBy.asStateFlow()
+
+    private val _groups = MutableStateFlow<List<LibraryGroup>>(emptyList())
+    /** Computed groups for the chip row when [groupBy] is not Categories. */
+    val groups: StateFlow<List<LibraryGroup>> = _groups.asStateFlow()
+
+    private val _selectedGroupKey = MutableStateFlow<String?>(null)
+    val selectedGroupKey: StateFlow<String?> = _selectedGroupKey.asStateFlow()
+
     private val _selectedCategoryId = MutableStateFlow<Long?>(null)
     val selectedCategoryId: StateFlow<Long?> = _selectedCategoryId.asStateFlow()
 
@@ -275,12 +302,29 @@ class LibraryViewModel(
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
+    // ── Bulk selection (#37) ─────────────────────────────────────
+    private val _selection = MutableStateFlow<Set<String>>(emptySet())
+    /** Selected title ids; survives filter and category changes. */
+    val selection: StateFlow<Set<String>> = _selection.asStateFlow()
+
     init {
         loadLibrary()
         loadNovelsWithDownloads()
         loadNovelsBeingRead()
         loadUpdateBadges()
         loadCategories()
+        viewModelScope.launch {
+            repository.hiddenNovelIds().collect {
+                hiddenNovelIds = it
+                applyFilterAndSort()
+            }
+        }
+        viewModelScope.launch {
+            HiddenLibrary.revealed.collect {
+                publishCategories()
+                applyFilterAndSort()
+            }
+        }
         viewModelScope.launch {
             repository.getArchivedNovelIds().collect { _archivedIds.value = it }
         }
@@ -402,16 +446,20 @@ class LibraryViewModel(
         }
     }
 
+    private fun publishCategories() {
+        val visible = visibleCategories(allCategories, HiddenLibrary.revealed.value)
+        _categories.value = visible
+        // If the selected category was deleted or is now hidden, fall back to All
+        if (_selectedCategoryId.value != null && visible.none { it.id == _selectedCategoryId.value }) {
+            _selectedCategoryId.value = null
+        }
+    }
+
     private fun loadCategories() {
         viewModelScope.launch {
             repository.getCategories().collect { cats ->
-                _categories.value = cats
-                // If the selected category was deleted, fall back to All
-                if (_selectedCategoryId.value != null &&
-                    cats.none { it.id == _selectedCategoryId.value }
-                ) {
-                    _selectedCategoryId.value = null
-                }
+                allCategories = cats
+                publishCategories()
                 applyFilterAndSort()
             }
         }
@@ -483,7 +531,9 @@ class LibraryViewModel(
     }
 
     private fun applyFilterAndSort() {
-        val novels = _allNovels.value
+        val novels = filterHidden(_allNovels.value, { it.id }, hiddenNovelIds, HiddenLibrary.revealed.value)
+        val keep = novels.mapTo(HashSet()) { it.id }
+        if (_selection.value.any { it !in keep }) _selection.value = _selection.value.filterTo(HashSet()) { it in keep }
         val filter = _currentFilter.value
         val sort = _currentSort.value
         val withDownloads = _novelsWithDownloads.value
@@ -504,9 +554,30 @@ class LibraryViewModel(
             }
         }
 
-        // Category filter (composes with search and status filters)
+        // Computed groups (source / status / type) replace the category chips
+        val mode = _groupBy.value
+        val statuses = _readingStatuses.value
+        val statusOf: (Novel) -> ReadingStatus? = {
+            // Books read before statuses existed count as Reading
+            statuses[it.id] ?: if (it.id in beingRead) ReadingStatus.READING else null
+        }
+        val computed = groupsFor(
+            typed, mode,
+            sourceName = { SourceManager.getSourceFromNovelId(it.id)?.name },
+            statusOf = statusOf
+        )
+        _groups.value = computed
+        if (mode != LibraryGroupBy.CATEGORIES && computed.none { it.key == _selectedGroupKey.value }) {
+            _selectedGroupKey.value = null
+        }
+
+        // Category (or group) filter (composes with search and status filters)
         val categoryId = _selectedCategoryId.value
-        val categorized = if (categoryId == null) {
+        val groupKey = _selectedGroupKey.value
+        val categorized = if (mode != LibraryGroupBy.CATEGORIES) {
+            val ids = computed.firstOrNull { it.key == groupKey }?.novelIds?.toSet()
+            if (ids == null) searched else searched.filter { it.id in ids }
+        } else if (categoryId == null) {
             searched
         } else {
             val map = _novelCategoryMap.value
@@ -564,6 +635,18 @@ class LibraryViewModel(
 
     // ── Category actions (Phase 6) ───────────────────────────────
 
+    fun setGroupBy(mode: LibraryGroupBy) {
+        _groupBy.value = mode
+        themePrefs?.setLibraryGroupBy(mode)
+        _selectedGroupKey.value = null
+        applyFilterAndSort()
+    }
+
+    fun setGroupFilter(key: String?) {
+        _selectedGroupKey.value = key
+        applyFilterAndSort()
+    }
+
     fun setCategoryFilter(categoryId: Long?) {
         _selectedCategoryId.value = categoryId
         applyFilterAndSort()
@@ -579,15 +662,37 @@ class LibraryViewModel(
         }
     }
 
+    fun setCategoryHidden(categoryId: Long, hidden: Boolean) {
+        viewModelScope.launch {
+            repository.setCategoryHidden(categoryId, hidden)
+            refreshWidget()
+        }
+    }
+
+    /** The widget, tile and shortcut skip hidden titles, so rebuild them after category changes. */
+    private suspend fun refreshWidget() {
+        val widgets = (appContext as? NovelReaderApplication)?.widgetStateRepository ?: return
+        withContext(kotlinx.coroutines.Dispatchers.IO) { widgets.rebuildFromRepository(repository) }
+    }
+
+    /** Runs an update check for the titles in one category. */
+    fun updateCategory(categoryId: Long) {
+        val ctx = appContext ?: return
+        UpdateCheckerWorker.runNow(ctx, categoryId = categoryId)
+        say("Checking this category for new chapters")
+    }
+
     fun deleteCategory(categoryId: Long) {
         viewModelScope.launch {
             repository.deleteCategory(categoryId)
+            refreshWidget()
         }
     }
 
     fun setNovelCategories(novelId: String, categoryIds: Set<Long>) {
         viewModelScope.launch {
             repository.setNovelCategories(novelId, categoryIds)
+            refreshWidget()
         }
     }
 
@@ -745,77 +850,24 @@ class LibraryViewModel(
 
         viewModelScope.launch {
             _importState.value = ImportState.Scanning
-
-            val listing = LibraryFolder.listNewBooks(
+            val outcome = com.abhinavxt.novelforge.data.epub.LibraryFolderScan.run(
                 context = context,
-                alreadyImported = repository.getImportedSourceUris()
-            )
-
-            when (listing) {
-                is LibraryFolder.ScanListing.Error -> {
-                    _importState.value = ImportState.Error(listing.message)
-                    return@launch
+                importer = importer,
+                alreadyImported = { repository.getImportedSourceUris() },
+                onProgress = { index, total ->
+                    _importState.value = ImportState.ImportingBatch(index, total)
                 }
-
-                is LibraryFolder.ScanListing.Found -> {
-                    if (listing.newFiles.isEmpty()) {
-                        LibraryFolder.setLastScanTime(context, System.currentTimeMillis())
-                        _importState.value = ImportState.BatchDone(
-                            imported = 0,
-                            failed = 0,
-                            firstError = null
-                        )
-                        return@launch
-                    }
-
-                    var imported = 0
-                    var failed = 0
-                    var duplicates = 0
-                    var firstError: String? = null
-                    // Read once per scan, so toggling it mid-run does not
-                    // leave a library half one way and half the other.
-                    val archived = LibraryFolder.importsArchived(context)
-
-                    listing.newFiles.forEachIndexed { index, file ->
-                        _importState.value =
-                            ImportState.ImportingBatch(index, listing.newFiles.size)
-
-                        // rememberSource so the next scan skips this file.
-                        val result = importer.importDocument(
-                            uri = file.uri,
-                            rememberSource = true,
-                            archived = archived
-                        )
-                        when (result) {
-                            is EpubImporter.ImportResult.Success -> imported++
-                            // The URI was new but the bytes were not — the
-                            // same book sitting in two folders, or one the
-                            // user picked by hand before the folder existed.
-                            //
-                            // Recorded here because a rejected file has
-                            // nowhere else to leave a trace: the novel row
-                            // it collided with is already spoken for. Without
-                            // this the scan would re-open and re-report the
-                            // same file on every run.
-                            is EpubImporter.ImportResult.Duplicate -> {
-                                duplicates++
-                                LibraryFolder.markDuplicate(
-                                    context, file.uri.toString()
-                                )
-                            }
-                            is EpubImporter.ImportResult.Error -> {
-                                failed++
-                                if (firstError == null) {
-                                    firstError = "${file.name}: ${result.message}"
-                                }
-                            }
-                        }
-                    }
-
-                    LibraryFolder.setLastScanTime(context, System.currentTimeMillis())
-                    loadNovelsWithDownloads()
+            )
+            when (outcome) {
+                is com.abhinavxt.novelforge.data.epub.LibraryFolderScan.Outcome.Error ->
+                    _importState.value = ImportState.Error(outcome.message)
+                com.abhinavxt.novelforge.data.epub.LibraryFolderScan.Outcome.AlreadyScanning ->
+                    _importState.value = ImportState.Error("Already scanning")
+                is com.abhinavxt.novelforge.data.epub.LibraryFolderScan.Outcome.Done -> {
+                    val s = outcome.summary
+                    if (s.imported + s.failed + s.duplicates > 0) loadNovelsWithDownloads()
                     _importState.value =
-                        ImportState.BatchDone(imported, failed, firstError, duplicates)
+                        ImportState.BatchDone(s.imported, s.failed, s.firstError, s.duplicates)
                 }
             }
         }
@@ -851,10 +903,6 @@ class LibraryViewModel(
         }
     }
 
-    // ── Bulk selection (#37) ─────────────────────────────────────
-    private val _selection = MutableStateFlow<Set<String>>(emptySet())
-    /** Selected title ids; survives filter and category changes. */
-    val selection: StateFlow<Set<String>> = _selection.asStateFlow()
 
     fun toggleSelected(id: String) { _selection.value = toggleSelection(_selection.value, id) }
     fun selectAll() { _selection.value = selectAllVisible(_selection.value, _libraryNovels.value.map { it.id }) }
@@ -873,6 +921,7 @@ class LibraryViewModel(
             try {
                 repository.addNovelsToCategories(ids, add)
                 repository.removeNovelsFromCategories(ids, remove)
+                refreshWidget()
                 say("Categories updated for ${plural(ids.size)}")
             } catch (e: CancellationException) {
                 throw e

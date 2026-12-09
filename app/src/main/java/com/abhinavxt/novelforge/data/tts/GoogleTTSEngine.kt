@@ -35,6 +35,8 @@ class GoogleTTSEngine(private val context: Context) : TTSEngine, TextToSpeech.On
     private var utteranceOnStart: (() -> Unit)? = null
     private var utteranceOnDone: (() -> Unit)? = null
     private var utteranceOnError: ((String) -> Unit)? = null
+    @Volatile private var utteranceOnRange: ((Int, Int) -> Unit)? = null
+    @Volatile private var currentUtteranceId: String? = null
 
     // Cached voices for the picker
     private var cachedVoices: List<Voice> = emptyList()
@@ -94,6 +96,10 @@ class GoogleTTSEngine(private val context: Context) : TTSEngine, TextToSpeech.On
 
     // ── Speaking ─────────────────────────────────────────────────
 
+    override fun setOnRangeListener(listener: ((start: Int, end: Int) -> Unit)?) {
+        utteranceOnRange = listener
+    }
+
     override fun speak(
         text: String,
         utteranceId: String,
@@ -113,6 +119,7 @@ class GoogleTTSEngine(private val context: Context) : TTSEngine, TextToSpeech.On
         utteranceOnStart = onStart
         utteranceOnDone = onDone
         utteranceOnError = onError
+        currentUtteranceId = utteranceId
 
         tts?.setSpeechRate(speed)
         tts?.setPitch(pitch)
@@ -135,6 +142,7 @@ class GoogleTTSEngine(private val context: Context) : TTSEngine, TextToSpeech.On
         utteranceOnStart = null
         utteranceOnDone = null
         utteranceOnError = null
+        currentUtteranceId = null
     }
 
     // ── Audio export support ──────────────────────────────────────
@@ -353,6 +361,11 @@ class GoogleTTSEngine(private val context: Context) : TTSEngine, TextToSpeech.On
             override fun onStart(utteranceId: String?) {
                 Logger.d(TAG, "Utterance started: $utteranceId")
                 utteranceOnStart?.invoke()
+            }
+
+            // API 26+: never called on older systems, so word highlighting is simply absent there.
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                if (utteranceId != null && utteranceId == currentUtteranceId) utteranceOnRange?.invoke(start, end)
             }
 
             override fun onDone(utteranceId: String?) {

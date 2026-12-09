@@ -2,6 +2,13 @@ package com.abhinavxt.novelforge.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChange
+import com.abhinavxt.novelforge.data.Edge
+import com.abhinavxt.novelforge.data.fontStep
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,6 +17,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -100,6 +109,9 @@ fun PagedReaderContent(
     activeSearchParagraph: Int = -1,
     activeSearchRange: IntRange? = null,
     searchJumpRequest: Pair<Int, Int>? = null,
+    // Read-along: the spoken sentence and word are drawn as styles only, so pages never re-flow.
+    ttsManager: com.abhinavxt.novelforge.data.TTSManager? = null,
+    ttsParagraph: Int = -1,
     onParagraphIndexChanged: (Int) -> Unit,
     onToggleImmersive: () -> Unit,
     onPreviousChapter: () -> Unit,
@@ -125,8 +137,10 @@ fun PagedReaderContent(
     val contentHeightPx = with(density) {
         area.height - (PAGE_VERTICAL_PADDING * 2 + PAGE_NUMBER_SPACE).toPx()
     }.coerceAtLeast(1f)
+    // Wide screens: centre a column (phones get 0 extra).
+    val sideInsetDp = com.abhinavxt.novelforge.ui.readerSideInsetDp(with(density) { area.width.toDp().value })
     val contentWidthPx = with(density) {
-        area.width - (settings.horizontalMargin * 2).dp.toPx()
+        area.width - ((settings.horizontalMargin + sideInsetDp) * 2).dp.toPx()
     }.coerceAtLeast(1f)
 
     // Build the text style used for measurement — must match rendering exactly
@@ -322,7 +336,7 @@ fun PagedReaderContent(
             Box(
                 modifier = pageModifier
                     .background(colors.background)
-                    .padding(horizontal = settings.horizontalMargin.dp, vertical = PAGE_VERTICAL_PADDING)
+                    .padding(horizontal = (settings.horizontalMargin + sideInsetDp).dp, vertical = PAGE_VERTICAL_PADDING)
                     .pointerInput(pagerState.currentPage, settings.tapZoneLayout) {
                         detectTapGestures { offset ->
                             // Zone geometry from the user's layout —
@@ -390,11 +404,26 @@ fun PagedReaderContent(
                                 val bionicRanges = remember(paragraph, settings.bionicReading) {
                                     if (settings.bionicReading) BionicReading.ranges(paragraph) else emptyList()
                                 }
+                                val spoken = ttsManager != null && index == ttsParagraph
+                                val ttsSentence = if (spoken) ttsManager!!.currentSentenceInParagraph.collectAsState().value else -1
+                                val ttsWord = if (spoken) ttsManager!!.currentWordRange.collectAsState().value else null
+                                val sentenceColor = colors.text.copy(alpha = 0.15f)
+                                val wordColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
                                 val annotated = buildAnnotatedString {
                                     append(paragraph)
                                     addBookFormatting(format, noteColor, onFootnoteClick)
                                     if (settings.bionicReading) with(BionicReading) { add(bionicRanges) }
                                     if (index == dropCapIndex) with(DropCap) { add(paragraph, dropCapColor) }
+                                    if (spoken) {
+                                        sentenceRange(paragraph, ttsSentence)?.let {
+                                            addStyle(SpanStyle(background = sentenceColor), it.first, it.last + 1)
+                                        }
+                                        ttsWord?.let { w ->
+                                            val ws = w.first.coerceIn(0, paragraph.length)
+                                            val we = (w.last + 1).coerceIn(ws, paragraph.length)
+                                            if (ws < we) addStyle(SpanStyle(background = wordColor), ws, we)
+                                        }
+                                    }
                                     if (searchQuery.length >= MatchHighlight.MIN_QUERY_LENGTH) {
                                         with(MatchHighlight) {
                                             addSearchSpans(
@@ -543,4 +572,73 @@ internal fun findPageForParagraph(
         }
     }
     return 0
+}
+
+
+/**
+ * Vertical drags along the left edge (brightness) and the right edge (font
+ * size). Only vertical movement is taken, in the initial pass so the list or
+ * pager underneath does not also react; a mostly horizontal start is left to
+ * them, so page swipes and chapter swipes still work.
+ */
+internal fun Modifier.readerEdgeGestures(
+    leftBrightness: Boolean,
+    rightFontSize: Boolean,
+    enabled: Boolean,
+    activity: android.app.Activity?,
+    fontSize: Int,
+    onFontSizeCommit: (Int) -> Unit,
+    onFeedback: (String?) -> Unit,
+    /** System back-gesture strips in px; touches inside them are left to the system. */
+    gestureInsetLeft: Int = 0,
+    gestureInsetRight: Int = 0
+): Modifier = pointerInput(leftBrightness, rightFontSize, enabled, activity, fontSize, gestureInsetLeft, gestureInsetRight) {
+    val edgePx = 28.dp.toPx()
+    val stepPx = 24.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (!enabled) return@awaitEachGesture
+        // The zone covers the system gesture strip plus the usual edge width on each side, so a
+        // drag that starts right at the screen edge still counts.
+        val zone = if (down.position.x <= gestureInsetLeft + edgePx) Edge.LEFT
+        else if (down.position.x >= size.width - gestureInsetRight - edgePx) Edge.RIGHT
+        else return@awaitEachGesture
+        if (zone == Edge.LEFT && (!leftBrightness || activity == null)) return@awaitEachGesture
+        if (zone == Edge.RIGHT && !rightFontSize) return@awaitEachGesture
+        var level = activity?.window?.attributes?.screenBrightness ?: 0.5f
+        if (level < 0f) level = 0.5f  // -1 = "system" sentinel
+        var total = Offset.Zero
+        var fontDrag = 0f
+        var newSize = fontSize
+        var engaged = false
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) break
+            val delta = change.positionChange()
+            total += delta
+            if (!engaged) {
+                if (abs(total.x) > viewConfiguration.touchSlop && abs(total.x) > abs(total.y)) break
+                if (abs(total.y) > viewConfiguration.touchSlop) engaged = true else continue
+            }
+            if (zone == Edge.LEFT) {
+                level = (level - delta.y / size.height).coerceIn(0.02f, 1f)
+                activity?.let {
+                    val lp = it.window.attributes
+                    lp.screenBrightness = level
+                    it.window.attributes = lp
+                }
+                onFeedback("Brightness ${(level * 100).toInt()} %")
+            } else {
+                fontDrag += delta.y
+                newSize = (fontSize + fontStep(fontDrag, stepPx)).coerceIn(12, 32)
+                onFeedback("Font $newSize")
+            }
+            change.consume()
+        }
+        if (engaged) {
+            if (zone == Edge.RIGHT && newSize != fontSize) onFontSizeCommit(newSize)
+            onFeedback(null)
+        }
+    }
 }

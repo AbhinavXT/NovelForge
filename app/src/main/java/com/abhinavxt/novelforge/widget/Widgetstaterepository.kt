@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.abhinavxt.novelforge.data.NovelRepository
+import com.abhinavxt.novelforge.data.database.ReadingProgressEntity
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -119,7 +120,12 @@ class WidgetStateRepository(private val context: Context) {
      */
     suspend fun rebuildFromRepository(repository: NovelRepository) {
         try {
-            val progress = repository.getMostRecentProgress()
+            // The widget, tile and shortcut show on the home screen and shade, outside the app, so they
+            // skip hidden titles even while the library is revealed in the app.
+            val progress = pickWidgetProgress(
+                repository.getAllReadingProgress().first(),
+                repository.hiddenNovelIds().first()
+            )
             if (progress == null) {
                 clear()
                 WidgetUpdater.requestUpdate(context)
@@ -216,3 +222,9 @@ class WidgetStateRepository(private val context: Context) {
 }
 
 private val Context.widgetDataStore by preferencesDataStore("continue_reading_widget")
+/** Most recently opened progress row that is not in a hidden category, or null. */
+internal fun pickWidgetProgress(
+    progress: List<ReadingProgressEntity>,
+    hiddenIds: Set<String>
+): ReadingProgressEntity? =
+    progress.filter { it.lastReadAt > 0L && it.novelId !in hiddenIds }.maxByOrNull { it.lastReadAt }

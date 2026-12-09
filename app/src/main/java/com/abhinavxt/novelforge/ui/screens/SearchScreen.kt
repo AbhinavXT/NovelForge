@@ -69,6 +69,7 @@ fun SearchScreen(
     onBrowseClick: () -> Unit = {},
     onAnnasArchiveClick: (query: String) -> Unit = {},
     onCatalogsClick: () -> Unit = {},
+    onLatestClick: () -> Unit = {},
     onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
     viewModel: SearchViewModel = viewModel(
         factory = SearchViewModel.provideFactory(
@@ -106,6 +107,8 @@ fun SearchScreen(
             var showSourcePicker by rememberSaveable { mutableStateOf(false) }
             val pinnedIds by viewModel.pinnedSourceIds.collectAsState()
             val recentIds by viewModel.recentSourceIds.collectAsState()
+            val excludedIds by viewModel.excludedSourceIds.collectAsState()
+            val pinnedOnly by viewModel.pinnedOnly.collectAsState()
             val sourceHealth by SourceHealthStore.health.collectAsState()
 
             Row(
@@ -119,6 +122,11 @@ fun SearchScreen(
                     selected = false,
                     onClick = onBrowseClick,
                     label = { Text("Browse") }
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onLatestClick,
+                    label = { Text("Latest") }
                 )
                 FilterChip(
                     selected = allSourcesMode,
@@ -168,8 +176,37 @@ fun SearchScreen(
                         showSourcePicker = false
                     },
                     onTogglePin = { viewModel.togglePin(it) },
-                    onDismiss = { showSourcePicker = false }
+                    onDismiss = { showSourcePicker = false },
+                    excludedIds = excludedIds,
+                    onToggleExcluded = { viewModel.toggleExcluded(it) },
                 )
+            }
+
+            if (allSourcesMode) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    FilterChip(
+                        selected = !pinnedOnly,
+                        onClick = { viewModel.setPinnedOnly(false) },
+                        label = { Text("All") }
+                    )
+                    FilterChip(
+                        selected = pinnedOnly,
+                        onClick = { viewModel.setPinnedOnly(true) },
+                        label = { Text("Pinned only") }
+                    )
+                }
+                if (pinnedOnly && pinnedIds.isEmpty()) {
+                    Text(
+                        "No pinned sources yet. Pin some from the source picker.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

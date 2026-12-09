@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Brightness6
+import kotlin.math.roundToInt
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Check
@@ -72,6 +74,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abhinavxt.novelforge.NovelReaderApplication
+import com.abhinavxt.novelforge.data.NightLightMode
+import com.abhinavxt.novelforge.data.ProgressLineMode
+import com.abhinavxt.novelforge.data.ReaderComfort
 import com.abhinavxt.novelforge.data.ReaderFontException
 import com.abhinavxt.novelforge.data.model.PageTransition
 import com.abhinavxt.novelforge.data.model.ReaderFont
@@ -107,6 +112,8 @@ fun QuickSettingsSheet(
     // null hides the switch, for a book that isn't in the library.
     bookLookOn: Boolean? = null,
     onBookLookChange: (Boolean) -> Unit = {},
+    comfort: ReaderComfort = ReaderComfort(),
+    onComfortChange: (ReaderComfort) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -370,6 +377,8 @@ fun QuickSettingsSheet(
                         onSettingsChanged(settings.copy(volumeKeyNavigation = enabled))
                     }
                 )
+
+                ComfortSettings(comfort, onComfortChange)
 
                 // Pronunciation Dictionary link
                 if (onNavigateToPronunciation != null) {
@@ -1151,4 +1160,83 @@ private fun SettingToggleRow(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+@Composable
+private fun <T> ChoiceRow(label: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (value, name) ->
+                androidx.compose.material3.FilterChip(
+                    selected = value == selected,
+                    onClick = { onSelect(value) },
+                    label = { Text(name) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeStepper(label: String, minutes: Int, onChange: (Int) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { onChange((minutes + 1440 - 30) % 1440) }) { Text("-30 min") }
+            Text("%02d:%02d".format(minutes / 60, minutes % 60), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = { onChange((minutes + 30) % 1440) }) { Text("+30 min") }
+        }
+    }
+}
+
+/** Edge gestures, warm light and progress options for the novel reader (app-wide). */
+@Composable
+private fun ComfortSettings(comfort: ReaderComfort, onChange: (ReaderComfort) -> Unit) {
+    SettingToggle(
+        label = "Left edge: brightness",
+        description = "Drag up or down along the left edge",
+        checked = comfort.leftEdgeBrightness,
+        onCheckedChange = { onChange(comfort.copy(leftEdgeBrightness = it)) }
+    )
+    SettingToggle(
+        label = "Right edge: font size",
+        description = "Drag up or down along the right edge",
+        checked = comfort.rightEdgeFontSize,
+        onCheckedChange = { onChange(comfort.copy(rightEdgeFontSize = it)) }
+    )
+    ChoiceRow(
+        "Warm light",
+        listOf(NightLightMode.OFF to "Off", NightLightMode.ON to "On", NightLightMode.SCHEDULED to "Scheduled"),
+        comfort.nightLight
+    ) { onChange(comfort.copy(nightLight = it)) }
+    if (comfort.nightLight != NightLightMode.OFF) {
+        CompactSlider(
+            icon = Icons.Filled.Brightness6,
+            label = "Warm light strength",
+            value = comfort.nightLightStrength.toFloat(),
+            valueDisplay = "${comfort.nightLightStrength}%",
+            onValueChange = { onChange(comfort.copy(nightLightStrength = (it / 5f).roundToInt() * 5)) },
+            valueRange = 10f..80f
+        )
+    }
+    if (comfort.nightLight == NightLightMode.SCHEDULED) {
+        TimeStepper("From", comfort.nightLightStartMinutes) { onChange(comfort.copy(nightLightStartMinutes = it)) }
+        TimeStepper("Until", comfort.nightLightEndMinutes) { onChange(comfort.copy(nightLightEndMinutes = it)) }
+    }
+    ChoiceRow(
+        "Progress line",
+        listOf(ProgressLineMode.OFF to "Off", ProgressLineMode.CHAPTER to "Chapter", ProgressLineMode.BOOK to "Book"),
+        comfort.progressLine
+    ) { onChange(comfort.copy(progressLine = it)) }
+    SettingToggle(
+        label = "Status footer",
+        description = "Percent and time left under the text while the bars are hidden",
+        checked = comfort.statusFooter,
+        onCheckedChange = { onChange(comfort.copy(statusFooter = it)) }
+    )
 }

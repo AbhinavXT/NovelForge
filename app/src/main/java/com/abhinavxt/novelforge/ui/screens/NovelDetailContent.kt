@@ -130,6 +130,8 @@ internal fun NovelDetailContent(
     currentChapterNumber: Int = 0,
     currentPageIndex: Int = 0,
     chaptersDescending: Boolean = false,
+    chapterSortMode: com.abhinavxt.novelforge.data.ChapterSortMode = com.abhinavxt.novelforge.data.ChapterSortMode.SOURCE,
+    onChapterSortModeChange: (com.abhinavxt.novelforge.data.ChapterSortMode) -> Unit = {},
     groupPrefs: com.abhinavxt.novelforge.data.GroupPrefs = com.abhinavxt.novelforge.data.GroupPrefs(),
     onGroupPrefsChange: (com.abhinavxt.novelforge.data.GroupPrefs) -> Unit = {},
     onToggleChapterOrder: () -> Unit = {},
@@ -165,11 +167,12 @@ internal fun NovelDetailContent(
 
     // Filter chapters based on search query and download filter
     val filteredChapters = remember(
-        novel.chapters, searchQuery, filters, chaptersDescending, pendingDeletes, groupPrefs,
+        novel.chapters, searchQuery, filters, chaptersDescending, chapterSortMode, pendingDeletes, groupPrefs,
         chapterBookmarkIds, anyBookmarkIds, currentChapterNumber, hasProgress
     ) {
         buildChapterRows(
-            novel.chapters, chaptersDescending, filters, searchQuery, pendingDeletes, groupPrefs,
+            com.abhinavxt.novelforge.data.orderChapters(novel.chapters, chapterSortMode, chaptersDescending),
+            false, filters, searchQuery, pendingDeletes, groupPrefs,
             bookmarked = chapterBookmarkIds + anyBookmarkIds,
             isRead = { com.abhinavxt.novelforge.ui.viewmodel.isChapterRead(it.number, currentChapterNumber, hasProgress) }
         )
@@ -637,6 +640,18 @@ internal fun NovelDetailContent(
                             }
 
                             }
+                            FilterChip(
+                                selected = chapterSortMode == com.abhinavxt.novelforge.data.ChapterSortMode.NUMBER,
+                                onClick = {
+                                    onChapterSortModeChange(
+                                        if (chapterSortMode == com.abhinavxt.novelforge.data.ChapterSortMode.NUMBER)
+                                            com.abhinavxt.novelforge.data.ChapterSortMode.SOURCE
+                                        else com.abhinavxt.novelforge.data.ChapterSortMode.NUMBER
+                                    )
+                                },
+                                label = { Text("By number", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.height(28.dp)
+                            )
                             IconButton(onClick = onToggleChapterOrder, modifier = Modifier.size(28.dp)) {
                                 Icon(
                                     imageVector = if (chaptersDescending) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,

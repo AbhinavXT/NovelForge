@@ -33,6 +33,7 @@ import com.abhinavxt.novelforge.data.source.SourceManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import com.abhinavxt.novelforge.data.database.UpdateErrorEntity
 import kotlinx.coroutines.flow.map
 import com.abhinavxt.novelforge.ui.screens.NovelDownloadInfo
 import com.abhinavxt.novelforge.util.Logger
@@ -208,6 +209,7 @@ class NovelRepository(
             database.translationDao().deleteGlossary(novelId)
             database.mangaPageDao().deleteForNovel(novelId) // no FK on manga_pages
             database.downloadQueueDao().deleteForNovel(novelId) // a queued chapter must not refetch a removed book
+            database.updateErrorDao().delete(novelId)
         }
     }
 
@@ -1003,6 +1005,7 @@ class NovelRepository(
             codexDao.clearNames(oldId)
             codexDao.clearScanInfo(oldId)
             updateDao.deleteForNovel(oldId)
+            database.updateErrorDao().delete(oldId)
             chapterDao.deleteChaptersForNovel(oldId)
             database.mangaPageDao().deleteForNovel(oldId)
             novelDao.deleteNovelById(oldId)
@@ -1258,6 +1261,28 @@ class NovelRepository(
         }
     }
 
+    suspend fun setCategoryHidden(categoryId: Long, hidden: Boolean) =
+        categoryDao.setHidden(categoryId, hidden)
+
+    /** Ids of titles in at least one hidden category. */
+    fun hiddenNovelIds(): kotlinx.coroutines.flow.Flow<Set<String>> =
+        categoryDao.observeNovelIdsInHiddenCategories().map { it.toSet() }
+
+    fun hiddenCategoryIds(): kotlinx.coroutines.flow.Flow<Set<Long>> =
+        categoryDao.observeHiddenCategoryIds().map { it.toSet() }
+
+    // ============ UPDATE ERRORS ============
+
+    fun updateErrors(): kotlinx.coroutines.flow.Flow<List<UpdateErrorEntity>> =
+        database.updateErrorDao().observeAll()
+
+    suspend fun recordUpdateError(novelId: String, title: String, message: String) =
+        database.updateErrorDao().upsert(UpdateErrorEntity(novelId, title, message, System.currentTimeMillis()))
+
+    suspend fun clearUpdateError(novelId: String) = database.updateErrorDao().delete(novelId)
+
+    suspend fun clearAllUpdateErrors() = database.updateErrorDao().deleteAll()
+
     suspend fun getAllCategoriesForBackup(): List<CategoryEntity> = categoryDao.getAllCategoriesOnce()
 
     suspend fun getAllCategoryLinksForBackup(): List<NovelCategoryCrossRef> = categoryDao.getAllCrossRefsOnce()
@@ -1267,7 +1292,9 @@ class NovelRepository(
      * name (case-insensitive) or creates one; then each (novelId, backupCategoryId) link is added for
      * novels that exist. Existing links are kept.
      */
-    suspend fun restoreCategoriesForBackup(categories: List<Pair<Long, String>>, links: List<Pair<String, Long>>) {
+    suspend fun restoreCategoriesForBackup(categories: List<Pair<Long, String>>, links: List<Pair<String, Long>>,
+        hiddenBackupIds: Set<Long> = emptySet()
+    ) {
         database.withTransaction {
             val existing = categoryDao.getAllCategoriesOnce().associateBy { it.name.trim().lowercase() }.toMutableMap()
             val idMap = HashMap<Long, Long>()
@@ -1279,6 +1306,8 @@ class NovelRepository(
                     it.copy(id = id).also { c -> existing[key] = c }
                 }
                 idMap[backupId] = local.id
+                // A hidden category in the backup stays hidden; a visible one never un-hides an existing one.
+                if (backupId in hiddenBackupIds && !local.hidden) categoryDao.setHidden(local.id, true)
             }
             val refs = links.mapNotNull { (novelId, backupCat) ->
                 val catId = idMap[backupCat] ?: return@mapNotNull null

@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.abhinavxt.novelforge.data.DownloadManager
+import com.abhinavxt.novelforge.data.HiddenLibrary
+import com.abhinavxt.novelforge.data.filterHidden
 import com.abhinavxt.novelforge.data.DownloadSummary
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.database.DownloadQueueEntity
@@ -13,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -27,14 +30,16 @@ class DownloadsViewModel(
     private val _downloadedNovels = MutableStateFlow<List<NovelDownloadInfo>>(emptyList())
     val downloadedNovels: StateFlow<List<NovelDownloadInfo>> = _downloadedNovels.asStateFlow()
 
-    private val _totalStorageUsed = MutableStateFlow(0L)
-    val totalStorageUsed: StateFlow<Long> = _totalStorageUsed.asStateFlow()
-
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     // The background queue; lives in the manager, this only exposes it to the screen
-    val queueItems: StateFlow<List<DownloadQueueEntity>> = downloadManager.queueItems
+    private val hiddenIds: StateFlow<Set<String>> = repository.hiddenNovelIds()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    val queueItems: StateFlow<List<DownloadQueueEntity>> = combine(
+        downloadManager.queueItems, hiddenIds, HiddenLibrary.revealed
+    ) { items, hidden, shown -> filterHidden(items, { it.novelId }, hidden, shown) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val queueSummary: StateFlow<DownloadSummary> = downloadManager.summary
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadSummary(0, 0, 0, false))
@@ -44,9 +49,66 @@ class DownloadsViewModel(
     fun cancelQueue() = downloadManager.cancelAll()
     fun removeFromQueue(chapterId: String) = downloadManager.remove(chapterId)
     fun retryFailed() = downloadManager.retryFailed()
+    fun retryOne(chapterId: String) = downloadManager.retryOne(chapterId)
+    fun moveToTop(novelId: String) = downloadManager.moveToTop(novelId)
+    fun cancelSeries(novelId: String) = downloadManager.cancelNovel(novelId)
+
+    val sourcesAtOnce: StateFlow<Int> = downloadManager.sourcesAtOnce
+    fun setSourcesAtOnce(count: Int) = downloadManager.setSourcesAtOnce(count)
+
+    // Storage manager: sort, selection and the temporary reader cache
+    private val _sortBySize = MutableStateFlow(true)
+    val sortBySize: StateFlow<Boolean> = _sortBySize.asStateFlow()
+    fun setSortBySize(bySize: Boolean) { _sortBySize.value = bySize }
+
+    val sortedNovels: StateFlow<List<NovelDownloadInfo>> =
+        combine(_downloadedNovels, _sortBySize, hiddenIds, HiddenLibrary.revealed) { all, bySize, hidden, shown ->
+            val novels = filterHidden(all, { it.novelId }, hidden, shown)
+            if (bySize) novels.sortedByDescending { it.sizeBytes }
+            else novels.sortedBy { it.novelTitle.lowercase() }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Storage of the titles on show; hidden ones do not count until revealed. */
+    val totalStorageUsed: StateFlow<Long> = sortedNovels
+        .map { list -> list.sumOf { it.sizeBytes } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+
+    private val _selected = MutableStateFlow<Set<String>>(emptySet())
+    val selected: StateFlow<Set<String>> = _selected.asStateFlow()
+    fun toggleSelected(novelId: String) {
+        _selected.value = if (novelId in _selected.value) _selected.value - novelId else _selected.value + novelId
+    }
+    fun clearSelection() { _selected.value = emptySet() }
+
+    fun deleteSelected() {
+        val ids = _selected.value
+        _selected.value = emptySet()
+        viewModelScope.launch {
+            ids.forEach { downloadManager.deleteAllDownloads(it) }
+            loadDownloadedNovels()
+        }
+    }
+
+    private val _tempCacheChapters = MutableStateFlow(0)
+    val tempCacheChapters: StateFlow<Int> = _tempCacheChapters.asStateFlow()
+
+    private fun loadTempCache() {
+        viewModelScope.launch {
+            _tempCacheChapters.value = try { downloadManager.tempCacheChapterCount() } catch (e: Exception) { 0 }
+        }
+    }
+
+    fun clearTempCache() {
+        viewModelScope.launch {
+            try { downloadManager.clearTempCache() } catch (e: Exception) { Logger.e("Error", e) }
+            loadTempCache()
+            loadDownloadedNovels()
+        }
+    }
 
     init {
         loadDownloadedNovels()
+        loadTempCache()
         // Chapters finishing in the background change the sizes and counts shown below.
         viewModelScope.launch {
             downloadManager.queueItems
@@ -65,8 +127,6 @@ class DownloadsViewModel(
                 val novels = repository.getNovelsWithDownloads()
                 _downloadedNovels.value = novels
 
-                // Calculate total storage
-                _totalStorageUsed.value = novels.sumOf { it.sizeBytes }
             } catch (e: Exception) {
                 Logger.e("Error", e)
             }

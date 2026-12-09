@@ -41,6 +41,14 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import com.abhinavxt.novelforge.data.HiddenLibrary
+import com.abhinavxt.novelforge.ui.components.AppLock
+import com.abhinavxt.novelforge.ui.components.credentialIntent
+import com.abhinavxt.novelforge.ui.components.requestDeviceCredential
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
@@ -88,6 +96,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import android.widget.Toast
@@ -104,6 +113,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.abhinavxt.novelforge.data.LibraryCoverSize
+import com.abhinavxt.novelforge.data.LibraryGridStyle
+import com.abhinavxt.novelforge.data.LibraryGroupBy
 import com.abhinavxt.novelforge.data.LibraryViewMode
 import com.abhinavxt.novelforge.data.database.CategoryEntity
 import com.abhinavxt.novelforge.data.NovelRepository
@@ -156,6 +167,10 @@ fun LibraryScreen(
     val searchQuery by viewModel.searchQuery.collectAsState()
     val viewMode by themePreferences.libraryViewMode.collectAsState()
     val coverSize by themePreferences.libraryCoverSize.collectAsState()
+    val gridStyle by themePreferences.libraryGridStyle.collectAsState()
+    val groupBy by viewModel.groupBy.collectAsState()
+    val groups by viewModel.groups.collectAsState()
+    val selectedGroupKey by viewModel.selectedGroupKey.collectAsState()
     val showUnread by themePreferences.libraryShowUnread.collectAsState()
     val showDownloaded by themePreferences.libraryShowDownloaded.collectAsState()
     val bookCounts by viewModel.bookCounts.collectAsState()
@@ -190,6 +205,28 @@ fun LibraryScreen(
 
     val exportScope = rememberCoroutineScope()
     val exportContext = LocalContext.current
+
+    // Hidden titles: revealing asks for the device credential (nothing to ask when no screen lock is set).
+    val revealed by viewModel.revealed.collectAsState()
+    var libraryMenu by remember { mutableStateOf(false) }
+    val credentialLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == android.app.Activity.RESULT_OK) HiddenLibrary.reveal(exportContext)
+    }
+    val revealHidden = {
+        val activity = generateSequence(exportContext) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<android.app.Activity>().firstOrNull()
+        if (activity == null || !AppLock.hasScreenLock(exportContext)) {
+            HiddenLibrary.reveal(exportContext)
+        } else {
+            val handled = requestDeviceCredential(
+                activity, "Show hidden titles",
+                onSuccess = { HiddenLibrary.reveal(exportContext) },
+                onFail = {}
+            )
+            if (!handled) credentialIntent(exportContext, "Show hidden titles")
+                ?.let { credentialLauncher.launch(it) } ?: HiddenLibrary.reveal(exportContext)
+        }
+    }
 
     // ── Archive prompts ──────────────────────────────────────────
     // A restore that needs the user (file missing, file changed) arrives as
@@ -447,6 +484,8 @@ fun LibraryScreen(
             categories = categories,
             onCreate = { name -> viewModel.createCategory(name) },
             onDelete = { id -> viewModel.deleteCategory(id) },
+            onUpdate = { id -> viewModel.updateCategory(id) },
+            onSetHidden = { id, hidden -> viewModel.setCategoryHidden(id, hidden) },
             onDismiss = { showManageCategories = false }
         )
     }
@@ -764,6 +803,26 @@ fun LibraryScreen(
                                     contentDescription = "Vocabulary"
                                 )
                             }
+                            Box {
+                                IconButton(onClick = { libraryMenu = true }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "More")
+                                }
+                                DropdownMenu(expanded = libraryMenu, onDismissRequest = { libraryMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (revealed) "Hide again" else "Show hidden") },
+                                        leadingIcon = {
+                                            Icon(
+                                                if (revealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            libraryMenu = false
+                                            if (revealed) HiddenLibrary.conceal() else revealHidden()
+                                        }
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = {
                                     themePreferences.setLibraryViewMode(
@@ -825,7 +884,24 @@ fun LibraryScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (categories.isNotEmpty()) {
+                        if (groupBy != LibraryGroupBy.CATEGORIES) {
+                            FilterChip(
+                                selected = selectedGroupKey == null,
+                                onClick = { viewModel.setGroupFilter(null) },
+                                label = { Text("All") }
+                            )
+                            groups.forEach { group ->
+                                FilterChip(
+                                    selected = selectedGroupKey == group.key,
+                                    onClick = {
+                                        viewModel.setGroupFilter(
+                                            if (selectedGroupKey == group.key) null else group.key
+                                        )
+                                    },
+                                    label = { Text("${group.label} (${group.novelIds.size})") }
+                                )
+                            }
+                        } else if (categories.isNotEmpty()) {
                             FilterChip(
                                 selected = selectedCategoryId == null,
                                 onClick = { viewModel.setCategoryFilter(null) },
@@ -846,7 +922,7 @@ fun LibraryScreen(
                                 )
                             }
                         }
-                        AssistChip(
+                        if (groupBy == LibraryGroupBy.CATEGORIES) AssistChip(
                             onClick = { showManageCategories = true },
                             label = { Text(if (categories.isEmpty()) "Add categories" else "Edit") },
                             leadingIcon = {
@@ -939,8 +1015,57 @@ fun LibraryScreen(
                         }
                     }
 
-                    // Cover size: only meaningful for the grid, so it is hidden in list mode
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Group by:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LibraryGroupBy.entries.forEach { mode ->
+                            FilterChip(
+                                selected = groupBy == mode,
+                                onClick = { viewModel.setGroupBy(mode) },
+                                label = {
+                                    Text(mode.label, style = MaterialTheme.typography.labelSmall)
+                                },
+                                modifier = Modifier.height(28.dp)
+                            )
+                        }
+                    }
+
+                    // Cover size and style: only meaningful for the grid, so hidden in list mode
                     if (viewMode == LibraryViewMode.GRID) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Style:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LibraryGridStyle.entries.forEach { style ->
+                                FilterChip(
+                                    selected = gridStyle == style,
+                                    onClick = { themePreferences.setLibraryGridStyle(style) },
+                                    label = {
+                                        Text(style.label, style = MaterialTheme.typography.labelSmall)
+                                    },
+                                    modifier = Modifier.height(28.dp)
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
                             modifier = Modifier
@@ -1066,6 +1191,7 @@ fun LibraryScreen(
                                     novel = novel,
                                     progress = bookProgress[novel.id],
                                     compactTitle = coverSize == LibraryCoverSize.SMALL,
+                                    gridStyle = gridStyle,
                                     hasUpdate = novel.id in novelsWithUpdates,
                                     isArchived = novel.id in archivedIds,
                                     unreadCount = if (showUnread) unreadFor(bookCounts[novel.id], readingStatuses[novel.id]) else 0,
@@ -1251,6 +1377,7 @@ private fun LibraryGridItem(
     novel: Novel,
     progress: BookProgress?,
     compactTitle: Boolean = false,
+    gridStyle: LibraryGridStyle = LibraryGridStyle.COMFORTABLE,
     hasUpdate: Boolean,
     isArchived: Boolean = false,
     unreadCount: Int = 0,
@@ -1262,6 +1389,16 @@ private fun LibraryGridItem(
     Column(
         modifier = Modifier
             .selectionHighlight(selected)
+            .semantics(mergeDescendants = true) {
+                contentDescription = buildList {
+                    add(novel.title)
+                    if (unreadCount > 0) add("$unreadCount unread")
+                    if (downloadedCount > 0) add("$downloadedCount downloaded")
+                    if (hasUpdate) add("new chapters")
+                    if (isArchived) add("archived")
+                    if (progress?.finished == true) add("finished")
+                }.joinToString(", ")
+            }
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongPress
@@ -1278,6 +1415,32 @@ private fun LibraryGridItem(
                 width = coverWidth,
                 height = coverWidth * 1.4f
             )
+            if (gridStyle == LibraryGridStyle.COMPACT) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        // Sit above the progress bar so both stay visible
+                        .padding(bottom = if (progress != null && !progress.finished) 4.dp else 0.dp)
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(
+                                    androidx.compose.ui.graphics.Color.Transparent,
+                                    androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.8f)
+                                )
+                            )
+                        )
+                        .padding(start = 6.dp, end = 6.dp, top = 24.dp, bottom = 8.dp)
+                ) {
+                    Text(
+                        text = novel.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = androidx.compose.ui.graphics.Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             if (progress != null && !progress.finished) {
                 CoverProgressBar(
                     fraction = progress.fraction,
@@ -1322,8 +1485,8 @@ private fun LibraryGridItem(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
+        if (gridStyle == LibraryGridStyle.COMFORTABLE) Spacer(modifier = Modifier.height(6.dp))
+        if (gridStyle == LibraryGridStyle.COMFORTABLE) Text(
             text = novel.title,
             // Smaller covers get smaller type so two lines still fit the width
             style = if (compactTitle) MaterialTheme.typography.labelSmall
@@ -1833,9 +1996,12 @@ private fun ManageCategoriesDialog(
     categories: List<CategoryEntity>,
     onCreate: (String) -> Unit,
     onDelete: (Long) -> Unit,
+    onUpdate: (Long) -> Unit,
+    onSetHidden: (Long, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     var newName by remember { mutableStateOf("") }
+    val context = LocalContext.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1855,6 +2021,20 @@ private fun ManageCategoriesDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        IconButton(onClick = { onUpdate(category.id) }) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Update this category"
+                            )
+                        }
+                        IconButton(onClick = { onSetHidden(category.id, !category.hidden) }) {
+                            Icon(
+                                imageVector = if (category.hidden) Icons.Default.VisibilityOff
+                                else Icons.Default.Visibility,
+                                contentDescription = if (category.hidden) "Unhide ${category.name}"
+                                else "Hide this category: ${category.name}"
+                            )
+                        }
                         IconButton(onClick = { onDelete(category.id) }) {
                             Icon(
                                 imageVector = Icons.Default.Delete,
@@ -1868,6 +2048,13 @@ private fun ManageCategoriesDialog(
                     Text(
                         text = "No categories yet",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                if (categories.any { it.hidden } && !AppLock.hasScreenLock(context)) {
+                    Text(
+                        text = "Hidden, not locked: set a screen lock to lock it",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.outline
                     )
                 }

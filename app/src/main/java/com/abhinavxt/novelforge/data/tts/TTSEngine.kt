@@ -58,6 +58,14 @@ interface TTSEngine {
         onError: (String) -> Unit = {}
     )
 
+    /**
+     * Word timing, for engines that report it (system TTS, API 26+). While an utterance plays the engine
+     * calls [listener] with the [start, end) range of the word being spoken, as offsets into the text
+     * handed to [speak]. Engines without word timings (Sherpa-ONNX) ignore this and never call it.
+     * Pass null to stop listening.
+     */
+    fun setOnRangeListener(listener: ((start: Int, end: Int) -> Unit)?) {}
+
     /** Stop any in-progress speech immediately. */
     fun stop()
 

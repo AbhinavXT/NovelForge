@@ -61,6 +61,9 @@ fun UpdatesScreen(
 ) {
     val updates by viewModel.updates.collectAsState()
     var showClearConfirm by remember { mutableStateOf(false) }
+    val grouped = remember(updates) {
+        com.abhinavxt.novelforge.worker.groupUpdates(updates, java.time.ZoneId.systemDefault(), System.currentTimeMillis())
+    }
 
     Scaffold(
         topBar = {
@@ -121,14 +124,21 @@ fun UpdatesScreen(
                     .padding(innerPadding),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                items(
-                    items = updates,
-                    key = { it.id }
-                ) { update ->
-                    UpdateRow(
-                        update = update,
-                        onClick = { onNovelClick(update.novelId) }
-                    )
+                grouped.forEach { day ->
+                    item(key = "header_${day.header}") {
+                        Text(
+                            text = day.header,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                    items(items = day.items, key = { "${day.header}_${it.novelId}" }) { update ->
+                        UpdateRow(
+                            update = update,
+                            onClick = { onNovelClick(update.novelId) }
+                        )
+                    }
                 }
             }
         }

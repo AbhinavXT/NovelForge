@@ -1009,6 +1009,41 @@ interface CategoryDao {
 
     @Query("DELETE FROM novel_categories WHERE novelId = :novelId")
     suspend fun clearNovelCategories(novelId: String)
+
+    @Query("UPDATE categories SET hidden = :hidden WHERE id = :id")
+    suspend fun setHidden(id: Long, hidden: Boolean)
+
+    @Query("SELECT id FROM categories WHERE hidden = 1")
+    fun observeHiddenCategoryIds(): Flow<List<Long>>
+
+    /** A title in at least one hidden category counts as hidden. */
+    @Query(
+        """
+        SELECT DISTINCT nc.novelId FROM novel_categories nc
+        JOIN categories c ON c.id = nc.categoryId
+        WHERE c.hidden = 1
+        """
+    )
+    fun observeNovelIdsInHiddenCategories(): Flow<List<String>>
+}
+
+@Dao
+interface UpdateErrorDao {
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(error: UpdateErrorEntity)
+
+    @Query("DELETE FROM update_errors WHERE novelId = :novelId")
+    suspend fun delete(novelId: String)
+
+    @Query("DELETE FROM update_errors")
+    suspend fun deleteAll()
+
+    @Query("SELECT * FROM update_errors ORDER BY failedAt DESC")
+    fun observeAll(): Flow<List<UpdateErrorEntity>>
+
+    @Query("SELECT COUNT(*) FROM update_errors")
+    fun count(): Flow<Int>
 }
 
 @Dao
@@ -1241,6 +1276,34 @@ interface DownloadQueueDao {
     /** The next chapter to fetch; rows that gave up are left alone. */
     @Query("SELECT * FROM download_queue WHERE status = 'QUEUED' ORDER BY addedAt, chapterNumber LIMIT 1")
     suspend fun nextQueued(): DownloadQueueEntity?
+
+    /**
+     * The first waiting row whose source (the id prefix before `_`) is not in [busy], or null.
+     * One indexed-order query, so lanes never load the whole queue to pick a row.
+     */
+    @Query(
+        """
+        SELECT * FROM download_queue
+        WHERE status = 'QUEUED' AND substr(novelId, 1, instr(novelId || '_', '_') - 1) NOT IN (:busy)
+        ORDER BY addedAt, chapterNumber LIMIT 1
+        """
+    )
+    suspend fun nextQueuedExcluding(busy: List<String>): DownloadQueueEntity?
+
+    /** Every waiting row in the order the worker takes them. */
+    @Query("SELECT * FROM download_queue WHERE status = 'QUEUED' ORDER BY addedAt, chapterNumber")
+    suspend fun queuedInOrder(): List<DownloadQueueEntity>
+
+    @Query("SELECT MIN(addedAt) FROM download_queue")
+    suspend fun minAddedAt(): Long?
+
+    /** Moves a series in the queue; rows already downloading keep their place. */
+    @Query("UPDATE download_queue SET addedAt = :addedAt WHERE novelId = :novelId AND status IN ('QUEUED', 'FAILED')")
+    suspend fun setAddedAtForNovel(novelId: String, addedAt: Long)
+
+    /** Retries one failed row. */
+    @Query("UPDATE download_queue SET status = 'QUEUED', attempts = 0, error = NULL WHERE chapterId = :chapterId AND status = 'FAILED'")
+    suspend fun retryOne(chapterId: String)
 
     @Query("SELECT COUNT(*) FROM download_queue WHERE status = 'QUEUED' OR status = 'DOWNLOADING'")
     suspend fun countPending(): Int

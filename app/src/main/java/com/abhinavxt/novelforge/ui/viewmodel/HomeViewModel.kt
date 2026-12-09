@@ -4,13 +4,19 @@ import androidx.lifecycle.ViewModel
 import android.content.Context
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.abhinavxt.novelforge.data.HiddenLibrary
 import com.abhinavxt.novelforge.data.NovelRepository
+import com.abhinavxt.novelforge.data.filterHidden
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.model.Novel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 data class ContinueReadingData(
@@ -42,21 +48,35 @@ class HomeViewModel(
     private val appContext: Context? = null
 ) : ViewModel() {
 
-    private val _libraryNovels = MutableStateFlow<List<Novel>>(emptyList())
-    val libraryNovels: StateFlow<List<Novel>> = _libraryNovels.asStateFlow()
+    // Titles in hidden categories are dropped from every list here unless revealed. Until the hidden
+    // ids have loaded the lists are empty, so nothing leaks for a frame.
+    private val hiddenIds = repository.hiddenNovelIds()
+    private val revealed = HiddenLibrary.revealed
+
+    private val _rawLibrary = MutableStateFlow<List<Novel>>(emptyList())
+    val libraryNovels: StateFlow<List<Novel>> =
+        combine(_rawLibrary, hiddenIds, revealed) { novels, hidden, shown ->
+            filterHidden(novels, { it.id }, hidden, shown)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     // ── Recently updated: library novels with unseen new chapters ──
     // Reuses the exact badge mechanism the Library tab already has —
     // UpdateCheckerWorker writes updated novel ids to SharedPreferences;
     // we intersect that set with the library list. No new infrastructure.
-    private val _recentlyUpdated = MutableStateFlow<List<Novel>>(emptyList())
-    val recentlyUpdated: StateFlow<List<Novel>> = _recentlyUpdated.asStateFlow()
+    private val _updatedIds = MutableStateFlow<Set<String>>(emptySet())
+    val recentlyUpdated: StateFlow<List<Novel>> =
+        combine(libraryNovels, _updatedIds) { novels, ids -> novels.filter { it.id in ids } }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    private val _continueReadingList = MutableStateFlow<List<ContinueReadingData>>(emptyList())
-    val continueReadingList: StateFlow<List<ContinueReadingData>> = _continueReadingList.asStateFlow()
+    private val _rawContinueList = MutableStateFlow<List<ContinueReadingData>>(emptyList())
+    val continueReadingList: StateFlow<List<ContinueReadingData>> =
+        combine(_rawContinueList, hiddenIds, revealed) { list, hidden, shown ->
+            filterHidden(list, { it.novel.id }, hidden, shown)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    private val _continueReading = MutableStateFlow<ContinueReadingData?>(null)
-    val continueReading: StateFlow<ContinueReadingData?> = _continueReading.asStateFlow()
+    val continueReading: StateFlow<ContinueReadingData?> =
+        continueReadingList.map { it.firstOrNull() }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _totalChaptersRead = MutableStateFlow(0)
     val totalChaptersRead: StateFlow<Int> = _totalChaptersRead.asStateFlow()
@@ -75,8 +95,8 @@ class HomeViewModel(
             // Load library novels; recompute the recently-updated
             // intersection on every library change
             repository.getLibraryNovels().collect { novels ->
-                _libraryNovels.value = novels
-                _recentlyUpdated.value = novels.filter { it.id in loadUpdatedIds() }
+                _rawLibrary.value = novels
+                _updatedIds.value = loadUpdatedIds()
             }
         }
 
@@ -122,10 +142,7 @@ class HomeViewModel(
 
             // Sort by last read time (most recent first)
             val sortedList = continueReadingDataList.sortedByDescending { it.lastReadAt }
-            _continueReadingList.value = sortedList
-
-            // Set most recent for backward compatibility
-            _continueReading.value = sortedList.firstOrNull()
+            _rawContinueList.value = sortedList
         }
     }
 
@@ -156,7 +173,7 @@ class HomeViewModel(
     fun refresh() {
         viewModelScope.launch {
             _totalChaptersRead.value = repository.getTotalChaptersRead()
-            _recentlyUpdated.value = _libraryNovels.value.filter { it.id in loadUpdatedIds() }
+            _updatedIds.value = loadUpdatedIds()
             loadAllContinueReading()
         }
         loadReadingActivity()

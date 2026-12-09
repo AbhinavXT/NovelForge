@@ -76,6 +76,20 @@ import com.abhinavxt.novelforge.data.manga.buildSpreads
 import com.abhinavxt.novelforge.data.manga.effectiveMangaMode
 import com.abhinavxt.novelforge.data.manga.spreadIndexOf
 import com.abhinavxt.novelforge.ui.components.MangaZoomState
+import com.abhinavxt.novelforge.ui.components.PanelFraming
+import com.abhinavxt.novelforge.ui.components.panelFraming
+import com.abhinavxt.novelforge.data.manga.PanelCache
+import com.abhinavxt.novelforge.data.manga.PanelRect
+import com.abhinavxt.novelforge.data.manga.nextPanelIndex
+import com.abhinavxt.novelforge.data.manga.panelsInRegion
+import com.abhinavxt.novelforge.ui.theme.LocalEinkMode
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.layout
+import com.abhinavxt.novelforge.ui.components.WEBTOON_MIN_ZOOM
 import com.abhinavxt.novelforge.ui.components.mangaZoomGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -113,6 +127,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -860,7 +875,7 @@ private fun WebtoonReader(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val zoom = remember { MangaZoomState() }
+    val zoom = remember { MangaZoomState(minScale = WEBTOON_MIN_ZOOM) }
     // Side padding narrows the pages; all sizing below works from the page width, not the screen width.
     val sidePx = webtoonSidePx(fullWidthPx, vs.webtoonSidePct)
     val widthPx = fullWidthPx - 2 * sidePx
@@ -1062,7 +1077,9 @@ private fun WebtoonReader(
             .mangaTaps(zoom, MangaReaderMode.WEBTOON, vs, null, true, onLongPress = { p ->
                 // Undo the zoom layer (scaled about the centre, shifted horizontally) to find the touched slice.
                 val vh = listState.layoutInfo.viewportSize.height.toFloat()
-                val y = (p.y - vh / 2f) / zoom.scale + vh / 2f
+                // Below 1x the list is laid out larger (vh) than the box (vh * min(scale, 1)).
+                val boxH = vh * minOf(zoom.scale, 1f)
+                val y = (p.y - boxH / 2f) / zoom.scale + vh / 2f
                 val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }
                 val pageIndex = hit?.let { items.getOrNull(it.index) }?.takeIf { it.ref != null }?.pageIndex
                 if (pageIndex != null && !state.isPlaceholder(pageIndex)) onLongPressPage(state.pages[pageIndex])
@@ -1077,9 +1094,17 @@ private fun WebtoonReader(
     ) {
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().graphicsLayer {
-            scaleX = zoom.scale; scaleY = zoom.scale; translationX = zoom.tx
-        }
+        modifier = Modifier.fillMaxSize()
+            // Zoomed out, give the list the larger area that will shrink back to the box, so more of the strip shows.
+            .layout { m, c ->
+                val k = minOf(zoom.scale, 1f)
+                val w = (c.maxWidth / k).roundToInt(); val h = (c.maxHeight / k).roundToInt()
+                val pl = m.measure(Constraints.fixed(w, h))
+                layout(c.maxWidth, c.maxHeight) { pl.place((c.maxWidth - w) / 2, (c.maxHeight - h) / 2) }
+            }
+            .graphicsLayer {
+                scaleX = zoom.scale; scaleY = zoom.scale; translationX = zoom.tx
+            }
     ) {
         itemsIndexed(
             items,
@@ -1201,6 +1226,7 @@ private fun PagedReader(
     // Which source page (and half) is on screen, so a change of units can put the pager back on it.
     val anchor = remember { PagerAnchor(startPage, isSecondHalfOffset(startOffset)) }
     val zoom = remember { MangaZoomState() }
+    val panelStepper = remember { PanelStepper() }
     // Read through derivedStateOf so the pager recomposes only when this flips, not on every pinch frame.
     val scrollEnabled by remember(zoom) { derivedStateOf { !zoom.zoomed } }
     val failedCount = remember(state.pageLoads) { state.pageLoads.count { it is PageLoad.Failed && it.retryable } }
@@ -1253,7 +1279,9 @@ private fun PagedReader(
         val target = (pagerState.currentPage + if (forward) 1 else -1).coerceIn(0, pageTotal - 1)
         pagerState.animateScrollToPage(target)
     }
-    VolumeKeys(settings.volumeKeyNavigation, vs.volumeInvert) { forward -> turn(forward) }
+    VolumeKeys(settings.volumeKeyNavigation, vs.volumeInvert) { forward ->
+        if (panelStepper.step?.invoke(forward) != true) turn(forward)
+    }
     val autoNow = auto.active
     PagedAutoScroll(
         auto, pagerState, pageTotal,
@@ -1289,7 +1317,7 @@ private fun PagedReader(
         } else {
             PagedSpread(
                 novelId, state, spreads[slot.spread], rtl, fitWidth && !vertical, widthPx, heightPx, vs, cropsNow, onLongPressPage,
-                tapMode, zoom, isCurrent = page == pagerState.currentPage, failedCount,
+                tapMode, zoom, isCurrent = page == pagerState.currentPage, failedCount, panelStepper,
                 auto, autoActive = autoNow,
                 onToggleChrome, onRetryPage, onRetryFailed,
                 onTap = { tap ->
@@ -1351,6 +1379,9 @@ private fun PagedReader(
 }
 
 /** The unit the pager is on, as a source page and half. Not state: only read when units change. */
+/** Lets the volume keys reach the current page's panel stepping; step returns true when it took the key. */
+private class PanelStepper { var step: ((Boolean) -> Boolean)? = null }
+
 private class PagerAnchor(var page: Int, var second: Boolean, var onNextCard: Boolean = false)
 
 /** Grayscale / invert / warm filter for page images only; null when both are off. */
@@ -1379,6 +1410,7 @@ private fun PagedSpread(
     zoom: MangaZoomState,
     isCurrent: Boolean,
     failedCount: Int,
+    stepper: PanelStepper,
     auto: MangaAutoScrollState,
     autoActive: Boolean,
     onToggleChrome: () -> Unit,
@@ -1407,9 +1439,58 @@ private fun PagedSpread(
     if (scrolls && isCurrent) TallPageAutoScroll(auto, autoActive, scrollState, heightPx)
     val tapScope = rememberCoroutineScope()
     // On a scrolling fit-width page a side tap scrolls by about a viewport; it turns only at the page's edge.
+    // Panel by panel: single whole or half pages with a known aspect; spreads and scrolling pages keep normal taps.
+    val panelOn = vs.panelByPanel && isCurrent && sp.count == 1 && !scrolls && aspect != null && !state.isPlaceholder(sp.first)
+    val eink = LocalEinkMode.current
+    val panels by produceState(emptyList<PanelRect>(), panelOn, first.fileName, firstRegion, rtl) {
+        value = emptyList()
+        value = if (!panelOn) emptyList() else withContext(Dispatchers.IO) {
+            val file = mangaPageFile(context.filesDir, novelId, first.fileName)
+            try {
+                panelsInRegion(PanelCache.panelsFor(file, first.width, first.height, rtl), first.width, first.height, firstRegion)
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+    }
+    var panelIdx by remember { mutableIntStateOf(-1) }
+    var framing by remember { mutableStateOf<PanelFraming?>(null) }
+    var anim by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(isCurrent, first.fileName, sp.part) { panelIdx = -1; framing = null }
+    // True while the zoom is still the one a panel step set (a pinch, pan or double tap cancels it until the next page).
+    fun panelEngaged(): Boolean {
+        if (!panelOn || panels.size < 2) return false
+        val f = framing ?: return false
+        if (panelIdx < 0) return false
+        if (anim?.isActive == true) return true
+        return kotlin.math.abs(zoom.scale - f.scale) < 0.02f && kotlin.math.abs(zoom.tx - f.tx) < 1f && kotlin.math.abs(zoom.ty - f.ty) < 1f
+    }
+    fun stepPanel(forward: Boolean): Boolean {
+        if (!panelOn || panels.size < 2 || aspect == null) return false
+        if (panelIdx < 0 && zoom.zoomed) return false
+        if (panelIdx >= 0 && !panelEngaged()) return false
+        val n = nextPanelIndex(panelIdx, panels.size, forward) ?: return false
+        val f = panelFraming(panels[n], widthPx.toFloat(), heightPx.toFloat(), aspect)
+        panelIdx = n
+        framing = f
+        anim?.cancel()
+        anim = tapScope.launch { zoom.animateTo(f, if (eink) 0 else 220) }
+        return true
+    }
+    val latestStep = rememberUpdatedState<(Boolean) -> Boolean> { fwd -> stepPanel(fwd) }
+    val self = remember { { fwd: Boolean -> latestStep.value(fwd) } }
+    if (isCurrent) {
+        SideEffect { stepper.step = self }
+    }
+    // Clear only our own callback: a recycled page leaving composition must not null the current page's stepper.
+    DisposableEffect(self) { onDispose { if (stepper.step === self) stepper.step = null } }
     val pageTap: (MangaTap) -> Unit = { tap ->
         val forward = tap == MangaTap.NEXT
-        if (scrolls && tap != MangaTap.MENU &&
+        if (tap != MangaTap.MENU && stepPanel(forward)) {
+            // Moved to another panel of this page.
+        } else if (scrolls && tap != MangaTap.MENU &&
             scrollTapAction(forward, scrollState.value, scrollState.maxValue) == ScrollTapAction.SCROLL
         ) {
             tapScope.launch {
@@ -1420,7 +1501,7 @@ private fun PagedSpread(
     }
     Box(
         Modifier.fillMaxSize().clipToBounds()
-            .mangaTaps(zoom, tapMode, vs, aspect, false, onLongPress = { p ->
+            .mangaTaps(zoom, tapMode, vs, aspect, false, panelMode = { panelEngaged() }, onLongPress = { p ->
                 // Spread pairs: the touched half (zoom undone about the centre), counted in display order.
                 val x = if (isCurrent) (p.x - zoom.tx - widthPx / 2f) / zoom.scale + widthPx / 2f else p.x
                 val k = (x / widthPx * indices.size).toInt().coerceIn(0, indices.size - 1)
@@ -1575,12 +1656,14 @@ private fun Modifier.mangaTaps(
     vs: MangaViewSettings,
     aspect: Float?,
     lockY: Boolean,
+    panelMode: () -> Boolean = { false },
     onLongPress: ((Offset) -> Unit)? = null,
     onTap: (MangaTap) -> Unit
 ): Modifier = composed {
     // The gesture loop restarts only when its real inputs change; callbacks (which capture page state) are read fresh.
     val latestLongPress by rememberUpdatedState(onLongPress)
     val latestTap by rememberUpdatedState(onTap)
+    val latestPanelMode by rememberUpdatedState(panelMode)
     val hasLongPress = onLongPress != null
     pointerInput(zoom, mode, vs.tapLayout, vs.tapInvert, aspect, lockY, hasLongPress) {
     awaitEachGesture {
@@ -1606,7 +1689,8 @@ private fun Modifier.mangaTaps(
             layout = vs.tapLayout,
             invert = vs.tapInvert
         )
-        val zoomed = zoom.zoomed
+        // A panel step zooms in on purpose: side taps keep stepping instead of waiting for a double tap.
+        val zoomed = zoom.zoomed && !latestPanelMode()
         if (tapActsImmediately(action, zoomed)) {
             lift.consume()
             latestTap(action)
@@ -1623,7 +1707,12 @@ private fun Modifier.mangaTaps(
         if (second != null) {
             second.consume()
             if (doubleTapActs(action, zoomed)) {
-                zoom.toggle(second.position, size.width.toFloat(), size.height.toFloat(), aspect, lockY)
+                zoom.toggle(
+                    second.position, size.width.toFloat(), size.height.toFloat(), aspect, lockY,
+                    level = vs.doubleTapLevel.toFloat(),
+                    start = if (mode == MangaReaderMode.WEBTOON) null else vs.zoomStart,
+                    rtl = mode == MangaReaderMode.PAGED_RTL
+                )
             }
         } else if (deferredTapActs(action)) {
             latestTap(action)

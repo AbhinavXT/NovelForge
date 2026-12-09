@@ -31,6 +31,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -275,6 +279,9 @@ internal fun ReaderTopBar(
 @Composable
 internal fun ReaderBottomBar(
     settings: ReaderSettings,
+    /** Position in the chapter, 0..1; with [onSeekChapter] shows a slider above the buttons. */
+    chapterProgress: Float? = null,
+    onSeekChapter: ((Float) -> Unit)? = null,
     canGoPrevious: Boolean,
     canGoNext: Boolean,
     onPreviousClick: () -> Unit,
@@ -286,10 +293,23 @@ internal fun ReaderBottomBar(
     backgroundColor: Color,
     contentColor: Color
 ) {
+  Column(modifier = Modifier.fillMaxWidth().background(backgroundColor)) {
+    if (chapterProgress != null && onSeekChapter != null) {
+        // The thumb follows the finger while dragging; the reader jumps on release.
+        var dragging by remember { mutableStateOf<Float?>(null) }
+        androidx.compose.material3.Slider(
+            value = dragging ?: chapterProgress,
+            onValueChange = { dragging = it },
+            onValueChangeFinished = {
+                dragging?.let(onSeekChapter)
+                dragging = null
+            },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(28.dp)
+        )
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(backgroundColor)
             .navigationBarsPadding()
             .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -370,5 +390,6 @@ internal fun ReaderBottomBar(
             )
         }
     }
+  }
 }
 

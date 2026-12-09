@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.data.database
 
 import android.content.Context
+import com.abhinavxt.novelforge.data.manga.MangaPaths
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,8 +66,11 @@ class DatabaseCompactor(
         Usage(
             fileBytes = fileBytes() ?: (pages * pageSize),
             reclaimableBytes = free * pageSize,
-            comicBytes = File(context.filesDir, "manga").walkTopDown()
-                .filter { it.isFile }.sumOf { it.length() }
+            comicBytes = MangaPaths.internalRoot(context.filesDir).let { internal ->
+                val active = MangaPaths.root(context.filesDir)
+                if (active.canonicalPath == internal.canonicalPath) MangaPaths.sizeOf(internal)
+                else MangaPaths.sizeOf(internal) + MangaPaths.sizeOf(active)
+            }
         )
     }
 

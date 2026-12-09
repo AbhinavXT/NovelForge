@@ -41,9 +41,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GlossaryTermEntity::class,       // NEW in v26 — per-book translation glossary
         DownloadQueueEntity::class,      // NEW in v28 — background chapter download queue
         SyncRecordEntity::class,         // NEW in v31 — WebDAV sync's merged state
-        MangaPageEntity::class           // NEW in v32 — manga page images
+        MangaPageEntity::class,          // NEW in v32 — manga page images
+        UpdateErrorEntity::class         // NEW in v35 — titles whose last update check failed
     ],
-    version = 34,
+    version = 35,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -66,6 +67,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun downloadQueueDao(): DownloadQueueDao    // NEW in v28
     abstract fun syncDao(): SyncDao                      // NEW in v31
     abstract fun mangaPageDao(): MangaPageDao            // NEW in v32
+    abstract fun updateErrorDao(): UpdateErrorDao        // NEW in v35
 
     companion object {
         @Volatile
@@ -521,6 +523,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v35: hidden categories, and the list of titles that failed their last update check. */
+        internal val MIGRATION_34_35 = object : Migration(34, 35) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE categories ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `update_errors` (`novelId` TEXT NOT NULL, `novelTitle` TEXT NOT NULL, " +
+                        "`message` TEXT NOT NULL, `failedAt` INTEGER NOT NULL, PRIMARY KEY(`novelId`))"
+                )
+            }
+        }
+
         /** Must match what Room generates for [MangaPageEntity]; a test compares the two. */
         internal fun createMangaPagesTable(db: SupportSQLiteDatabase) {
             db.execSQL(
@@ -604,7 +617,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34)
+                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35)
                     // No fallbackToDestructiveMigration() — if a migration is missing,
                     // the app crashes instead of silently wiping the user's library,
                     // bookmarks, reading progress, and stats. Always write migrations.

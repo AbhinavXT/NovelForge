@@ -113,6 +113,12 @@ The reader is where you'll spend most of your time. The screen has three layers:
 
 **The chrome** - top bar (back, chapter title, contents, find, fullscreen toggle, auto-scroll, TTS) and bottom bar (previous chapter, settings, brightness, scroll-to-top, next chapter). Both can be hidden via the dedicated fullscreen button in the top bar.
 
+**Edge gestures** - in both scroll and paged mode, drag vertically along the left edge (the outer 28 dp) to change the screen brightness; drag up for brighter. A small pill shows the level while you drag. Horizontal swipes still turn pages. Optionally (off by default, Quick Settings -> More) the right edge changes the font size, one step per 24 dp, 12 to 32, saved when you let go.
+
+**Warm light** - Quick Settings -> More: an amber filter over the text, Off, On or Scheduled (default 21:00 to 07:00, across midnight), strength 10 to 80 %. It does not tint the bars or dialogs and is off in e-ink mode. Comics keep their own Warm filter.
+
+**Progress line** - Quick Settings -> More: a thin line at the bottom of the text showing your place in the chapter or in the book, with ticks at the chapter's contents entries (or at each chapter when the book has 60 or fewer). **Status footer** adds "45 % - 6 min left" while the bars are hidden. The bottom bar has a slider to jump within the chapter. These comfort options are app-wide and are not included in backups.
+
 **Quick Settings** - a bottom sheet reachable from the palette icon in the bottom bar. This is where you change reading mode, font, theme, font size, line spacing, margins, page-turn animation, tap zones, and a few toggles. See [Settings reference](#settings-reference) for the full list.
 
 ### Saving your position
@@ -392,7 +398,15 @@ For the whole book at once, use library search - in-book find is deliberately cl
 
 Every installed source is searched at once, and each source's results appear as soon as that source answers, so the quick ones show within a second or two while the rest are still working. A line at the top counts how many sources have answered. Pinned sources are searched first and their results sit at the top; the others appear in the order they arrive, so a group doesn't jump once it's on screen.
 
+The source picker has a language filter, and a long-press on a source excludes it from Search all sources. A toggle at the top of Search all sources switches between **All** and **Pinned only**.
+
 A source gets 10 seconds. One that is slow, down or broken never holds up the rest: it's listed under **Couldn't search** at the bottom with the reason and a **Retry**. A site that asks for a Cloudflare browser check is listed with **Open** instead, which switches to that source and runs the same search there, where the check can run. Sources with nothing for the query are counted in one line rather than listed. Typing a new search cancels the old one.
+
+### Latest feed
+
+**Open it:** Search tab → **Latest**.
+
+One horizontal row of covers per source: your pinned sources, or with none pinned the 8 you used most recently (sources you excluded from search are never shown). A source with a "latest" or "recently updated" sort shows that list; one without shows its Popular list, and the row says which. Rows fill in as sources answer, with the same 10-second limit and a few sources at a time as in [Search all sources](#search-all-sources); a slow, broken or Cloudflare-blocked source gets a **Retry** or **Open in WebView** on its own row and never holds up the others. Nothing is requested until you open the screen; the result is kept in memory for the session, and the refresh button fetches again.
 
 ## The codex
 
@@ -460,7 +474,7 @@ Mentions, snippets, and the graph's bonds aren't stored - they're served live by
 
 The library is your collection of novels you've added. Find it in the bottom navigation bar.
 
-**How it looks:** the icon at the top right switches between a list and a grid of covers. In the grid, **Covers: Small / Medium / Large** sets how many fit across (4, 3 or 2 on a typical phone). Every book you've opened shows how far you are: a bar along the bottom of its cover in the grid, a bar with "12 / 340" in the list, and a check once you've finished it.
+**How it looks:** the icon at the top right switches between a list and a grid of covers. In the grid, **Covers: Small / Medium / Large** sets how many fit across (4, 3 or 2 on a typical phone). **Style: Comfortable / Compact / Cover only** picks where the title goes: under the cover, over a shadow at the bottom of it, or nowhere (the title is still read aloud by screen readers). **Group by: Categories / Source / Reading status / Type** changes the chip row: Categories shows yours, the others show groups worked out from your books (an imported book is under Imported, a book whose source is no longer installed under Unknown source), each with a count. Every book you've opened shows how far you are: a bar along the bottom of its cover in the grid, a bar with "12 / 340" in the list, and a check once you've finished it.
 
 **Adding a novel:** browse a source (Search tab → pick a source → search/browse), tap a novel, tap "Add to Library". Or import an EPUB (see below).
 
@@ -471,6 +485,12 @@ The library is your collection of novels you've added. Find it in the bottom nav
 **Selecting several books.** Long-press a book to start selecting; tap more to add or remove. The selection bar offers select all, invert, **Categories** (a checkbox per category, with a mixed state when only some of the selected books are in it), **Status**, **Mark read** and **Mark unread** (both ask first), **Download unread** (skips imported and archived books) and **Remove from library** (asks first). The single-book actions (Set status, Move to another source, Export, Archive and the rest of the old long-press menu) are under **Options** in the bar's menu when exactly one book is selected. Back or the X ends selection.
 
 **Count badges:** a small pill on the top-left of each cover shows how many chapters you have left to read. A second pill, off by default, shows how many chapters are downloaded. Turn either on or off under **Badges** in the library display options; both settings are remembered.
+
+**Group by:** the Group by chips (Categories, Source, Reading status, Type) remember your choice between launches.
+
+**Update one category:** Library, Categories **Edit**, then the refresh icon on a category row checks only that category's titles for new chapters.
+
+**Hidden categories:** in the same Categories dialog, the eye icon hides a category. Titles in at least one hidden category, and the hidden category's chip, are left out of the library until you reveal them with the top-right menu, **Show hidden**. Revealing asks for your fingerprint, face or screen lock; with no screen lock set it reveals without asking, and the dialog says "Hidden, not locked". They stay revealed until the app goes to the background, or until **Hide again**. A title also in a visible category is still hidden; deleting a hidden category unhides its titles. Hidden titles are also left out of Home and Continue reading, the home widget, the Continue reading Quick Settings tile and app shortcuts (always, even while revealed), History, Updates, Failed updates, Downloads and library text search, and their names stay out of update and download notifications. The app's recent-apps thumbnail is hidden while they are revealed. Global source search can still show a title you have in a hidden category. Reading stats still count them and they still sync and back up.
 
 **Searching inside books:** the search-in-books icon in the header opens [full-text search](#full-text-library-search) across everything you've downloaded. The filter field below it matches titles only.
 
@@ -526,7 +546,7 @@ A source's gear opens its settings page (mirror domain, adult content, and so on
 
 From a novel's detail screen: **Download All** (or **Download Remaining**) takes everything, the arrow beside it offers **Next 5 / 10 / 25 unread** counted from where you are in the book, and **Range** above the chapter list takes any span of chapter numbers. A single chapter has its own download icon. Downloading from a book that isn't in your library adds it, because that is where the text is kept.
 
-Downloads go into a queue that runs in the background: you can leave the screen or the app, and a notification shows "9 of 10" with **Pause** and **Cancel**. The queue is saved, so it carries on after the app is closed or the phone restarts. A chapter that fails is tried three times, then marked failed and skipped. **Settings → Downloads** shows the queue (pause, resume, cancel all, remove one chapter, retry the failed ones) above the space each book uses. **Settings → Download over Wi-Fi only** makes the queue wait for an unmetered connection.
+Downloads go into a queue that runs in the background: you can leave the screen or the app, and a notification shows "9 of 10" with **Pause** and **Cancel**. The queue is saved, so it carries on after the app is closed or the phone restarts. A chapter that fails is tried three times, then marked failed and skipped. **Settings → Downloads** shows the queue (pause, resume, cancel all, remove one chapter, retry one failed chapter or all of them) above the space each book uses. A series' ⋮ menu has **Move to top** and **Cancel this series**, and the queue's ⋮ menu sets **Sources at once** (1, 2 or 3; different sources download in parallel, never two chapters of the same source). The storage list sorts by size or title, long-press selects several books to delete their downloads together (imported books are never touched), and a line shows the temporary reader cache with **Clear**. **Settings → Download over Wi-Fi only** makes the queue wait for an unmetered connection.
 
 **Delete chapters after reading** (Settings, off by default) frees space as you go: when you move on to the next chapter, the downloaded text of the chapter before the one you just finished is cleared, so going back one chapter still works offline. Chapters you highlighted, bookmarked or translated are kept, imported books are never touched, and jumping around from the chapter list deletes nothing.
 
@@ -544,6 +564,8 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 
 **Filters.** Unread, Downloaded and Bookmarked narrow the list. They are remembered per series.
 
+**Sorting.** The sort option in the chapter list switches between source order (the default) and chapter number, with a newest-first or oldest-first toggle. It is remembered per book and changes only how the list is shown: reading order, Next chapter, downloads and your position are not affected.
+
 **Mark read and unread.** Long-press a chapter for **Mark read up to here** or **Mark unread from here**. This moves only your reading position, not downloads. Marking the last chapter read sets the book to Completed. A series you only marked, and never opened, does not appear in History or Continue reading.
 
 **Download next unread** (the ⋮ menu and the download button on a book's or comic's detail screen): download the next 5, 10 or all unread chapters, counting the chapter you are in.
@@ -560,13 +582,15 @@ Downloading also feeds the rest of the app: downloaded chapters are what full-te
 
 ### Update checking
 
-Quietly checks for new chapters in the background when you're on wifi. Off by default. Turn it on in Settings → Updates. Updates show up as badges in the library and as a banner on the novel detail screen. **Skip completed series** (on by default) leaves out titles their source marks Completed.
+Quietly checks for new chapters in the background. Off by default. Turn it on in Settings → Updates, where you can pick the interval (6 h, 12 h, 24 h, 48 h or weekly) and limit checks to **Only on Wi-Fi** and/or **Only while charging** (both off by default; **Check Now** ignores them). **Skip titles not started** and **Skip titles with unread chapters** leave out titles you have not opened or are behind on. A title whose check fails is recorded with the reason, and **Failed updates (N)** at the top of Settings → Updates lists those titles grouped by error: open the title, **Retry** one, a group or all, open the source in the WebView, move it to another source, dismiss one, or **Clear** the list. A title leaves the list when a later check succeeds. The Updates screen groups entries under Today, Yesterday and dates, merging a title's entries from the same day. Updates show up as badges in the library and as a banner on the novel detail screen. **Skip completed series** (on by default) leaves out titles their source marks Completed.
 
 **Smart update** (Settings → Updates, off by default) checks a title less often when it releases slowly, based on how often it has gained chapters recently, so quiet series cost fewer requests.
 
 **Auto-download new chapters** (Settings → Updates): when a check finds new chapters, they are downloaded through the normal download queue, oldest first. Choose which categories are included or excluded, how many new chapters to take per title, and a limit on unread chapters so a series you have stopped reading does not fill your storage. Imported books are not affected.
 
 **Updates feed.** Each new chapter found is recorded in the Updates feed, newest first, and kept for 90 days. Chapters found before 2.20.0 are not listed.
+
+**Saved filter presets.** In Browse, **Save filters as preset** stores the current category, sort and genre for that source. Tap a preset to apply it, long-press to delete it. If the source has since dropped a value, it is ignored and the chip shows (changed).
 
 ### Search within a source
 
@@ -592,7 +616,9 @@ Read from your own Komga or Kavita server. In **Settings → Extensions**, the s
 
 ### Import
 
-Use the system file picker (Library → top bar → "Import a book"). Three formats are supported: `.epub`, `.txt`, and `.md`.
+Use the system file picker (Library → top bar → "Import a book"). Four formats are supported: `.epub`, `.fb2` (also zipped, `.fb2.zip`), `.txt`, and `.md`.
+
+**FB2.** FictionBook files give the title, author, description and cover; each section becomes a chapter, and footnotes are gathered into a final Notes chapter. Only the cover image is kept from the file. Library folder scans pick up FB2 files too.
 
 **From Anna's Archive.** Library → + → "Search Anna's Archive", or the "Anna's Archive" chip on the Search tab (it carries over what you typed). Results are EPUBs, and can be narrowed by language and type (fiction, non-fiction, comics) or sorted by newest, oldest, largest or smallest. Tapping a result shows its details and any other editions of the same book in the results; "Add to library" downloads it in the background, so you can keep searching or leave the screen. Each result shows its download's progress, a notification follows it, and the finished notification (or the result) opens the book. The first search may show the site's "I'm not a robot" check, which you complete once; it isn't asked again until its cookies expire. Members can enter their secret key (⚙ on that screen) to skip the check and use fast downloads. Without a key, files come from LibGen by the same MD5. Every download is checked against that MD5 before import. The site changes domains often: if search stops working, set a working mirror there too. The mirror must be https; a saved http mirror falls back to the default.
 
@@ -638,7 +664,8 @@ If you already keep books on the device — for another reader app, or synced fr
 - Each scan imports only files it hasn't seen. Files are recognized by their location, and by their bytes, so the same book sitting in two folders is imported once.
 - The folder is read-only to NovelForge. Nothing is moved, renamed, or deleted, so sharing it with another reader app is safe.
 - Removing a scanned book from the library remembers it as unwanted, so the next scan doesn't bring it back. Settings → Library Folder → **Re-import N removed files** undoes that.
-- Leaving the Library screen stops a scan. Nothing is lost: the next scan starts where this one stopped.
+- **Scan automatically** (Settings → Library Folder, off by default) runs the scan once a day while the battery is not low, imports new books and comics the same way, and sends a notification when any were added. Removed and already-seen files are skipped, a file that failed to import is not retried every day, and the files are never changed.
+- Leaving the Library screen stops a manual scan. Nothing is lost: the next scan starts where this one stopped.
 
 **Import new books archived** (switch, off by default). New books from the folder are stored [archived](#archiving-imported-books): their chapter list, cover, and details go into the library, but their text stays in the file until you open the book. Turn this on for folders of hundreds or thousands of books, where importing everything in full would put a second copy of the library on the device. The switch applies to scans, not to files you import by hand.
 
@@ -723,7 +750,9 @@ The reader has five layouts. Open the reading-mode or settings button in the bot
 
 **Split double pages.** In the single-page paged modes a wide page is shown as two halves in reading order (right half first in right-to-left modes). The progress and the page slider still count whole pages, and a saved place on the second half reopens on the second half. Webtoon scroll is not affected.
 
-Pinch to zoom, up to 4x, and drag to pan. Double-tap the centre to zoom in, and double-tap again to zoom out. The system status and navigation bars are hidden while you read (if Fullscreen is on) and come back with the controls.
+Pinch to zoom, up to 4x, and drag to pan. In webtoon scroll you can also pinch out to 0.5x; the strip stays centred. Double-tap the centre to zoom in, and double-tap again to zoom out. In the settings sheet, **Double-tap zoom level** (2x or 3x) and **Zoom start position (paged)** (Automatic by reading direction, Left, Right or Centre) choose how far and where a double-tap zooms in the paged modes.
+
+**Panel by panel.** An opt-in setting for single-page paged modes: tap, or the volume keys, step through the detected panels of a page in reading order, then on to the next page. It needs clean gutters between panels; a page without them turns normally. The system status and navigation bars are hidden while you read (if Fullscreen is on) and come back with the controls.
 
 **Tap zones.** In the reader's settings (Navigation tab) pick a layout: **Thirds** (left and right thirds turn the page, the middle shows the controls), **L-shaped** (top and left go back, bottom and right go forward), **Kindle** (a thin band on top for the controls, the left third goes back, everything else forward), **Edge** (narrow strips at each side turn the page, the rest is the controls) or **Off** (every tap toggles the controls). Right-to-left modes mirror the layout, and in webtoon scroll and vertical paging the layout runs top to bottom. **Invert tap zones** swaps the zones horizontally, vertically or both. The first time you open the reader, and again whenever you change the layout or inversion, the zones are shown over the page for a few seconds; tap to dismiss.
 
@@ -855,6 +884,7 @@ In the TTS panel:
 - **Volume** - independent of system media volume
 - **Sentence pause** - extra silence between sentences (0–500 ms)
 - **Paragraph pause** - extra silence between paragraphs (0–2000 ms)
+- **Highlight words** - on by default; marks the word being spoken on top of the sentence highlight, in scroll and paged modes. Needs word timings, so it works with the system voice on Android 8+ (and follows text replacements and the pronunciation dictionary). Piper and Kokoro voices give no word timings and keep the whole-sentence highlight; the switch is greyed out for them
 - **Sleep timer** - end of chapter, 15/30/45/60 minutes
 
 The reader auto-scrolls to keep the currently-spoken paragraph in view, and highlights the current sentence in the accent color.
@@ -979,6 +1009,10 @@ The widget refreshes itself when you save reading position, finish a reading ses
 
 ---
 
+### App shortcuts and Quick Settings tile
+
+Long-press the app icon for **Search**, **Library**, **Updates** and **Continue: <title>**, which opens the book you read last. Add the **Continue reading** tile from the Quick Settings edit screen to open that book from the notification shade. With App lock on, both still ask you to unlock, and the shortcut and tile hide the title. Books in hidden categories are never offered.
+
 ## Backup and restore
 
 **Backup:** Settings → Backup → Export. Produces a single JSON file containing:
@@ -997,9 +1031,11 @@ The widget refreshes itself when you save reading position, finish a reading ses
 
 The file can be saved to Drive, Dropbox, anywhere.
 
+**Choosing what to include.** Tapping **Backup** first asks what to include: categories, bookmarks and highlights, reading stats, reader and TTS settings, pronunciation and text replacements, translation glossaries, and vocabulary. The library and reading progress are always included. Automatic backups always include everything.
+
 **Automatic backups:** Settings → Backup → Automatic backups. Pick a folder, how often (12 hours, daily, 3 days, weekly) and how many copies to keep (3, 5, 10, 20), or tap **Back up now**. Automatic files are named `novel_forge_auto_*.json` and only those are pruned; manual backups in the same folder are never deleted. If the folder permission is lost, the card says to choose the folder again. Files from before 2.20 named `novel_forge_backup_*` are left alone. Backups made before 2.20 do not contain categories.
 
-**Restore:** Settings → Backup → Import. Pick the JSON file. Confirms before overwriting current data. Restore is destructive - it replaces your current library and settings, doesn't merge.
+**Restore:** Settings → Backup → Import. Pick the JSON file. The confirmation lists what the file contains, with counts. A section the file does not contain (an older backup, or one made with it switched off) is left as it is on this phone; nothing is deleted. Backed-up items are added to or overwrite matching ones.
 
 **What's not in the backup:**
 
@@ -1067,6 +1103,7 @@ Whatever's set here is the starting point for new novels; per-novel changes are 
 ### Library folder
 
 - **Choose folder / Change folder / Forget** - see [Library folder](#library-folder)
+- **Scan automatically** - toggle (off by default)
 - **Import new books archived** - toggle (off by default)
 - **Re-import N removed files** - shown when scanned books were removed from the library
 
@@ -1079,13 +1116,16 @@ Whatever's set here is the starting point for new novels; per-novel changes are 
 ### Downloads
 
 - **Download on wifi only** - toggle
-- **Concurrent downloads** - 1–5
-- **Download path** - internal storage (default) or external SD card if available
+- **Sources at once** - 1 (default), 2 or 3, in the Downloads screen's queue menu (⋮). Chapters of different sources download side by side; one source never has two chapters at once
+- **Comic pages stored on** - internal storage (default) or an SD card (Settings > Storage, shown only when a removable card is mounted). Switching copies the pages, checks every file, then removes the old copy; it resumes if interrupted. The card keeps pages in the app's own folder (removed on uninstall) and downloads fail with a clear message while it is out. Imported comics stay internal
+- **Shrink downloaded pages** - Off (default), 1080 px or 1440 px wide: new source-comic downloads wider than that are re-encoded as smaller WebP (kept only when smaller; GIFs and very tall strips are left alone)
 
 ### Updates
 
 - **Check for new chapters** - toggle (off by default)
-- **Update check interval** - daily / every 3 days / weekly
+- **Update check interval** - 6 h / 12 h / 24 h / 48 h / weekly
+- **Only on Wi-Fi**, **Only while charging** - toggles (off by default); the periodic check waits for them
+- **Skip titles not started**, **Skip titles with unread chapters** - toggles (off by default)
 - **Update notifications** - toggle (default on if check is on)
 - **Skip completed series** - toggle (default on); titles the source marks Completed are not checked
 - **Smart update** - toggle (off by default); checks slow-releasing titles less often
@@ -1135,3 +1175,7 @@ Some explicit non-features so expectations match reality:
 ---
 
 For changes between versions, see the in-app Changelog (Settings → About → Changelog) or the [GitHub Releases page](https://github.com/abhinavxt/novelforge/releases).
+
+## Wide screens
+
+On tablets and unfolded foldables (600 dp wide or more) the bottom navigation bar becomes a navigation rail on the left, and the reader keeps its text in a centred column about 680 dp wide in both scroll and paged mode, with your margin setting added on top. Phone layouts are unchanged.
