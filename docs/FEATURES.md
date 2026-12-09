@@ -532,7 +532,7 @@ A source's gear opens its settings page (mirror domain, adult content, and so on
 
 From a novel's detail screen: **Download All** (or **Download Remaining**) takes everything, the arrow beside it offers **Next 5 / 10 / 25 unread** counted from where you are in the book, and **Range** above the chapter list takes any span of chapter numbers. A single chapter has its own download icon. Downloading from a book that isn't in your library adds it, because that is where the text is kept.
 
-Downloads go into a queue that runs in the background: you can leave the screen or the app, and a notification shows "9 of 10" with **Pause** and **Cancel**. The queue is saved, so it carries on after the app is closed or the phone restarts. A chapter that fails is tried three times, then marked failed and skipped. **Settings → Downloads** shows the queue (pause, resume, cancel all, remove one chapter, retry the failed ones) above the space each book uses. **Settings → Download over Wi-Fi only** makes the queue wait for an unmetered connection.
+Downloads go into a queue that runs in the background: you can leave the screen or the app, and a notification shows "9 of 10" with **Pause** and **Cancel**. The queue is saved, so it carries on after the app is closed or the phone restarts. A chapter that fails is tried three times, then marked failed and skipped. **Settings → Downloads** shows the queue (pause, resume, cancel all, remove one chapter, retry one failed chapter or all of them) above the space each book uses. A series' ⋮ menu has **Move to top** and **Cancel this series**, and the queue's ⋮ menu sets **Sources at once** (1, 2 or 3; different sources download in parallel, never two chapters of the same source). The storage list sorts by size or title, long-press selects several books to delete their downloads together (imported books are never touched), and a line shows the temporary reader cache with **Clear**. **Settings → Download over Wi-Fi only** makes the queue wait for an unmetered connection.
 
 **Delete chapters after reading** (Settings, off by default) frees space as you go: when you move on to the next chapter, the downloaded text of the chapter before the one you just finished is cleared, so going back one chapter still works offline. Chapters you highlighted, bookmarked or translated are kept, imported books are never touched, and jumping around from the chapter list deletes nothing.
 
@@ -1087,7 +1087,7 @@ Whatever's set here is the starting point for new novels; per-novel changes are 
 ### Downloads
 
 - **Download on wifi only** - toggle
-- **Concurrent downloads** - 1–5
+- **Sources at once** - 1 (default), 2 or 3, in the Downloads screen's queue menu (⋮). Chapters of different sources download side by side; one source never has two chapters at once
 - **Download path** - internal storage (default) or external SD card if available
 
 ### Updates

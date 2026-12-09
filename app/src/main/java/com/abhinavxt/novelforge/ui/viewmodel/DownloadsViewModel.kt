@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -44,9 +45,60 @@ class DownloadsViewModel(
     fun cancelQueue() = downloadManager.cancelAll()
     fun removeFromQueue(chapterId: String) = downloadManager.remove(chapterId)
     fun retryFailed() = downloadManager.retryFailed()
+    fun retryOne(chapterId: String) = downloadManager.retryOne(chapterId)
+    fun moveToTop(novelId: String) = downloadManager.moveToTop(novelId)
+    fun cancelSeries(novelId: String) = downloadManager.cancelNovel(novelId)
+
+    val sourcesAtOnce: StateFlow<Int> = downloadManager.sourcesAtOnce
+    fun setSourcesAtOnce(count: Int) = downloadManager.setSourcesAtOnce(count)
+
+    // Storage manager: sort, selection and the temporary reader cache
+    private val _sortBySize = MutableStateFlow(true)
+    val sortBySize: StateFlow<Boolean> = _sortBySize.asStateFlow()
+    fun setSortBySize(bySize: Boolean) { _sortBySize.value = bySize }
+
+    val sortedNovels: StateFlow<List<NovelDownloadInfo>> =
+        combine(_downloadedNovels, _sortBySize) { novels, bySize ->
+            if (bySize) novels.sortedByDescending { it.sizeBytes }
+            else novels.sortedBy { it.novelTitle.lowercase() }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _selected = MutableStateFlow<Set<String>>(emptySet())
+    val selected: StateFlow<Set<String>> = _selected.asStateFlow()
+    fun toggleSelected(novelId: String) {
+        _selected.value = if (novelId in _selected.value) _selected.value - novelId else _selected.value + novelId
+    }
+    fun clearSelection() { _selected.value = emptySet() }
+
+    fun deleteSelected() {
+        val ids = _selected.value
+        _selected.value = emptySet()
+        viewModelScope.launch {
+            ids.forEach { downloadManager.deleteAllDownloads(it) }
+            loadDownloadedNovels()
+        }
+    }
+
+    private val _tempCacheChapters = MutableStateFlow(0)
+    val tempCacheChapters: StateFlow<Int> = _tempCacheChapters.asStateFlow()
+
+    private fun loadTempCache() {
+        viewModelScope.launch {
+            _tempCacheChapters.value = try { downloadManager.tempCacheChapterCount() } catch (e: Exception) { 0 }
+        }
+    }
+
+    fun clearTempCache() {
+        viewModelScope.launch {
+            try { downloadManager.clearTempCache() } catch (e: Exception) { Logger.e("Error", e) }
+            loadTempCache()
+            loadDownloadedNovels()
+        }
+    }
 
     init {
         loadDownloadedNovels()
+        loadTempCache()
         // Chapters finishing in the background change the sizes and counts shown below.
         viewModelScope.launch {
             downloadManager.queueItems

@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.ui.screens
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,10 +21,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
@@ -77,22 +82,45 @@ fun DownloadsScreen(
         factory = DownloadsViewModel.provideFactory(repository, downloadManager)
     )
 ) {
-    val downloadedNovels by viewModel.downloadedNovels.collectAsState()
+    val downloadedNovels by viewModel.sortedNovels.collectAsState()
+    val sortBySize by viewModel.sortBySize.collectAsState()
+    val selected by viewModel.selected.collectAsState()
+    val tempCacheChapters by viewModel.tempCacheChapters.collectAsState()
     val totalStorageUsed by viewModel.totalStorageUsed.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
 
     var showDeleteDialog by remember { mutableStateOf<NovelDownloadInfo?>(null) }
+    var showBulkDelete by remember { mutableStateOf(false) }
+    var showClearCache by remember { mutableStateOf(false) }
+    val selecting = selected.isNotEmpty()
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Downloads") },
+                title = { Text(if (selecting) "${selected.size} selected" else "Downloads") },
                 navigationIcon = {
-                    IconButton(onClick = onBackClick) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Go back"
-                        )
+                    if (selecting) {
+                        IconButton(onClick = { viewModel.clearSelection() }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear selection")
+                        }
+                    } else {
+                        IconButton(onClick = onBackClick) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Go back"
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    if (selecting) {
+                        IconButton(onClick = { showBulkDelete = true }) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "Delete downloads",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             )
@@ -150,7 +178,29 @@ fun DownloadsScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (tempCacheChapters > 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Temporary reader cache: $tempCacheChapters chapters",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { showClearCache = true }) { Text("Clear") }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Sort", style = MaterialTheme.typography.labelLarge)
+                    FilterChip(selected = sortBySize, onClick = { viewModel.setSortBySize(true) }, label = { Text("Size") })
+                    FilterChip(selected = !sortBySize, onClick = { viewModel.setSortBySize(false) }, label = { Text("Title") })
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // Downloaded novels list
                 if (isLoading) {
@@ -195,7 +245,12 @@ fun DownloadsScreen(
                         ) { novelInfo ->
                             DownloadedNovelItem(
                                 novelInfo = novelInfo,
-                                onClick = { onNovelClick(novelInfo.novelId) },
+                                isSelected = novelInfo.novelId in selected,
+                                onClick = {
+                                    if (selecting) viewModel.toggleSelected(novelInfo.novelId)
+                                    else onNovelClick(novelInfo.novelId)
+                                },
+                                onLongClick = { viewModel.toggleSelected(novelInfo.novelId) },
                                 onDeleteClick = { showDeleteDialog = novelInfo }
                             )
                         }
@@ -203,6 +258,38 @@ fun DownloadsScreen(
                 }
             }
         }
+    }
+
+    if (showBulkDelete) {
+        val chosen = downloadedNovels.filter { it.novelId in selected }
+        AlertDialog(
+            onDismissRequest = { showBulkDelete = false },
+            title = { Text("Delete Downloads?") },
+            text = {
+                Text(
+                    "Delete the downloaded chapters of ${chosen.size} titles? This will free up " +
+                        "${formatBytes(chosen.sumOf { it.sizeBytes })}. Imported books are never touched."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.deleteSelected(); showBulkDelete = false }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { showBulkDelete = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showClearCache) {
+        AlertDialog(
+            onDismissRequest = { showClearCache = false },
+            title = { Text("Clear temporary cache?") },
+            text = { Text("Chapters you read without downloading are deleted. They load again when opened.") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.clearTempCache(); showClearCache = false }) { Text("Clear") }
+            },
+            dismissButton = { TextButton(onClick = { showClearCache = false }) { Text("Cancel") } }
+        )
     }
 
     // Delete confirmation dialog
@@ -247,7 +334,30 @@ private fun QueueSection(viewModel: DownloadsViewModel) {
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text("Queue", style = MaterialTheme.typography.titleMedium)
+            val sourcesAtOnce by viewModel.sourcesAtOnce.collectAsState()
+            var cardMenu by remember { mutableStateOf(false) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Queue", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Box {
+                    IconButton(onClick = { cardMenu = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Queue options")
+                    }
+                    DropdownMenu(expanded = cardMenu, onDismissRequest = { cardMenu = false }) {
+                        (1..3).forEach { n ->
+                            DropdownMenuItem(
+                                text = { Text("Sources at once: $n" + if (n == sourcesAtOnce) " (current)" else "") },
+                                onClick = { viewModel.setSourcesAtOnce(n); cardMenu = false }
+                            )
+                        }
+                        if (summary.failed > 0) {
+                            DropdownMenuItem(
+                                text = { Text("Retry all failed") },
+                                onClick = { viewModel.retryFailed(); cardMenu = false }
+                            )
+                        }
+                    }
+                }
+            }
             val parts = buildList {
                 if (summary.downloading > 0) add("${summary.downloading} downloading")
                 if (summary.queued > 0) add("${summary.queued} queued")
@@ -275,20 +385,41 @@ private fun QueueSection(viewModel: DownloadsViewModel) {
             LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
                 grouped.forEach { (novelId, rows) ->
                     item(key = "novel_$novelId") {
-                        Text(
-                            text = "${rows.first().novelTitle} (${rows.size})",
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
-                        )
+                        var seriesMenu by remember { mutableStateOf(false) }
+                        Row(
+                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${rows.first().novelTitle} (${rows.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box {
+                                IconButton(onClick = { seriesMenu = true }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "Series options")
+                                }
+                                DropdownMenu(expanded = seriesMenu, onDismissRequest = { seriesMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Move to top") },
+                                        onClick = { viewModel.moveToTop(novelId); seriesMenu = false }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Cancel this series") },
+                                        onClick = { viewModel.cancelSeries(novelId); seriesMenu = false }
+                                    )
+                                }
+                            }
+                        }
                     }
                     items(rows, key = { it.chapterId }) { row ->
                         QueueRow(
                             row = row,
                             eink = eink,
                             onRemove = { viewModel.removeFromQueue(row.chapterId) },
-                            onRetry = { viewModel.retryFailed() }
+                            onRetry = { viewModel.retryOne(row.chapterId) }
                         )
                     }
                 }
@@ -336,7 +467,7 @@ private fun QueueRow(
                 }
             DownloadQueueStatus.FAILED ->
                 IconButton(onClick = onRetry) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Retry failed downloads")
+                    Icon(Icons.Default.Refresh, contentDescription = "Retry this chapter")
                 }
             else ->
                 IconButton(onClick = onRemove) {
@@ -346,16 +477,24 @@ private fun QueueRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DownloadedNovelItem(
     novelInfo: NovelDownloadInfo,
+    isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        colors = if (isSelected) {
+            androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        } else {
+            androidx.compose.material3.CardDefaults.cardColors()
+        }
     ) {
         Row(
             modifier = Modifier
