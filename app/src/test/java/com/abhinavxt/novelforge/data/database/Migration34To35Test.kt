@@ -32,7 +32,7 @@ class Migration34To35Test {
             it.execSQL("DROP TABLE update_errors")
             it.execSQL("PRAGMA writable_schema=ON")
             val chDdl = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='chapters'", null).use { c -> c.moveToFirst(); c.getString(0) }
-            it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='chapters'", arrayOf(chDdl.replace(Regex(",\\s*`chapterNumber` REAL"), "").replace(Regex(",\\s*`uploadDate` INTEGER"), "")))
+            it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='chapters'", arrayOf(chDdl.replace(Regex(",\\s*`chapterNumber` REAL"), "").replace(Regex(",\\s*`uploadDate` INTEGER"), "").replace(Regex(",\\s*`originNovelId` TEXT"), "")))
             val ddl = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='categories'", null)
                 .use { c -> c.moveToFirst(); c.getString(0) }
             val stripped = ddl.replace(Regex(",\\s*`hidden` INTEGER NOT NULL"), "")
@@ -42,7 +42,7 @@ class Migration34To35Test {
             it.version = 34
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_34_35, AppDatabase.MIGRATION_35_36).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_34_35, AppDatabase.MIGRATION_35_36, AppDatabase.MIGRATION_36_37).allowMainThreadQueries().build()
         try {
             val cat = migrated.categoryDao().getAllCategoriesOnce().single()
             assertEquals(catId, cat.id)

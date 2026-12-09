@@ -29,7 +29,7 @@ class Migration35To36Test {
             it.execSQL("PRAGMA writable_schema=ON")
             val ddl = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='chapters'", null)
                 .use { c -> c.moveToFirst(); c.getString(0) }
-            val stripped = ddl.replace(Regex(",\\s*`chapterNumber` REAL"), "").replace(Regex(",\\s*`uploadDate` INTEGER"), "")
+            val stripped = ddl.replace(Regex(",\\s*`chapterNumber` REAL"), "").replace(Regex(",\\s*`uploadDate` INTEGER"), "").replace(Regex(",\\s*`originNovelId` TEXT"), "")
             assertTrue("new columns not found in chapters", stripped.length < ddl.length - 20)
             it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='chapters'", arrayOf(stripped))
             it.execSQL("PRAGMA writable_schema=OFF")
@@ -40,7 +40,7 @@ class Migration35To36Test {
             it.version = 35
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_35_36).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_35_36, AppDatabase.MIGRATION_36_37).allowMainThreadQueries().build()
         try {
             val row = migrated.chapterDao().getChapterById("c1")!!
             assertEquals(7, row.number)

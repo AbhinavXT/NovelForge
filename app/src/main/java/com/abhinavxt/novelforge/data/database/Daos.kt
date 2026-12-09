@@ -1386,3 +1386,46 @@ interface MangaPageDao {
 data class NovelFetchTime(val novelId: String, val fetchedAt: Long)
 
 data class RemoteCoverRow(val source: String, val coverUrl: String?)
+
+@Dao
+interface MergeDao {
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMember(member: MergeMemberEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertChapters(chapters: List<MergeChapterEntity>)
+
+    @Query("SELECT * FROM merge_members WHERE entryId = :entryId ORDER BY priority")
+    suspend fun getMembers(entryId: String): List<MergeMemberEntity>
+
+    @Query("SELECT * FROM merge_members WHERE entryId = :entryId ORDER BY priority")
+    fun observeMembers(entryId: String): Flow<List<MergeMemberEntity>>
+
+    @Query("SELECT * FROM merge_members WHERE memberId = :memberId")
+    suspend fun getMember(memberId: String): MergeMemberEntity?
+
+    @Query("SELECT entryId FROM merge_members GROUP BY entryId HAVING COUNT(*) >= 2")
+    fun observeMergedEntryIds(): Flow<List<String>>
+
+    @Query("SELECT * FROM merge_chapters WHERE memberId = :memberId ORDER BY position")
+    suspend fun getChapters(memberId: String): List<MergeChapterEntity>
+
+    @Query("UPDATE merge_members SET priority = :priority WHERE memberId = :memberId")
+    suspend fun setPriority(memberId: String, priority: Int)
+
+    @Query("UPDATE merge_chapters SET pinned = :pinned WHERE memberId = :memberId AND chapterId = :chapterId")
+    suspend fun setPinned(memberId: String, chapterId: String, pinned: Boolean)
+
+    @Query("DELETE FROM merge_chapters WHERE memberId = :memberId")
+    suspend fun deleteChapters(memberId: String)
+
+    @Query("DELETE FROM merge_members WHERE memberId = :memberId")
+    suspend fun deleteMember(memberId: String)
+
+    @Query("DELETE FROM merge_chapters WHERE memberId IN (SELECT memberId FROM merge_members WHERE entryId = :entryId)")
+    suspend fun deleteChaptersOfEntry(entryId: String)
+
+    @Query("DELETE FROM merge_members WHERE entryId = :entryId")
+    suspend fun deleteMembersOfEntry(entryId: String)
+}

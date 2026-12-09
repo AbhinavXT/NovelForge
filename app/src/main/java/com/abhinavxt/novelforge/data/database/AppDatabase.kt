@@ -42,9 +42,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DownloadQueueEntity::class,      // NEW in v28 — background chapter download queue
         SyncRecordEntity::class,         // NEW in v31 — WebDAV sync's merged state
         MangaPageEntity::class,          // NEW in v32 — manga page images
-        UpdateErrorEntity::class         // NEW in v35 — titles whose last update check failed
+        UpdateErrorEntity::class,        // NEW in v35 — titles whose last update check failed
+        MergeMemberEntity::class,        // NEW in v37 — source novels inside a merged entry
+        MergeChapterEntity::class        // NEW in v37 — each member's raw chapter listing
     ],
-    version = 36,
+    version = 37,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -68,6 +70,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun syncDao(): SyncDao                      // NEW in v31
     abstract fun mangaPageDao(): MangaPageDao            // NEW in v32
     abstract fun updateErrorDao(): UpdateErrorDao        // NEW in v35
+    abstract fun mergeDao(): MergeDao                    // NEW in v37
 
     companion object {
         @Volatile
@@ -542,6 +545,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v37: merged entries. Additive only: one nullable column and two empty tables. */
+        internal val MIGRATION_36_37 = object : Migration(36, 37) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chapters ADD COLUMN originNovelId TEXT")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `merge_members` (`memberId` TEXT NOT NULL, `entryId` TEXT NOT NULL, " +
+                        "`priority` INTEGER NOT NULL, `title` TEXT NOT NULL, `author` TEXT NOT NULL, `coverUrl` TEXT, " +
+                        "`status` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, `lastFetchedAt` INTEGER, `lastError` TEXT, " +
+                        "PRIMARY KEY(`memberId`))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_merge_members_entryId` ON `merge_members` (`entryId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `merge_chapters` (`memberId` TEXT NOT NULL, `chapterId` TEXT NOT NULL, " +
+                        "`position` INTEGER NOT NULL, `number` INTEGER NOT NULL, `numberDecimal` REAL, `title` TEXT NOT NULL, " +
+                        "`url` TEXT NOT NULL, `pinned` INTEGER NOT NULL, PRIMARY KEY(`memberId`, `chapterId`))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_merge_chapters_memberId` ON `merge_chapters` (`memberId`)")
+            }
+        }
+
         /** Must match what Room generates for [MangaPageEntity]; a test compares the two. */
         internal fun createMangaPagesTable(db: SupportSQLiteDatabase) {
             db.execSQL(
@@ -625,7 +648,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36)
+                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37)
                     // No fallbackToDestructiveMigration() — if a migration is missing,
                     // the app crashes instead of silently wiping the user's library,
                     // bookmarks, reading progress, and stats. Always write migrations.
