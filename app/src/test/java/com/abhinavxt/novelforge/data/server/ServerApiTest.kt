@@ -88,6 +88,13 @@ class ServerApiTest {
         assertTrue(n.description.contains("1 EPUB/PDF book is not shown"))
     }
 
+    @Test fun komgaMapsNumberAndDate() {
+        val n = komga(komgaServer()).details("$base/api/v1/series/S1", "srv-komga-1_S1")
+        assertEquals(listOf(1.0, 12.5), n.chapters.map { it.chapterNumber })
+        assertEquals(1646352000000L, n.chapters[0].uploadDate) // releaseDate wins: 2022-03-04 UTC
+        assertEquals(1683021600000L, n.chapters[1].uploadDate) // falls back to created
+    }
+
     @Test fun komgaPagesSortedWithAuthHeaders() {
         val pages = komga(komgaServer(), user = "bob").pages("$base/api/v1/books/B1")
         assertEquals(3, pages.size)
@@ -254,6 +261,22 @@ class ServerApiTest {
         assertEquals("$base/api/Reader/chapter-info?chapterId=100", n.chapters[0].url)
         assertTrue(n.description.contains("1 EPUB/PDF file is not shown"))
         assertTrue(n.chapters.none { it.url.contains("apiKey") })
+    }
+
+    @Test fun kavitaMapsNumberAndDateIgnoringSentinels() {
+        val n = kavita(kavitaServer()).details("$base/api/Series/10", "srv-kavita-1_10")
+        assertEquals(listOf(1.0, 2.0, null), n.chapters.map { it.chapterNumber })
+        assertEquals(1622505600000L, n.chapters[0].uploadDate) // releaseDate 2021-06-01
+        assertEquals(1704153600000L, n.chapters[1].uploadDate) // year-1 sentinel -> created
+        assertEquals(null, n.chapters[2].uploadDate) // sentinel, no created
+    }
+
+    @Test fun parseHelpersRejectSentinels() {
+        assertEquals(null, parseChapterNumber("-100000"))
+        assertEquals(null, parseChapterNumber("0"))
+        assertEquals(1.5, parseChapterNumber(" 1.5 "))
+        assertEquals(null, parseServerDate("0001-01-01T00:00:00"))
+        assertEquals(null, parseServerDate("garbage"))
     }
 
     @Test fun kavitaPagesUseZeroBasedImageUrlsWithBearer() {

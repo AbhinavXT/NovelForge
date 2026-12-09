@@ -89,11 +89,14 @@ class KomgaApi(
         }
         val chapters = comics.mapIndexed { i, b ->
             val bookId = b.str("id") ?: ""
+            val meta = b.child("metadata")
             Chapter(
                 id = "${novelId}_$bookId",
                 number = i + 1,
                 title = b.child("metadata")?.str("title") ?: b.str("name") ?: "Book ${i + 1}",
                 url = "$baseUrl/api/v1/books/$bookId",
+                chapterNumber = parseChapterNumber(meta?.str("number")),
+                uploadDate = parseServerDate(meta?.str("releaseDate")) ?: parseServerDate(b.str("created")),
             )
         }
         val note = if (other.isEmpty()) "" else {
@@ -129,4 +132,23 @@ class KomgaApi(
     }
 
     private fun bad() = ServerException(ServerException.Reason.BAD_RESPONSE, "The server sent something unexpected. Is this a Komga server?")
+}
+
+/** Parses a positive finite chapter/book number such as "12" or "1.5"; null for blank, junk, sentinels (<= 0). */
+internal fun parseChapterNumber(raw: String?): Double? =
+    raw?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+
+/**
+ * Parses "yyyy-MM-dd" (UTC midnight) or an ISO date-time (zone-less values read as UTC) to epoch ms.
+ * Returns null for blank/unparseable values and for sentinel dates before 1970 (Kavita's 0001-01-01).
+ */
+internal fun parseServerDate(raw: String?): Long? {
+    val s = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val ms = runCatching {
+        if (s.length <= 10) java.time.LocalDate.parse(s).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+        else runCatching { java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli() }.getOrElse {
+            java.time.LocalDateTime.parse(s).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+        }
+    }.getOrNull() ?: return null
+    return ms.takeIf { it > 0L }
 }
