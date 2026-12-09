@@ -400,6 +400,12 @@ Every installed source is searched at once, and each source's results appear as 
 
 A source gets 10 seconds. One that is slow, down or broken never holds up the rest: it's listed under **Couldn't search** at the bottom with the reason and a **Retry**. A site that asks for a Cloudflare browser check is listed with **Open** instead, which switches to that source and runs the same search there, where the check can run. Sources with nothing for the query are counted in one line rather than listed. Typing a new search cancels the old one.
 
+### Latest feed
+
+**Open it:** Search tab → **Latest**.
+
+One horizontal row of covers per source: your pinned sources, or with none pinned the 8 you used most recently (sources you excluded from search are never shown). A source with a "latest" or "recently updated" sort shows that list; one without shows its Popular list, and the row says which. Rows fill in as sources answer, with the same 10-second limit and a few sources at a time as in [Search all sources](#search-all-sources); a slow, broken or Cloudflare-blocked source gets a **Retry** or **Open in WebView** on its own row and never holds up the others. Nothing is requested until you open the screen; the result is kept in memory for the session, and the refresh button fetches again.
+
 ## The codex
 
 The feature for the question every long-series reader asks: _"wait - who is this again?"_

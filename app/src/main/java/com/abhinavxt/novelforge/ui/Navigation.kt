@@ -265,6 +265,12 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.MenuBook
     )
 
+    object Feed : Screen(
+        route = "feed",
+        title = "Latest",
+        icon = Icons.Default.MenuBook
+    )
+
     object ImportFromUrl : Screen(
         route = "import_from_url/{url}",
         title = "Add Novel",
@@ -417,6 +423,22 @@ fun NavigationHost(
                             },
                             onCatalogsClick = {
                                 navController.navigate(Screen.Opds.route)
+                            },
+                            onLatestClick = {
+                                navController.navigate(Screen.Feed.route)
+                            },
+                            onOpenWebView = { url, title ->
+                                navController.navigate(Screen.WebView.createRoute(url, title))
+                            }
+                        )
+                    }
+
+                    composable(Screen.Feed.route) {
+                        FeedScreen(
+                            onBackClick = { navController.popBackStack() },
+                            onNovelClick = { novelPreview ->
+                                val url = constructNovelUrl(novelPreview.id)
+                                navController.navigate(Screen.Detail.createRoute(novelPreview.id, url))
                             },
                             onOpenWebView = { url, title ->
                                 navController.navigate(Screen.WebView.createRoute(url, title))

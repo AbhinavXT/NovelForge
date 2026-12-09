@@ -69,6 +69,7 @@ fun SearchScreen(
     onBrowseClick: () -> Unit = {},
     onAnnasArchiveClick: (query: String) -> Unit = {},
     onCatalogsClick: () -> Unit = {},
+    onLatestClick: () -> Unit = {},
     onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
     viewModel: SearchViewModel = viewModel(
         factory = SearchViewModel.provideFactory(
@@ -121,6 +122,11 @@ fun SearchScreen(
                     selected = false,
                     onClick = onBrowseClick,
                     label = { Text("Browse") }
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onLatestClick,
+                    label = { Text("Latest") }
                 )
                 FilterChip(
                     selected = allSourcesMode,
