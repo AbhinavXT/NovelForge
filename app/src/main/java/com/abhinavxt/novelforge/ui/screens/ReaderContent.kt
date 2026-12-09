@@ -993,7 +993,7 @@ internal fun ReaderContent(
                             gestureInsetLeft = gestureInsetLeft,
                             gestureInsetRight = gestureInsetRight
                         )
-                        .padding(horizontal = settings.horizontalMargin.dp, vertical = 8.dp)
+                        .padding(horizontal = settings.horizontalMargin.dp + com.abhinavxt.novelforge.ui.readerSideInsetDp(com.abhinavxt.novelforge.ui.currentWidthDp().toFloat()).dp, vertical = 8.dp)
                 ) {
                     segments.forEachIndexed { segIdx, seg ->
                         // Each chapter, stitched ones too, opens with its own initial.

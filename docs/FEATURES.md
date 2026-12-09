@@ -1159,3 +1159,7 @@ Some explicit non-features so expectations match reality:
 ---
 
 For changes between versions, see the in-app Changelog (Settings → About → Changelog) or the [GitHub Releases page](https://github.com/abhinavxt/novelforge/releases).
+
+## Wide screens
+
+On tablets and unfolded foldables (600 dp wide or more) the bottom navigation bar becomes a navigation rail on the left, and the reader keeps its text in a centred column about 680 dp wide in both scroll and paged mode, with your margin setting added on top. Phone layouts are unchanged.

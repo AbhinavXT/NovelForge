@@ -138,8 +138,10 @@ fun PagedReaderContent(
     val contentHeightPx = with(density) {
         area.height - (PAGE_VERTICAL_PADDING * 2 + PAGE_NUMBER_SPACE).toPx()
     }.coerceAtLeast(1f)
+    // Wide screens: centre a column (phones get 0 extra).
+    val sideInsetDp = com.abhinavxt.novelforge.ui.readerSideInsetDp(with(density) { area.width.toDp().value })
     val contentWidthPx = with(density) {
-        area.width - (settings.horizontalMargin * 2).dp.toPx()
+        area.width - ((settings.horizontalMargin + sideInsetDp) * 2).dp.toPx()
     }.coerceAtLeast(1f)
 
     // Build the text style used for measurement — must match rendering exactly
@@ -335,7 +337,7 @@ fun PagedReaderContent(
             Box(
                 modifier = pageModifier
                     .background(colors.background)
-                    .padding(horizontal = settings.horizontalMargin.dp, vertical = PAGE_VERTICAL_PADDING)
+                    .padding(horizontal = (settings.horizontalMargin + sideInsetDp).dp, vertical = PAGE_VERTICAL_PADDING)
                     .pointerInput(pagerState.currentPage, settings.tapZoneLayout) {
                         detectTapGestures { offset ->
                             // Zone geometry from the user's layout —
