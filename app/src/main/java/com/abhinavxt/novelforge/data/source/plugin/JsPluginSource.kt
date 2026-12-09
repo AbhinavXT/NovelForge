@@ -305,9 +305,17 @@ class JsPluginSource(
             description = result.str("summary") ?: "",
             source = name,
             status = result.str("status") ?: "Unknown",
+            genres = parseGenres(result["genres"]),
             chapters = chapters,
             contentType = if (runtime().capabilities.contentType == CONTENT_TYPE_MANGA) com.abhinavxt.novelforge.data.database.ContentType.MANGA else com.abhinavxt.novelforge.data.database.ContentType.NOVEL,
         )
+    }
+
+    /** Related titles from the optional `relatedNovels` export; null when it is missing, throws or returns no list. */
+    suspend fun related(novelUrl: String): List<NovelPreview>? = guarded("relatedNovels", null) {
+        if (!withContext(Dispatchers.IO) { runtime().hasFunction("relatedNovels") }) return@guarded null
+        val result = call("relatedNovels", novelUrl)
+        if (result is List<*>) toPreviews(result) else null
     }
 
     /** Pages of a manga chapter; null when the plugin returned text (a novel) or nothing usable. */
@@ -341,6 +349,13 @@ class JsPluginSource(
     }
 
     private companion object {
+        /** Strings only, trimmed, blanks dropped; anything else is ignored. */
+        fun parseGenres(raw: Any?): List<String> = (raw as? List<*>).orEmpty()
+            .mapNotNull { (it as? String)?.trim()?.takeIf { g -> g.isNotEmpty() && g.length <= MAX_GENRE_LENGTH } }
+            .take(MAX_GENRES)
+
+        const val MAX_GENRES = 30
+        const val MAX_GENRE_LENGTH = 40
         /**
          * Ordinal (`Chapter.number`) per chapter. Comics always use the position (progress and
          * "n / total" treat number as an index). Novels keep the source's integer part while it is
