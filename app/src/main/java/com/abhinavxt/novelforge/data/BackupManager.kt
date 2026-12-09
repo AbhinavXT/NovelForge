@@ -6,6 +6,8 @@ import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.database.ContentType
 import com.abhinavxt.novelforge.data.manga.isRemoteComic
+import com.abhinavxt.novelforge.data.database.MergeChapterEntity
+import com.abhinavxt.novelforge.data.database.MergeMemberEntity
 import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.data.database.PronunciationEntry
 import com.abhinavxt.novelforge.data.database.TextReplacementEntity
@@ -40,7 +42,13 @@ data class BackupData(
     val chapterOriginals: List<ChapterOriginalBackup>? = null,
     /** v3: library categories and which novels are in them; null in older backups. */
     val categories: List<CategoryBackup>? = null,
-    val categoryLinks: List<CategoryLinkBackup>? = null
+    val categoryLinks: List<CategoryLinkBackup>? = null,
+    /**
+     * Merged entries (library section; BACKUP_VERSION stays 3). Absent in older backups and when nothing
+     * is merged; older apps ignore them and show the entry as one book.
+     */
+    val mergeMembers: List<MergeMemberBackup>? = null,
+    val mergeChapters: List<MergeChapterBackup>? = null
 ) {
     companion object {
         const val BACKUP_VERSION = 3
@@ -132,7 +140,33 @@ data class ChapterBackup(
     val downloadedAt: Long?,
     // v36 fields; absent in older backups (read as null), ignored by older apps. BACKUP_VERSION stays 3.
     val chapterNumber: Double? = null,
-    val uploadDate: Long? = null
+    val uploadDate: Long? = null,
+    /** Merged entries: the member whose source serves this chapter; null = the book's own source. */
+    val originNovelId: String? = null
+)
+
+data class MergeMemberBackup(
+    val memberId: String,
+    val entryId: String,
+    val priority: Int,
+    val title: String,
+    val author: String? = null,
+    val coverUrl: String? = null,
+    val status: String? = null,
+    val addedAt: Long,
+    val lastFetchedAt: Long? = null,
+    val lastError: String? = null
+)
+
+data class MergeChapterBackup(
+    val memberId: String,
+    val chapterId: String,
+    val position: Int,
+    val number: Int,
+    val numberDecimal: Double? = null,
+    val title: String,
+    val url: String,
+    val pinned: Boolean = false
 )
 
 data class ReadingProgressBackup(
@@ -312,7 +346,8 @@ class BackupManager(
                     content = chapter.content,
                     downloadedAt = chapter.downloadedAt,
                     chapterNumber = chapter.chapterNumber,
-                    uploadDate = chapter.uploadDate
+                    uploadDate = chapter.uploadDate,
+                    originNovelId = chapter.originNovelId
                 )
             }
 
@@ -408,7 +443,14 @@ class BackupManager(
                     ChapterOriginalBackup(it.chapterId, it.novelId, it.original, it.translatedHash, it.engine, it.translatedAt, it.originalTitle)
                 },
                 categories = repository.getAllCategoriesForBackup().map { CategoryBackup(it.id, it.name, it.createdAt, it.hidden) },
-                categoryLinks = repository.getAllCategoryLinksForBackup().map { CategoryLinkBackup(it.novelId, it.categoryId) }
+                categoryLinks = repository.getAllCategoryLinksForBackup().map { CategoryLinkBackup(it.novelId, it.categoryId) },
+                mergeMembers = repository.getAllMergeMembersForBackup().map {
+                    MergeMemberBackup(it.memberId, it.entryId, it.priority, it.title, it.author, it.coverUrl, it.status,
+                        it.addedAt, it.lastFetchedAt, it.lastError)
+                }.ifEmpty { null },
+                mergeChapters = repository.getAllMergeChaptersForBackup().map {
+                    MergeChapterBackup(it.memberId, it.chapterId, it.position, it.number, it.numberDecimal, it.title, it.url, it.pinned)
+                }.ifEmpty { null }
             ), selection)
 
             // Write to file
@@ -537,7 +579,8 @@ class BackupManager(
                     content = if (includeDownloads) chapterBackup.content else null,
                     downloadedAt = if (includeDownloads) chapterBackup.downloadedAt else null,
                     chapterNumber = chapterBackup.chapterNumber,
-                    uploadDate = chapterBackup.uploadDate
+                    uploadDate = chapterBackup.uploadDate,
+                    originNovelId = chapterBackup.originNovelId
                 )
                 repository.insertChapterForRestore(chapterEntity)
                 chaptersRestored++
@@ -545,6 +588,18 @@ class BackupManager(
                     downloadedRestored++
                 }
             }
+
+            // Merged entries (absent in older backups). Rules: restoreMergesForBackup.
+            repository.restoreMergesForBackup(
+                backup.novels.map { it.id },
+                backup.mergeMembers.orEmpty().map {
+                    MergeMemberEntity(it.memberId, it.entryId, it.priority, it.title, it.author.orEmpty(), it.coverUrl,
+                        it.status.orEmpty(), it.addedAt, it.lastFetchedAt, it.lastError)
+                },
+                backup.mergeChapters.orEmpty().map {
+                    MergeChapterEntity(it.memberId, it.chapterId, it.position, it.number, it.numberDecimal, it.title, it.url, it.pinned)
+                }
+            )
 
             // Page files are not backed up: a remote comic's chapters are re-downloadable, not downloaded.
             backup.novels.filter { isRemoteComic(it.id, it.contentType) }

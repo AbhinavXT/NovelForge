@@ -1416,6 +1416,12 @@ interface MergeDao {
     @Query("SELECT * FROM merge_members WHERE entryId = :entryId ORDER BY priority")
     fun observeMembers(entryId: String): Flow<List<MergeMemberEntity>>
 
+    @Query("SELECT * FROM merge_members ORDER BY entryId, priority")
+    suspend fun getAllMembers(): List<MergeMemberEntity>
+
+    @Query("SELECT * FROM merge_chapters ORDER BY memberId, position")
+    suspend fun getAllChapters(): List<MergeChapterEntity>
+
     @Query("SELECT * FROM merge_members WHERE memberId = :memberId")
     suspend fun getMember(memberId: String): MergeMemberEntity?
 

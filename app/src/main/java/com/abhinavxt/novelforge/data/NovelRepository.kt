@@ -17,6 +17,8 @@ import com.abhinavxt.novelforge.data.database.ChapterListItem
 import com.abhinavxt.novelforge.data.database.HistoryRowData
 import com.abhinavxt.novelforge.data.database.NovelCategoryCrossRef
 import com.abhinavxt.novelforge.data.database.UpdateEntity
+import com.abhinavxt.novelforge.data.database.MergeChapterEntity
+import com.abhinavxt.novelforge.data.database.MergeMemberEntity
 import com.abhinavxt.novelforge.data.database.HighlightWithBook
 import com.abhinavxt.novelforge.data.database.ReadingStatus
 import com.abhinavxt.novelforge.data.model.BookLook
@@ -1277,6 +1279,59 @@ class NovelRepository(
     suspend fun insertChapterForRestore(chapter: ChapterEntity) {
         novelDao.insertChapterReplace(chapter)
     }
+
+    suspend fun getAllMergeMembersForBackup(): List<MergeMemberEntity> = database.mergeDao().getAllMembers()
+
+    suspend fun getAllMergeChaptersForBackup(): List<MergeChapterEntity> = database.mergeDao().getAllChapters()
+
+    /**
+     * Recreates merged entries from a backup, after the novels and chapters were restored. An entry is
+     * restored whole or not at all: it needs its own library row and its primary and at least two members,
+     * and none of its members may already be a library book or belong to another entry (a book is never
+     * both). Otherwise the entry becomes an ordinary book (any merge rows it had here are dropped) and its chapters lose their origin, so nothing
+     * points at a member that is not there. An entry already merged on this device is replaced by the
+     * backup's, like a restored chapter replaces the chapter with the same id; one the backup does not
+     * carry as merged (older backup) becomes ordinary. Returns the entries restored.
+     */
+    suspend fun restoreMergesForBackup(restoredNovelIds: List<String>, members: List<MergeMemberEntity>, chapters: List<MergeChapterEntity>): Int =
+        database.withTransaction {
+            val mergeDao = database.mergeDao()
+            var restored = 0
+            // A restored book that the backup does not carry as merged is ordinary again: the restored
+            // chapter rows have no origin, so merge rows left behind would describe a list that is gone.
+            val mergedInBackup = members.map { it.entryId }.toSet()
+            for (id in restoredNovelIds) {
+                if (id !in mergedInBackup && mergeDao.getMembers(id).isNotEmpty()) {
+                    mergeDao.deleteChaptersOfEntry(id)
+                    mergeDao.deleteMembersOfEntry(id)
+                    mergeDao.clearOrigins(id)
+                }
+            }
+            for ((entryId, group) in members.groupBy { it.entryId }) {
+                val ok = novelDao.getNovelById(entryId) != null &&
+                    group.size >= 2 && group.any { it.memberId == entryId } &&
+                    group.all { m ->
+                        (m.memberId == entryId || novelDao.getNovelById(m.memberId) == null) &&
+                            mergeDao.getMember(m.memberId)?.entryId.let { it == null || it == entryId }
+                    }
+                if (!ok) {
+                    if (novelDao.getNovelById(entryId) != null) {
+                        mergeDao.deleteChaptersOfEntry(entryId)
+                        mergeDao.deleteMembersOfEntry(entryId)
+                        mergeDao.clearOrigins(entryId)
+                    }
+                    Logger.w("NovelRepository", "Merge of $entryId not restored")
+                    continue
+                }
+                mergeDao.deleteChaptersOfEntry(entryId)
+                mergeDao.deleteMembersOfEntry(entryId)
+                group.forEach { mergeDao.upsertMember(it) }
+                val ids = group.map { it.memberId }.toSet()
+                mergeDao.upsertChapters(chapters.filter { it.memberId in ids })
+                restored++
+            }
+            restored
+        }
 
     suspend fun insertProgressForRestore(progress: ReadingProgressEntity) {
         novelDao.insertProgressReplace(progress)
