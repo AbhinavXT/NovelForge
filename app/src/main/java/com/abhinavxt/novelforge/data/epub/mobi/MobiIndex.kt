@@ -178,5 +178,5 @@ object MobiIndex {
         return MobiIndexEntry(name, tags)
     }
 
-    private fun damaged(): Nothing = throw MobiFormatException(MobiMessages.DAMAGED)
+    private fun damaged(): Nothing = throw MobiParseException.damaged()
 }

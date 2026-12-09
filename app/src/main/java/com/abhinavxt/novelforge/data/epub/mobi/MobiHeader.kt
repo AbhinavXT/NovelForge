@@ -2,28 +2,14 @@ package com.abhinavxt.novelforge.data.epub.mobi
 
 import java.nio.charset.Charset
 
-/**
- * Error with a user-facing message. Placeholder until the shared MobiParseException exists:
- * the lead reconciles this with the type defined alongside PdbFile.
- */
-class MobiFormatException(message: String) : Exception(message)
-
-object MobiMessages {
-    const val DRM = "This book is protected with DRM. NovelForge can only open DRM-free MOBI and AZW3 files."
-    const val KFX = "This is a Kindle KFX file, which NovelForge can't read. Only MOBI and AZW3 files are supported."
-    const val TOPAZ = "This is a Kindle Topaz file, which NovelForge can't read."
-    const val NOT_MOBI = "This file isn't a MOBI or AZW3 book."
-    const val DAMAGED = "This MOBI file is damaged or uses a layout NovelForge can't read."
-}
-
-/** Big-endian reads with bounds checks that raise [MobiFormatException] instead of crashing. */
+/** Big-endian reads with bounds checks that raise [MobiParseException] instead of crashing. */
 internal fun ByteArray.beU16(o: Int): Int {
-    if (o < 0 || o + 2 > size) throw MobiFormatException(MobiMessages.DAMAGED)
+    if (o < 0 || o + 2 > size) throw MobiParseException(MobiParseException.DAMAGED)
     return ((this[o].toInt() and 0xFF) shl 8) or (this[o + 1].toInt() and 0xFF)
 }
 
 internal fun ByteArray.beU32(o: Int): Long {
-    if (o < 0 || o + 4 > size) throw MobiFormatException(MobiMessages.DAMAGED)
+    if (o < 0 || o + 4 > size) throw MobiParseException(MobiParseException.DAMAGED)
     return ((this[o].toLong() and 0xFF) shl 24) or ((this[o + 1].toLong() and 0xFF) shl 16) or
         ((this[o + 2].toLong() and 0xFF) shl 8) or (this[o + 3].toLong() and 0xFF)
 }
@@ -64,31 +50,31 @@ data class MobiHeader(
 
         /**
          * Checks the first bytes of the file (at least 68 bytes) for KFX, Topaz and
-         * non-MOBI files. Throws [MobiFormatException] with the user message.
+         * non-MOBI files. Throws [MobiParseException] with the user message.
          */
         fun sniffFile(head: ByteArray) {
             fun startsWith(s: String) =
                 head.size >= s.length && s.indices.all { head[it].toInt() == s[it].code }
             val drmion = "êDRMIONî"
-            if (startsWith("TPZ0")) throw MobiFormatException(MobiMessages.TOPAZ)
+            if (startsWith("TPZ0")) throw MobiParseException(MobiParseException.TOPAZ)
             if (startsWith("CONT") || String(head, 0, minOf(head.size, 64), Charsets.ISO_8859_1).contains(drmion)) {
-                throw MobiFormatException(MobiMessages.KFX)
+                throw MobiParseException(MobiParseException.KFX)
             }
-            if (head.size < 68) throw MobiFormatException(MobiMessages.NOT_MOBI)
+            if (head.size < 68) throw MobiParseException(MobiParseException.NOT_MOBI)
             val type = String(head, 60, 8, Charsets.ISO_8859_1)
-            if (type != "BOOKMOBI" && type != "TEXtREAd") throw MobiFormatException(MobiMessages.NOT_MOBI)
+            if (type != "BOOKMOBI" && type != "TEXtREAd") throw MobiParseException(MobiParseException.NOT_MOBI)
         }
 
         /** Parses record 0 (a plain book, or the KF8 half of a combo file). */
         fun parse(record0: ByteArray, pdbName: String? = null): MobiHeader {
             if (record0.size < 24 || String(record0, 16, 4, Charsets.ISO_8859_1) != "MOBI") {
-                throw MobiFormatException(MobiMessages.NOT_MOBI)
+                throw MobiParseException(MobiParseException.NOT_MOBI)
             }
             val encryption = record0.beU16(12)
-            if (encryption != 0) throw MobiFormatException(MobiMessages.DRM)
+            if (encryption != 0) throw MobiParseException(MobiParseException.DRM)
             val headerLength = record0.beU32(20)
             if (headerLength < 24 || headerLength > 1024 || 16 + headerLength > record0.size) {
-                throw MobiFormatException(MobiMessages.DAMAGED)
+                throw MobiParseException(MobiParseException.DAMAGED)
             }
             val hl = headerLength.toInt()
             val end = 16 + hl // fields at or beyond this offset are absent

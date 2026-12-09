@@ -100,17 +100,17 @@ class MobiHeaderTest {
     }
 
     private fun message(block: () -> Unit): String? =
-        try { block(); null } catch (e: MobiFormatException) { e.message }
+        try { block(); null } catch (e: MobiParseException) { e.message }
 
     @Test fun drmIsRefused() {
-        assertEquals(MobiMessages.DRM, message { MobiHeader.parse(buildRecord0(encryption = 2)) })
-        assertEquals(MobiMessages.DRM, message { MobiHeader.parse(buildRecord0(encryption = 1)) })
+        assertEquals(MobiParseException.DRM, message { MobiHeader.parse(buildRecord0(encryption = 2)) })
+        assertEquals(MobiParseException.DRM, message { MobiHeader.parse(buildRecord0(encryption = 1)) })
     }
 
     @Test fun notMobiAndDamaged() {
-        assertEquals(MobiMessages.NOT_MOBI, message { MobiHeader.parse(ByteArray(100)) })
+        assertEquals(MobiParseException.NOT_MOBI, message { MobiHeader.parse(ByteArray(100)) })
         val bad = buildRecord0(); setU32(bad, 20, 5000)
-        assertEquals(MobiMessages.DAMAGED, message { MobiHeader.parse(bad) })
+        assertEquals(MobiParseException.DAMAGED, message { MobiHeader.parse(bad) })
     }
 
     @Test fun truncatedExthDoesNotCrash() {
@@ -127,13 +127,13 @@ class MobiHeaderTest {
     }
 
     @Test fun sniffing() {
-        assertEquals(MobiMessages.TOPAZ, message { MobiHeader.sniffFile(head("TPZ0".toByteArray())) })
-        assertEquals(MobiMessages.KFX, message { MobiHeader.sniffFile(head("CONT".toByteArray())) })
-        assertEquals(MobiMessages.KFX, message {
+        assertEquals(MobiParseException.TOPAZ, message { MobiHeader.sniffFile(head("TPZ0".toByteArray())) })
+        assertEquals(MobiParseException.KFX, message { MobiHeader.sniffFile(head("CONT".toByteArray())) })
+        assertEquals(MobiParseException.KFX, message {
             MobiHeader.sniffFile(head(byteArrayOf(0xEA.toByte()) + "DRMION".toByteArray() + byteArrayOf(0xEE.toByte())))
         })
-        assertEquals(MobiMessages.NOT_MOBI, message { MobiHeader.sniffFile(head(ByteArray(0), "SOMETHNG")) })
-        assertEquals(MobiMessages.NOT_MOBI, message { MobiHeader.sniffFile(ByteArray(10)) })
+        assertEquals(MobiParseException.NOT_MOBI, message { MobiHeader.sniffFile(head(ByteArray(0), "SOMETHNG")) })
+        assertEquals(MobiParseException.NOT_MOBI, message { MobiHeader.sniffFile(ByteArray(10)) })
         MobiHeader.sniffFile(head(ByteArray(0)))
         MobiHeader.sniffFile(head(ByteArray(0), "TEXtREAd"))
     }
@@ -218,9 +218,9 @@ class MobiIndexTest {
         val (cncx, _) = cncxRecord("x")
         val recs = buildIndex(listOf(entry("a", 0x01, listOf(fwd(1)))), cncx).toMutableList()
         recs[1] = recs[1].copyOf(60) // IDXT now out of bounds
-        try { MobiIndex.read(0) { recs[it] }; fail() } catch (e: MobiFormatException) {
-            assertEquals(MobiMessages.DAMAGED, e.message)
+        try { MobiIndex.read(0) { recs[it] }; fail() } catch (e: MobiParseException) {
+            assertEquals(MobiParseException.DAMAGED, e.message)
         }
-        try { MobiIndex.read(0) { ByteArray(4) }; fail() } catch (e: MobiFormatException) { }
+        try { MobiIndex.read(0) { ByteArray(4) }; fail() } catch (e: MobiParseException) { }
     }
 }
