@@ -1639,6 +1639,9 @@ abstract class RecommendationDao {
     @Query("DELETE FROM rec_dismissals")
     abstract suspend fun clearDismissals()
 
+    @Query("SELECT genres FROM novels WHERE id = :id")
+    abstract suspend fun getGenres(id: String): String?
+
     @Query("UPDATE novels SET genres = :genres WHERE id = :id")
     protected abstract suspend fun overwriteGenres(id: String, genres: String)
 

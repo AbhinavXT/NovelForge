@@ -118,7 +118,7 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
     val ttsManager by lazy { TTSManager(this) }
 
     // Backup manager - depends on repository
-    val backupManager by lazy { BackupManager(this, repository) }
+    val backupManager by lazy { BackupManager(this, repository, recDao = database.recommendationDao()) }
 
     // Theme preferences
     val themePreferences by lazy { ThemePreferences(this) }
