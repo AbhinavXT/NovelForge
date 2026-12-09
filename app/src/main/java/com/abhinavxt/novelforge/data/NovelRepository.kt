@@ -17,6 +17,8 @@ import com.abhinavxt.novelforge.data.database.ChapterListItem
 import com.abhinavxt.novelforge.data.database.HistoryRowData
 import com.abhinavxt.novelforge.data.database.NovelCategoryCrossRef
 import com.abhinavxt.novelforge.data.database.UpdateEntity
+import com.abhinavxt.novelforge.data.database.MergeChapterEntity
+import com.abhinavxt.novelforge.data.database.MergeMemberEntity
 import com.abhinavxt.novelforge.data.database.HighlightWithBook
 import com.abhinavxt.novelforge.data.database.ReadingStatus
 import com.abhinavxt.novelforge.data.model.BookLook
@@ -35,6 +37,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import com.abhinavxt.novelforge.data.database.UpdateErrorEntity
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flatMapLatest
 import com.abhinavxt.novelforge.ui.screens.NovelDownloadInfo
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.flow.first
@@ -73,6 +76,9 @@ class NovelRepository(
     private val readingStatDao = database.readingStatDao()
     private val codexDao = database.codexDao()
     private val vocabularyDao = database.vocabularyDao()
+    private val mergeDao = database.mergeDao()
+    /** Operations of merged entries (sources sheet, merge flow). */
+    val mergeRepository by lazy { com.abhinavxt.novelforge.data.merge.MergeRepository(database, this) }
 
     // ============ NETWORK OPERATIONS ============
 
@@ -89,10 +95,19 @@ class NovelRepository(
         return source.getNovelDetails(novelUrl)
     }
 
-    suspend fun fetchChapterContent(novelId: String, chapterUrl: String): String? {
-        val source = SourceManager.getSourceFromNovelId(novelId) ?: return null
+    /** [originNovelId] is the member novel serving the chapter in a merged entry; null uses [novelId]'s source. */
+    suspend fun fetchChapterContent(novelId: String, chapterUrl: String, originNovelId: String? = null): String? {
+        val source = SourceManager.getSourceFromNovelId(originNovelId ?: novelId) ?: return null
         return source.getChapterContent(chapterUrl)
     }
+
+    /** The novel whose source serves [chapterId]: its merge origin, else [novelId]. */
+    suspend fun sourceIdFor(novelId: String, chapterId: String): String =
+        chapterDao.getOriginNovelId(chapterId) ?: novelId
+
+    /** Fetches a chapter's text from the source that serves it (the merge origin when it has one). */
+    suspend fun fetchChapterText(novelId: String, chapterId: String, chapterUrl: String): String? =
+        fetchChapterContent(novelId, chapterUrl, chapterDao.getOriginNovelId(chapterId))
 
     // ============ LIBRARY OPERATIONS ============
 
@@ -107,11 +122,97 @@ class NovelRepository(
         // fetchedAt is stamped on new rows only: the insert ignores rows that exist, and the update below never touches it.
         val now = System.currentTimeMillis()
         chapterDao.insertChaptersIfAbsent(chapters.map { if (it.fetchedAt == null) it.copy(fetchedAt = now) else it })
-        chapters.forEach { chapterDao.updateChapterListing(it.id, it.number, it.title, it.url) }
+        chapters.forEach { chapterDao.updateChapterListing(it.id, it.number, it.title, it.url, it.chapterNumber, it.uploadDate) }
+        // A refresh can renumber chapters; keep the stored position pointing at the same chapter.
+        chapters.map { it.novelId }.distinct().forEach { progressDao.resyncChapterNumber(it) }
     }
 
+    /** A book of its own, or a source that is part of a merged entry (docs/state/M17_MERGE.md 4.9). */
     suspend fun isInLibrary(novelId: String): Boolean {
-        return novelDao.isNovelInLibrary(novelId)
+        return novelDao.isNovelInLibrary(novelId) || mergeDao.getMember(novelId) != null
+    }
+
+    /** Ids of every source that is a member of a merged entry (live), for Browse/Search labels. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeMergedMemberIds(): Flow<Set<String>> = mergeDao.observeMergedEntryIds().flatMapLatest { entries ->
+        if (entries.isEmpty()) kotlinx.coroutines.flow.flowOf(emptySet())
+        else kotlinx.coroutines.flow.combine(entries.map { mergeDao.observeMembers(it) }) { lists ->
+            lists.flatMap { l -> l.map { it.memberId } }.toSet()
+        }
+    }
+
+    /** Ids of merged entries (live), for the library. */
+    fun observeMergedEntryIds(): Flow<Set<String>> = mergeDao.observeMergedEntryIds().map { it.toSet() }
+
+    /** Members of [entryId] in priority order (live). */
+    fun observeMergeMembers(entryId: String): Flow<List<com.abhinavxt.novelforge.data.database.MergeMemberEntity>> =
+        mergeDao.observeMembers(entryId)
+
+    /** A source that lists a chapter, for the "Read from..." choice. */
+    data class ReadFromOption(val memberId: String, val label: String, val chapterId: String, val serving: Boolean, val pinned: Boolean, val servingDownloaded: Boolean = false)
+
+    /** Display name of a merge member: its source's name, else its stored title. */
+    fun mergeMemberLabel(memberId: String, fallback: String): String =
+        SourceManager.getSourceFromNovelId(memberId)?.name ?: fallback
+
+    /**
+     * Live map of chapter id to source name for the rows of merged entry [entryId] that a non-primary source
+     * serves. Empty for a book that is not merged.
+     */
+    fun observeChapterSources(entryId: String): Flow<Map<String, String>> =
+        kotlinx.coroutines.flow.combine(chapterDao.getChaptersForNovel(entryId), mergeDao.observeMembers(entryId)) { _, members ->
+            if (members.size < 2) emptyMap()
+            else {
+                val labels = members.associate { it.memberId to mergeMemberLabel(it.memberId, it.title) }
+                mergeDao.getEntryRows(entryId).mapNotNull { c -> c.originNovelId?.let { o -> labels[o]?.let { c.id to it } } }.toMap()
+            }
+        }
+
+    /** The sources of merged entry [entryId] that list the same chapter as [chapterId]; the caller offers a choice when there are two or more. */
+    suspend fun readFromOptions(entryId: String, chapterId: String): List<ReadFromOption> {
+        val row = chapterDao.getChapterById(chapterId) ?: return emptyList()
+        val key = com.abhinavxt.novelforge.data.merge.MergeBuilder.chapterKey(row.chapterNumber, row.title) ?: return emptyList()
+        val serving = row.originNovelId ?: entryId
+        return mergeDao.getMembers(entryId).mapNotNull { m ->
+            val c = mergeDao.getChapters(m.memberId).firstOrNull {
+                com.abhinavxt.novelforge.data.merge.MergeBuilder.chapterKey(it.numberDecimal, it.title) == key
+            } ?: return@mapNotNull null
+            ReadFromOption(m.memberId, mergeMemberLabel(m.memberId, m.title), c.chapterId, m.memberId == serving, c.pinned, row.isDownloaded)
+        }
+    }
+
+    /** The merge membership of [novelId] (it is a source of a merged book, or the book itself), or null. */
+    suspend fun mergeMemberOf(novelId: String) = mergeDao.getMember(novelId)
+
+    /** Title of a library book by id, for messages. */
+    suspend fun mergeEntryTitle(entryId: String): String? = novelDao.getNovelById(entryId)?.title
+
+    /** True when [novelId] is a merged entry (two or more sources). Its chapter list is not any one source's. */
+    suspend fun isMergedEntry(novelId: String): Boolean = mergeDao.getMembers(novelId).size >= 2
+
+    /**
+     * Refreshes every source of a merged entry and rebuilds its list (never replaces it with one source's).
+     * [fetch] loads one source's details by novel id.
+     */
+    suspend fun refreshMergedEntry(
+        novelId: String,
+        fetch: suspend (memberId: String) -> Novel? = { id ->
+            fetchNovelDetails(id, SourceManager.constructNovelUrl(id))
+        },
+    ): com.abhinavxt.novelforge.data.merge.RefreshOutcome = mergeRepository.refreshEntry(novelId, fetch)
+
+    /**
+     * True when [novel] is a merged entry, whose rows already exist and whose list is the merged one: nothing may be
+     * written from a Novel in hand (the detail screen shows the stored merged list). Only listings fetched from a
+     * source by MergeRepository.refreshEntry reach the merge. Throws for a non-entry member: it can't be added alone.
+     */
+    private suspend fun isMergedEntryGuard(novel: Novel): Boolean {
+        val member = mergeDao.getMember(novel.id) ?: return false
+        if (member.entryId != novel.id) {
+            val title = novelDao.getNovelById(member.entryId)?.title ?: "another book"
+            throw UserFacingException("Already part of \"$title\"")
+        }
+        return mergeDao.getMembers(novel.id).size >= 2
     }
 
     fun isInLibraryFlow(novelId: String): Flow<Boolean> {
@@ -119,6 +220,8 @@ class NovelRepository(
     }
 
     suspend fun addToLibrary(novel: Novel) {
+        // A merged entry is already in the library with its rows; nothing is written from a Novel in hand.
+        if (isMergedEntryGuard(novel)) return
         database.withTransaction {
             // REPLACE would reset what a domain Novel cannot carry. MANGA wins:
             // a comic never downgrades, and a source may upgrade a row to MANGA.
@@ -141,7 +244,9 @@ class NovelRepository(
                     novelId = novel.id,
                     number = chapter.number,
                     title = chapter.title,
-                    url = chapter.url
+                    url = chapter.url,
+                    chapterNumber = chapter.chapterNumber,
+                    uploadDate = chapter.uploadDate
                 )
             }
             upsertChapterListing(chapterEntities)
@@ -210,6 +315,9 @@ class NovelRepository(
             database.mangaPageDao().deleteForNovel(novelId) // no FK on manga_pages
             database.downloadQueueDao().deleteForNovel(novelId) // a queued chapter must not refetch a removed book
             database.updateErrorDao().delete(novelId)
+            // Merged entry (v37): its members and their listings live and die with it. No-op for ordinary books.
+            database.mergeDao().deleteChaptersOfEntry(novelId)
+            database.mergeDao().deleteMembersOfEntry(novelId)
         }
     }
 
@@ -313,6 +421,7 @@ class NovelRepository(
      * published since. Returns true if the book was added to the library.
      */
     suspend fun prepareForDownload(novel: Novel): Boolean {
+        if (isMergedEntryGuard(novel)) return false
         if (!novelDao.isNovelInLibrary(novel.id)) {
             addToLibrary(novel)
             return true
@@ -325,7 +434,9 @@ class NovelRepository(
                 number = chapter.number,
                 title = chapter.title,
                 url = chapter.url,
-                fetchedAt = now
+                fetchedAt = now,
+                chapterNumber = chapter.chapterNumber,
+                uploadDate = chapter.uploadDate
             )
         })
         return false
@@ -337,7 +448,7 @@ class NovelRepository(
 
     suspend fun downloadChapter(novelId: String, chapterId: String, chapterUrl: String): Boolean {
         return try {
-            val content = fetchChapterContent(novelId, chapterUrl)
+            val content = fetchChapterText(novelId, chapterId, chapterUrl)
             if (content != null) {
                 chapterDao.markChapterDownloaded(
                     chapterId = chapterId,
@@ -942,6 +1053,13 @@ class NovelRepository(
     suspend fun migrateNovel(oldId: String, target: Novel): MigrationResult {
         if (target.id == oldId) throw UserFacingException("That's the same source the book already uses.")
         if (target.chapters.isEmpty()) throw UserFacingException("That source lists no chapters for this book.")
+        // A merged book has no single source to move from, and a merge member can't be the start or the end of a move.
+        if (mergeDao.getMember(oldId) != null) {
+            throw UserFacingException("This book is merged from several sources, so it can't be moved to another source.")
+        }
+        if (mergeDao.getMember(target.id) != null) {
+            throw UserFacingException("\"${target.title}\" is already part of a merged book.")
+        }
         if (novelDao.isNovelInLibrary(target.id)) {
             throw UserFacingException("\"${target.title}\" from that source is already in your library.")
         }
@@ -966,7 +1084,10 @@ class NovelRepository(
                 )
             )
             upsertChapterListing(target.chapters.map {
-                ChapterEntity(id = it.id, novelId = target.id, number = it.number, title = it.title, url = it.url)
+                ChapterEntity(
+                    id = it.id, novelId = target.id, number = it.number, title = it.title, url = it.url,
+                    chapterNumber = it.chapterNumber, uploadDate = it.uploadDate
+                )
             })
 
             progressDao.getProgress(oldId)?.let { p ->
@@ -1063,7 +1184,9 @@ class NovelRepository(
             number = this.number,
             title = this.title,
             url = this.url,
-            isDownloaded = this.isDownloaded
+            isDownloaded = this.isDownloaded,
+            chapterNumber = this.chapterNumber,
+            uploadDate = this.uploadDate
         )
     }
 
@@ -1138,7 +1261,7 @@ class NovelRepository(
             return chapterDao.getChapterById(chapterId)?.content
         }
 
-        return fetchChapterContent(novelId, chapterUrl)
+        return fetchChapterContent(novelId, chapterUrl, downloadedChapter?.originNovelId)
     }
 
     suspend fun isArchived(novelId: String): Boolean =
@@ -1218,6 +1341,77 @@ class NovelRepository(
     suspend fun insertChapterForRestore(chapter: ChapterEntity) {
         novelDao.insertChapterReplace(chapter)
     }
+
+    suspend fun getAllMergeMembersForBackup(): List<MergeMemberEntity> = database.mergeDao().getAllMembers()
+
+    suspend fun getAllMergeChaptersForBackup(): List<MergeChapterEntity> = database.mergeDao().getAllChapters()
+
+    /**
+     * The entries whose merge a backup may restore, checked after the novels were restored and before
+     * the chapters. An entry needs its own library row, its primary and at least two members, and none
+     * of its members may already be a library book or belong to another entry (a book is never both).
+     */
+    suspend fun validMergeEntriesForBackup(members: List<MergeMemberEntity>): Set<String> {
+        val mergeDao = database.mergeDao()
+        return members.groupBy { it.entryId }.filter { (entryId, group) ->
+            novelDao.getNovelById(entryId) != null &&
+                group.size >= 2 && group.any { it.memberId == entryId } &&
+                group.all { m ->
+                    (m.memberId == entryId || novelDao.getNovelById(m.memberId) == null) &&
+                        mergeDao.getMember(m.memberId)?.entryId.let { it == null || it == entryId }
+                }
+        }.keys
+    }
+
+    /**
+     * Restores one own-source chapter of an entry that keeps its local merge: only when no row has this id and
+     * the entry's list has no row with this number yet (that slot is served by something else here). Never
+     * overwrites. Returns whether the row was added.
+     */
+    suspend fun restoreMissingChapterForBackup(chapter: ChapterEntity): Boolean {
+        if (database.chapterDao().getChapterById(chapter.id) != null) return false
+        if (database.mergeDao().getEntryRows(chapter.novelId).any { it.number == chapter.number }) return false
+        database.chapterDao().insertChaptersIfAbsent(listOf(chapter))
+        return true
+    }
+
+    /** True when this device already merges [entryId]; a restore leaves such a merge alone unless it replaces it. */
+    suspend fun hasLocalMerge(entryId: String): Boolean = database.mergeDao().getMembers(entryId).isNotEmpty()
+
+    /**
+     * Recreates the merges of [entries] (from [validMergeEntriesForBackup]) after their chapters were
+     * restored. Returns how many stale chapters with text or marks were removed. A merge already on this device for such an entry is replaced by the backup's, like a
+     * restored chapter replaces the chapter with the same id. A restore never removes a merge.
+     */
+    suspend fun restoreMergesForBackup(entries: Set<String>, members: List<MergeMemberEntity>, chapters: List<MergeChapterEntity>): Int =
+        database.withTransaction {
+            val mergeDao = database.mergeDao()
+            var removedProtected = 0
+            for (entryId in entries) {
+                val group = members.filter { it.entryId == entryId }
+                mergeDao.deleteChaptersOfEntry(entryId)
+                mergeDao.deleteMembersOfEntry(entryId)
+                group.forEach { mergeDao.upsertMember(it) }
+                val ids = group.map { it.memberId }.toSet()
+                mergeDao.upsertChapters(chapters.filter { it.memberId in ids })
+                // Rows that still point at a member of the replaced merge that is no longer in it: a row with
+                // text or marks whose url is in the entry's own listing goes back to the entry's source; any
+                // other is removed (its url belongs to a source this entry no longer reads from).
+                val stale = mergeDao.getEntryRows(entryId).filter { it.originNovelId != null && it.originNovelId !in ids }
+                if (stale.isNotEmpty()) {
+                    val protectedIds = stale.map { it.id }.chunked(500).flatMap { mergeDao.protectedAmong(it) }.toSet()
+                    val ownUrls = mergeDao.getChapters(entryId).map { it.url }.toSet()
+                    for (r in stale) {
+                        if (r.id in protectedIds && r.url in ownUrls) mergeDao.clearOrigin(r.id)
+                        else {
+                            if (r.id in protectedIds) removedProtected++
+                            mergeDao.deleteQueueRow(r.id); mergeDao.deleteOriginal(r.id); mergeDao.deleteChapterRow(entryId, r.id)
+                        }
+                    }
+                }
+            }
+            removedProtected
+        }
 
     suspend fun insertProgressForRestore(progress: ReadingProgressEntity) {
         novelDao.insertProgressReplace(progress)
@@ -1427,6 +1621,15 @@ class NovelRepository(
 
     suspend fun saveCodexScanInfo(info: com.abhinavxt.novelforge.data.database.CodexScanInfoEntity) =
         codexDao.saveScanInfo(info)
+
+    /** Tells the widget (and anything else that follows progress) that a book's position or chapters changed. */
+    suspend fun notifyProgressChanged(novelId: String) {
+        try {
+            onProgressSaved?.invoke(novelId)
+        } catch (e: Exception) {
+            Logger.e("NovelRepository", "widget hook failed", e)
+        }
+    }
 
     suspend fun clearCodex(novelId: String) {
         codexDao.clearNames(novelId)

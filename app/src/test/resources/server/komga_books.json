@@ -1,5 +1,5 @@
 {"content":[
-{"id":"B1","name":"book one","metadata":{"title":"Chapter 1"},"media":{"mediaProfile":"DIVINA","pagesCount":3}},
-{"id":"B2","name":"book two","metadata":{"title":"Chapter 12.5"},"media":{"mediaProfile":"DIVINA","pagesCount":2}},
+{"id":"B1","name":"book one","created":"2023-05-01T10:00:00Z","metadata":{"title":"Chapter 1","number":"1","releaseDate":"2022-03-04"},"media":{"mediaProfile":"DIVINA","pagesCount":3}},
+{"id":"B2","name":"book two","created":"2023-05-02T10:00:00","metadata":{"title":"Chapter 12.5","number":"12.5"},"media":{"mediaProfile":"DIVINA","pagesCount":2}},
 {"id":"B3","name":"novel","metadata":{"title":"Prose Volume"},"media":{"mediaProfile":"EPUB","pagesCount":1}}
 ]}

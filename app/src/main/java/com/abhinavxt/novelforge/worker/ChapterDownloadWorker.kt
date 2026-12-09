@@ -20,7 +20,6 @@ import com.abhinavxt.novelforge.MainActivity
 import com.abhinavxt.novelforge.NovelReaderApplication
 import com.abhinavxt.novelforge.data.DownloadQueue
 import com.abhinavxt.novelforge.data.database.DownloadQueueEntity
-import com.abhinavxt.novelforge.data.sourceKey
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ContentType
 import com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader
@@ -102,7 +101,7 @@ class ChapterDownloadWorker(
                                 // Leave only when nothing waits and no lane can add more by failing and retrying.
                                 exit = active == 0 && queue.next() == null
                             } else {
-                                key = sourceKey(row.novelId)
+                                key = queue.sourceKeyOf(row)
                                 busy += key!!
                                 active++
                             }
@@ -174,7 +173,7 @@ class ChapterDownloadWorker(
     }
 
     private suspend fun fetch(row: com.abhinavxt.novelforge.data.database.DownloadQueueEntity): String? =
-        SourceManager.getSourceFromNovelId(row.novelId)?.getChapterContent(row.chapterUrl)
+        queue.fetchText(row)
 
     /** Makes the run a foreground service so the system doesn't stop it with the app closed. */
     private suspend fun promote(notification: android.app.Notification): Boolean = try {

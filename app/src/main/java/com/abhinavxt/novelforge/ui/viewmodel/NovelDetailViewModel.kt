@@ -317,6 +317,24 @@ class NovelDetailViewModel(
         observeDownloadedChapters()
     }
 
+    /**
+     * Re-reads the saved chapter list after a merge change (order, pin, split, refresh) without going to the
+     * network, so the rows follow what the merge just stored.
+     */
+    fun reloadSavedChapters() {
+        viewModelScope.launch {
+            try {
+                val saved = repository.getSavedNovelWithChapters(novelId)?.takeIf { it.chapters.isNotEmpty() } ?: return@launch
+                clearChapterSelection()
+                showOnlineNovel(saved, repository.isInLibrary(novelId))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w("NovelDetailVM", "Reloading the merged list failed: ${e.message}")
+            }
+        }
+    }
+
     private fun loadNovel() {
         viewModelScope.launch {
             _uiState.value = NovelDetailUiState.Loading
@@ -358,6 +376,23 @@ class NovelDetailViewModel(
 
     private suspend fun loadOnlineNovel() {
         val isInLibrary = repository.isInLibrary(novelId)
+        // A merged entry's list is the merged list, never one source's: show what is stored, then refresh every
+        // source through the merge and show the result.
+        if (isInLibrary && repository.isMergedEntry(novelId)) {
+            val saved = repository.getSavedNovelWithChapters(novelId)?.takeIf { it.chapters.isNotEmpty() }
+            if (saved != null) showOnlineNovel(saved, isInLibrary)
+            try {
+                repository.refreshMergedEntry(novelId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.w("NovelDetailVM", "Refreshing merged entry failed: ${e.message}")
+            }
+            val fresh = repository.getSavedNovelWithChapters(novelId)?.takeIf { it.chapters.isNotEmpty() }
+            if (fresh != null) showOnlineNovel(fresh, isInLibrary)
+            else if (saved == null) _uiState.value = NovelDetailUiState.Error("Failed to load novel")
+            return
+        }
         // Offline or with the source down, a library book still opens from
         // its saved chapter list, so its downloaded chapters stay readable.
         val fetched = try {
@@ -372,31 +407,35 @@ class NovelDetailViewModel(
             ?: if (isInLibrary) repository.getSavedNovelWithChapters(novelId)?.takeIf { it.chapters.isNotEmpty() } else null
 
         if (novel != null) {
-            // One query for all downloaded ids instead of one query per
-            // chapter — the old loop was N single-row DB hits for an
-            // N-chapter novel (2,000+ for long webnovels).
-            val downloadedIds = repository.getDownloadedChapterIds(novelId)
-            // The site sends its own titles; translated chapters show theirs.
-            val translatedTitles = repository.getTranslatedTitles(novelId)
-            val chaptersWithStatus = novel.chapters.map { chapter ->
-                chapter.copy(
-                    isDownloaded = chapter.id in downloadedIds,
-                    title = translatedTitles[chapter.id] ?: chapter.title
-                )
-            }
-
-            val novelWithDownloadStatus = novel.copy(chapters = chaptersWithStatus)
-
-            _uiState.value = NovelDetailUiState.Success(
-                novel = novelWithDownloadStatus,
-                isInLibrary = isInLibrary,
-                isLocalNovel = false
-            )
-            calculateEstimatedTime(novelWithDownloadStatus)
-            refreshAudioExportStatus()
+            showOnlineNovel(novel, isInLibrary)
         } else {
             _uiState.value = NovelDetailUiState.Error("Failed to load novel")
         }
+    }
+
+    private suspend fun showOnlineNovel(novel: Novel, isInLibrary: Boolean) {
+        // One query for all downloaded ids instead of one query per
+        // chapter — the old loop was N single-row DB hits for an
+        // N-chapter novel (2,000+ for long webnovels).
+        val downloadedIds = repository.getDownloadedChapterIds(novelId)
+        // The site sends its own titles; translated chapters show theirs.
+        val translatedTitles = repository.getTranslatedTitles(novelId)
+        val chaptersWithStatus = novel.chapters.map { chapter ->
+            chapter.copy(
+                isDownloaded = chapter.id in downloadedIds,
+                title = translatedTitles[chapter.id] ?: chapter.title
+            )
+        }
+
+        val novelWithDownloadStatus = novel.copy(chapters = chaptersWithStatus)
+
+        _uiState.value = NovelDetailUiState.Success(
+            novel = novelWithDownloadStatus,
+            isInLibrary = isInLibrary,
+            isLocalNovel = false
+        )
+        calculateEstimatedTime(novelWithDownloadStatus)
+        refreshAudioExportStatus()
     }
 
     /**

@@ -152,7 +152,13 @@ data class ChapterEntity(
     /** Set while a remote comic chapter is only a reader cache (isDownloaded stays false); null otherwise. */
     val readerCacheAt: Long? = null,
     /** When the row was first inserted (v34); null for rows that predate it. */
-    val fetchedAt: Long? = null
+    val fetchedAt: Long? = null,
+    /** Number the source declares, for display and number sort (v36); null when none. `number` stays the ordinal. */
+    val chapterNumber: Double? = null,
+    /** Upload/release time, epoch ms UTC (v36); null when unknown. */
+    val uploadDate: Long? = null,
+    /** Merged entries (v37): the member novel whose source serves this chapter; null = the book's own source. */
+    val originNovelId: String? = null
 )
 
 @Entity(tableName = "reading_progress")
@@ -583,4 +589,33 @@ data class UpdateErrorEntity(
     val novelTitle: String,
     val message: String,
     val failedAt: Long
+)
+
+/** One source novel inside a merged entry (v37); the primary has memberId == entryId. Priority 0 is highest. */
+@Entity(tableName = "merge_members", indices = [Index("entryId")])
+data class MergeMemberEntity(
+    @PrimaryKey
+    val memberId: String,
+    val entryId: String,
+    val priority: Int,
+    val title: String,
+    val author: String = "",
+    val coverUrl: String? = null,
+    val status: String = "",
+    val addedAt: Long,
+    val lastFetchedAt: Long? = null,
+    val lastError: String? = null
+)
+
+/** A member's raw chapter listing (no text), kept so merges can be rebuilt offline (v37). */
+@Entity(tableName = "merge_chapters", primaryKeys = ["memberId", "chapterId"], indices = [Index("memberId")])
+data class MergeChapterEntity(
+    val memberId: String,
+    val chapterId: String,
+    val position: Int,
+    val number: Int,
+    val numberDecimal: Double? = null,
+    val title: String,
+    val url: String,
+    val pinned: Boolean = false
 )

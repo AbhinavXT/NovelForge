@@ -144,6 +144,12 @@ class KavitaApi(
                     number = chapters.size + 1,
                     title = title,
                     url = "$baseUrl/api/Reader/chapter-info?chapterId=$id",
+                    chapterNumber = if (loose) null else parseChapterNumber(ch.str("number"))
+                        ?: ch.get("minNumber")?.takeIf { it.isJsonPrimitive }
+                            ?.let { runCatching { it.asDouble }.getOrNull() }
+                            ?.takeIf { it.isFinite() && it > 0.0 },
+                    uploadDate = parseServerDate(ch.str("releaseDate"))
+                        ?: parseServerDate(ch.str("createdUtc")) ?: parseServerDate(ch.str("created")),
                 )
             }
         }

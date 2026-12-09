@@ -1,8 +1,8 @@
 [
 {"id":1,"number":-100000,"name":"-100000","chapters":[
- {"id":100,"number":"1","range":"1","titleName":"","isSpecial":false,"pages":3,"files":[{"format":1}]},
- {"id":101,"number":"2","range":"2","titleName":"The Second","isSpecial":false,"pages":2,"files":[{"format":0}]}]},
+ {"id":100,"number":"1","range":"1","titleName":"","isSpecial":false,"releaseDate":"2021-06-01T00:00:00","created":"2024-01-01T00:00:00Z","pages":3,"files":[{"format":1}]},
+ {"id":101,"number":"2","range":"2","titleName":"The Second","isSpecial":false,"minNumber":2.5,"releaseDate":"0001-01-01T00:00:00","created":"2024-01-02T00:00:00Z","pages":2,"files":[{"format":0}]}]},
 {"id":2,"number":2,"name":"2","chapters":[
- {"id":200,"number":"-100000","range":"Volume 2","titleName":"","isSpecial":false,"pages":5,"files":[{"format":1}]},
+ {"id":200,"number":"-100000","range":"Volume 2","titleName":"","isSpecial":false,"minNumber":-100000.0,"releaseDate":"0001-01-01T00:00:00","pages":5,"files":[{"format":1}]},
  {"id":201,"number":"0","range":"x","titleName":"","isSpecial":false,"pages":1,"files":[{"format":3}]}]}
 ]

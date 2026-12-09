@@ -24,11 +24,19 @@ class ChapterSortPrefs(private val prefs: SharedPreferences) {
     }
 
     fun sortMode(novelId: String): ChapterSortMode =
-        if (prefs.getString("mode_$novelId", null) == "number") ChapterSortMode.NUMBER else ChapterSortMode.SOURCE
+        when (prefs.getString("mode_$novelId", null)) {
+            "number" -> ChapterSortMode.NUMBER
+            "date" -> ChapterSortMode.DATE
+            else -> ChapterSortMode.SOURCE
+        }
 
     fun setSortMode(novelId: String, mode: ChapterSortMode) {
         prefs.edit().apply {
-            if (mode == ChapterSortMode.NUMBER) putString("mode_$novelId", "number") else remove("mode_$novelId")
+            when (mode) {
+                ChapterSortMode.NUMBER -> putString("mode_$novelId", "number")
+                ChapterSortMode.DATE -> putString("mode_$novelId", "date")
+                ChapterSortMode.SOURCE -> remove("mode_$novelId")
+            }
         }.apply()
     }
 

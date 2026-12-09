@@ -109,6 +109,14 @@ class EpubParser(
             }
         }
 
+        return parseEntries(zipEntries)
+    }
+
+    /**
+     * Parse an EPUB whose zip entries are already in memory (path -> bytes).
+     * Also used for EPUBs synthesised from other formats.
+     */
+    internal fun parseEntries(zipEntries: Map<String, ByteArray>): EpubBook? {
         // Step 1: Find the root file path from container.xml
         val containerXml = zipEntries["META-INF/container.xml"]
             ?: return null.also { Logger.e(TAG, "No container.xml found") }

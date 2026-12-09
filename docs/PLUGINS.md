@@ -33,9 +33,24 @@ module.exports = {
 
 **NovelItem**: `{ name, url | path, cover?, author?, summary? }`
 
-**NovelDetails**: `{ name, cover?, author?, summary?, status?, chapters: [{ name, url | path, number? }] }`
+**NovelDetails**: `{ name, cover?, author?, summary?, status?, chapters: [{ name, url | path, number?, date? }] }`
 
-`number` defaults to the chapter's position in the list (1-based).
+`number` is the chapter number the source declares: a number or a numeric
+string (`12`, `"12.5"`), finite and not negative; anything else is ignored.
+Decimals are shown as given (12.5). When every chapter declares a number and
+their whole parts are all different, the app keeps those whole parts as its
+internal chapter order (gaps are kept). If two chapters share a whole part
+(for example 1 and 1.5) or a missing number collides, the app orders the whole
+list by position instead. Without `number`, the chapter's position (1-based)
+is used. Manga always use the position.
+
+`date` is when the chapter was uploaded. Accepted: a number of epoch
+milliseconds (values below 100 000 000 000 count as epoch seconds), a JS
+`Date`, or a string: `yyyy-MM-dd` (midnight UTC), `yyyy-MM-ddTHH:mm[:ss[.SSS]]`
+with `Z`, an offset, or no zone (read as UTC), or a numeric string. Anything
+else is ignored without an error, including relative ("2 days ago") and
+locale ("May 3, 2024") dates: the app does not parse those, so convert them in
+the plugin. Dates before 1990 or more than a day in the future are dropped.
 
 Use `url` for absolute links, or `path` for links relative to `site`
 (LNReader style). Chapters go in reading order. `parseChapter` returns the
@@ -77,7 +92,12 @@ be installed; the user has to update NovelForge first. Settings (`preferences`, 
 [Manga sources](#manga-sources)) need API 3.
 
 API history: 1 the original runtime; 2 settings, the `api` export and index
-fields `nsfw`, `api`, `sha256`; 3 manga sources.
+fields `nsfw`, `api`, `sha256`; 3 manga sources; 4 chapter `date` and decimal
+`number`.
+
+**Do not declare `api: 4` just to send `date` or decimal `number`.** Both are
+additive: an older app ignores `date` and truncates `number`, exactly as before.
+Declaring api 4 would hide the plugin from users who have not updated yet.
 
 ### Settings
 

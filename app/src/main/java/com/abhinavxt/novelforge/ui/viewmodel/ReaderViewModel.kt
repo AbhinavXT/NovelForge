@@ -487,6 +487,8 @@ class ReaderViewModel(
 
     private suspend fun fetchChapterListFromNetwork() {
         try {
+            // A merged entry's list is the merged one; one source's list must never stand in for it.
+            if (repository.isMergedEntry(novelId)) return
             val novel = repository.fetchNovelDetails(novelId, novelUrl)
 
             if (novel != null) {

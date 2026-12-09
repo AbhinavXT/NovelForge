@@ -648,6 +648,8 @@ private fun toKotlin(value: Any?, depth: Int = 0, budget: Budget = Budget()): An
         value is Function -> null
         value is NativeArray -> (0 until value.length.toInt()).map { toKotlin(value.get(it, value), depth + 1, budget) }
         value is JsNode -> value.element.outerHtml()
+        // A JS Date is a Scriptable with no enumerable ids; hand it over as epoch milliseconds.
+        value is Scriptable && value.className == "Date" -> Context.toNumber(value).takeIf { !it.isNaN() }
         value is Scriptable -> buildMap {
             for (id in value.ids) {
                 val key = id.toString()

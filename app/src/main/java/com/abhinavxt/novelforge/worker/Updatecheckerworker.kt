@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.room.withTransaction
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -29,6 +30,115 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
+
+/**
+ * Chapters of a fresh listing that are new to the library: those whose id is not stored yet, so a chapter
+ * added mid-list (e.g. 12.5) is found. If the book has stored chapters and none of the fresh ids match
+ * (the source re-keyed every id), falls back to `number > existingMax` so a re-key does not report the
+ * whole book as new.
+ */
+fun newChaptersByIds(
+    fresh: List<com.abhinavxt.novelforge.data.model.Chapter>,
+    stored: List<com.abhinavxt.novelforge.data.database.StoredChapterKey>,
+    existingMax: Int
+): List<com.abhinavxt.novelforge.data.model.Chapter> {
+    val storedIds = stored.mapTo(HashSet()) { it.id }
+    if (storedIds.isNotEmpty() && fresh.none { it.id in storedIds }) {
+        return fresh.filter { it.number > existingMax }
+    }
+    // A stored chapter missing from the listing was probably re-keyed (its URL changed); an unknown
+    // fresh chapter at the same position is that chapter again, not a new one.
+    val freshIds = fresh.mapTo(HashSet()) { it.id }
+    val vanished = stored.filter { it.id !in freshIds }
+    // Only chapters at or before the last chapter that still matches by id can be a re-keyed old one;
+    // anything beyond that boundary is genuinely new (e.g. released after locked chapters were pulled).
+    val matched = fresh.filter { it.id in storedIds }
+    val boundaryOrdinal = matched.maxOfOrNull { it.number } ?: Int.MIN_VALUE
+    val boundaryDeclared = matched.mapNotNull { it.chapterNumber }.maxOrNull()
+    val vanishedNumbers = vanished.mapTo(HashSet()) { it.number }
+    val vanishedUndeclaredNumbers = vanished.filter { it.chapterNumber == null }.mapTo(HashSet()) { it.number }
+    val vanishedDeclared = vanished.mapNotNullTo(HashSet()) { it.chapterNumber }
+    val result = fresh.filter { f ->
+        if (f.id in storedIds) return@filter false
+        val declared = f.chapterNumber
+        val reKeyed = if (declared != null && declared in vanishedDeclared && boundaryDeclared != null) {
+            declared <= boundaryDeclared
+        } else {
+            // No declared number on one side (or no declared boundary): compare by ordinal.
+            val pool = if (declared == null) vanishedNumbers else vanishedUndeclaredNumbers
+            f.number in pool && f.number <= boundaryOrdinal
+        }
+        !reKeyed
+    }
+    // Far too many "new" chapters at once means the listing changed shape, not that the author wrote a lot.
+    if (result.size > NEW_CHAPTER_CAP && result.size > stored.size / 2) {
+        return fresh.filter { it.number > existingMax }
+    }
+    return result
+}
+
+private const val NEW_CHAPTER_CAP = 20
+
+/** What one update pass of a merged entry found. */
+data class MergedUpdate(
+    /** Chapters that are new slots of the merged list (not duplicate copies from a second source). */
+    val newChapters: List<com.abhinavxt.novelforge.data.model.Chapter>,
+    val latestNumber: Int,
+    val totalChapters: Int,
+    val allFailed: Boolean,
+)
+
+/**
+ * Update pass for a merged entry: refreshes every source through the merge (one failing source keeps its stored
+ * listing and the others still update), and reports only new slots as new chapters. When every source failed an
+ * update error is recorded for the entry, naming the failing sources; otherwise any earlier error is cleared.
+ */
+suspend fun updateMergedEntry(
+    repository: com.abhinavxt.novelforge.data.NovelRepository,
+    novelId: String,
+    title: String,
+    sourceName: (memberId: String) -> String,
+    fetch: suspend (memberId: String) -> com.abhinavxt.novelforge.data.model.Novel?,
+): MergedUpdate {
+    val before = repository.getChaptersOnce(novelId)
+    val beforeIds = before.mapTo(HashSet()) { it.id }
+    val beforeKeys = before.mapNotNullTo(HashSet()) {
+        com.abhinavxt.novelforge.data.merge.MergeBuilder.chapterKey(it.chapterNumber, it.title)
+    }
+    val outcome = repository.refreshMergedEntry(novelId, fetch)
+    if (outcome.allFailed) {
+        val message = outcome.failedMembers.entries.joinToString("; ") { (id, why) -> "${sourceName(id)}: $why" }
+            .ifBlank { "No source could be reached" }
+        repository.recordUpdateError(novelId, title, message)
+        return MergedUpdate(emptyList(), before.maxOfOrNull { it.number } ?: 0, outcome.totalChapters, true)
+    }
+    repository.clearUpdateError(novelId)
+    val after = repository.getChaptersOnce(novelId)
+    // A slot that was re-keyed to another source's chapter has a new id but an old key: not new.
+    val fresh = after.filter { c ->
+        c.id !in beforeIds &&
+            com.abhinavxt.novelforge.data.merge.MergeBuilder.chapterKey(c.chapterNumber, c.title)
+                .let { it == null || it !in beforeKeys }
+    }.sortedBy { it.number }.takeLast(outcome.newSlots)
+    return MergedUpdate(fresh, after.maxOfOrNull { it.number } ?: 0, outcome.totalChapters, false)
+}
+
+/**
+ * Inserts [newEntities] without replacing existing rows, refreshes the listing fields (ordinal, title,
+ * url, number, date) of [known] chapters, then re-aligns the saved reading position with its chapter id.
+ */
+suspend fun storeFreshChapters(
+    chapterDao: com.abhinavxt.novelforge.data.database.ChapterDao,
+    progressDao: com.abhinavxt.novelforge.data.database.ReadingProgressDao,
+    novelId: String,
+    newEntities: List<ChapterEntity>,
+    known: List<com.abhinavxt.novelforge.data.model.Chapter>
+) {
+    // IGNORE on conflict: an existing row (and its downloaded text) is never replaced.
+    chapterDao.insertChaptersIfAbsent(newEntities)
+    known.forEach { chapterDao.updateChapterListing(it.id, it.number, it.title, it.url, it.chapterNumber, it.uploadDate) }
+    progressDao.resyncChapterNumber(novelId)
+}
 
 /**
  * Periodic WorkManager worker that:
@@ -109,6 +219,7 @@ class UpdateCheckerWorker(
                 )
             }
             val updatedNovels = mutableListOf<Triple<String, String, Int>>()
+            val coverById = mutableMapOf<String, String?>()
 
             // #23: Group by source to throttle per-host
             val novelsBySource = novels.groupBy { novel ->
@@ -119,8 +230,10 @@ class UpdateCheckerWorker(
                 var requestCount = 0
 
                 for (novel in sourceNovels) {
-                    val source = SourceManager.getSourceFromNovelId(novel.id)
-                    if (source == null) {
+                    // A merged entry is refreshed through every one of its sources; its own source may be gone.
+                    val merged = runCatching { app.repository.isMergedEntry(novel.id) }.getOrDefault(false)
+                    val source = if (merged) null else SourceManager.getSourceFromNovelId(novel.id)
+                    if (source == null && !merged) {
                         // A retry the user asked for must say why it did nothing.
                         if (onlyIds != null) runCatching {
                             app.repository.recordUpdateError(novel.id, novel.title, SOURCE_NOT_INSTALLED)
@@ -136,40 +249,71 @@ class UpdateCheckerWorker(
                         requestCount++
                         smart.edit().putLong("checked_${novel.id}", System.currentTimeMillis()).apply()
 
-                        val novelUrl = SourceManager.constructNovelUrl(novel.id)
-                        if (novelUrl.isBlank() || novelUrl.startsWith("local://")) continue
-
-                        val freshNovel = source.getNovelDetails(novelUrl)
-                        if (freshNovel == null) {
-                            app.repository.recordUpdateError(novel.id, novel.title, "The source returned no details")
-                            continue
-                        }
-                        app.repository.clearUpdateError(novel.id)
-                        val existingMax = chapterDao.getMaxChapterNumber(novel.id) ?: 0
-
-                        // Keep the source status current so a title that just finished is skipped next run.
-                        val statusChanged = freshNovel.status.isNotBlank() && freshNovel.status != novel.status
-                        // Targeted UPDATEs: the row in hand is a snapshot from the start of the run.
-                        if (statusChanged) novelDao.setSourceStatus(novel.id, freshNovel.status)
-
-                        val newChapters = freshNovel.chapters.filter { it.number > existingMax }
-                        if (newChapters.isEmpty()) continue
-
                         val now = System.currentTimeMillis()
-                        val newEntities = newChapters.map { ch ->
-                            ChapterEntity(
-                                id = ch.id,
-                                novelId = novel.id,
-                                number = ch.number,
-                                title = ch.title,
-                                url = ch.url,
-                                isDownloaded = false,
-                                fetchedAt = now
+                        val newChapters: List<com.abhinavxt.novelforge.data.model.Chapter>
+                        val latestNumber: Int
+                        val totalCount: Int
+                        if (merged) {
+                            val r = updateMergedEntry(
+                                app.repository, novel.id, novel.title,
+                                sourceName = { id -> SourceManager.getSourceFromNovelId(id)?.name ?: id.substringBefore("_") },
+                                fetch = { id ->
+                                    val src = SourceManager.getSourceFromNovelId(id)
+                                        ?: throw IllegalStateException(SOURCE_NOT_INSTALLED)
+                                    src.getNovelDetails(SourceManager.constructNovelUrl(id))
+                                }
                             )
-                        }
-                        chapterDao.insertChapters(newEntities)
+                            if (r.newChapters.isEmpty()) continue
+                            newChapters = r.newChapters
+                            latestNumber = r.latestNumber
+                            totalCount = r.totalChapters
+                        } else {
+                            val novelUrl = SourceManager.constructNovelUrl(novel.id)
+                            if (novelUrl.isBlank() || novelUrl.startsWith("local://")) continue
 
-                        novelDao.setChapterCount(novel.id, freshNovel.chapters.size, now)
+                            val freshNovel = checkNotNull(source).getNovelDetails(novelUrl)
+                            if (freshNovel == null) {
+                                app.repository.recordUpdateError(novel.id, novel.title, "The source returned no details")
+                                continue
+                            }
+                            app.repository.clearUpdateError(novel.id)
+                            val existingMax = chapterDao.getMaxChapterNumber(novel.id) ?: 0
+                            val stored = chapterDao.getChapterRefs(novel.id)
+                            val storedIds = stored.mapTo(HashSet()) { it.id }
+
+                            // Keep the source status current so a title that just finished is skipped next run.
+                            val statusChanged = freshNovel.status.isNotBlank() && freshNovel.status != novel.status
+                            // Targeted UPDATEs: the row in hand is a snapshot from the start of the run.
+                            if (statusChanged) novelDao.setSourceStatus(novel.id, freshNovel.status)
+
+                            val found = newChaptersByIds(freshNovel.chapters, stored, existingMax)
+                            if (found.isEmpty()) continue
+
+                            val newEntities = found.map { ch ->
+                                ChapterEntity(
+                                    id = ch.id,
+                                    novelId = novel.id,
+                                    number = ch.number,
+                                    title = ch.title,
+                                    url = ch.url,
+                                    isDownloaded = false,
+                                    fetchedAt = now,
+                                    chapterNumber = ch.chapterNumber,
+                                    uploadDate = ch.uploadDate
+                                )
+                            }
+                            db.withTransaction {
+                                storeFreshChapters(
+                                    chapterDao, db.readingProgressDao(), novel.id, newEntities,
+                                    freshNovel.chapters.filter { it.id in storedIds }
+                                )
+                            }
+                            newChapters = found
+                            latestNumber = freshNovel.chapters.maxOf { it.number }
+                            totalCount = freshNovel.chapters.size
+                        }
+
+                        novelDao.setChapterCount(novel.id, totalCount, now)
 
                         // Feed row for the Updates screen.
                         updateDao.insertUpdate(
@@ -178,12 +322,13 @@ class UpdateCheckerWorker(
                                 title = novel.title,
                                 cover = effectiveCover(novel.customCover, novel.coverUrl),
                                 newChapters = newChapters.size,
-                                latestChapterNumber = newChapters.maxOf { it.number },
+                                latestChapterNumber = latestNumber,
                                 now = now
                             )
                         )
 
                         updatedNovels.add(Triple(novel.id, novel.title, newChapters.size))
+                        coverById[novel.id] = effectiveCover(novel.customCover, novel.coverUrl)
                         Logger.d(TAG, "${novel.title}: ${newChapters.size} new chapters")
 
                         // Auto-download: every title goes through the download queue, which honours
@@ -215,16 +360,19 @@ class UpdateCheckerWorker(
             // Send notification if there are updates
             if (updatedNovels.isNotEmpty()) {
                 // Titles in hidden categories are never named on the lock screen or shade.
+                // If the lookup fails, fail closed: treat every title as hidden (count only, no cover).
                 val hiddenIds = runCatching { db.categoryDao().observeNovelIdsInHiddenCategories().first().toSet() }
-                    .getOrDefault(emptySet())
-                val (hiddenUpdates, visibleUpdates) = updatedNovels.partition { it.first in hiddenIds }
+                    .getOrNull()
+                val (hiddenUpdates, visibleUpdates) = partitionHiddenUpdates(updatedNovels, hiddenIds)
                 sendUpdateNotification(
                     updates = visibleUpdates.map { it.second to it.third },
                     novelIds = visibleUpdates.map { it.first },
                     hiddenCount = hiddenUpdates.size,
                     hiddenChapters = hiddenUpdates.sumOf { it.third },
                     autoDownloaded = autoDownload,
-                    queuedNovelIds = queuedIds
+                    queuedNovelIds = queuedIds,
+                    coverUrl = visibleUpdates.singleOrNull()?.takeIf { hiddenUpdates.isEmpty() }
+                        ?.let { coverById[it.first] }
                 )
 
                 // Store updated novel IDs for badge display in library
@@ -248,7 +396,8 @@ class UpdateCheckerWorker(
         hiddenCount: Int,
         hiddenChapters: Int,
         autoDownloaded: Boolean,
-        queuedNovelIds: Set<String>
+        queuedNovelIds: Set<String>,
+        coverUrl: String? = null
     ) {
         createNotificationChannel()
 
@@ -260,31 +409,45 @@ class UpdateCheckerWorker(
             ) return
         }
 
-        val text = updateNotificationText(
+        val content = updateNotificationContent(
             updates, hiddenCount, hiddenChapters,
             novelIds.map { autoDownloaded && it in queuedNovelIds }
         )
-        val title = text.first
-        val body = text.second
+        val title = content.title
+        val body = content.body
 
-        // Deep-link: tapping the notification opens the novel detail screen
-        // Single novel → opens that novel. Multiple → opens library.
+        // Deep-link: a single visible novel opens that novel; otherwise the Updates tab.
         val intent = Intent(context, com.abhinavxt.novelforge.MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (novelIds.size == 1 && hiddenCount == 0) {
+            if (content.single) {
                 putExtra(EXTRA_NAVIGATE_NOVEL, novelIds[0])
+            } else {
+                action = com.abhinavxt.novelforge.widget.AppShortcuts.ACTION_OPEN_UPDATES
             }
         }
+        // Distinct request codes so these never collide with other workers' MainActivity intents.
+        val requestCode = if (content.single) pendingRequestCode(novelIds[0]) else REQUEST_OPEN_UPDATES
         val pendingIntent = PendingIntent.getActivity(
-            context, 0, intent,
+            context, requestCode, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+        val style: NotificationCompat.Style = if (content.single) {
+            NotificationCompat.BigTextStyle().bigText(body)
+        } else {
+            NotificationCompat.InboxStyle().also { box ->
+                content.lines.forEach { box.addLine(it) }
+                content.summary?.let { box.setSummaryText(it) }
+            }
+        }
+        val cover = if (content.single) coverUrl?.let { loadCachedCover(it) } else null
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentText(body.lineSequence().first())
+            .setStyle(style)
+            .apply { if (cover != null) setLargeIcon(cover) }
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
@@ -292,6 +455,25 @@ class UpdateCheckerWorker(
 
         NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
     }
+
+    /**
+     * Cover as a small bitmap for the large icon, from Coil's caches only (no network), with a short
+     * timeout. Null when it is not cached or loading fails.
+     */
+    private fun loadCachedCover(url: String): android.graphics.Bitmap? = runCatching {
+        kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeoutOrNull(3_000) {
+                val request = coil.request.ImageRequest.Builder(context)
+                    .data(url)
+                    .size(256)
+                    .allowHardware(false)
+                    .networkCachePolicy(coil.request.CachePolicy.DISABLED)
+                    .build()
+                val result = coil.Coil.imageLoader(context).execute(request)
+                (result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            }
+        }
+    }.getOrNull()
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -334,6 +516,7 @@ class UpdateCheckerWorker(
         const val PREF_AUTO_DL_MAX = "auto_dl_max"
         const val PREF_AUTO_DL_UNREAD_LIMIT = "auto_dl_unread_limit"
         const val PREF_UPDATED_NOVEL_IDS = "updated_novel_ids"
+        private const val REQUEST_OPEN_UPDATES = 9101
         const val EXTRA_NAVIGATE_NOVEL = "navigate_to_novel"
         const val SOURCE_NOT_INSTALLED = "Source not installed"
         private const val UNIQUE_NOW = "novel_update_checker_now"
@@ -468,11 +651,66 @@ fun updateNotificationText(
     } else {
         "$totalNew new chapters across $titles novels"
     }
-    val lines = updates.indices.map { i ->
-        val (name, count) = updates[i]
-        if (queued.getOrElse(i) { false }) "$name — $count new, queued to download" else "$name — $count new"
-    } + listOfNotNull(
-        if (hiddenCount > 0) "$hiddenCount ${if (hiddenCount == 1) "title" else "titles"} updated" else null
-    )
+    val lines = updateNotificationLines(updates, hiddenCount, queued)
     return title to lines.joinToString("\n")
+}
+
+private fun cleanName(name: String) = name.replace(Regex("\\s*[\\r\\n]+\\s*"), " ")
+
+private fun updateNotificationLines(
+    updates: List<Pair<String, Int>>,
+    hiddenCount: Int,
+    queued: List<Boolean>
+): List<String> = updates.indices.map { i ->
+    val (name, count) = updates[i]
+    if (queued.getOrElse(i) { false }) "$name — $count new, queued to download" else "$name — $count new"
+} + listOfNotNull(
+    if (hiddenCount > 0) "$hiddenCount ${if (hiddenCount == 1) "title" else "titles"} updated" else null
+)
+
+/** Stable PendingIntent request code for one title, kept clear of the small codes other workers use. */
+fun pendingRequestCode(novelId: String): Int = 10_000 + (novelId.hashCode() and 0x3FFFFFFF) % 1_000_000
+
+/** Splits updates into (hidden, visible). A null [hiddenIds] (lookup failed) hides everything. */
+fun partitionHiddenUpdates(
+    updated: List<Triple<String, String, Int>>,
+    hiddenIds: Set<String>?
+): Pair<List<Triple<String, String, Int>>, List<Triple<String, String, Int>>> =
+    if (hiddenIds == null) updated to emptyList() else updated.partition { it.first in hiddenIds }
+
+/**
+ * Rich notification content. [single] is one visible title and nothing hidden. For several titles
+ * [lines] is an inbox list capped at [maxLines] with [summary] "+N more" when cut; hidden titles are
+ * never named, only counted in one trailing line.
+ */
+data class UpdateNotificationContent(
+    val title: String,
+    val body: String,
+    val lines: List<String>,
+    val summary: String?,
+    val single: Boolean
+)
+
+fun updateNotificationContent(
+    updates: List<Pair<String, Int>>,
+    hiddenCount: Int,
+    hiddenChapters: Int,
+    queued: List<Boolean>,
+    maxLines: Int = 5
+): UpdateNotificationContent {
+    val clean = updates.map { cleanName(it.first) to it.second }
+    val (title, body) = updateNotificationText(clean, hiddenCount, hiddenChapters, queued)
+    val single = clean.size == 1 && hiddenCount == 0
+    val all = updateNotificationLines(clean, hiddenCount, queued)
+    val hiddenLine = if (hiddenCount > 0) all.last() else null
+    val named = if (hiddenLine != null) all.dropLast(1) else all
+    val shown = named.take(maxLines)
+    val more = named.size - shown.size
+    return UpdateNotificationContent(
+        title = title,
+        body = body,
+        lines = shown + listOfNotNull(hiddenLine),
+        summary = if (more > 0) "+$more more" else null,
+        single = single
+    )
 }

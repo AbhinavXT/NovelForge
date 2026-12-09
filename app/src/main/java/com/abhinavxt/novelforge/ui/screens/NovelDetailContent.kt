@@ -141,6 +141,13 @@ internal fun NovelDetailContent(
     onCancelM4B: () -> Unit = {},
     onResetM4B: () -> Unit = {},
     viewModel: com.abhinavxt.novelforge.ui.viewmodel.NovelDetailViewModel? = null,
+    /** Merged book: chapter id to the source name, for chapters a non-main source serves. */
+    chapterSources: Map<String, String> = emptyMap(),
+    /** Merged book: opens the "Read from..." choice for a chapter. Null when the book is not merged. */
+    onReadFrom: ((Chapter) -> Unit)? = null,
+    /** Merged book: the source line ("Royal Road + NovelBin"), opening the Sources sheet. */
+    mergedSourcesLabel: String? = null,
+    onOpenSources: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     // Audio export, voices and M4B all read chapter text; a comic has none.
@@ -162,6 +169,7 @@ internal fun NovelDetailContent(
     LaunchedEffect(novel.chapters) { viewModel?.pruneSelection(novel.chapters.map { it.id }.toSet()) }
     var showDownloadRangeDialog by remember { mutableStateOf(false) }
     var showExportRangeDialog by remember { mutableStateOf(false) }
+    val hasUploadDates = remember(novel.chapters) { novel.chapters.any { it.uploadDate != null } }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -232,6 +240,8 @@ internal fun NovelDetailContent(
                         onChapterClick(chapter.id, chapter.url)
                     }
                 },
+                mergedSourcesLabel = mergedSourcesLabel,
+                onOpenSources = onOpenSources,
                 onDownloadAll = onDownloadAll,
                 onDownloadNext = onDownloadNext
             )
@@ -587,7 +597,8 @@ internal fun NovelDetailContent(
                                 onBookmark = { viewModel.toggleChapterBookmarks(it); viewModel.clearChapterSelection() },
                                 onMarkReadUpTo = { onMarkReadUpTo(it); viewModel.clearChapterSelection() },
                                 onMarkUnreadFrom = { onMarkUnreadFrom(it); viewModel.clearChapterSelection() },
-                                onStartReading = { onSetReadingPosition(it); viewModel.clearChapterSelection() }
+                                onStartReading = { onSetReadingPosition(it); viewModel.clearChapterSelection() },
+                                onReadFrom = onReadFrom?.let { f -> { c -> f(c); viewModel.clearChapterSelection() } }
                             )
                         } else Row(
                             modifier = Modifier
@@ -652,6 +663,20 @@ internal fun NovelDetailContent(
                                 label = { Text("By number", style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.height(28.dp)
                             )
+                            if (hasUploadDates || chapterSortMode == com.abhinavxt.novelforge.data.ChapterSortMode.DATE) {
+                                FilterChip(
+                                    selected = chapterSortMode == com.abhinavxt.novelforge.data.ChapterSortMode.DATE,
+                                    onClick = {
+                                        onChapterSortModeChange(
+                                            if (chapterSortMode == com.abhinavxt.novelforge.data.ChapterSortMode.DATE)
+                                                com.abhinavxt.novelforge.data.ChapterSortMode.SOURCE
+                                            else com.abhinavxt.novelforge.data.ChapterSortMode.DATE
+                                        )
+                                    },
+                                    label = { Text("By date", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.height(28.dp)
+                                )
+                            }
                             IconButton(onClick = onToggleChapterOrder, modifier = Modifier.size(28.dp)) {
                                 Icon(
                                     imageVector = if (chaptersDescending) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
@@ -745,6 +770,7 @@ internal fun NovelDetailContent(
                             onDeleteDownload = { onDeleteChapterDownload(chapter) },
                             selectionMode = selectionMode,
                             selected = chapter.id in selection,
+                            sourceLabel = chapterSources[chapter.id],
                             bookmark = when {
                                 chapter.id in chapterBookmarkIds -> ChapterBookmarkMark.Chapter
                                 chapter.id in anyBookmarkIds -> ChapterBookmarkMark.Page

@@ -49,6 +49,7 @@ If you just want a quick summary, see the [README](../README.md).
     - [Currently supported sources](#currently-supported-sources)
     - [Extensions](#extensions)
     - [Downloading chapters for offline](#downloading-chapters-for-offline)
+    - [Merging sources](#merging-sources)
     - [Update checking](#update-checking)
     - [Search within a source](#search-within-a-source)
     - [In-app WebView](#in-app-webview)
@@ -564,7 +565,9 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 
 **Filters.** Unread, Downloaded and Bookmarked narrow the list. They are remembered per series.
 
-**Sorting.** The sort option in the chapter list switches between source order (the default) and chapter number, with a newest-first or oldest-first toggle. It is remembered per book and changes only how the list is shown: reading order, Next chapter, downloads and your position are not affected.
+**Sorting.** The sort options in the chapter list switch between source order (the default), chapter number and, when the source gives upload dates, upload date (chapters without a date first), with a newest-first or oldest-first toggle. It is remembered per book and changes only how the list is shown: reading order, Next chapter, downloads and your position are not affected.
+
+**Decimal chapter numbers and upload dates.** When a source declares them, a chapter row's badge shows the real number (a chapter 1.5 shows "1.5"; whole numbers show no ".0") and a small line under the title shows the upload date in your phone's short date format. The chapter search finds decimals ("12.5"). Books whose source gives neither look as before. Decimals appear only in the chapter list for now; Continue, the Updates feed and the reader header still use the plain chapter count.
 
 **Mark read and unread.** Long-press a chapter for **Mark read up to here** or **Mark unread from here**. This moves only your reading position, not downloads. Marking the last chapter read sets the book to Completed. A series you only marked, and never opened, does not appear in History or Continue reading.
 
@@ -580,11 +583,25 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 
 Downloading also feeds the rest of the app: downloaded chapters are what full-text search indexes and what the codex scans. More downloads, smarter app.
 
+### Merging sources
+
+One book, several sources: when a source is missing chapters or goes down, add another source to the same book instead of moving to it. Open a novel from a source (in your library), then ⋮ → **Merge with another source...**. NovelForge searches all your sources for the title (you can edit the search; results already in your library are marked), you pick the match, and a preview shows the chapter counts before and after (for example "Royal Road 200 ch + NovelBin 350 ch → 352 chapters (198 shared, NovelBin adds 152)"), how many chapters without a number won't be shown, and a warning when the other source's chapters can't be lined up by number (then there is no Merge button).
+
+- **How chapters line up.** Chapters are matched by their chapter number (the source's own, else the number in the title). Each chapter is read from the first source in priority order that has it. Chapters of a lower source that have no number are hidden, unless you have downloaded, bookmarked or read in them. Title, cover, description and status come from the first source.
+- **If the other book is in your library.** It is folded into this one like a source move: your furthest progress, bookmarks, highlights, stats, categories, text replacements and downloaded chapters join this book, and it is removed from your library here and on synced devices. If this book already has some of those chapters downloaded, the preview of the merge asks "N downloaded chapters will be discarded. Merge anyway?" before anything changes.
+- **The Sources sheet.** A merged book shows its sources on its detail screen (for example "Royal Road + NovelBin"; also ⋮ → **Sources...**). It lists them in priority order with up and down buttons, when each was last refreshed (or why it failed), **Split off** (the source becomes its own library book again with the chapters it supplies), **Remove** (asks first when it supplies downloaded chapters, which are then deleted; bookmarks and highlights on them move to the same chapter from another source), **Refresh sources** and **Add source**. The first source can't be split off or removed; move another source to the top first. A switch decides whether a new order also applies to chapters already listed (downloaded and pinned chapters always stay as they are).
+- **Chapter list.** A chapter read from a source other than the first shows that source's name under its title. Long-press a chapter, then **Read from...** to choose which source supplies it when more than one has it. Switching away from a downloaded copy asks first and deletes that copy.
+- **Elsewhere.** Browse and search results that are one of a merged book's sources say "In library (merged)". **Move to another source** isn't offered for a merged book. Updates check every source and announce only chapters that are new to the merged list.
+- **Not available for** imported, archived and Komga/Kavita books, or comics.
+- **Known limitation.** Merges are stored on this device only. Your reading progress, bookmarks and highlights sync by chapter number, so a second device that doesn't have the merge can open a different chapter than this one when chapters from a lower source were inserted before the first source's chapters.
+
 ### Update checking
 
 Quietly checks for new chapters in the background. Off by default. Turn it on in Settings → Updates, where you can pick the interval (6 h, 12 h, 24 h, 48 h or weekly) and limit checks to **Only on Wi-Fi** and/or **Only while charging** (both off by default; **Check Now** ignores them). **Skip titles not started** and **Skip titles with unread chapters** leave out titles you have not opened or are behind on. A title whose check fails is recorded with the reason, and **Failed updates (N)** at the top of Settings → Updates lists those titles grouped by error: open the title, **Retry** one, a group or all, open the source in the WebView, move it to another source, dismiss one, or **Clear** the list. A title leaves the list when a later check succeeds. The Updates screen groups entries under Today, Yesterday and dates, merging a title's entries from the same day. Updates show up as badges in the library and as a banner on the novel detail screen. **Skip completed series** (on by default) leaves out titles their source marks Completed.
 
 **Smart update** (Settings → Updates, off by default) checks a title less often when it releases slowly, based on how often it has gained chapters recently, so quiet series cost fewer requests.
+
+**Update notifications:** a single updated title shows its cover (when already cached) with "N new chapters" and opens that title; several titles show a list with each title and its count (up to 5, then "+N more") and open the Updates tab. Titles in hidden categories are only counted, never named.
 
 **Auto-download new chapters** (Settings → Updates): when a check finds new chapters, they are downloaded through the normal download queue, oldest first. Choose which categories are included or excluded, how many new chapters to take per title, and a limit on unread chapters so a series you have stopped reading does not fill your storage. Imported books are not affected.
 
@@ -616,9 +633,11 @@ Read from your own Komga or Kavita server. In **Settings → Extensions**, the s
 
 ### Import
 
-Use the system file picker (Library → top bar → "Import a book"). Four formats are supported: `.epub`, `.fb2` (also zipped, `.fb2.zip`), `.txt`, and `.md`.
+Use the system file picker (Library → top bar → "Import a book"). Five kinds are supported: `.epub`, `.fb2` (also zipped, `.fb2.zip`), Kindle books (`.mobi`, `.azw3`, `.azw`, `.prc`), `.txt`, and `.md`.
 
 **FB2.** FictionBook files give the title, author, description and cover; each section becomes a chapter, and footnotes are gathered into a final Notes chapter. Only the cover image is kept from the file. Library folder scans pick up FB2 files too.
+
+**MOBI and AZW3.** DRM-free Kindle books import like EPUBs: cover, description, chapters from the book's own contents list, italics, pictures and footnotes. Files with DRM, KFX and Topaz files, and picture-only Kindle comics are refused with a message saying why. Library folder scans pick up `.mobi`, `.azw3`, `.azw` and `.prc` files; `.kfx` is skipped.
 
 **From Anna's Archive.** Library → + → "Search Anna's Archive", or the "Anna's Archive" chip on the Search tab (it carries over what you typed). Results are EPUBs, and can be narrowed by language and type (fiction, non-fiction, comics) or sorted by newest, oldest, largest or smallest. Tapping a result shows its details and any other editions of the same book in the results; "Add to library" downloads it in the background, so you can keep searching or leave the screen. Each result shows its download's progress, a notification follows it, and the finished notification (or the result) opens the book. The first search may show the site's "I'm not a robot" check, which you complete once; it isn't asked again until its cookies expire. Members can enter their secret key (⚙ on that screen) to skip the check and use fast downloads. Without a key, files come from LibGen by the same MD5. Every download is checked against that MD5 before import. The site changes domains often: if search stops working, set a working mirror there too. The mirror must be https; a saved http mirror falls back to the default.
 

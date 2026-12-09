@@ -29,6 +29,13 @@ enum class DocumentFormat {
     FB2,
 
     /**
+     * Kindle books: .mobi, .azw3, .azw and .prc. .kfx maps here too, only so the
+     * user is told KFX is unsupported; the parser decides MOBI6, KF8 or refusal
+     * from the file's bytes, not its extension.
+     */
+    MOBI,
+
+    /**
      * Recognised but deliberately not supported.
      *
      * PDF text extraction needs a third-party library — the platform's
@@ -62,6 +69,9 @@ enum class DocumentFormat {
             "application/x-7z-compressed",
             "application/x-cb7",
             "application/x-fictionbook+xml",
+            "application/x-mobipocket-ebook",
+            "application/vnd.amazon.ebook",
+            "application/vnd.amazon.mobi8-ebook",
             // Providers that cannot classify a file fall back to this. Without
             // it, .epub files on Google Drive are greyed out and unpickable.
             "application/octet-stream"
@@ -85,6 +95,7 @@ enum class DocumentFormat {
             else when (fileName.lowercase().substringAfterLast('.', "")) {
                 "epub" -> EPUB
                 "fb2" -> FB2
+                "mobi", "azw3", "azw", "prc", "kfx" -> MOBI
                 in MARKDOWN_EXTENSIONS -> MARKDOWN
                 in TEXT_EXTENSIONS -> TEXT
                 "pdf" -> PDF
@@ -102,6 +113,8 @@ enum class DocumentFormat {
                 "application/epub+zip", "application/x-epub" -> EPUB
                 "text/markdown", "text/x-markdown" -> MARKDOWN
                 "application/x-fictionbook+xml", "application/x-fictionbook", "text/fb2+xml" -> FB2
+                "application/x-mobipocket-ebook", "application/vnd.amazon.ebook",
+                "application/vnd.amazon.mobi8-ebook", "application/x-mobi8-ebook" -> MOBI
                 "application/pdf" -> PDF
                 "application/vnd.comicbook+zip", "application/x-cbz", "application/zip",
                 "application/x-zip-compressed" -> CBZ

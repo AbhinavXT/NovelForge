@@ -24,6 +24,10 @@ object LibraryFolderScan {
     private const val MAX_REMEMBERED_FAILURES = 2000
     private val mutex = Mutex()
 
+    /** Kindle files a folder scan imports. .kfx is left out: it would only fail on every scan. */
+    fun isScannableMobi(name: String, format: DocumentFormat): Boolean =
+        format == DocumentFormat.MOBI && !name.endsWith(".kfx", ignoreCase = true)
+
     /** Totals of one scan. */
     data class Summary(
         val imported: Int,

@@ -80,6 +80,9 @@ internal fun NovelHeader(
     hasProgress: Boolean = false,
     currentChapterNumber: Int = 0,
     currentPageIndex: Int = 0,
+    /** Merged book: "Royal Road + NovelBin", opening the Sources sheet. */
+    mergedSourcesLabel: String? = null,
+    onOpenSources: () -> Unit = {},
     onDownloadAll: () -> Unit,
     onDownloadNext: (count: Int?) -> Unit
 ) {
@@ -211,10 +214,11 @@ internal fun NovelHeader(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Status badges
-                    Row(
+                    // Status badges (wrap to a second line instead of squeezing each other)
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (isLocalNovel) {
                             Surface(
@@ -226,6 +230,23 @@ internal fun NovelHeader(
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+
+                        if (mergedSourcesLabel != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(6.dp),
+                                onClick = onOpenSources
+                            ) {
+                                Text(
+                                    text = mergedSourcesLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -281,6 +302,8 @@ internal fun NovelHeader(
                         ) {
                             Text(
                                 text = "${novel.chapters.size} ch",
+                                maxLines = 1,
+                                softWrap = false,
                                 style = MaterialTheme.typography.labelSmall,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -56,11 +56,15 @@ fun MigrateSourceDialog(
     repository: NovelRepository,
     onDismiss: () -> Unit,
     /** Duplicate flow: the title to move onto, already loaded; skips the search. */
-    initialTarget: Novel? = null
+    initialTarget: Novel? = null,
+    /** Merge the picked book in as another source of [novel] instead of moving onto it. */
+    mergeMode: Boolean = false
 ) {
+    // A fresh model each time the dialog opens, so a finished merge doesn't show its result again.
+    val nonce = rememberSaveable { System.nanoTime() }
     val vm: MigrationViewModel = viewModel(
-        key = "migrate-${novel.id}-${initialTarget?.id.orEmpty()}",
-        factory = MigrationViewModel.Factory(repository, novel.id, novel.title, initialTarget, initialTarget?.source.orEmpty())
+        key = "${if (mergeMode) "merge" else "migrate"}-${novel.id}-${initialTarget?.id.orEmpty()}-$nonce",
+        factory = MigrationViewModel.Factory(repository, novel.id, novel.title, initialTarget, initialTarget?.source.orEmpty(), mergeMode)
     )
     val state by vm.state.collectAsState()
     var query by rememberSaveable { mutableStateOf(novel.title) }
@@ -73,7 +77,7 @@ fun MigrateSourceDialog(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("Move to another source") },
+                    title = { Text(if (mergeMode) "Merge with another source" else "Move to another source") },
                     navigationIcon = {
                         IconButton(onClick = onDismiss, enabled = !busy) {
                             Icon(Icons.Default.Close, contentDescription = "Close")
@@ -95,10 +99,36 @@ fun MigrateSourceDialog(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(8.dp))
-                        if (s is MigrationState.Results) ResultsList(s, vm::pick) else Centered { CircularProgressIndicator() }
+                        if (s is MigrationState.Results) ResultsList(s, vm::pick, mergeMode) else Centered { CircularProgressIndicator() }
                     }
                     MigrationState.LoadingTarget, MigrationState.Migrating -> Centered { CircularProgressIndicator() }
                     is MigrationState.Preview -> PreviewPanel(novel, s, onBack = { vm.search(query) }, onMove = { vm.migrate(s.target) })
+                    is MigrationState.MergePreview -> MergePreviewPanel(
+                        novel, s, onBack = { vm.search(query) }, onMerge = { vm.merge(s.target, s.sourceName) }
+                    )
+                    is MigrationState.ConfirmDiscard -> Centered {
+                        Text(
+                            "${s.discarded} downloaded chapter${if (s.discarded == 1) "" else "s"} of \"${s.target.title}\" will be " +
+                                "discarded, because this book already has those chapters downloaded. Merge anyway?",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row {
+                            TextButton(onClick = { vm.search(query) }) { Text("Cancel") }
+                            Button(onClick = { vm.merge(s.target, s.sourceName, confirmDiscard = true) }) { Text("Merge anyway") }
+                        }
+                    }
+                    is MigrationState.Merged -> Centered {
+                        Text(
+                            "Merged with ${s.sourceName}. This book now has ${s.outcome.totalChapters} chapters." +
+                                if (s.outcome.absorbedLibraryBook) {
+                                    " Its progress, bookmarks, highlights and ${s.outcome.downloadsKept} downloaded chapters joined this book."
+                                } else "",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = onDismiss) { Text("Done") }
+                    }
                     is MigrationState.Done -> Centered {
                         Text(
                             buildString {
@@ -128,10 +158,11 @@ fun MigrateSourceDialog(
 @Composable
 private fun ResultsList(
     results: MigrationState.Results,
-    onPick: (com.abhinavxt.novelforge.data.model.NovelPreview, String) -> Unit
+    onPick: (com.abhinavxt.novelforge.data.model.NovelPreview, String) -> Unit,
+    mergeMode: Boolean = false
 ) {
     if (results.groups.isEmpty()) {
-        Centered { Text("No other source has a match. Try a shorter title.") }
+        Centered { Text(if (mergeMode) "No source has a match. Try a shorter title." else "No other source has a match. Try a shorter title.") }
         return
     }
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -154,6 +185,9 @@ private fun ResultsList(
                     Text(preview.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (preview.author.isNotBlank()) {
                         Text(preview.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (preview.id in results.inLibraryIds) {
+                        Text("In your library", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -190,6 +224,47 @@ private fun PreviewPanel(novel: Novel, p: MigrationState.Preview, onBack: () -> 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onBack) { Text("Back") }
             Button(onClick = onMove) { Text("Move") }
+        }
+    }
+}
+
+@Composable
+private fun MergePreviewPanel(novel: Novel, p: MigrationState.MergePreview, onBack: () -> Unit, onMerge: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(p.target.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("${novel.source} + ${p.sourceName}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (p.refusal != null) {
+            Text(p.refusal, color = MaterialTheme.colorScheme.error)
+        } else {
+            Text(
+                "${novel.source} ${p.entryChapters} ch + ${p.sourceName} ${p.targetChapters} ch \u2192 ${p.totalAfter} chapters " +
+                    "(${p.sharedChapters} shared, ${p.sourceName} adds ${p.addedChapters})."
+            )
+            if (p.unnumbered > 0) {
+                Text(
+                    "${p.unnumbered} chapter${if (p.unnumbered == 1) "" else "s"} of ${p.sourceName} without a number won't be shown.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Text(
+                "Details, cover and your place stay with this book. Each chapter is read from the first source that has it; " +
+                    "you can pick another source per chapter later.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (p.inLibrary) {
+                Text(
+                    "This book is also in your library. Its progress, bookmarks, highlights and downloads join this book, " +
+                        "and it is removed from your library here and on synced devices. Counts above come from the chapter lists " +
+                        "and may differ slightly for its downloaded or unnumbered chapters.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onBack) { Text(if (p.refusal != null) "Back" else "Cancel") }
+            if (p.refusal == null) Button(onClick = onMerge) { Text("Merge") }
         }
     }
 }

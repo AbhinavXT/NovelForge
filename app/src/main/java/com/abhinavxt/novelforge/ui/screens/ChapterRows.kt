@@ -2,6 +2,7 @@ package com.abhinavxt.novelforge.ui.screens
 
 import com.abhinavxt.novelforge.data.ChapterFilters
 import com.abhinavxt.novelforge.data.GroupPrefs
+import com.abhinavxt.novelforge.data.displayNumber
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.data.visibleChapters
 import com.abhinavxt.novelforge.ui.viewmodel.orderChapters
@@ -33,9 +34,10 @@ internal fun buildChapterRows(
         val chapterNumber = q.toIntOrNull()
         result = result.filter { chapter ->
             if (chapterNumber != null) {
-                chapter.number == chapterNumber || chapter.number.toString().contains(q)
+                chapter.number == chapterNumber || chapter.number.toString().contains(q) || chapter.displayNumber().contains(q)
             } else {
-                chapter.title.contains(q, ignoreCase = true) || chapter.number.toString().contains(q)
+                chapter.title.contains(q, ignoreCase = true) || chapter.number.toString().contains(q) ||
+                    chapter.displayNumber().contains(q)
             }
         }
     }

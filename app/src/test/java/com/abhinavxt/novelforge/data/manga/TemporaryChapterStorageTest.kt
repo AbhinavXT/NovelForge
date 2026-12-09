@@ -301,7 +301,7 @@ class TemporaryChapterStorageTest {
         android.database.sqlite.SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use {
             // The bundled SQLite predates DROP COLUMN; readerCacheAt is the last column, so edit the stored DDL instead.
             val ddl = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='chapters'", null).use { c -> c.moveToFirst(); c.getString(0) }
-            val stripped = ddl.replace(Regex(",\\s*`(readerCacheAt|fetchedAt)` INTEGER"), "")
+            val stripped = ddl.replace(Regex(",\\s*`(readerCacheAt|fetchedAt|uploadDate)` INTEGER"), "").replace(Regex(",\\s*`chapterNumber` REAL"), "").replace(Regex(",\\s*`originNovelId` TEXT"), "")
             assertTrue(stripped != ddl)
             it.execSQL("PRAGMA writable_schema=ON")
             it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='chapters'", arrayOf(stripped))
@@ -315,7 +315,7 @@ class TemporaryChapterStorageTest {
         }
         // Room runs MIGRATION_32_33 and then validates the whole schema against the entities.
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_32_33, AppDatabase.MIGRATION_33_34, AppDatabase.MIGRATION_34_35).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_32_33, AppDatabase.MIGRATION_33_34, AppDatabase.MIGRATION_34_35, AppDatabase.MIGRATION_35_36, AppDatabase.MIGRATION_36_37).allowMainThreadQueries().build()
         try {
             val c = migrated.chapterDao().getChapterById("a")!!
             assertTrue(c.isDownloaded)
