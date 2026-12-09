@@ -1442,4 +1442,136 @@ interface MergeDao {
 
     @Query("DELETE FROM merge_members WHERE entryId = :entryId")
     suspend fun deleteMembersOfEntry(entryId: String)
+
+    @Query("UPDATE merge_members SET title = :title, author = :author, coverUrl = :coverUrl, status = :status, lastFetchedAt = :at, lastError = NULL WHERE memberId = :memberId")
+    suspend fun markFetched(memberId: String, title: String, author: String, coverUrl: String?, status: String, at: Long)
+
+    @Query("UPDATE merge_members SET lastError = :error WHERE memberId = :memberId")
+    suspend fun setError(memberId: String, error: String?)
+
+    @Query("UPDATE novels SET totalChapters = :total, previousTotalChapters = :previous WHERE id = :novelId")
+    suspend fun setCounts(novelId: String, total: Int, previous: Int)
+
+    @Query("UPDATE merge_chapters SET pinned = 0 WHERE memberId IN (SELECT memberId FROM merge_members WHERE entryId = :entryId)")
+    suspend fun clearPinsOfEntry(entryId: String)
+
+    // ── Rows of a merged entry ─────────────────────────────────────────────
+
+    @Query("SELECT id, number, title, url, isDownloaded, chapterNumber, originNovelId FROM chapters WHERE novelId = :entryId ORDER BY number, id")
+    suspend fun getEntryRows(entryId: String): List<EntryChapterRow>
+
+    /** Of [ids], those that hold text or that something of the user's points at; these are never deleted. */
+    @Query("""
+        SELECT id FROM chapters WHERE id IN (:ids) AND (
+            isDownloaded = 1 OR content IS NOT NULL
+            OR EXISTS (SELECT 1 FROM bookmarks b WHERE b.chapterId = chapters.id)
+            OR EXISTS (SELECT 1 FROM highlights h WHERE h.chapterId = chapters.id)
+            OR EXISTS (SELECT 1 FROM reading_stats s WHERE s.chapterId = chapters.id)
+            OR EXISTS (SELECT 1 FROM reading_progress p WHERE p.currentChapterId = chapters.id)
+        )
+    """)
+    suspend fun protectedAmong(ids: List<String>): List<String>
+
+    @Query("DELETE FROM chapters WHERE id = :id")
+    suspend fun deleteChapterRow(id: String)
+
+    @Query("DELETE FROM download_queue WHERE chapterId = :id")
+    suspend fun deleteQueueRow(id: String)
+
+    @Query("UPDATE chapters SET number = :number WHERE id = :id AND number <> :number")
+    suspend fun setNumber(id: String, number: Int)
+
+    /** Re-ids a row without text: its url, title, declared number and serving member change with it. */
+    @Query("UPDATE chapters SET id = :newId, url = :url, title = :title, chapterNumber = :chapterNumber, originNovelId = :origin WHERE id = :old")
+    suspend fun renameChapter(old: String, newId: String, url: String, title: String, chapterNumber: Double?, origin: String?)
+
+    @Query("UPDATE chapters SET isDownloaded = 0, content = NULL, downloadedAt = NULL WHERE id = :id")
+    suspend fun clearChapterText(id: String)
+
+    @Query("UPDATE chapters SET originNovelId = NULL WHERE novelId = :entryId")
+    suspend fun clearOrigins(entryId: String)
+
+    // Every table that stores a chapter id; the one place that list lives (design 4.4).
+    @Query("UPDATE bookmarks SET chapterId = :newId, chapterUrl = :url, chapterTitle = :title WHERE chapterId = :old")
+    suspend fun repointBookmarks(old: String, newId: String, url: String, title: String)
+
+    @Query("UPDATE highlights SET chapterId = :newId, chapterTitle = :title WHERE chapterId = :old")
+    suspend fun repointHighlights(old: String, newId: String, title: String)
+
+    @Query("UPDATE reading_progress SET currentChapterId = :newId WHERE currentChapterId = :old")
+    suspend fun repointProgress(old: String, newId: String)
+
+    @Query("UPDATE reading_stats SET chapterId = :newId WHERE chapterId = :old")
+    suspend fun repointStats(old: String, newId: String)
+
+    @Query("UPDATE OR REPLACE download_queue SET chapterId = :newId, chapterUrl = :url, chapterTitle = :title WHERE chapterId = :old")
+    suspend fun repointQueue(old: String, newId: String, url: String, title: String)
+
+    @Query("UPDATE OR IGNORE chapter_formatting SET chapterId = :newId WHERE chapterId = :old")
+    suspend fun repointFormatting(old: String, newId: String)
+
+    @Query("UPDATE OR IGNORE chapter_originals SET chapterId = :newId WHERE chapterId = :old")
+    suspend fun repointOriginals(old: String, newId: String)
+
+    @Query("UPDATE OR IGNORE manga_pages SET chapterId = :newId WHERE chapterId = :old")
+    suspend fun repointPages(old: String, newId: String)
+
+    @Query("DELETE FROM chapter_originals WHERE chapterId = :id")
+    suspend fun deleteOriginal(id: String)
+
+    // After chapters were renumbered: the numbers stored beside a chapter id follow the chapter row.
+    @Query("""
+        UPDATE bookmarks SET chapterNumber = (SELECT c.number FROM chapters c WHERE c.id = bookmarks.chapterId)
+        WHERE novelId = :novelId AND EXISTS (SELECT 1 FROM chapters c WHERE c.id = bookmarks.chapterId AND c.number <> bookmarks.chapterNumber)
+    """)
+    suspend fun syncBookmarkNumbers(novelId: String)
+
+    @Query("""
+        UPDATE highlights SET chapterNumber = (SELECT c.number FROM chapters c WHERE c.id = highlights.chapterId)
+        WHERE novelId = :novelId AND EXISTS (SELECT 1 FROM chapters c WHERE c.id = highlights.chapterId AND c.number <> highlights.chapterNumber)
+    """)
+    suspend fun syncHighlightNumbers(novelId: String)
+
+    @Query("""
+        UPDATE download_queue SET chapterNumber = (SELECT c.number FROM chapters c WHERE c.id = download_queue.chapterId)
+        WHERE novelId = :novelId AND EXISTS (SELECT 1 FROM chapters c WHERE c.id = download_queue.chapterId AND c.number <> download_queue.chapterNumber)
+    """)
+    suspend fun syncQueueNumbers(novelId: String)
+
+    // ── Moving rows between a merged entry and one of its members (absorb, split off) ──
+
+    @Query("UPDATE chapters SET novelId = :to, originNovelId = :origin, number = :number WHERE id = :id")
+    suspend fun moveChapterRow(id: String, to: String, origin: String?, number: Int)
+
+    @Query("UPDATE bookmarks SET novelId = :to WHERE chapterId IN (:ids)")
+    suspend fun moveBookmarksOfChapters(ids: List<String>, to: String)
+
+    @Query("UPDATE highlights SET novelId = :to WHERE chapterId IN (:ids)")
+    suspend fun moveHighlightsOfChapters(ids: List<String>, to: String)
+
+    @Query("UPDATE reading_stats SET novelId = :to WHERE chapterId IN (:ids)")
+    suspend fun moveStatsOfChapters(ids: List<String>, to: String)
+
+    @Query("UPDATE download_queue SET novelId = :to WHERE chapterId IN (:ids)")
+    suspend fun moveQueueOfChapters(ids: List<String>, to: String)
+
+    @Query("UPDATE chapter_formatting SET novelId = :to WHERE chapterId IN (:ids)")
+    suspend fun moveFormattingOfChapters(ids: List<String>, to: String)
+
+    @Query("UPDATE chapter_originals SET novelId = :to WHERE chapterId IN (:ids)")
+    suspend fun moveOriginalsOfChapters(ids: List<String>, to: String)
+
+    @Query("UPDATE manga_pages SET novelId = :to WHERE chapterId IN (:ids)")
+    suspend fun movePagesOfChapters(ids: List<String>, to: String)
 }
+
+/** One chapter row of a merged entry, without its text. */
+data class EntryChapterRow(
+    val id: String,
+    val number: Int,
+    val title: String,
+    val url: String,
+    val isDownloaded: Boolean,
+    val chapterNumber: Double?,
+    val originNovelId: String?
+)

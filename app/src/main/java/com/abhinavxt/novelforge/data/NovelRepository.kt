@@ -223,6 +223,9 @@ class NovelRepository(
             database.mangaPageDao().deleteForNovel(novelId) // no FK on manga_pages
             database.downloadQueueDao().deleteForNovel(novelId) // a queued chapter must not refetch a removed book
             database.updateErrorDao().delete(novelId)
+            // Merged entry (v37): its members and their listings live and die with it. No-op for ordinary books.
+            database.mergeDao().deleteChaptersOfEntry(novelId)
+            database.mergeDao().deleteMembersOfEntry(novelId)
         }
     }
 
