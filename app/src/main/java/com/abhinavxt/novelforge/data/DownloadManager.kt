@@ -110,7 +110,7 @@ class DownloadQueue(
         // replacing one would throw away the text it already holds.
         val now = System.currentTimeMillis()
         chapterDao.insertChaptersIfAbsent(
-            fresh.map { ChapterEntity(id = it.id, novelId = novelId, number = it.number, title = it.title, url = it.url, fetchedAt = now) }
+            fresh.map { ChapterEntity(id = it.id, novelId = novelId, number = it.number, title = it.title, url = it.url, fetchedAt = now, chapterNumber = it.chapterNumber, uploadDate = it.uploadDate) }
         )
         return queueDao.insertAll(
             fresh.map {
