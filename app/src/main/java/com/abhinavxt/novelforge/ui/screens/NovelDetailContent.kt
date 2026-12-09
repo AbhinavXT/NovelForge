@@ -162,6 +162,7 @@ internal fun NovelDetailContent(
     LaunchedEffect(novel.chapters) { viewModel?.pruneSelection(novel.chapters.map { it.id }.toSet()) }
     var showDownloadRangeDialog by remember { mutableStateOf(false) }
     var showExportRangeDialog by remember { mutableStateOf(false) }
+    val hasUploadDates = remember(novel.chapters) { novel.chapters.any { it.uploadDate != null } }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -652,6 +653,20 @@ internal fun NovelDetailContent(
                                 label = { Text("By number", style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.height(28.dp)
                             )
+                            if (hasUploadDates || chapterSortMode == com.abhinavxt.novelforge.data.ChapterSortMode.DATE) {
+                                FilterChip(
+                                    selected = chapterSortMode == com.abhinavxt.novelforge.data.ChapterSortMode.DATE,
+                                    onClick = {
+                                        onChapterSortModeChange(
+                                            if (chapterSortMode == com.abhinavxt.novelforge.data.ChapterSortMode.DATE)
+                                                com.abhinavxt.novelforge.data.ChapterSortMode.SOURCE
+                                            else com.abhinavxt.novelforge.data.ChapterSortMode.DATE
+                                        )
+                                    },
+                                    label = { Text("By date", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.height(28.dp)
+                                )
+                            }
                             IconButton(onClick = onToggleChapterOrder, modifier = Modifier.size(28.dp)) {
                                 Icon(
                                     imageVector = if (chaptersDescending) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,

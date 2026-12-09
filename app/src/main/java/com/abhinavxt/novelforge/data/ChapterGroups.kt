@@ -40,7 +40,7 @@ fun chapterGroups(chapters: List<Chapter>): List<Pair<String, Int>> =
 /**
  * [chapters] without hidden groups and, with [GroupPrefs.dedupe], one per chapter number: the first whose group
  * is in [GroupPrefs.preferred] (earliest preferred group wins), else the first in source order. Chapters with no
- * group are never hidden; chapters with no parsable number are never deduplicated. Order is preserved.
+ * group are never hidden; chapters with no parsable number (title or declared) are never deduplicated. Order is preserved.
  */
 fun visibleChapters(chapters: List<Chapter>, prefs: GroupPrefs): List<Chapter> {
     if (prefs.isDefault) return chapters
@@ -48,15 +48,18 @@ fun visibleChapters(chapters: List<Chapter>, prefs: GroupPrefs): List<Chapter> {
     if (!prefs.dedupe) return shown
     val chosen = HashMap<String, Chapter>()
     for (chapter in shown) {
-        val key = chapterNumberKey(chapter.title) ?: continue
+        val key = dedupeKey(chapter) ?: continue
         val current = chosen[key]
         if (current == null || rank(chapter, prefs) < rank(current, prefs)) chosen[key] = chapter
     }
     return shown.filter { c ->
-        val key = chapterNumberKey(c.title)
+        val key = dedupeKey(c)
         key == null || chosen[key] === c
     }
 }
+
+private fun dedupeKey(chapter: Chapter): String? =
+    chapterNumberKey(chapter.title) ?: formatChapterNumber(chapter.chapterNumber)
 
 private fun rank(chapter: Chapter, prefs: GroupPrefs): Int {
     val index = chapterGroup(chapter.title)?.let { prefs.preferred.indexOf(it) } ?: -1

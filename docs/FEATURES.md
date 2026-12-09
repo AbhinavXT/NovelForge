@@ -564,7 +564,9 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 
 **Filters.** Unread, Downloaded and Bookmarked narrow the list. They are remembered per series.
 
-**Sorting.** The sort option in the chapter list switches between source order (the default) and chapter number, with a newest-first or oldest-first toggle. It is remembered per book and changes only how the list is shown: reading order, Next chapter, downloads and your position are not affected.
+**Sorting.** The sort options in the chapter list switch between source order (the default), chapter number and, when the source gives upload dates, upload date (chapters without a date first), with a newest-first or oldest-first toggle. It is remembered per book and changes only how the list is shown: reading order, Next chapter, downloads and your position are not affected.
+
+**Decimal chapter numbers and upload dates.** When a source declares them, a chapter row's badge shows the real number (a chapter 1.5 shows "1.5"; whole numbers show no ".0") and a small line under the title shows the upload date in your phone's short date format. The chapter search finds decimals ("12.5"). Books whose source gives neither look as before. Decimals appear only in the chapter list for now; Continue, the Updates feed and the reader header still use the plain chapter count.
 
 **Mark read and unread.** Long-press a chapter for **Mark read up to here** or **Mark unread from here**. This moves only your reading position, not downloads. Marking the last chapter read sets the book to Completed. A series you only marked, and never opened, does not appear in History or Continue reading.
 

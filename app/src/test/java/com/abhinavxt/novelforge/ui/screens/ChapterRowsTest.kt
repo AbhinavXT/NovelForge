@@ -84,3 +84,25 @@ class ChapterRowsTest {
         assertEquals(0, buildChapterRows(real, false, ChapterFilters(bookmarked = true), "", none).size)
     }
 }
+
+class ChapterRowsDecimalSearchTest {
+    private val list = listOf(
+        Chapter("a", 12, "Twelve", "u1", chapterNumber = 12.0),
+        Chapter("b", 13, "Interlude", "u2", chapterNumber = 12.5),
+        Chapter("c", 14, "Thirteen", "u3", chapterNumber = 13.0)
+    )
+
+    @Test
+    fun searchMatchesDecimalNumber() {
+        val rows = buildChapterRows(list, false, ChapterFilters(), "12.5", emptySet())
+        assertEquals(listOf("b"), rows.map { it.chapter.id })
+    }
+}
+
+class FormatChapterDateTest {
+    @Test
+    fun nullIsNullAndDateIsFormatted() {
+        assertEquals(null, formatChapterDate(null))
+        assertEquals("12/9/26", formatChapterDate(1_796_774_400_000L, java.util.Locale.US))
+    }
+}

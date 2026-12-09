@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui.screens
 
+import com.abhinavxt.novelforge.data.displayNumber
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -71,6 +72,14 @@ import java.util.Locale
 /** Which bookmark icon a chapter row shows: filled for a whole-chapter bookmark, outline for paragraph or page ones only. */
 internal enum class ChapterBookmarkMark { None, Page, Chapter }
 
+/** The upload date as the locale's short date, or null when unknown. Read in UTC: sources often give a date with no time. */
+internal fun formatChapterDate(millis: Long?, locale: java.util.Locale = java.util.Locale.getDefault()): String? {
+    if (millis == null) return null
+    val format = java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT, locale)
+    format.timeZone = java.util.TimeZone.getTimeZone("UTC")
+    return format.format(java.util.Date(millis))
+}
+
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 internal fun ChapterListItem(
@@ -130,7 +139,7 @@ internal fun ChapterListItem(
                 shape = MaterialTheme.shapes.small
             ) {
                 Text(
-                    text = "${chapter.number}",
+                    text = chapter.displayNumber(),
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
@@ -138,17 +147,27 @@ internal fun ChapterListItem(
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // Chapter title
-            Text(
-                text = chapter.title,
-                style = MaterialTheme.typography.bodyMedium,
-                // Read chapters recede, so the unread ones stand out.
-                color = if (isRead) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                    else androidx.compose.ui.graphics.Color.Unspecified,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            // Chapter title, with the upload date under it when the source gave one
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = chapter.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    // Read chapters recede, so the unread ones stand out.
+                    color = if (isRead) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                        else androidx.compose.ui.graphics.Color.Unspecified,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val uploaded = remember(chapter.uploadDate) { formatChapterDate(chapter.uploadDate) }
+                if (uploaded != null) {
+                    Text(
+                        text = uploaded,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
 
             if (bookmark != ChapterBookmarkMark.None) {
                 Icon(
