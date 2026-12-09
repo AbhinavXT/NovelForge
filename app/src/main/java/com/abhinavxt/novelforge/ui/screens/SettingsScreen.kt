@@ -125,7 +125,7 @@ fun SettingsScreen(
     onNavigateToForeignImport: () -> Unit = {},
     updateChecker: UpdateChecker,
     viewModel: SettingsViewModel = viewModel(
-        factory = LocalContext.current.applicationContext.let { ctx ->
+        factory = LocalContext.current.applicationContext.let { ctx -> remember(ctx) {
             SettingsViewModel.Factory(
                 backupManager, themePreferences,
                 RecPrefs(ctx),
