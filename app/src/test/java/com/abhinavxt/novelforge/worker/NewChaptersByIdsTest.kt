@@ -18,37 +18,74 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class NewChaptersByIdsTest {
+    private fun refs(vararg p: Pair<String, Int>) = p.map { com.abhinavxt.novelforge.data.database.StoredChapterKey(it.first, it.second, null) }
     private fun ch(id: String, n: Int, cn: Double? = null) = Chapter(id, n, id, "u/$id", chapterNumber = cn)
 
     @Test
     fun midListFractionalChapterIsNew() {
         val fresh = listOf(ch("a", 1), ch("b", 2), ch("b5", 3, 2.5), ch("c", 4))
-        val stored = setOf("a", "b", "c")
+        val stored = refs("a" to 1, "b" to 2, "c" to 3)
         assertEquals(listOf("b5"), newChaptersByIds(fresh, stored, existingMax = 3).map { it.id })
     }
 
     @Test
     fun appendedChaptersAreNew() {
         val fresh = listOf(ch("a", 1), ch("b", 2), ch("c", 3))
-        assertEquals(listOf("c"), newChaptersByIds(fresh, setOf("a", "b"), 2).map { it.id })
+        assertEquals(listOf("c"), newChaptersByIds(fresh, refs("a" to 1, "b" to 2), 2).map { it.id })
     }
 
     @Test
     fun fullRekeyFallsBackToNumberAboveMax() {
         val fresh = listOf(ch("x1", 1), ch("x2", 2), ch("x3", 3))
-        assertEquals(listOf("x3"), newChaptersByIds(fresh, setOf("a", "b"), 2).map { it.id })
+        assertEquals(listOf("x3"), newChaptersByIds(fresh, refs("a" to 1, "b" to 2), 2).map { it.id })
+    }
+
+    @Test
+    fun partialRekeyYieldsNothingNew() {
+        val stored = refs("a" to 1, "b" to 2, "c" to 3)
+        val fresh = listOf(ch("a", 1), ch("b2", 2), ch("c2", 3))
+        assertTrue(newChaptersByIds(fresh, stored, 3).isEmpty())
+    }
+
+    @Test
+    fun partialRekeyPlusAppendedChapterYieldsOnlyThatOne() {
+        val stored = refs("a" to 1, "b" to 2, "c" to 3)
+        val fresh = listOf(ch("a", 1), ch("b2", 2), ch("c2", 3), ch("d", 4))
+        assertEquals(listOf("d"), newChaptersByIds(fresh, stored, 3).map { it.id })
+    }
+
+    @Test
+    fun rekeyMatchesOnDeclaredNumberWhenPresent() {
+        val stored = listOf(
+            com.abhinavxt.novelforge.data.database.StoredChapterKey("a", 1, 1.0),
+            com.abhinavxt.novelforge.data.database.StoredChapterKey("b", 2, 2.0)
+        )
+        // "b" re-keyed and shifted to ordinal 3 by a new 1.5; the 1.5 is new, the re-keyed 2.0 is not.
+        val fresh = listOf(ch("a", 1, 1.0), ch("n", 2, 1.5), ch("b2", 3, 2.0))
+        assertEquals(listOf("n"), newChaptersByIds(fresh, stored, 2).map { it.id })
+    }
+
+    @Test
+    fun capFallsBackToNumberAboveMax() {
+        val stored = refs(*(1..30).map { "s$it" to it }.toTypedArray())
+        // 25 unknown mid-list ids with no vanished match: more than 20 and more than half of 30.
+        val fresh = stored.map { ch(it.id, it.number) } + (1..25).map { ch("m$it", 5) }
+        assertTrue(newChaptersByIds(fresh, stored, 30).isEmpty())
+        // Under the cap they are reported.
+        val few = stored.map { ch(it.id, it.number) } + (1..3).map { ch("m$it", 5) }
+        assertEquals(3, newChaptersByIds(few, stored, 30).size)
     }
 
     @Test
     fun emptyLibraryTreatsEverythingAsNew() {
         val fresh = listOf(ch("a", 1), ch("b", 2))
-        assertEquals(2, newChaptersByIds(fresh, emptySet(), 0).size)
+        assertEquals(2, newChaptersByIds(fresh, emptyList(), 0).size)
     }
 
     @Test
     fun noChangeReportsNothing() {
         val fresh = listOf(ch("a", 1), ch("b", 2))
-        assertTrue(newChaptersByIds(fresh, setOf("a", "b"), 2).isEmpty())
+        assertTrue(newChaptersByIds(fresh, refs("a" to 1, "b" to 2), 2).isEmpty())
     }
 
     @Test
@@ -66,12 +103,12 @@ class NewChaptersByIdsTest {
                 com.abhinavxt.novelforge.data.database.ReadingProgressEntity("n", "b", 2, lastReadAt = 1L)
             )
             val fresh = listOf(ch("a", 1), ch("a5", 2, 1.5), ch("b", 3))
-            val stored = dao.getChapterIds("n").toSet()
+            val stored = dao.getChapterRefs("n")
             val new = newChaptersByIds(fresh, stored, 2)
             storeFreshChapters(
                 dao, db.readingProgressDao(), "n",
                 new.map { ChapterEntity(it.id, "n", it.number, it.title, it.url, chapterNumber = it.chapterNumber) },
-                fresh.filter { it.id in stored }
+                fresh.filter { f -> stored.any { it.id == f.id } }
             )
             assertEquals("text b", dao.getChapterById("b")?.content)
             assertEquals(3, db.readingProgressDao().getProgress("n")?.currentChapterNumber)
@@ -93,7 +130,7 @@ class NewChaptersByIdsTest {
             ))
             // Source lists a mid-list chapter, so "b" is now ordinal 3.
             val fresh = listOf(ch("a", 1), ch("a5", 2, 1.5), ch("b", 3))
-            val new = newChaptersByIds(fresh, dao.getChapterIds("n").toSet(), dao.getMaxChapterNumber("n") ?: 0)
+            val new = newChaptersByIds(fresh, dao.getChapterRefs("n"), dao.getMaxChapterNumber("n") ?: 0)
             assertEquals(listOf("a5"), new.map { it.id })
             // Even handing the existing renumbered row to the insert must not wipe it.
             dao.insertChaptersIfAbsent(fresh.map { ChapterEntity(it.id, "n", it.number, it.title, it.url) })

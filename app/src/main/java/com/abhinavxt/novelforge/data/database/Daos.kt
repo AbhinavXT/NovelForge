@@ -405,6 +405,10 @@ interface ChapterDao {
     @Query("SELECT DISTINCT novelId, fetchedAt FROM chapters WHERE fetchedAt IS NOT NULL ORDER BY fetchedAt DESC")
     suspend fun allFetchTimes(): List<NovelFetchTime>
 
+    /** Id, ordinal and declared number of every stored chapter (update check: spot re-keyed chapters). */
+    @Query("SELECT id, number, chapterNumber FROM chapters WHERE novelId = :novelId")
+    suspend fun getChapterRefs(novelId: String): List<StoredChapterKey>
+
     /** Ids of every stored chapter of a book (update check: which fresh chapters are new). */
     @Query("SELECT id FROM chapters WHERE novelId = :novelId")
     suspend fun getChapterIds(novelId: String): List<String>
@@ -1263,6 +1267,8 @@ interface TranslationDao {
 }
 
 /** A stored chapter's id and text, to tell translated chapters from the rest. */
+data class StoredChapterKey(val id: String, val number: Int, val chapterNumber: Double?)
+
 data class StoredChapterRef(val id: String, val content: String)
 
 data class DownloadQueueCounts(

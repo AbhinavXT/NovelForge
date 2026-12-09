@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.room.withTransaction
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -38,14 +39,33 @@ import java.util.concurrent.TimeUnit
  */
 fun newChaptersByIds(
     fresh: List<com.abhinavxt.novelforge.data.model.Chapter>,
-    storedIds: Set<String>,
+    stored: List<com.abhinavxt.novelforge.data.database.StoredChapterKey>,
     existingMax: Int
 ): List<com.abhinavxt.novelforge.data.model.Chapter> {
+    val storedIds = stored.mapTo(HashSet()) { it.id }
     if (storedIds.isNotEmpty() && fresh.none { it.id in storedIds }) {
         return fresh.filter { it.number > existingMax }
     }
-    return fresh.filter { it.id !in storedIds }
+    // A stored chapter missing from the listing was probably re-keyed (its URL changed); an unknown
+    // fresh chapter at the same position is that chapter again, not a new one.
+    val freshIds = fresh.mapTo(HashSet()) { it.id }
+    val vanished = stored.filter { it.id !in freshIds }
+    val vanishedNumbers = vanished.mapTo(HashSet()) { it.number }
+    val vanishedDeclared = vanished.mapNotNullTo(HashSet()) { it.chapterNumber }
+    val result = fresh.filter { f ->
+        if (f.id in storedIds) return@filter false
+        val reKeyed = if (f.chapterNumber != null && vanishedDeclared.isNotEmpty()) f.chapterNumber in vanishedDeclared
+        else f.number in vanishedNumbers
+        !reKeyed
+    }
+    // Far too many "new" chapters at once means the listing changed shape, not that the author wrote a lot.
+    if (result.size > NEW_CHAPTER_CAP && result.size > stored.size / 2) {
+        return fresh.filter { it.number > existingMax }
+    }
+    return result
 }
+
+private const val NEW_CHAPTER_CAP = 20
 
 /**
  * Inserts [newEntities] without replacing existing rows, refreshes the listing fields (ordinal, title,
@@ -181,14 +201,15 @@ class UpdateCheckerWorker(
                         }
                         app.repository.clearUpdateError(novel.id)
                         val existingMax = chapterDao.getMaxChapterNumber(novel.id) ?: 0
-                        val storedIds = chapterDao.getChapterIds(novel.id).toSet()
+                        val stored = chapterDao.getChapterRefs(novel.id)
+                        val storedIds = stored.mapTo(HashSet()) { it.id }
 
                         // Keep the source status current so a title that just finished is skipped next run.
                         val statusChanged = freshNovel.status.isNotBlank() && freshNovel.status != novel.status
                         // Targeted UPDATEs: the row in hand is a snapshot from the start of the run.
                         if (statusChanged) novelDao.setSourceStatus(novel.id, freshNovel.status)
 
-                        val newChapters = newChaptersByIds(freshNovel.chapters, storedIds, existingMax)
+                        val newChapters = newChaptersByIds(freshNovel.chapters, stored, existingMax)
                         if (newChapters.isEmpty()) continue
 
                         val now = System.currentTimeMillis()
@@ -205,10 +226,12 @@ class UpdateCheckerWorker(
                                 uploadDate = ch.uploadDate
                             )
                         }
-                        storeFreshChapters(
-                            chapterDao, db.readingProgressDao(), novel.id, newEntities,
-                            freshNovel.chapters.filter { it.id in storedIds }
-                        )
+                        db.withTransaction {
+                            storeFreshChapters(
+                                chapterDao, db.readingProgressDao(), novel.id, newEntities,
+                                freshNovel.chapters.filter { it.id in storedIds }
+                            )
+                        }
 
                         novelDao.setChapterCount(novel.id, freshNovel.chapters.size, now)
 
@@ -219,7 +242,7 @@ class UpdateCheckerWorker(
                                 title = novel.title,
                                 cover = effectiveCover(novel.customCover, novel.coverUrl),
                                 newChapters = newChapters.size,
-                                latestChapterNumber = newChapters.maxOf { it.number },
+                                latestChapterNumber = maxOf(existingMax, freshNovel.chapters.maxOf { it.number }),
                                 now = now
                             )
                         )
