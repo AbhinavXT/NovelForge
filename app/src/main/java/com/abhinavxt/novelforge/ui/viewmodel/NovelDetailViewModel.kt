@@ -84,7 +84,7 @@ class NovelDetailViewModel(
 
     /** Tap star [stars]; tapping the current rating clears it. */
     fun rate(stars: Int) {
-        viewModelScope.launch { repository.setRating(novelId, if (stars == rating.value) 0 else stars) }
+        viewModelScope.launch { repository.toggleRating(novelId, stars) }
     }
 
     private var likeBusy = false

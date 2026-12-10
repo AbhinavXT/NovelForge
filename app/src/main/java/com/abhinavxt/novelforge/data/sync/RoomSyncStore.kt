@@ -131,7 +131,7 @@ class RoomSyncStore(
                 }
                 SyncKind.RATING -> {
                     val id = bookOf(r.key) ?: return null
-                    val stars = p.long("rating")?.toInt()?.takeIf { it in 1..5 } ?: return null
+                    val stars = p.int("rating")?.takeIf { it in 1..5 } ?: return null
                     novelDao.setRating(id, stars)
                     AppliedRow(id, digest("rating", stars.toString()))
                 }

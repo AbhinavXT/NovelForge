@@ -220,6 +220,10 @@ interface NovelDao {
     @Query("UPDATE novels SET rating = :rating WHERE id = :novelId")
     suspend fun setRating(novelId: String, rating: Int)
 
+    /** Tap [stars]: sets it, or clears it when it is already the rating, in one statement. */
+    @Query("UPDATE novels SET rating = CASE WHEN rating = :stars THEN 0 ELSE :stars END WHERE id = :novelId")
+    suspend fun toggleRating(novelId: String, stars: Int)
+
     /** Starting a book moves it from nothing or Plan to read onto Reading; any other choice the reader made stays. */
     @Query("UPDATE novels SET readingStatus = 'READING' WHERE id = :novelId AND (readingStatus IS NULL OR readingStatus = 'PLAN_TO_READ')")
     suspend fun markReading(novelId: String)

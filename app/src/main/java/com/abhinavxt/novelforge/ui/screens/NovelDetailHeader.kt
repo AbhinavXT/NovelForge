@@ -41,6 +41,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -398,12 +400,20 @@ internal fun NovelHeader(
             // Star rating feeds recommendations; only for books in the library
             if (isInLibrary) {
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                val ratedDesc = if (rating > 0) "Rated $rating of 5" else "Not rated"
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth().semantics { stateDescription = ratedDesc }
+                ) {
                     for (n in 1..5) {
                         IconToggleButton(checked = n == rating, onCheckedChange = { onRate(n) }) {
                             Icon(
                                 imageVector = if (n <= rating) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                                contentDescription = "Rate $n stars"
+                                contentDescription = when {
+                                    n == rating -> "Clear rating"
+                                    n == 1 -> "Rate 1 star"
+                                    else -> "Rate $n stars"
+                                }
                             )
                         }
                     }

@@ -555,6 +555,8 @@ class NovelRepository(
 
     fun observeRating(novelId: String): Flow<Int> = novelDao.observeRating(novelId).map { it ?: 0 }
 
+    suspend fun toggleRating(novelId: String, stars: Int) { if (stars in 1..5) novelDao.toggleRating(novelId, stars) }
+
     /** Stars 1..5; anything else clears the rating. */
     suspend fun setRating(novelId: String, rating: Int) = novelDao.setRating(novelId, if (rating in 1..5) rating else 0)
 
@@ -1375,6 +1377,8 @@ class NovelRepository(
     suspend fun getAllProgressForBackup(): List<ReadingProgressEntity> {
         return novelDao.getAllProgressOnce()
     }
+
+    suspend fun getNovelEntity(novelId: String) = novelDao.getNovelById(novelId)
 
     suspend fun insertNovelForRestore(novel: NovelEntity) {
         novelDao.insertNovel(novel)
