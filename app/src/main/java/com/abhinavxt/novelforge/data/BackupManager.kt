@@ -3,6 +3,7 @@ package com.abhinavxt.novelforge.data
 import android.content.Context
 import android.net.Uri
 import com.abhinavxt.novelforge.data.database.ChapterEntity
+import com.abhinavxt.novelforge.data.database.LikedBookEntity
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.database.ContentType
 import com.abhinavxt.novelforge.data.manga.isRemoteComic
@@ -52,7 +53,9 @@ data class BackupData(
     val mergeMembers: List<MergeMemberBackup>? = null,
     val mergeChapters: List<MergeChapterBackup>? = null,
     /** "Not interested" titles (BACKUP_VERSION stays 3); absent in older backups, ignored by older apps. */
-    val recDismissals: List<RecDismissalBackup>? = null
+    val recDismissals: List<RecDismissalBackup>? = null,
+    /** Books liked outside the library; null or absent restores nothing (never wipes). Not synced: local only. */
+    val likedBooks: List<LikedBookBackup>? = null
 ) {
     companion object {
         const val BACKUP_VERSION = 3
@@ -154,6 +157,11 @@ data class ChapterBackup(
     val uploadDate: Long? = null,
     /** Merged entries: the member whose source serves this chapter; null = the book's own source. */
     val originNovelId: String? = null
+)
+
+data class LikedBookBackup(
+    val novelId: String, val sourceId: String, val title: String, val author: String,
+    val coverUrl: String?, val contentType: String, val genres: String?, val likedAt: Long
 )
 
 data class RecDismissalBackup(val key: String, val novelId: String?, val title: String, val dismissedAt: Long)
@@ -469,7 +477,10 @@ class BackupManager(
                     MergeChapterBackup(it.memberId, it.chapterId, it.position, it.number, it.numberDecimal, it.title, it.url, it.pinned)
                 }.ifEmpty { null },
                 recDismissals = recDao?.getDismissals()?.map { RecDismissalBackup(it.key, it.novelId, it.title, it.dismissedAt) }
-                    ?.ifEmpty { null }
+                    ?.ifEmpty { null },
+                likedBooks = repository.getLikedBooksForBackup().map {
+                    LikedBookBackup(it.novelId, it.sourceId, it.title, it.author, it.coverUrl, it.contentType, it.genres, it.likedAt)
+                }.ifEmpty { null }
             ), selection)
 
             // Write to file
@@ -592,6 +603,10 @@ class BackupManager(
                 )
                 repository.insertNovelForRestore(novelEntity)
                 novelsRestored++
+            }
+
+            backup.likedBooks?.forEach {
+                repository.restoreLikedBook(LikedBookEntity(it.novelId, it.sourceId, it.title, it.author, it.coverUrl, it.contentType, it.genres, it.likedAt))
             }
 
             // Dismissals merge by key; REPLACE keeps one row per key, so restoring twice adds nothing.

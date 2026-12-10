@@ -40,7 +40,11 @@ data class RecCard(
     val caption: String,
     val dismissKey: String,
     /** createdAt of the cache row: one refresh batch. */
-    val batchAt: Long = 0
+    val batchAt: Long = 0,
+    val sourceId: String = "",
+    val author: String = "",
+    /** Genres joined by '\n'. */
+    val genres: String? = null
 )
 
 data class RecsUi(
@@ -49,7 +53,8 @@ data class RecsUi(
     val novels: List<RecCard> = emptyList(),
     /** Manga and comics are both stored as MANGA. */
     val manga: List<RecCard> = emptyList(),
-    val lastRun: String? = null
+    val lastRun: String? = null,
+    val collapsed: Boolean = false
 )
 
 fun recCaption(kind: String, label: String): String = when (kind) {
@@ -64,7 +69,8 @@ fun recCaption(kind: String, label: String): String = when (kind) {
 fun RecommendationEntity.toCard() = RecCard(
     id = id, contentType = contentType, title = title, coverUrl = coverUrl,
     caption = recCaption(reasonKind, reasonLabel),
-    dismissKey = Recommender.dismissalKey(contentType, title), batchAt = createdAt
+    dismissKey = Recommender.dismissalKey(contentType, title), batchAt = createdAt,
+    sourceId = sourceId, author = author, genres = genres
 )
 
 /** Home's Recommended section: reads the cache only; the work itself runs in the background worker. */
@@ -105,7 +111,7 @@ class HomeRecs(
             !prefs.firstRunDone -> if (signals) RecsState.FIND_FIRST else RecsState.COLD
             else -> RecsState.EMPTY
         }
-        if (state == RecsState.OFF) RecsUi() else RecsUi(state, isRunning, n, m, prefs.lastRun)
+        if (state == RecsState.OFF) RecsUi() else RecsUi(state, isRunning, n, m, prefs.lastRun, prefs.collapsed)
     }.stateIn(scope, SharingStarted.Eagerly, RecsUi())
 
     fun hide(id: String) { pending.value += id }
@@ -113,6 +119,8 @@ class HomeRecs(
     fun unhide(id: String) { pending.value -= id }
 
     fun reload() { tick.value++ }
+
+    fun setCollapsed(v: Boolean) { prefs.collapsed = v; reload() }
 
     fun refresh() { refreshNow(); reload() }
 

@@ -9,6 +9,7 @@ import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.filterHidden
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.model.Novel
+import com.abhinavxt.novelforge.data.database.LikedBookEntity
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.AudiobookEntity
 import com.abhinavxt.novelforge.data.recs.RecPrefs
@@ -121,26 +122,24 @@ class HomeViewModel(
     private val _recMessages = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.BUFFERED)
     val recMessages: Flow<String> = _recMessages.receiveAsFlow()
 
-    private val likingRecs = mutableSetOf<String>()
-
-    /** Adds the card's book to the library, liked; counts as opened so the hold-back does not apply. */
-    fun likeAndAddRec(card: RecCard) {
-        if (!likingRecs.add(card.id)) return
+    /** Saves the card's book as liked without adding it to the library; counts as opened so the hold-back does not apply. */
+    fun likeRec(card: RecCard) {
         recs?.hide(card.id)
         viewModelScope.launch {
-            val ok = try {
-                repository.addAndLikeById(card.id)
+            try {
+                repository.likeOutside(LikedBookEntity(card.id, card.sourceId, card.title, card.author, card.coverUrl,
+                    card.contentType, card.genres, System.currentTimeMillis()))
+                recs?.opened(card)
+                _recMessages.trySend("Liked")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                false
-            } finally {
-                likingRecs.remove(card.id)
+                recs?.unhide(card.id)
+                _recMessages.trySend("Could not like ${card.title}")
             }
-            if (ok) recs?.opened(card) else recs?.unhide(card.id)
-            _recMessages.trySend(if (ok) "Added ${card.title} to library" else "Could not add ${card.title}")
         }
     }
+    fun setRecsCollapsed(v: Boolean) = recs?.setCollapsed(v)
     fun undoDismissRec(card: RecCard) = recs?.undo(card)
 
     private val _totalChaptersRead = MutableStateFlow(0)

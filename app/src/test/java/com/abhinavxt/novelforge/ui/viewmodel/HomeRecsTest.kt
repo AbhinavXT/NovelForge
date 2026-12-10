@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -60,6 +61,16 @@ class HomeRecsTest {
         ctx.getSharedPreferences(RecPrefs.PREFS, 0).edit().clear().commit()
         prefs = RecPrefs(ctx)
         recs = HomeRecs(CoroutineScope(Dispatchers.Unconfined), store, prefs, running, signals, { refreshes++ })
+    }
+
+    @Test fun `collapsed defaults to false, persists and shows in the ui`() {
+        assertFalse(prefs.collapsed)
+        assertFalse(recs.ui.value.collapsed)
+        recs.setCollapsed(true)
+        assertTrue(RecPrefs(ApplicationProvider.getApplicationContext<Application>()).collapsed)
+        assertTrue(prefs.collapsed)
+        recs.setCollapsed(false)
+        assertFalse(prefs.collapsed)
     }
 
     private fun row(id: String, title: String, type: String = "NOVEL", kind: String = "RELATED", label: String = "Seed", genres: String? = null) =

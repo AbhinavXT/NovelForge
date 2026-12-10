@@ -199,6 +199,14 @@ class RecommenderTest {
         assertEquals(listOf("ok"), out.map { it.candidate.id })
     }
 
+    @Test fun `a book liked outside the library is a liked seed and is never recommended`() {
+        val likedOutside = RecBook("lo", listOf("lib"), "Liked Out", "", "NOVEL", null, false, 0, 0, now, emptyList(), liked = true)
+        val i = input(listOf(likedOutside), listOf(cand("lo"), cand("x", title = "liked out"), cand("ok")))
+        assertEquals(2.0, Recommender.bookWeight(likedOutside, now), 0.0)
+        assertEquals(listOf("lo"), Recommender.profiles(i)["NOVEL"]!!.seeds.map { it.book.id })
+        assertEquals(listOf("ok"), ranked(i).map { it.candidate.id })
+    }
+
     @Test fun `cross-source duplicate of a merge member is excluded`() {
         val books = listOf(done("a"))
         val members = listOf(RecMember("m1", "The Merged Tale (Novel)", "NOVEL"))

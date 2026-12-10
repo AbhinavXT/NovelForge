@@ -41,6 +41,11 @@ class RecPrefs(private val prefs: SharedPreferences) {
         get() = prefs.getStringSet(KEY_LANGUAGES, emptySet()).orEmpty().toSet()
         set(v) = prefs.edit().putStringSet(KEY_LANGUAGES, v.toSet()).apply()
 
+    /** The Recommended section on Home is folded to its header. */
+    var collapsed: Boolean
+        get() = prefs.getBoolean(KEY_COLLAPSED, false)
+        set(v) = prefs.edit().putBoolean(KEY_COLLAPSED, v).apply()
+
     companion object {
         const val PREFS = "recs_prefs"
         const val KEY_ENABLED = "recs_enabled"
@@ -49,6 +54,7 @@ class RecPrefs(private val prefs: SharedPreferences) {
         const val KEY_ADULT_SOURCES = "recs_adult_sources"
         const val KEY_BLOCKED_GENRES = "recs_blocked_genres"
         const val KEY_LANGUAGES = "recs_languages"
+        const val KEY_COLLAPSED = "recs_collapsed"
         const val KEY_LAST_RUN = "recs_last_run"
     }
 }

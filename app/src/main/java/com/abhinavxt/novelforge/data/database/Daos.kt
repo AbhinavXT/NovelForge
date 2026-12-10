@@ -1627,7 +1627,7 @@ data class EntryChapterRow(
 @Dao
 abstract class RecommendationDao {
 
-    @Query("SELECT * FROM recommendations WHERE contentType = :type AND id NOT IN (SELECT id FROM novels) AND id NOT IN (SELECT memberId FROM merge_members) ORDER BY rank")
+    @Query("SELECT * FROM recommendations WHERE contentType = :type AND id NOT IN (SELECT id FROM novels) AND id NOT IN (SELECT memberId FROM merge_members) AND id NOT IN (SELECT novelId FROM liked_books) ORDER BY rank")
     protected abstract fun observeUnowned(type: String): Flow<List<RecommendationEntity>>
 
     @Query("SELECT `key` FROM rec_dismissals")
@@ -1738,5 +1738,24 @@ interface AudiobookDao {
     suspend fun savePosition(id: String, trackUri: String?, positionMs: Long, speed: Float, lastPlayedAt: Long)
 
     @Query("DELETE FROM audiobooks WHERE id = :id")
+    suspend fun delete(id: String)
+}
+
+/** Liked books that are not in the library (v43). */
+@Dao
+interface LikedBookDao {
+    @Query("SELECT * FROM liked_books")
+    suspend fun getAll(): List<LikedBookEntity>
+
+    @Query("SELECT * FROM liked_books WHERE novelId = :id")
+    suspend fun get(id: String): LikedBookEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM liked_books WHERE novelId = :id)")
+    fun observeExists(id: String): Flow<Boolean>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(row: LikedBookEntity)
+
+    @Query("DELETE FROM liked_books WHERE novelId = :id")
     suspend fun delete(id: String)
 }

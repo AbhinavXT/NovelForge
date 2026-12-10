@@ -588,6 +588,7 @@ class RoomSyncStore(
                 SyncKind.STATUS, key, JsonObject().apply { addProperty("status", it) }, digest("status", it),
             )
         }
+        // Likes on books outside the library (liked_books) are local only and never synced.
         if (n.liked) list += LocalRecord(SyncKind.LIKE, key, JsonObject(), digest("like"))
         if (n.rating in 1..5) {
             list += LocalRecord(

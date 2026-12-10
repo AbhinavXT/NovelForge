@@ -10,6 +10,7 @@ import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.HighlightEntity
 import com.abhinavxt.novelforge.util.ParagraphSplitter
 import com.abhinavxt.novelforge.data.database.NovelEntity
+import com.abhinavxt.novelforge.data.database.LikedBookEntity
 import com.abhinavxt.novelforge.data.database.ReadingProgressEntity
 import com.abhinavxt.novelforge.data.database.ReaderSettingsEntity
 import com.abhinavxt.novelforge.data.database.CategoryEntity
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import com.abhinavxt.novelforge.ui.screens.NovelDownloadInfo
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * [onProgressSaved] is an optional callback fired after every
@@ -67,6 +69,7 @@ class NovelRepository(
 
     private val novelDao = database.novelDao()
     private val recommendationDao = database.recommendationDao()
+    private val likedBookDao = database.likedBookDao()
     private val chapterDao = database.chapterDao()
     private val progressDao = database.readingProgressDao()
     private val settingsDao = database.readerSettingsDao()
@@ -246,6 +249,7 @@ class NovelRepository(
                 )
             }
             novelDao.insertNovel(novelEntity)
+            claimOutsideLike(novel.id)
             recommendationDao.setGenres(novel.id, novel.genres)
 
             val chapterEntities = novel.chapters.map { chapter ->
@@ -313,6 +317,11 @@ class NovelRepository(
     /** The database part of a removal; safe inside a larger transaction (a rollback undoes it fully). */
     suspend fun removeRowsFromLibrary(novelId: String) {
         database.withTransaction {
+            // A like survives leaving the library.
+            novelDao.getNovelById(novelId)?.takeIf { it.liked }?.let {
+                likedBookDao.put(LikedBookEntity(it.id, SourceManager.getSourceFromNovelId(it.id)?.id ?: it.source, it.title, it.author,
+                    it.coverUrl, it.contentType, it.genres, System.currentTimeMillis()))
+            }
             novelDao.deleteNovelById(novelId)
             chapterDao.deleteChaptersForNovel(novelId)
             progressDao.deleteProgress(novelId)
@@ -549,7 +558,41 @@ class NovelRepository(
         }
     }
 
-    fun observeLiked(novelId: String): Flow<Boolean> = novelDao.observeLiked(novelId).map { it == true }
+    /** Liked on its library row, or liked while outside the library. */
+    fun observeLiked(novelId: String): Flow<Boolean> =
+        kotlinx.coroutines.flow.combine(novelDao.observeLiked(novelId), likedBookDao.observeExists(novelId)) { row, outside -> row == true || outside }
+            .distinctUntilChanged()
+
+    /** Likes or unlikes a book that is not in the library, without adding it. */
+    suspend fun toggleLikedOutside(novel: Novel) {
+        database.withTransaction {
+            if (likedBookDao.get(novel.id) != null) likedBookDao.delete(novel.id)
+            else likedBookDao.put(LikedBookEntity(
+                novel.id, SourceManager.getSourceFromNovelId(novel.id)?.id ?: novel.source, novel.title, novel.author,
+                novel.coverUrl, novel.contentType, novel.genres.joinToString("\n").ifEmpty { null }, System.currentTimeMillis()
+            ))
+        }
+    }
+
+    /** Likes a recommendation card's book without adding it to the library. */
+    suspend fun likeOutside(row: LikedBookEntity) = likedBookDao.put(row)
+
+    suspend fun getLikedBooksForBackup(): List<LikedBookEntity> = likedBookDao.getAll()
+
+    /** Restore: a liked book already in the library is liked there instead. */
+    suspend fun restoreLikedBook(row: LikedBookEntity) {
+        database.withTransaction {
+            if (novelDao.isNovelInLibrary(row.novelId)) novelDao.setLiked(row.novelId, true) else likedBookDao.put(row)
+        }
+    }
+
+    /** Called inside a transaction after a library row is written: a like given outside the library moves onto it. */
+    private suspend fun claimOutsideLike(novelId: String) {
+        if (likedBookDao.get(novelId) != null) {
+            novelDao.setLiked(novelId, true)
+            likedBookDao.delete(novelId)
+        }
+    }
 
     suspend fun toggleLiked(novelId: String) = novelDao.toggleLiked(novelId)
 
@@ -559,21 +602,6 @@ class NovelRepository(
 
     /** Stars 1..5; anything else clears the rating. */
     suspend fun setRating(novelId: String, rating: Int) = novelDao.setRating(novelId, if (rating in 1..5) rating else 0)
-
-    /** Adds [novel] to the library (if not there) and marks it liked. */
-    suspend fun addAndLike(novel: Novel) {
-        database.withTransaction {
-            addToLibrary(novel)
-            novelDao.setLiked(novel.id, true)
-        }
-    }
-
-    /** Loads a book by id the way the detail page does, then adds and likes it; false if it could not be loaded. */
-    suspend fun addAndLikeById(novelId: String): Boolean {
-        val novel = fetchNovelDetails(novelId, SourceManager.constructNovelUrl(novelId)) ?: return false
-        addAndLike(novel)
-        return true
-    }
 
     /**
      * Marks the whole title read: the position goes to the last chapter (stored order) and the shelf
@@ -1381,7 +1409,10 @@ class NovelRepository(
     suspend fun getNovelEntity(novelId: String) = novelDao.getNovelById(novelId)
 
     suspend fun insertNovelForRestore(novel: NovelEntity) {
-        novelDao.insertNovel(novel)
+        database.withTransaction {
+            novelDao.insertNovel(novel)
+            claimOutsideLike(novel.id)
+        }
     }
 
     suspend fun markComicChaptersWithoutPagesNotDownloaded(novelId: String) =

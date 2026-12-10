@@ -41,6 +41,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -295,7 +297,8 @@ fun HomeScreen(
                     onRefresh = viewModel::refreshRecs,
                     onOpen = { viewModel.recOpened(it); onNovelClick(it.id) },
                     onDismiss = viewModel::dismissRec,
-                    onLike = viewModel::likeAndAddRec,
+                    onLike = viewModel::likeRec,
+                    onToggleCollapsed = { viewModel.setRecsCollapsed(!recs.collapsed) },
                     onShown = viewModel::recShown
                 )
 
@@ -592,7 +595,8 @@ private fun RecommendedSection(
     onOpen: (RecCard) -> Unit,
     onDismiss: (RecCard) -> Unit,
     onLike: (RecCard) -> Unit,
-    onShown: (RecCard) -> Unit
+    onShown: (RecCard) -> Unit,
+    onToggleCollapsed: () -> Unit
 ) {
     if (ui.state == RecsState.OFF) return
     Row(
@@ -600,7 +604,7 @@ private fun RecommendedSection(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("Recommended", style = MaterialTheme.typography.titleMedium)
+        Text("Recommended", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         if (ui.running) {
             Box(Modifier.size(48.dp).semantics { contentDescription = "Finding recommendations" }, contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -610,7 +614,15 @@ private fun RecommendedSection(
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh recommendations")
             }
         }
+        IconButton(onClick = onToggleCollapsed) {
+            Icon(
+                if (ui.collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                contentDescription = if (ui.collapsed) "Expand recommendations" else "Collapse recommendations"
+            )
+        }
     }
+    // Collapsed composes nothing below the header, so no card is counted as shown meanwhile.
+    if (ui.collapsed) { Spacer(modifier = Modifier.height(24.dp)); return }
     when (ui.state) {
         RecsState.ROWS -> {
             RecRow("Novels", ui.novels, onOpen, onDismiss, onLike, onShown)
@@ -677,7 +689,7 @@ private fun RecCardItem(card: RecCard, onClick: () -> Unit, onDismiss: () -> Uni
                 .semantics(mergeDescendants = true) {
                     contentDescription = "${card.title}. ${card.caption}"
                     customActions = listOf(
-                        CustomAccessibilityAction("Like and add to library") { onLike(); true },
+                        CustomAccessibilityAction("Like") { onLike(); true },
                         CustomAccessibilityAction("Not interested") { onDismiss(); true }
                     )
                 }
@@ -694,7 +706,7 @@ private fun RecCardItem(card: RecCard, onClick: () -> Unit, onDismiss: () -> Uni
             )
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Like and add to library") }, onClick = { menu = false; onLike() })
+            DropdownMenuItem(text = { Text("Like") }, onClick = { menu = false; onLike() })
             DropdownMenuItem(text = { Text("Not interested") }, onClick = { menu = false; onDismiss() })
         }
     }
