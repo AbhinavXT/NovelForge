@@ -95,6 +95,9 @@ interface NovelDao {
     @Query("SELECT liked FROM novels WHERE id = :novelId")
     fun observeLiked(novelId: String): kotlinx.coroutines.flow.Flow<Boolean?>
 
+    @Query("SELECT rating FROM novels WHERE id = :novelId")
+    fun observeRating(novelId: String): kotlinx.coroutines.flow.Flow<Int?>
+
     @Query("SELECT customCover FROM novels WHERE id = :novelId")
     fun observeCustomCover(novelId: String): kotlinx.coroutines.flow.Flow<String?>
 
@@ -214,12 +217,18 @@ interface NovelDao {
     @Query("UPDATE novels SET liked = NOT liked WHERE id = :novelId")
     suspend fun toggleLiked(novelId: String)
 
+    @Query("UPDATE novels SET rating = :rating WHERE id = :novelId")
+    suspend fun setRating(novelId: String, rating: Int)
+
     /** Starting a book moves it from nothing or Plan to read onto Reading; any other choice the reader made stays. */
     @Query("UPDATE novels SET readingStatus = 'READING' WHERE id = :novelId AND (readingStatus IS NULL OR readingStatus = 'PLAN_TO_READ')")
     suspend fun markReading(novelId: String)
 
     @Query("SELECT id FROM novels WHERE liked = 1")
     fun observeLikedIds(): Flow<List<String>>
+
+    @Query("SELECT id, rating FROM novels WHERE rating > 0")
+    fun observeRatings(): Flow<List<NovelRatingRow>>
 
     @Query("SELECT id, readingStatus FROM novels WHERE readingStatus IS NOT NULL")
     fun getReadingStatuses(): Flow<List<NovelStatusRow>>
@@ -283,6 +292,7 @@ data class StatSyncRow(
 )
 
 data class NovelStatusRow(val id: String, val readingStatus: String)
+data class NovelRatingRow(val id: String, val rating: Int)
 
 /** A highlight with what it takes to show it outside its book and open the reader at it. */
 data class HighlightWithBook(

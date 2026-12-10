@@ -105,7 +105,10 @@ data class NovelEntity(
     val customCover: String? = null,
 
     /** v38: display genres joined by '\n'; null = never fetched, "" = the source has none. Not synced. */
-    val genres: String? = null
+    val genres: String? = null,
+
+    /** The reader's star rating, 1..5; 0 = unrated. A recommendation signal. NEW in v42. */
+    val rating: Int = 0
 )
 
 /** Values of [NovelEntity.contentType]. */

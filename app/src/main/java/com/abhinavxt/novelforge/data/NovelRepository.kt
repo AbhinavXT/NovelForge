@@ -239,6 +239,7 @@ class NovelRepository(
                     readerMode = existing.readerMode,
                     customCover = existing.customCover,
                     liked = existing.liked,
+                    rating = existing.rating,
                     genres = existing.genres,
                     // A Novel read back from the database shows the custom cover as its coverUrl; keep the source's.
                     coverUrl = if (existing.customCover != null && it.coverUrl == existing.customCover) existing.coverUrl else it.coverUrl
@@ -551,6 +552,11 @@ class NovelRepository(
     fun observeLiked(novelId: String): Flow<Boolean> = novelDao.observeLiked(novelId).map { it == true }
 
     suspend fun toggleLiked(novelId: String) = novelDao.toggleLiked(novelId)
+
+    fun observeRating(novelId: String): Flow<Int> = novelDao.observeRating(novelId).map { it ?: 0 }
+
+    /** Stars 1..5; anything else clears the rating. */
+    suspend fun setRating(novelId: String, rating: Int) = novelDao.setRating(novelId, if (rating in 1..5) rating else 0)
 
     /** Adds [novel] to the library (if not there) and marks it liked. */
     suspend fun addAndLike(novel: Novel) {
@@ -969,6 +975,8 @@ class NovelRepository(
 
     // ============ READING STATUS ============
 
+    fun getRatings(): Flow<Map<String, Int>> = novelDao.observeRatings().map { rows -> rows.associate { it.id to it.rating } }
+
     fun getLikedIds(): Flow<Set<String>> = novelDao.observeLikedIds().map { it.toSet() }
 
     fun getReadingStatuses(): Flow<Map<String, ReadingStatus>> =
@@ -1111,6 +1119,7 @@ class NovelRepository(
                     previousTotalChapters = target.chapters.size,
                     readingStatus = old.readingStatus,
                     liked = old.liked,
+                    rating = old.rating,
                     readerSettingsJson = old.readerSettingsJson,
                     language = old.language,
                     contentType = old.contentType,

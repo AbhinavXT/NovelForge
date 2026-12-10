@@ -646,7 +646,7 @@ class SyncMergerTest {
 
     @Test
     fun preferShadow_reappliesALikeOrStatusThatIsAbsentLocally() {
-        for (kind in listOf("like", "status")) {
+        for (kind in listOf("like", "rating", "status")) {
             val s = rec(kind, "o:1", 5_000)
             val res = merge(listOf(applied(s, "d1")), emptyList(), preferShadow = true)
             assertEquals(s, res.get(kind, "o:1"))
@@ -662,6 +662,14 @@ class SyncMergerTest {
         val tomb = rec("like", "o:1", 5_000, "b", deleted = true)
         val res = merge(emptyList(), listOf(lr("like", "o:1")), listOf(file("b", tomb)))
         assertTrue(res.get("like", "o:1")!!.deleted)
+        assertEquals(listOf<LocalChange>(LocalChange.Delete(tomb)), res.changes)
+    }
+
+    @Test
+    fun joiningDevice_ratingDoesNotBeatARemoteRatingTombstone() {
+        val tomb = rec("rating", "o:1", 5_000, "b", deleted = true)
+        val res = merge(emptyList(), listOf(lr("rating", "o:1")), listOf(file("b", tomb)))
+        assertTrue(res.get("rating", "o:1")!!.deleted)
         assertEquals(listOf<LocalChange>(LocalChange.Delete(tomb)), res.changes)
     }
 

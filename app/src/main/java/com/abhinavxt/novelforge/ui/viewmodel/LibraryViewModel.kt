@@ -153,7 +153,8 @@ enum class LibrarySort(val displayName: String) {
     TITLE("Title"),
     CHAPTER_COUNT("Chapters"),
     UNREAD_COUNT("Unread count"),
-    LATEST_CHAPTER("Latest chapter")
+    LATEST_CHAPTER("Latest chapter"),
+    RATING("Rating")
 }
 
 /** What the Library shows and sorts by for one book; absent for a book with no chapters. */
@@ -185,8 +186,10 @@ fun List<Novel>.filterByCounts(
 fun List<Novel>.sortedByCounts(
     sort: LibrarySort,
     counts: Map<String, BookCounts>,
-    statuses: Map<String, ReadingStatus>
+    statuses: Map<String, ReadingStatus>,
+    ratings: Map<String, Int> = emptyMap()
 ): List<Novel> = when (sort) {
+    LibrarySort.RATING -> sortedByDescending { ratings[it.id] ?: 0 } // unrated (0) last
     LibrarySort.UNREAD_COUNT -> sortedByDescending { unreadFor(counts[it.id], statuses[it.id]) }
     LibrarySort.LATEST_CHAPTER -> sortedByDescending { counts[it.id]?.updatedAt ?: 0L }
     LibrarySort.RECENTLY_ADDED -> sortedByDescending { counts[it.id]?.addedAt ?: 0L }
@@ -284,6 +287,7 @@ class LibraryViewModel(
 
     // novelId → the status the reader set (or the app set on starting / finishing a book)
     private val _likedIds = MutableStateFlow<Set<String>>(emptySet())
+    private val _ratings = MutableStateFlow<Map<String, Int>>(emptyMap())
     private val _readingStatuses = MutableStateFlow<Map<String, ReadingStatus>>(emptyMap())
     val readingStatuses: StateFlow<Map<String, ReadingStatus>> = _readingStatuses.asStateFlow()
 
@@ -340,6 +344,12 @@ class LibraryViewModel(
         }
         viewModelScope.launch {
             repository.getArchivedNovelIds().collect { _archivedIds.value = it }
+        }
+        viewModelScope.launch {
+            repository.getRatings().collect {
+                _ratings.value = it
+                applyFilterAndSort()
+            }
         }
         viewModelScope.launch {
             repository.getLikedIds().collect {
@@ -626,8 +636,8 @@ class LibraryViewModel(
                     progressMap[novel.id]?.lastReadAt ?: 0L
                 }
             }
-            LibrarySort.RECENTLY_ADDED, LibrarySort.UNREAD_COUNT, LibrarySort.LATEST_CHAPTER ->
-                filtered.sortedByCounts(sort, _bookCounts.value, _readingStatuses.value)
+            LibrarySort.RECENTLY_ADDED, LibrarySort.UNREAD_COUNT, LibrarySort.LATEST_CHAPTER, LibrarySort.RATING ->
+                filtered.sortedByCounts(sort, _bookCounts.value, _readingStatuses.value, _ratings.value)
             LibrarySort.TITLE -> filtered.sortedBy { it.title.lowercase() }
             LibrarySort.CHAPTER_COUNT -> filtered.sortedByDescending { it.chapters.size }
         }

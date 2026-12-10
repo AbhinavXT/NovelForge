@@ -21,7 +21,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LibraryAdd
@@ -74,6 +76,8 @@ internal fun NovelHeader(
     isInLibrary: Boolean,
     liked: Boolean = false,
     onToggleLiked: () -> Unit = {},
+    rating: Int = 0,
+    onRate: (Int) -> Unit = {},
     isLocalNovel: Boolean,
     isArchived: Boolean = false,
     downloadState: NovelDownloadState?,
@@ -387,6 +391,21 @@ internal fun NovelHeader(
                             imageVector = if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                             contentDescription = "Like"
                         )
+                    }
+                }
+            }
+
+            // Star rating feeds recommendations; only for books in the library
+            if (isInLibrary) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                    for (n in 1..5) {
+                        IconToggleButton(checked = n == rating, onCheckedChange = { onRate(n) }) {
+                            Icon(
+                                imageVector = if (n <= rating) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                contentDescription = "Rate $n stars"
+                            )
+                        }
                     }
                 }
             }

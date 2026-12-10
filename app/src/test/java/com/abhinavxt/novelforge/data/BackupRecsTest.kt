@@ -75,6 +75,25 @@ class BackupRecsTest {
     }
 
     @Test
+    fun ratingRoundTripsAndOldBackupWithoutItRestoresAsUnrated() = runBlocking {
+        seed(null)
+        db.novelDao().setRating("n1", 4)
+        val file = File(app.cacheDir, "rating.json")
+        manager.createBackup(Uri.fromFile(file))
+        db.novelDao().deleteNovelById("n1")
+        assertTrue(manager.restoreBackup(Uri.fromFile(file)) is BackupResult.Success)
+        assertEquals(4, db.novelDao().getNovelById("n1")!!.rating)
+
+        db.novelDao().deleteNovelById("n1")
+        val old = """{"version":3,"createdAt":1,"novels":[{"id":"n1","title":"Book","author":"","description":"","source":"src",
+            "sourceUrl":"n1","status":"","totalChapters":0,"addedToLibraryAt":1,"lastUpdatedAt":1}],
+            "chapters":[],"readingProgress":[]}"""
+        val oldFile = File(app.cacheDir, "old-rating.json").apply { writeText(old) }
+        assertTrue(manager.restoreBackup(Uri.fromFile(oldFile)) is BackupResult.Success)
+        assertEquals(0, db.novelDao().getNovelById("n1")!!.rating)
+    }
+
+    @Test
     fun restoreTwiceIsIdempotentAndNeverWipesGenres() = runBlocking {
         seed("Fantasy")
         db.recommendationDao().dismiss(RecDismissalEntity("NOVEL|x", null, "X", 5L))

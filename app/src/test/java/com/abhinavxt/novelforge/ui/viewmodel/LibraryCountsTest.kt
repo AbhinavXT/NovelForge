@@ -46,6 +46,11 @@ class LibraryCountsTest {
         assertEquals(listOf("a", "c", "b", "d"), library.sortedByCounts(LibrarySort.LATEST_CHAPTER, counts, none).map { it.id })
     }
 
+    @Test fun ratingSortsHighestFirstWithUnratedLast() {
+        val ratings = mapOf("a" to 3, "c" to 5, "d" to 3)
+        assertEquals(listOf("c", "a", "d", "b"), library.sortedByCounts(LibrarySort.RATING, counts, none, ratings).map { it.id })
+    }
+
     @Test fun recentlyAddedSortsByDateAdded() {
         assertEquals(listOf("b", "c", "a", "d"), library.sortedByCounts(LibrarySort.RECENTLY_ADDED, counts, none).map { it.id })
     }

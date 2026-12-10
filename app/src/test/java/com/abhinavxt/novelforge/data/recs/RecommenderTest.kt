@@ -14,9 +14,9 @@ class RecommenderTest {
     private fun book(
         id: String = "b", title: String = "T$id", author: String = "", status: String? = null,
         progress: Boolean = false, cur: Int = 0, total: Int = 100, daysAgo: Double = 0.0,
-        genres: List<String> = emptyList(), source: String = "lib", type: String = "NOVEL", hidden: Boolean = false, liked: Boolean = false
+        genres: List<String> = emptyList(), source: String = "lib", type: String = "NOVEL", hidden: Boolean = false, liked: Boolean = false, rating: Int = 0
     ) = RecBook(id, listOf(source), title, author, type, status, progress, cur, total,
-        now - (daysAgo * day).toLong(), genres, hidden, liked)
+        now - (daysAgo * day).toLong(), genres, hidden, liked, rating)
 
     private fun done(id: String, author: String = "", genres: List<String> = emptyList(), source: String = "lib") =
         book(id, author = author, status = "COMPLETED", genres = genres, source = source)
@@ -326,6 +326,20 @@ class RecommenderTest {
         assertEquals(2.0, Recommender.bookWeight(books[0], now), 1e-9)
         assertTrue(p.tagScore.getValue("romance") > p.tagScore.getValue("action"))
         assertTrue(p.authorScore.getValue("ann") > p.authorScore.getValue("bob"))
+    }
+
+    @Test fun `ratings 5 and 4 raise the weight, 1 and 2 count as dropped, 3 and unrated change nothing`() {
+        assertEquals(2.0, Recommender.bookWeight(book("a", rating = 5), now), 1e-9)
+        assertEquals(1.5, Recommender.bookWeight(book("a", rating = 4), now), 1e-9)
+        assertEquals(-1.0, Recommender.bookWeight(book("a", rating = 1), now), 1e-9)
+        assertEquals(-1.0, Recommender.bookWeight(book("a", rating = 2), now), 1e-9)
+        assertEquals(Recommender.bookWeight(book("a"), now), Recommender.bookWeight(book("a", rating = 3), now), 1e-9)
+        // A 4 never lowers a heavier book: a completed one keeps its own weight.
+        assertEquals(Recommender.bookWeight(done("c"), now), Recommender.bookWeight(done("c").copy(rating = 3), now), 1e-9)
+    }
+
+    @Test fun `liked beats a low rating`() {
+        assertEquals(2.0, Recommender.bookWeight(book("a", liked = true, rating = 1), now), 1e-9)
     }
 
     @Test fun `liked overrides dropped`() {

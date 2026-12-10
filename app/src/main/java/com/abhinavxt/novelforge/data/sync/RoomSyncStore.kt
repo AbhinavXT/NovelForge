@@ -129,6 +129,12 @@ class RoomSyncStore(
                     novelDao.setLiked(id, true)
                     AppliedRow(id, digest("like"))
                 }
+                SyncKind.RATING -> {
+                    val id = bookOf(r.key) ?: return null
+                    val stars = p.long("rating")?.toInt()?.takeIf { it in 1..5 } ?: return null
+                    novelDao.setRating(id, stars)
+                    AppliedRow(id, digest("rating", stars.toString()))
+                }
                 SyncKind.LOOK -> {
                     val id = bookOf(r.key) ?: return null
                     val json = p.str("json") ?: return null
@@ -346,6 +352,7 @@ class RoomSyncStore(
                 }
                 SyncKind.STATUS -> bookOf(r.key)?.let { novelDao.setReadingStatus(it, null) }
                 SyncKind.LIKE -> bookOf(r.key)?.let { novelDao.setLiked(it, false) }
+                SyncKind.RATING -> bookOf(r.key)?.let { novelDao.setRating(it, 0) }
                 SyncKind.LOOK -> bookOf(r.key)?.let { novelDao.setReaderSettingsJson(it, null) }
                 SyncKind.PROGRESS -> bookOf(r.key)?.let { db.readingProgressDao().deleteProgress(it) }
                 else -> Unit // stats are never deleted; unknown kinds are carried only
@@ -582,6 +589,11 @@ class RoomSyncStore(
             )
         }
         if (n.liked) list += LocalRecord(SyncKind.LIKE, key, JsonObject(), digest("like"))
+        if (n.rating in 1..5) {
+            list += LocalRecord(
+                SyncKind.RATING, key, JsonObject().apply { addProperty("rating", n.rating) }, digest("rating", n.rating.toString()),
+            )
+        }
         n.readerSettingsJson?.let {
             list += LocalRecord(
                 SyncKind.LOOK, key, JsonObject().apply { addProperty("json", it) }, digest("look", it),

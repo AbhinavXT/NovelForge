@@ -79,6 +79,14 @@ class NovelDetailViewModel(
     val liked: StateFlow<Boolean> = repository.observeLiked(novelId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    val rating: StateFlow<Int> = repository.observeRating(novelId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    /** Tap star [stars]; tapping the current rating clears it. */
+    fun rate(stars: Int) {
+        viewModelScope.launch { repository.setRating(novelId, if (stars == rating.value) 0 else stars) }
+    }
+
     private var likeBusy = false
 
     private val _moreLike = MutableStateFlow(MoreLikeUi())

@@ -26,7 +26,9 @@ data class RecBook(
     /** In a hidden category: never a seed, never contributes to the profile. */
     val hidden: Boolean = false,
     /** The reader liked it: weight at least 2.0 (even if dropped) and preferred as a seed. */
-    val liked: Boolean = false
+    val liked: Boolean = false,
+    /** Star rating 1..5, 0 = unrated: 4-5 raise the weight, 1-2 count as dropped. */
+    val rating: Int = 0
 )
 
 /** A merge member (merge_members row): its id and title still count as "already owned". */
@@ -136,7 +138,12 @@ object Recommender {
 
     /** Section 1 weight table, first match wins. */
     fun bookWeight(b: RecBook, now: Long): Double =
-        if (b.liked) max(2.0, baseWeight(b, now)) else baseWeight(b, now)
+        when {
+            b.liked || b.rating == 5 -> max(2.0, baseWeight(b, now))
+            b.rating == 4 -> max(1.5, baseWeight(b, now))
+            b.rating in 1..2 -> -1.0
+            else -> baseWeight(b, now)
+        }
 
     private fun baseWeight(b: RecBook, now: Long): Double {
         val f = fraction(b)

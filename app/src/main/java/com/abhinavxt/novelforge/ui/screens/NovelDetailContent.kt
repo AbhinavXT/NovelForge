@@ -235,6 +235,8 @@ internal fun NovelDetailContent(
                 isInLibrary = isInLibrary,
                 liked = liked,
                 onToggleLiked = { viewModel?.toggleLiked() },
+                rating = viewModel?.rating?.collectAsState()?.value ?: 0,
+                onRate = { viewModel?.rate(it) },
                 isLocalNovel = isLocalNovel,
                 isArchived = isArchived,
                 downloadState = downloadState,
