@@ -54,4 +54,17 @@ class MoreLikeCacheTest {
         val items = listOf("own", "lk", "mem", "self", "keep").map { cand(it) } + cand("d1", "Gone") + cand("d2", "owned")
         assertEquals(listOf("keep"), excludeKnown(items, input, "self").map { it.id })
     }
+
+    @Test fun excludeKnownDropsItemsFailingCurrentRules() {
+        fun input(adult: Boolean = false, blocked: Set<String> = emptySet(), langs: Set<String> = emptySet()) = RecInput(
+            books = emptyList(), members = emptyList(), dismissedKeys = emptySet(), candidates = emptyList(),
+            sources = mapOf("nsfw" to RecSource("nsfw", "N", "en", true), "fr" to RecSource("fr", "F", "fr")),
+            adultSources = adult, now = 0, blockedGenres = blocked, allowedLanguages = langs
+        )
+        val items = listOf(cand("ok"), cand("a").copy(sourceId = "nsfw"), cand("b").copy(genres = listOf("Horror")), cand("c").copy(sourceId = "fr"))
+        assertEquals(listOf("ok", "b", "c"), excludeKnown(items, input(), "self").map { it.id })
+        assertEquals(listOf("ok", "a", "b", "c"), excludeKnown(items, input(adult = true), "self").map { it.id })
+        assertEquals(listOf("ok", "c"), excludeKnown(items, input(blocked = setOf(Recommender.genreKey("Horror"))), "self").map { it.id })
+        assertEquals(listOf("ok", "a", "b"), excludeKnown(items, input(adult = true, langs = setOf("en")), "self").map { it.id })
+    }
 }

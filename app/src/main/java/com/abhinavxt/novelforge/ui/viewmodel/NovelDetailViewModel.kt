@@ -55,9 +55,9 @@ sealed interface NovelDetailUiState {
 /** "More like this": [items] is null until asked for, empty when nothing was found. */
 data class MoreLikeUi(val loading: Boolean = false, val items: List<RecCandidate>? = null, val failed: Boolean = false)
 
-/** A failed load (null) goes back to the idle state with [MoreLikeUi.failed] so the button returns for a retry. */
-internal fun moreLikeResult(items: List<RecCandidate>?) =
-    if (items == null) MoreLikeUi(failed = true) else MoreLikeUi(items = items)
+/** A failed load (null) sets [MoreLikeUi.failed]; items shown before ([previous]) stay, otherwise the idle button returns for a retry. */
+internal fun moreLikeResult(items: List<RecCandidate>?, previous: List<RecCandidate>? = null) =
+    if (items == null) MoreLikeUi(items = previous, failed = true) else MoreLikeUi(items = items)
 
 /** Cached results show at once; null (nothing usable cached) keeps the idle button. */
 internal fun moreLikeCached(items: List<RecCandidate>?) = items?.let { MoreLikeUi(items = it) } ?: MoreLikeUi()
@@ -122,6 +122,7 @@ class NovelDetailViewModel(
     /** On demand (it uses the network). Success is cached per book for 7 days; failures are not. */
     fun loadMoreLike(novel: Novel) {
         if (_moreLike.value.loading) return
+        val previous = _moreLike.value.items
         _moreLike.value = MoreLikeUi(loading = true)
         viewModelScope.launch {
             val items = try {
@@ -143,7 +144,7 @@ class NovelDetailViewModel(
                 Logger.e("NovelDetailViewModel", "More like this failed: ${e.message}")
                 null
             }
-            _moreLike.value = moreLikeResult(items)
+            _moreLike.value = moreLikeResult(items, previous)
         }
     }
 

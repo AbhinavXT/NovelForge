@@ -231,6 +231,7 @@ class LibraryViewModel(
     /** [com.abhinavxt.novelforge.data.Tags.key] of the tag the library is narrowed to, or null. */
     val tagFilter: StateFlow<String?> = _tagFilter.asStateFlow()
 
+    private var lastTagGenres: List<List<String>>? = null
     private val _tagCounts = MutableStateFlow<List<com.abhinavxt.novelforge.data.TagCount>>(emptyList())
     /** Every tag in the visible library with its book count. */
     val tagCounts: StateFlow<List<com.abhinavxt.novelforge.data.TagCount>> = _tagCounts.asStateFlow()
@@ -583,8 +584,13 @@ class LibraryViewModel(
         val query = _searchQuery.value.trim()
 
         // Type filter (books / comics) composes with everything below
-        _tagCounts.value = com.abhinavxt.novelforge.data.Tags.counts(novels.map { it.genres })
-        val typed = novels.filterByType(_typeFilter.value).filterByTag(_tagFilter.value)
+        val ofType = novels.filterByType(_typeFilter.value)
+        val genreLists = ofType.map { it.genres }
+        if (genreLists != lastTagGenres) { // only when the books' tags change, not on every sort/filter
+            lastTagGenres = genreLists
+            _tagCounts.value = com.abhinavxt.novelforge.data.Tags.counts(genreLists)
+        }
+        val typed = ofType.filterByTag(_tagFilter.value)
 
         // Search — title or author, case-insensitive
         val searched = if (query.isEmpty()) {

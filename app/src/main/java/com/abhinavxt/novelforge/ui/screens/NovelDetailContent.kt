@@ -1021,6 +1021,7 @@ private fun MoreLikeThis(viewModel: NovelDetailViewModel, novel: Novel, onOpen: 
                     Text("More like this", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     IconButton(onClick = { viewModel.loadMoreLike(novel) }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh suggestions") }
                 }
+                if (state.failed) Text("Could not refresh suggestions. Try again.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(items, key = { it.id }) { c ->
                         Column(

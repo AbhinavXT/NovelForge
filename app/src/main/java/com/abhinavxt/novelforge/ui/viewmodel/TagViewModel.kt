@@ -43,6 +43,10 @@ fun tagSourceState(r: TagSearchResult): TagSourceState = when {
     else -> TagSourceState.Done(r.items)
 }
 
+/** Books carrying the tag [key] of [contentType] (blank = any type). */
+fun List<Novel>.libraryForTag(key: String, contentType: String): List<Novel> =
+    filter { (contentType.isBlank() || it.contentType == contentType) && Tags.has(it.genres, key) }
+
 class TagViewModel(
     repository: NovelRepository,
     val tag: String,
@@ -54,7 +58,7 @@ class TagViewModel(
 
     /** Library books carrying the tag, hidden-category books left out unless revealed. */
     val library: StateFlow<List<Novel>> = combine(repository.getLibraryNovels(), repository.hiddenNovelIds(), revealed) { all, hidden, rev ->
-        filterHidden(all, { it.id }, hidden, rev).filter { Tags.has(it.genres, key) }
+        filterHidden(all, { it.id }, hidden, rev).libraryForTag(key, contentType)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _sources = MutableStateFlow<TagSourceState>(TagSourceState.Idle)

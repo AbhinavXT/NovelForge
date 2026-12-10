@@ -184,6 +184,12 @@ object Recommender {
         }.toMap()
 
     /** Ranked recommendations per content type (at most [PER_TYPE] each), best first. */
+    /** Adult-source, blocked-genre and allowed-language rules; shared with the cached "More like this" read. */
+    fun passesFilters(c: RecCandidate, i: RecInput): Boolean =
+        (i.adultSources || i.sources[c.sourceId]?.nsfw != true) &&
+            (i.blockedGenres.isEmpty() || c.genres.none { genreKey(it) in i.blockedGenres }) &&
+            (i.allowedLanguages.isEmpty() || i.sources[c.sourceId]?.language?.let { lang(it) in i.allowedLanguages } != false)
+
     fun rank(i: RecInput, profiles: Map<String, RecProfile> = profiles(i)): Map<String, List<Rec>> {
         val ownedIds = i.books.map { it.id }.toSet() + i.members.map { it.memberId }
         val ownedKeys = (i.books.map { dismissalKey(it.contentType, it.title) } +
@@ -191,9 +197,7 @@ object Recommender {
         val eligible = i.candidates.filter { c ->
             val key = dismissalKey(c.contentType, c.title)
             normalizeTitle(c.title).isNotEmpty() && c.id !in ownedIds && key !in ownedKeys &&
-                key !in i.dismissedKeys && (i.adultSources || i.sources[c.sourceId]?.nsfw != true) &&
-                (i.blockedGenres.isEmpty() || c.genres.none { genreKey(it) in i.blockedGenres }) &&
-                (i.allowedLanguages.isEmpty() || i.sources[c.sourceId]?.language?.let { lang(it) in i.allowedLanguages } != false)
+                key !in i.dismissedKeys && passesFilters(c, i)
         }
         return profiles.mapValues { (type, p) ->
             val scored = dedupe(eligible.filter { it.contentType == type }, p)

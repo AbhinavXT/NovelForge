@@ -11,6 +11,7 @@ import com.abhinavxt.novelforge.data.source.FilterOption
 import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.ui.viewmodel.TagSourceState
 import com.abhinavxt.novelforge.ui.viewmodel.filterByTag
+import com.abhinavxt.novelforge.ui.viewmodel.libraryForTag
 import com.abhinavxt.novelforge.ui.viewmodel.tagSourceState
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -95,5 +96,12 @@ class TagsTest {
         assertTrue(tagSourceState(TagSearchResult(emptyList(), 0, 0)) is TagSourceState.Failed)
         assertTrue(tagSourceState(TagSearchResult(emptyList(), 2, 2)) is TagSourceState.Failed)
         assertEquals(TagSourceState.Done(emptyList()), tagSourceState(TagSearchResult(emptyList(), 2, 1)))
+    }
+
+    @Test fun libraryForTagLimitsToContentType() {
+        val b = novel("b", "Fantasy"); val m = novel("m", "Fantasy").copy(contentType = "MANGA"); val o = novel("o", "Romance")
+        assertEquals(listOf("b"), listOf(b, m, o).libraryForTag(Tags.key("fantasy"), "NOVEL").map { it.id })
+        assertEquals(listOf("m"), listOf(b, m, o).libraryForTag(Tags.key("fantasy"), "MANGA").map { it.id })
+        assertEquals(listOf("b", "m"), listOf(b, m, o).libraryForTag(Tags.key("fantasy"), "").map { it.id })
     }
 }

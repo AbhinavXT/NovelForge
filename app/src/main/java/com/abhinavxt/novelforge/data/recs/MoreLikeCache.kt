@@ -38,10 +38,10 @@ class MoreLikeCache(private val dir: File, private val now: () -> Long = System:
     }
 }
 
-/** Same exclusions as [Recommender.rank]: owned/liked books (ids, merge members, title keys) and dismissals, plus the book itself. */
+/** Same exclusions as [Recommender.rank]: owned/liked books (ids, merge members, title keys), dismissals, adult/genre/language rules, plus the book itself. */
 fun excludeKnown(items: List<RecCandidate>, input: RecInput, selfId: String): List<RecCandidate> {
     val ids = input.books.map { it.id }.toSet() + input.members.map { it.memberId } + selfId
     val keys = (input.books.map { Recommender.dismissalKey(it.contentType, it.title) } +
         input.members.map { Recommender.dismissalKey(it.contentType, it.title) }).toSet() + input.dismissedKeys
-    return items.filter { it.id !in ids && Recommender.dismissalKey(it.contentType, it.title) !in keys }
+    return items.filter { it.id !in ids && Recommender.dismissalKey(it.contentType, it.title) !in keys && Recommender.passesFilters(it, input) }
 }

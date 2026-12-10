@@ -19,6 +19,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.novelforge.data.TagCount
 import com.abhinavxt.novelforge.data.Tags
@@ -38,7 +40,8 @@ internal fun TagChips(genres: List<String>, onTagClick: (String) -> Unit, modifi
     ) {
         shown.forEach { AssistChip(onClick = { onTagClick(it) }, label = { Text(it) }) }
         if (tags.size > shown.size) {
-            AssistChip(onClick = { expanded = true }, label = { Text("+${tags.size - shown.size}") })
+            AssistChip(onClick = { expanded = true }, label = { Text("+${tags.size - shown.size}") },
+                modifier = Modifier.semantics { contentDescription = "Show ${tags.size - shown.size} more tags" })
         }
     }
 }

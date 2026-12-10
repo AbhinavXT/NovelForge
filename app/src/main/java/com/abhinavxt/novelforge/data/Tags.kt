@@ -8,12 +8,13 @@ data class TagCount(val key: String, val name: String, val count: Int)
 /** Tags are a book's stored genres ('\n'-joined in the database), compared by [Recommender.genreKey]. */
 object Tags {
     const val MAX_SHOWN = 12
+    private val WHITESPACE = Regex("\\s+")
 
     fun key(tag: String) = Recommender.genreKey(tag)
 
     /** Trimmed, single-spaced, first letter upper-cased. */
     fun display(tag: String): String =
-        tag.trim().replace(Regex("\\s+"), " ").replaceFirstChar { it.uppercase() }
+        tag.trim().replace(WHITESPACE, " ").replaceFirstChar { it.uppercase() }
 
     /** Distinct by key (first spelling wins), blanks dropped, order kept. */
     fun distinct(raw: List<String>): List<String> =
