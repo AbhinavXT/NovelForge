@@ -7,6 +7,7 @@ import android.speech.tts.Voice
 import com.abhinavxt.novelforge.data.tts.CastKind
 import com.abhinavxt.novelforge.data.tts.CastVoice
 import com.abhinavxt.novelforge.data.tts.CastVoices
+import com.abhinavxt.novelforge.data.tts.FocusTarget
 import com.abhinavxt.novelforge.data.tts.GoogleTTSEngine
 import com.abhinavxt.novelforge.data.tts.PiperVoices
 import com.abhinavxt.novelforge.data.tts.Speakers
@@ -101,7 +102,7 @@ private data class TextSegment(
 internal fun shouldActivateStartupSherpa(currentEngineId: String): Boolean =
     currentEngineId == SherpaOnnxEngine.ENGINE_ID
 
-class TTSManager(private val context: Context) {
+class TTSManager(private val context: Context) : FocusTarget {
 
     /** Set by NovelReaderApplication after both are initialized */
     var pronunciationManager: PronunciationManager? = null
@@ -989,7 +990,7 @@ class TTSManager(private val context: Context) {
         pauseRunnable = null
     }
 
-    fun pause() {
+    override fun pause() {
         if (_state.value == TTSState.PLAYING) {
             cancelPendingPause()
             activeEngine.stop()
@@ -998,7 +999,7 @@ class TTSManager(private val context: Context) {
         }
     }
 
-    fun resume() {
+    override fun resume() {
         if (_state.value == TTSState.PAUSED) {
             speakCurrentSentence()
         }
@@ -1151,7 +1152,7 @@ class TTSManager(private val context: Context) {
         saveSettings()
     }
 
-    fun setVolume(volume: Float) {
+    override fun setVolume(volume: Float) {
         _settings.value = _settings.value.copy(volume = volume.coerceIn(0f, 1f))
         saveSettings()
 
@@ -1314,7 +1315,7 @@ class TTSManager(private val context: Context) {
 
     // ── Query helpers ────────────────────────────────────────────
 
-    fun isPlaying(): Boolean = _state.value == TTSState.PLAYING
+    override fun isPlaying(): Boolean = _state.value == TTSState.PLAYING
 
     fun getSentenceCount(): Int = segments.size
 
