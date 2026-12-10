@@ -174,6 +174,19 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.24.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Audio: Play audiobooks you already have. On the Audio tab tap +, then Add audiobook file or Add audiobook folder. Formats: M4B, M4A, MP4, MP3, AAC, OGG, Opus, WAV and FLAC",
+            "Audio: Chapters come from an M4B's own chapter markers, or one per file in a folder. Skip back 10 s, forward 30 s, previous and next chapter, and speed up to 3x",
+            "Audio: Sleep timer in minutes or at the end of the chapter. Your place is saved and you resume where you stopped. Playback continues in the background with a notification and lock-screen controls",
+            "Audio: Files are read where they are and never copied or deleted; Remove from Audio only removes the entry. Audio NovelForge generates now gets chapters and resume too. Text-to-speech and audiobooks pause each other",
+            "Fixes: The notification permission is now asked once per install, and the audio permission is asked in the Audio library",
+            "Fixes: Filter chips on Novel Detail now grow with the font size",
+            "Fixes: The text-to-speech notification now shows paused when TTS is paused from the reader"
+        )
+    ),
+    VersionEntry(
         version = "v2.23.0",
         date = "Dec 2026",
         changes = listOf(
