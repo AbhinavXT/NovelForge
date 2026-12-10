@@ -605,8 +605,12 @@ class BackupManager(
                 novelsRestored++
             }
 
-            backup.likedBooks?.filter { it.novelId.isNotBlank() && it.title.isNotBlank() }?.forEach {
-                runCatching { repository.restoreLikedBook(LikedBookEntity(it.novelId, it.sourceId, it.title, it.author, it.coverUrl, it.contentType, it.genres, it.likedAt)) }
+            // Gson can leave nulls in non-null fields, so the check runs inside runCatching: a bad row is skipped.
+            backup.likedBooks?.forEach {
+                runCatching {
+                    if (it.novelId.isNotBlank() && it.title.isNotBlank())
+                        repository.restoreLikedBook(LikedBookEntity(it.novelId, it.sourceId, it.title, it.author, it.coverUrl, it.contentType, it.genres, it.likedAt))
+                }
             }
 
             // Dismissals merge by key; REPLACE keeps one row per key, so restoring twice adds nothing.

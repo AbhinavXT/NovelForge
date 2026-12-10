@@ -151,6 +151,7 @@ class BackupRecsTest {
             {"novelId":"A","sourceId":"s","title":"Ta","author":"","contentType":"NOVEL","likedAt":1},
             {"novelId":"B","sourceId":"s","title":"","author":"","contentType":"NOVEL","likedAt":2},
             {"novelId":"  ","sourceId":"s","title":"Blank id","author":"","contentType":"NOVEL","likedAt":3},
+            {"novelId":"D","sourceId":"s","title":null,"author":"","contentType":"NOVEL","likedAt":5},
             {"novelId":"C","sourceId":"s","title":"Tc","author":"","contentType":"NOVEL","likedAt":4}]}"""
         val file = File(app.cacheDir, "liked-bad.json").apply { writeText(json) }
         assertTrue(manager.restoreBackup(Uri.fromFile(file)) is BackupResult.Success)
