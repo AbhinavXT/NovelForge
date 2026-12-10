@@ -398,6 +398,7 @@ class MangaImporter(
                 sourceUri = sourceUri,
                 contentHash = contentHash,
                 language = epub?.language ?: comicInfo?.language,
+                genres = existing?.genres ?: com.abhinavxt.novelforge.data.Tags.join(epub?.subjects ?: comicInfo?.tags.orEmpty()),
                 textFingerprint = null,
                 contentType = ContentType.MANGA,
                 readerMode = epub?.readerMode ?: comicInfo?.readerMode

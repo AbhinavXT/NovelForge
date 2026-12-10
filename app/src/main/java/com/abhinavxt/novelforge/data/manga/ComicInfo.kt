@@ -14,7 +14,9 @@ data class ComicInfo(
     /** True for Manga="YesAndRightToLeft". */
     val rightToLeft: Boolean = false,
     /** Index (in page order) of the page marked Type="FrontCover", if any. */
-    val coverPage: Int? = null
+    val coverPage: Int? = null,
+    /** ComicInfo Genre and Tags, comma separated in the file; the app stores them as the book's tags. */
+    val tags: List<String> = emptyList()
 ) {
     /** Reader mode this metadata asks for, or null for the app default. */
     val readerMode: String? get() = if (rightToLeft) "PAGED_RTL" else null
@@ -96,7 +98,8 @@ data class ComicInfo(
                 summary = text("Summary"),
                 language = text("LanguageISO"),
                 rightToLeft = text("Manga").equals("YesAndRightToLeft", ignoreCase = true),
-                coverPage = cover
+                coverPage = cover,
+                tags = listOfNotNull(text("Genre"), text("Tags")).flatMap { it.split(',', ';') }.map { it.trim() }.filter { it.isNotEmpty() }
             )
         }
     }

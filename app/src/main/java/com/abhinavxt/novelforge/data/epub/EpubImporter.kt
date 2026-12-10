@@ -465,6 +465,7 @@ class EpubImporter(
             sourceUri = sourceUri,
             contentHash = contentHash,
             language = epub.language,
+            genres = com.abhinavxt.novelforge.data.Tags.join(epub.subjects),
             // Computed from the text either way. For an archived import it
             // is the only trace of that text the database keeps, and what
             // the first restore checks the file against.

@@ -118,6 +118,12 @@ class ComicImportLogicTest {
         assertEquals("PAGED_RTL", info.readerMode)
     }
 
+    @Test fun comicInfoGenreAndTagsBecomeTags() {
+        val info = ComicInfo.parse("<ComicInfo><Genre>Action, Comedy</Genre><Tags>isekai; Action</Tags></ComicInfo>".toByteArray())!!
+        assertEquals(listOf("Action", "Comedy", "isekai", "Action"), info.tags)
+        assertEquals(emptyList<String>(), ComicInfo.parse("<ComicInfo/>".toByteArray())!!.tags)
+    }
+
     @Test fun comicInfoDefaultsAndBadInput() {
         val info = ComicInfo.parse("<ComicInfo><Manga>Yes</Manga></ComicInfo>".toByteArray())!!
         assertNull(info.readerMode)
