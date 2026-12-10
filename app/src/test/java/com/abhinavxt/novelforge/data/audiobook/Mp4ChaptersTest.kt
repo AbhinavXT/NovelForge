@@ -135,4 +135,20 @@ class Mp4ChaptersTest {
         ByteBuffer.wrap(bad).putInt(at, 0x7FFFFFFF)
         assertEquals(emptyList<ChapterMark>(), Mp4Chapters.read(MemChannel(bad)))
     }
+
+    private fun fixture(name: String) =
+        java.nio.channels.FileChannel.open(
+            java.nio.file.Paths.get(javaClass.getResource("/audiobook/$name")!!.toURI()),
+        )
+
+    // Files made with ffmpeg: 3 s silent AAC, chapters One/Two/Three at 0/1000/2000 ms.
+    private val ffmpegExpected = listOf(ChapterMark(0, "One"), ChapterMark(1000, "Two"), ChapterMark(2000, "Three"))
+
+    @Test fun ffmpegChplAndTrack() {
+        fixture("ffmpeg_chpl_and_track.m4b").use { assertEquals(ffmpegExpected, Mp4Chapters.read(it)) }
+    }
+
+    @Test fun ffmpegTrackOnly() {
+        fixture("ffmpeg_track_only.m4b").use { assertEquals(ffmpegExpected, Mp4Chapters.read(it)) }
+    }
 }
