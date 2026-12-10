@@ -39,10 +39,14 @@ class Migration34To35Test {
             assertTrue("hidden not found in categories", stripped != ddl)
             it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='categories'", arrayOf(stripped))
             it.execSQL("PRAGMA writable_schema=OFF")
+            it.execSQL("PRAGMA writable_schema=ON")
+            val novelsDdl38 = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='novels'", null).use { c -> c.moveToFirst(); c.getString(0) }
+            it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='novels'", arrayOf(novelsDdl38.replace(Regex(",\\s*`genres` TEXT"), "")))
+            it.execSQL("PRAGMA writable_schema=OFF")
             it.version = 34
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_34_35, AppDatabase.MIGRATION_35_36, AppDatabase.MIGRATION_36_37).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_34_35, AppDatabase.MIGRATION_35_36, AppDatabase.MIGRATION_36_37, AppDatabase.MIGRATION_37_38).allowMainThreadQueries().build()
         try {
             val cat = migrated.categoryDao().getAllCategoriesOnce().single()
             assertEquals(catId, cat.id)

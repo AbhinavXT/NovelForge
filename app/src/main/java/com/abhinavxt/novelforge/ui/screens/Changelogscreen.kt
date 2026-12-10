@@ -174,6 +174,19 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.23.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Home: Recommended section with rows for novels and for manga & comics, each card with a reason (Because you read X, By an author, Popular on a source). Long-press a card for Not interested, with Undo",
+            "Recommended: Worked out on this phone from your library, what you read, finish and drop, and authors and genres. Only your installed sources are used: no outside service, no account, nothing synced. Your own Komga and Kavita servers are not used",
+            "Recommended: Nothing runs until you tap Find recommendations; after that it refreshes daily, on Wi-Fi only by default (a refresh you start by hand uses any connection). Adult sources are left out unless you turn them on",
+            "Settings: New Recommendations section: show on Home, Wi-Fi only, include adult sources, Refresh now, clear the Not interested list, and the last-run time. Turning the feature off clears the stored suggestions",
+            "Genres: Genres are now stored for books where the source provides them. Plugin API 5 adds optional genres and related titles; official plugins are being updated to send them, so suggestions improve as plugins update. Older plugins keep working",
+            "Backup: Backups now include genres and your Not interested list; the format is unchanged, so backups move freely between 2.22 and 2.23",
+            "Fixes: Cancelling a manga chapter download now stops its network request at once instead of waiting up to 10 seconds"
+        )
+    ),
+    VersionEntry(
         version = "v2.22.0",
         date = "Dec 2026",
         changes = listOf(

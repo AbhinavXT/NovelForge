@@ -118,7 +118,7 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
     val ttsManager by lazy { TTSManager(this) }
 
     // Backup manager - depends on repository
-    val backupManager by lazy { BackupManager(this, repository) }
+    val backupManager by lazy { BackupManager(this, repository, recDao = database.recommendationDao()) }
 
     // Theme preferences
     val themePreferences by lazy { ThemePreferences(this) }
@@ -289,6 +289,8 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
             com.abhinavxt.novelforge.data.source.health.SourceHealthStore.load(this@NovelReaderApplication)
         }
         com.abhinavxt.novelforge.worker.SourceHealthWorker.schedule(this, true)
+        // Daily recommendations: only after the user's first manual run (applySettings checks).
+        appScope.launch { com.abhinavxt.novelforge.data.recs.RecScheduler.applySettings(this@NovelReaderApplication) }
 
         networkMonitor.start()
 

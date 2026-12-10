@@ -37,6 +37,7 @@ If you just want a quick summary, see the [README](../README.md).
     - [Full-text library search](#full-text-library-search)
     - [In-book find](#in-book-find)
     - [Search all sources](#search-all-sources)
+  - [Recommended](#recommended)
   - [The codex](#the-codex)
     - [Character codex](#character-codex)
     - [The spoiler guard](#the-spoiler-guard)
@@ -408,6 +409,18 @@ A source gets 10 seconds. One that is slow, down or broken never holds up the re
 **Open it:** Search tab → **Latest**.
 
 One horizontal row of covers per source: your pinned sources, or with none pinned the 8 you used most recently (sources you excluded from search are never shown). A source with a "latest" or "recently updated" sort shows that list; one without shows its Popular list, and the row says which. Rows fill in as sources answer, with the same 10-second limit and a few sources at a time as in [Search all sources](#search-all-sources); a slow, broken or Cloudflare-blocked source gets a **Retry** or **Open in WebView** on its own row and never holds up the others. Nothing is requested until you open the screen; the result is kept in memory for the session, and the refresh button fetches again.
+
+## Recommended
+
+Home has a **Recommended** section with one row for novels and one for manga and comics. Each card says why it is there: "Because you read ...", "By ...", "Popular in ..." or "New on ...". Tap a card to open its page, as you would from Browse. Long-press a card (or use its **Not interested** accessibility action) to hide that title; a snackbar offers **Undo**. Titles already in your library, merged into a book, or marked Not interested never show, and books in hidden categories are never used or shown.
+
+Suggestions are worked out on this phone from your installed sources only: nothing is sent to an outside service. Until you tap **Find recommendations** nothing runs; after that a daily refresh runs in the background, and the refresh button in the section header runs one now (it shows a spinner while it works). If a refresh finds nothing, Home says so and shows when it last ran.
+
+In **Settings > Recommendations**: show on Home (off removes the section and clears the suggestions), refresh only on Wi-Fi (on by default; applies to the automatic daily refresh, while **Refresh now** and the Home refresh button use any connection), include adult sources (off by default), **Refresh now**, **Clear "Not interested" list**, and the last-run line.
+
+Your own Komga and Kavita servers are not used for suggestions. Suggestions also use the genres stored for each book where the source provides them (plugin API 5 adds optional genres and related titles; older plugins keep working). [Backups](#backup-and-restore) include genres and the Not interested list.
+
+---
 
 ## The codex
 

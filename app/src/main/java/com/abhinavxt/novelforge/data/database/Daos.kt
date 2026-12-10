@@ -5,8 +5,11 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
+import com.abhinavxt.novelforge.data.normalizeTitle
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 
 @Dao
 interface NovelDao {
@@ -1584,3 +1587,70 @@ data class EntryChapterRow(
     val chapterNumber: Double?,
     val originNovelId: String?
 )
+
+/** Recommendation cache and "Not interested" list (v38). */
+@Dao
+abstract class RecommendationDao {
+
+    @Query("SELECT * FROM recommendations WHERE contentType = :type AND id NOT IN (SELECT id FROM novels) AND id NOT IN (SELECT memberId FROM merge_members) ORDER BY rank")
+    protected abstract fun observeUnowned(type: String): Flow<List<RecommendationEntity>>
+
+    @Query("SELECT `key` FROM rec_dismissals")
+    protected abstract fun observeDismissedKeys(): Flow<List<String>>
+
+    /** Cached rows for [type] minus library books, merge members and dismissed titles; re-emits when any of them change. */
+    fun observe(type: String): Flow<List<RecommendationEntity>> =
+        combine(observeUnowned(type), observeDismissedKeys()) { rows, dismissed ->
+            val hidden = dismissed.toHashSet()
+            rows.filter { "${it.contentType}|${normalizeTitle(it.title)}" !in hidden }
+        }
+
+    @Query("DELETE FROM recommendations WHERE contentType = :type")
+    protected abstract suspend fun deleteForType(type: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun insertAll(rows: List<RecommendationEntity>)
+
+    /** Swaps a type's rows in one transaction, so a failed insert keeps the previous rows. */
+    @Transaction
+    open suspend fun replaceForType(type: String, rows: List<RecommendationEntity>) {
+        deleteForType(type)
+        insertAll(rows)
+    }
+
+    @Query("DELETE FROM recommendations")
+    abstract suspend fun clearRecommendations()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun dismiss(row: RecDismissalEntity)
+
+    @Query("DELETE FROM rec_dismissals WHERE `key` = :key")
+    abstract suspend fun undismiss(key: String)
+
+    @Query("SELECT COUNT(*) FROM rec_dismissals")
+    abstract fun observeDismissalCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM rec_dismissals")
+    abstract suspend fun dismissalCount(): Int
+
+    @Query("SELECT * FROM rec_dismissals")
+    abstract suspend fun getDismissals(): List<RecDismissalEntity>
+
+    @Query("DELETE FROM rec_dismissals")
+    abstract suspend fun clearDismissals()
+
+    @Query("SELECT genres FROM novels WHERE id = :id")
+    abstract suspend fun getGenres(id: String): String?
+
+    @Query("UPDATE novels SET genres = :genres WHERE id = :id")
+    protected abstract suspend fun overwriteGenres(id: String, genres: String)
+
+    @Query("UPDATE novels SET genres = '' WHERE id = :id AND genres IS NULL")
+    protected abstract suspend fun markNoGenres(id: String)
+
+    /** Non-empty genres overwrite; empty ones only mark "fetched, none" when the column is still null. Never wipes. */
+    suspend fun setGenres(id: String, genres: List<String>) {
+        val joined = genres.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+        if (joined.isEmpty()) markNoGenres(id) else overwriteGenres(id, joined)
+    }
+}

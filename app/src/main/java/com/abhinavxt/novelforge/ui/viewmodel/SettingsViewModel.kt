@@ -14,10 +14,25 @@ import com.abhinavxt.novelforge.data.ColorScheme
 import com.abhinavxt.novelforge.data.DictionaryLanguage
 import com.abhinavxt.novelforge.data.ThemeMode
 import com.abhinavxt.novelforge.data.ThemePreferences
+import com.abhinavxt.novelforge.data.recs.RecPrefs
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+
+data class RecsSettingsUi(
+    val enabled: Boolean = false,
+    val wifiOnly: Boolean = true,
+    val adultSources: Boolean = false,
+    val running: Boolean = false,
+    val dismissedCount: Int = 0,
+    val lastRun: String? = null
+)
 
 sealed class BackupUiState {
     object Idle : BackupUiState()
@@ -30,8 +45,59 @@ sealed class BackupUiState {
 
 class SettingsViewModel(
     private val backupManager: BackupManager,
-    private val themePreferences: ThemePreferences
+    private val themePreferences: ThemePreferences,
+    private val recPrefs: RecPrefs? = null,
+    private val recsStore: RecsStore? = null,
+    private val onRecsSettingsChanged: () -> Unit = {},
+    private val onRecsDisabled: () -> Unit = {},
+    private val refreshRecs: () -> Unit = {},
+    recsRunning: Flow<Boolean> = flowOf(false)
 ) : ViewModel() {
+
+    private val _recs = MutableStateFlow(readRecs())
+    val recs: StateFlow<RecsSettingsUi> = combine(_recs, recsRunning, recsStore?.observeDismissalCount() ?: flowOf(0)) { r, running, n ->
+        // lastRun is re-read on every emission: the worker writes it, then running flips to false.
+        r.copy(running = running, dismissedCount = n, lastRun = recPrefs?.lastRun)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, _recs.value)
+
+    private fun readRecs() = RecsSettingsUi(
+        enabled = recPrefs?.enabled ?: false,
+        wifiOnly = recPrefs?.wifiOnly ?: true,
+        adultSources = recPrefs?.adultSources ?: false,
+        lastRun = recPrefs?.lastRun
+    )
+
+    fun setRecsEnabled(on: Boolean) {
+        recPrefs?.enabled = on
+        if (!on) {
+            // Back to the never-run state, so Home offers "Find recommendations" instead of "nothing found".
+            recPrefs?.firstRunDone = false
+            recPrefs?.lastRun = null
+        }
+        if (on) onRecsSettingsChanged() else onRecsDisabled()
+        _recs.value = readRecs()
+    }
+
+    fun setRecsWifiOnly(on: Boolean) {
+        recPrefs?.wifiOnly = on
+        onRecsSettingsChanged()
+        _recs.value = readRecs()
+    }
+
+    fun setRecsAdultSources(on: Boolean) {
+        recPrefs?.adultSources = on
+        onRecsSettingsChanged()
+        _recs.value = readRecs()
+    }
+
+    fun refreshRecsNow() {
+        refreshRecs()
+        _recs.value = readRecs()
+    }
+
+    fun clearRecsDismissals() {
+        viewModelScope.launch { recsStore?.clearDismissals() }
+    }
 
     private val _backupState = MutableStateFlow<BackupUiState>(BackupUiState.Idle)
     val backupState: StateFlow<BackupUiState> = _backupState.asStateFlow()
@@ -145,11 +211,20 @@ class SettingsViewModel(
 
     class Factory(
         private val backupManager: BackupManager,
-        private val themePreferences: ThemePreferences
+        private val themePreferences: ThemePreferences,
+        private val recPrefs: RecPrefs? = null,
+        private val recsStore: RecsStore? = null,
+        private val onRecsSettingsChanged: () -> Unit = {},
+        private val onRecsDisabled: () -> Unit = {},
+        private val refreshRecs: () -> Unit = {},
+        private val recsRunning: Flow<Boolean> = flowOf(false)
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SettingsViewModel(backupManager, themePreferences) as T
+            return SettingsViewModel(
+                backupManager, themePreferences, recPrefs, recsStore,
+                onRecsSettingsChanged, onRecsDisabled, refreshRecs, recsRunning
+            ) as T
         }
     }
 }

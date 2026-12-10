@@ -1,6 +1,6 @@
 // ── Version ──────────────────────────────────────────────────────────────
 // Single source of truth. Edit this line only.
-val appVersionName = "2.22.0"
+val appVersionName = "2.23.0"
 
 /**
  * major.minor.patch -> major*10000 + minor*100 + patch
@@ -200,6 +200,7 @@ dependencies {
     // PluginManagerTest drives the real PluginManager (assets, files, prefs).
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.work.testing)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.ui.test.junit4)

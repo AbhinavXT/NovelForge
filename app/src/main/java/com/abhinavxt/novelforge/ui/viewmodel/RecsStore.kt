@@ -1,0 +1,23 @@
+package com.abhinavxt.novelforge.ui.viewmodel
+
+import com.abhinavxt.novelforge.data.database.RecDismissalEntity
+import com.abhinavxt.novelforge.data.database.RecommendationDao
+import com.abhinavxt.novelforge.data.database.RecommendationEntity
+import kotlinx.coroutines.flow.Flow
+
+/** What the Home rail and the settings group need from the recommendation tables; lets tests use a fake. */
+interface RecsStore {
+    fun observe(type: String): Flow<List<RecommendationEntity>>
+    suspend fun dismiss(row: RecDismissalEntity)
+    suspend fun undismiss(key: String)
+    fun observeDismissalCount(): Flow<Int>
+    suspend fun clearDismissals()
+}
+
+class DaoRecsStore(private val dao: RecommendationDao) : RecsStore {
+    override fun observe(type: String) = dao.observe(type)
+    override suspend fun dismiss(row: RecDismissalEntity) = dao.dismiss(row)
+    override suspend fun undismiss(key: String) = dao.undismiss(key)
+    override fun observeDismissalCount() = dao.observeDismissalCount()
+    override suspend fun clearDismissals() = dao.clearDismissals()
+}

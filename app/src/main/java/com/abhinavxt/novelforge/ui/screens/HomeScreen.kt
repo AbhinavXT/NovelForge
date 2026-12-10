@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui.screens
 
+import com.abhinavxt.novelforge.data.recs.RecScheduler
 import com.abhinavxt.novelforge.ui.components.DailyGoalBar
 import androidx.compose.runtime.remember
 import androidx.compose.animation.core.EaseOutCubic
@@ -36,6 +37,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import com.abhinavxt.novelforge.ui.viewmodel.RecCard
+import com.abhinavxt.novelforge.ui.viewmodel.RecsState
+import com.abhinavxt.novelforge.ui.viewmodel.RecsUi
+import com.abhinavxt.novelforge.ui.viewmodel.recsLastRunText
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,17 +106,38 @@ fun HomeScreen(
     onOpenHighlight: OpenHighlight = { _, _, _, _ -> },
     networkMonitor: NetworkMonitor,
     viewModel: HomeViewModel = viewModel(
-        factory = HomeViewModel.provideFactory(
-            repository,
-            readingStatsTracker,
-            LocalContext.current.applicationContext
-        )
+        factory = LocalContext.current.applicationContext.let { ctx -> remember(ctx) {
+            HomeViewModel.provideFactory(
+                repository,
+                readingStatsTracker,
+                ctx,
+                refreshRecs = { RecScheduler.offMain { runNow(ctx) } },
+                recsRunning = RecScheduler.isRunning(ctx)
+            )
+        } }
     )
 ) {
     val libraryNovels by viewModel.libraryNovels.collectAsState()
     val continueReadingList by viewModel.continueReadingList.collectAsState()
     val readingActivity by viewModel.readingActivity.collectAsState()
     val recentlyUpdated by viewModel.recentlyUpdated.collectAsState()
+    val recs by viewModel.recsUi.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    // The feature can be switched off or run in Settings; pick that up when returning here.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) viewModel.reloadRecs()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.recsDismissed.collect { card ->
+            val result = snackbar.showSnackbar("Hidden \"${card.title}\"", actionLabel = "Undo", duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) viewModel.undoDismissRec(card)
+        }
+    }
     val themePreferences = (LocalContext.current.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication)?.themePreferences
 
     Column(
@@ -238,6 +283,14 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(24.dp))
                 }
 
+                // ── Recommended (computed on this phone; Home only reads the cache) ──
+                RecommendedSection(
+                    ui = recs,
+                    onRefresh = viewModel::refreshRecs,
+                    onOpen = { onNovelClick(it.id) },
+                    onDismiss = viewModel::dismissRec
+                )
+
                 // ── A highlight from the past, a different one each day ──
                 val allHighlights by remember { repository.getAllHighlightsWithBook() }.collectAsState(initial = emptyList())
                 highlightOfTheDay(allHighlights, java.time.LocalDate.now().toEpochDay())?.let { today ->
@@ -323,6 +376,7 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
+        SnackbarHost(snackbar)
     }
 }
 
@@ -485,6 +539,107 @@ private fun ContinueReadingCard(
                     color = MaterialTheme.colorScheme.outline
                 )
             }
+        }
+    }
+}
+
+// ── Recommended: one rail per content type, or a state card ──────
+@Composable
+private fun RecommendedSection(
+    ui: RecsUi,
+    onRefresh: () -> Unit,
+    onOpen: (RecCard) -> Unit,
+    onDismiss: (RecCard) -> Unit
+) {
+    if (ui.state == RecsState.OFF) return
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Recommended", style = MaterialTheme.typography.titleMedium)
+        if (ui.running) {
+            Box(Modifier.size(48.dp).semantics { contentDescription = "Finding recommendations" }, contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+        } else if (ui.state != RecsState.COLD) {
+            IconButton(onClick = onRefresh) {
+                Icon(Icons.Default.Refresh, contentDescription = "Refresh recommendations")
+            }
+        }
+    }
+    when (ui.state) {
+        RecsState.ROWS -> {
+            RecRow("Novels", ui.novels, onOpen, onDismiss)
+            RecRow("Manga & comics", ui.manga, onOpen, onDismiss)
+        }
+        RecsState.COLD -> RecMessage("Read a few books and NovelForge will suggest similar titles from your sources.")
+        RecsState.LOADING -> RecMessage("Looking through your sources...")
+        RecsState.FIND_FIRST -> RecMessage("Suggestions are worked out on this phone from your sources.", "Find recommendations", onRefresh)
+        RecsState.EMPTY -> RecMessage(
+            "No suggestions from your sources right now." +
+                (recsLastRunText(ui.lastRun) { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(it) }
+                    ?.let { " Last run: $it." } ?: ""),
+            "Refresh", onRefresh
+        )
+        RecsState.OFF -> Unit
+    }
+    Spacer(modifier = Modifier.height(24.dp))
+}
+
+@Composable
+private fun RecMessage(text: String, button: String? = null, onClick: () -> Unit = {}) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
+        if (button != null) {
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = onClick) { Text(button) }
+        }
+    }
+}
+
+@Composable
+private fun RecRow(label: String, cards: List<RecCard>, onOpen: (RecCard) -> Unit, onDismiss: (RecCard) -> Unit) {
+    if (cards.isEmpty()) return
+    Text(
+        label,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.outline,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+    )
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
+        items(cards, key = { it.id }) { card -> RecCardItem(card, { onOpen(card) }, { onDismiss(card) }) }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RecCardItem(card: RecCard, onClick: () -> Unit, onDismiss: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        Column(
+            modifier = Modifier
+                .width(100.dp)
+                .combinedClickable(onClickLabel = "Open details", onLongClickLabel = "Not interested", onClick = onClick, onLongClick = { menu = true })
+                // Same action for TalkBack users without needing a long-press.
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "${card.title}. ${card.caption}"
+                    customActions = listOf(CustomAccessibilityAction("Not interested") { onDismiss(); true })
+                }
+        ) {
+            NovelCover(coverUrl = card.coverUrl, width = 100.dp, height = 140.dp)
+            Spacer(Modifier.height(6.dp))
+            Text(card.title, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                card.caption,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Not interested") }, onClick = { menu = false; onDismiss() })
         }
     }
 }
