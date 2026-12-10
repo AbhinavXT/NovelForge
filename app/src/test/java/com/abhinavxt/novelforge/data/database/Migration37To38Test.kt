@@ -35,10 +35,15 @@ class Migration37To38Test {
             assertTrue("genres not found in novels", stripped.length < ddl.length - 5)
             it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='novels'", arrayOf(stripped))
             it.execSQL("PRAGMA writable_schema=OFF")
+        }
+        // Reopen so the stripped schema is the one in force when the row is inserted.
+        android.database.sqlite.SQLiteDatabase.openDatabase(
+            context.getDatabasePath(name).path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE
+        ).use {
             it.execSQL(
                 "INSERT INTO novels (id, title, author, coverUrl, description, source, status, totalChapters, addedToLibraryAt, " +
-                    "lastUpdatedAt, previousTotalChapters, translate, contentType, liked) " +
-                    "VALUES ('n1', 'Title', 'Auth', NULL, 'Desc', 'Src', 'Ongoing', 12, 1, 2, 3, 0, 'NOVEL', 0)"
+                    "lastUpdatedAt, previousTotalChapters, translate, contentType) " +
+                    "VALUES ('n1', 'Title', 'Auth', NULL, 'Desc', 'Src', 'Ongoing', 12, 1, 2, 3, 0, 'NOVEL')"
             )
             it.version = 37
         }

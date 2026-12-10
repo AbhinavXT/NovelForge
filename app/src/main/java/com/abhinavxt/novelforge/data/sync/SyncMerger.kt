@@ -247,6 +247,9 @@ object SyncMerger {
                         val mine = claim(l, 0L)
                         if (mine.beats(c)) claimed(id, l, mine) else adopt(id, c, hasRow = true)
                     }
+                } else if (l.kind == SyncKind.LIKE && l.editedAt == null && isJoin(id)) {
+                    // Joining: a like another device already removed stays removed.
+                    adopt(id, c, hasRow = true)
                 } else if (l.kind == SyncKind.BOOK) {
                     // A local book against a tombstone: stale (created before it), or a real re-add.
                     if (staleAgainst(clock, l.createdAt, c)) {
@@ -275,6 +278,8 @@ object SyncMerger {
                         id.kind == SyncKind.STAT -> entries[id] = ShadowEntry(c ?: s!!.record, false, null)
                         c != null && c.deleted -> entries[id] = ShadowEntry(c, false, null)
                         id.kind in SyncKind.CHILDREN && out[Id(SyncKind.BOOK, SyncKeys.parentBookKey(id.key))]?.deleted == true -> Unit
+                        // A restore replaces the book row, so a missing like/status is a revert, not a deletion.
+                        preferShadow && (id.kind == SyncKind.LIKE || id.kind == SyncKind.STATUS) -> adopt(id, c ?: s!!.record, hasRow = false)
                         else -> {
                             val tomb = SyncRecord(id.kind, id.key, clock.tick(), deviceId, true, null)
                             out[id] = tomb

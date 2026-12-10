@@ -645,6 +645,27 @@ class SyncMergerTest {
     }
 
     @Test
+    fun preferShadow_reappliesALikeOrStatusThatIsAbsentLocally() {
+        for (kind in listOf("like", "status")) {
+            val s = rec(kind, "o:1", 5_000)
+            val res = merge(listOf(applied(s, "d1")), emptyList(), preferShadow = true)
+            assertEquals(s, res.get(kind, "o:1"))
+            assertEquals(listOf<LocalChange>(LocalChange.Upsert(s)), res.changes)
+            assertEquals(0, res.counts.localDeletions)
+            // Without a restore the absent row is a real un-like.
+            assertTrue(merge(listOf(applied(s, "d1")), emptyList()).get(kind, "o:1")!!.deleted)
+        }
+    }
+
+    @Test
+    fun joiningDevice_likeDoesNotBeatARemoteLikeTombstone() {
+        val tomb = rec("like", "o:1", 5_000, "b", deleted = true)
+        val res = merge(emptyList(), listOf(lr("like", "o:1")), listOf(file("b", tomb)))
+        assertTrue(res.get("like", "o:1")!!.deleted)
+        assertEquals(listOf<LocalChange>(LocalChange.Delete(tomb)), res.changes)
+    }
+
+    @Test
     fun preferShadow_stillClaimsRowsWithNoShadowEntry() {
         val res = merge(emptyList(), listOf(lr("status", "o:1", editedAt = null)), preferShadow = true)
         assertEquals("me", res.get("status", "o:1")!!.origin)

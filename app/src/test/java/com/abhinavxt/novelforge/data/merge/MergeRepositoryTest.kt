@@ -231,6 +231,30 @@ class MergeRepositoryTest {
     // ── split off ───────────────────────────────────────────
 
     @Test
+    fun likes_surviveAbsorbSplitOffAndMigration() = runBlocking {
+        // Absorbing a liked library book likes the entry.
+        seed(E, 1..3)
+        seed(M, 1..5, added = 500L)
+        db.novelDao().setLiked(M, true)
+        merge.mergeInto(E, novel(M, 1..5))
+        assertTrue(db.novelDao().getNovelById(E)!!.liked)
+
+        // A member split out of a liked entry stays liked.
+        val e2 = "rr_2"; val m2 = "nb_8"
+        seed(e2, 1..3)
+        merge.mergeInto(e2, novel(m2, 2..5))
+        db.novelDao().setLiked(e2, true)
+        merge.splitOff(e2, m2, sourceName = "NovelBin")
+        assertTrue(db.novelDao().getNovelById(m2)!!.liked)
+
+        // Moving a liked book to another source keeps the like.
+        seed("old_1", 1..3)
+        db.novelDao().setLiked("old_1", true)
+        repo.migrateNovel("old_1", novel("new_1", 1..3))
+        assertTrue(db.novelDao().getNovelById("new_1")!!.liked)
+    }
+
+    @Test
     fun splitOff_restoresTheMemberAsItsOwnBookWithDownloadsAndMarks() = runBlocking {
         seed(E, 1..3, added = 1000L)
         merge.mergeInto(E, novel(M, 2..5))
