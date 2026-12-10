@@ -64,7 +64,7 @@ data class Rec(
     val candidate: RecCandidate,
     val score: Double,
     val rank: Int,
-    /** RELATED | AUTHOR | TAG | POPULAR | LATEST */
+    /** LIKED | RELATED | AUTHOR | TAG | POPULAR | LATEST */
     val reasonKind: String,
     val reasonLabel: String,
     val reasonNovelId: String?
@@ -80,7 +80,9 @@ class RecInput(
     val adultSources: Boolean,
     val now: Long,
     /** rec_impressions by key; only those within [Recommender.IMPRESSION_TTL_MS] of [now] count. */
-    val impressions: Map<String, RecImpression> = emptyMap()
+    val impressions: Map<String, RecImpression> = emptyMap(),
+    /** Recommender genre keys the user never wants to see ([Recommender.genreKey]). */
+    val blockedGenres: Set<String> = emptySet()
 )
 
 data class RecImpression(val timesShown: Int, val lastShownAt: Long)
@@ -180,7 +182,8 @@ object Recommender {
         val eligible = i.candidates.filter { c ->
             val key = dismissalKey(c.contentType, c.title)
             normalizeTitle(c.title).isNotEmpty() && c.id !in ownedIds && key !in ownedKeys &&
-                key !in i.dismissedKeys && (i.adultSources || i.sources[c.sourceId]?.nsfw != true)
+                key !in i.dismissedKeys && (i.adultSources || i.sources[c.sourceId]?.nsfw != true) &&
+                (i.blockedGenres.isEmpty() || c.genres.none { genreKey(it) in i.blockedGenres })
         }
         return profiles(i).mapValues { (type, p) ->
             val scored = dedupe(eligible.filter { it.contentType == type }, p)
@@ -239,7 +242,10 @@ object Recommender {
         val hit = c.hits.filter { it.kind in PRIORITY }.minWithOrNull(
             compareBy<RecHit> { PRIORITY.indexOf(it.kind) }.thenByDescending { seedWeights[it.seedId] ?: 0.0 }
         )
-        if (hit != null) return Rec(c, s, 0, hit.kind, hit.label, hit.seedId)
+        if (hit != null) {
+            val liked = hit.kind == "RELATED" && p.seeds.any { it.book.id == hit.seedId && it.book.liked }
+            return Rec(c, s, 0, if (liked) "LIKED" else hit.kind, hit.label, hit.seedId)
+        }
         val a = authorKey(c.author)
         if (a.isNotEmpty() && (p.authorScore[a] ?: 0.0) > 0) return Rec(c, s, 0, "AUTHOR", c.author, null)
         val tag = c.genres.maxByOrNull { p.tagScore[genreKey(it)] ?: 0.0 }

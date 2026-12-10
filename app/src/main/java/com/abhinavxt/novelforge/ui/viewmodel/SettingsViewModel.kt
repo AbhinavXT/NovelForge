@@ -15,6 +15,7 @@ import com.abhinavxt.novelforge.data.DictionaryLanguage
 import com.abhinavxt.novelforge.data.ThemeMode
 import com.abhinavxt.novelforge.data.ThemePreferences
 import com.abhinavxt.novelforge.data.recs.RecPrefs
+import com.abhinavxt.novelforge.data.recs.Recommender
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -31,6 +32,8 @@ data class RecsSettingsUi(
     val adultSources: Boolean = false,
     val running: Boolean = false,
     val dismissedCount: Int = 0,
+    /** [Recommender.genreKey] keys. */
+    val blockedGenres: Set<String> = emptySet(),
     val lastRun: String? = null
 )
 
@@ -64,6 +67,7 @@ class SettingsViewModel(
         enabled = recPrefs?.enabled ?: false,
         wifiOnly = recPrefs?.wifiOnly ?: true,
         adultSources = recPrefs?.adultSources ?: false,
+        blockedGenres = recPrefs?.blockedGenres ?: emptySet(),
         lastRun = recPrefs?.lastRun
     )
 
@@ -87,6 +91,26 @@ class SettingsViewModel(
     fun setRecsAdultSources(on: Boolean) {
         recPrefs?.adultSources = on
         onRecsSettingsChanged()
+        _recs.value = readRecs()
+    }
+
+    /** Genres offered in the blocked-genres dialog: one per genre key, original text, sorted. */
+    private val _knownGenres = MutableStateFlow<List<String>>(emptyList())
+    val knownGenres: StateFlow<List<String>> = _knownGenres.asStateFlow()
+
+    fun loadKnownGenres() {
+        viewModelScope.launch {
+            _knownGenres.value = recsStore?.knownGenres().orEmpty()
+                .distinctBy { Recommender.genreKey(it) }
+                .filter { Recommender.genreKey(it).isNotEmpty() }
+                .sortedBy { it.lowercase() }
+        }
+    }
+
+    fun toggleBlockedGenre(name: String) {
+        val key = Recommender.genreKey(name).ifEmpty { return }
+        val cur = recPrefs?.blockedGenres ?: return
+        recPrefs.blockedGenres = if (key in cur) cur - key else cur + key
         _recs.value = readRecs()
     }
 

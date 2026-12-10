@@ -552,6 +552,21 @@ class NovelRepository(
 
     suspend fun toggleLiked(novelId: String) = novelDao.toggleLiked(novelId)
 
+    /** Adds [novel] to the library (if not there) and marks it liked. */
+    suspend fun addAndLike(novel: Novel) {
+        database.withTransaction {
+            addToLibrary(novel)
+            novelDao.setLiked(novel.id, true)
+        }
+    }
+
+    /** Loads a book by id the way the detail page does, then adds and likes it; false if it could not be loaded. */
+    suspend fun addAndLikeById(novelId: String): Boolean {
+        val novel = fetchNovelDetails(novelId, SourceManager.constructNovelUrl(novelId)) ?: return false
+        addAndLike(novel)
+        return true
+    }
+
     /**
      * Marks the whole title read: the position goes to the last chapter (stored order) and the shelf
      * status becomes Completed (the library counts Completed as fully read). Keeps lastReadAt.

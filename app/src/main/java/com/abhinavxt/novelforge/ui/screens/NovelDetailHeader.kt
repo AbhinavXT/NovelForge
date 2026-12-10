@@ -380,8 +380,8 @@ internal fun NovelHeader(
                     )
                 }
 
-                // Liking feeds recommendations; only a stored (library) row has the flag
-                if (isInLibrary) {
+                // Liking feeds recommendations; for a book not yet in the library it adds the book too
+                if (isInLibrary || !isLocalNovel) {
                     IconToggleButton(checked = liked, onCheckedChange = { onToggleLiked() }) {
                         Icon(
                             imageVector = if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,

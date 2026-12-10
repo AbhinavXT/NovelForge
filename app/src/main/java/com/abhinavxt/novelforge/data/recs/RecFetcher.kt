@@ -223,7 +223,7 @@ class RecFetcher(
 }
 
 /** The library as the recommender sees it, plus the sources available to this run (no candidates yet). */
-suspend fun loadRecInput(db: AppDatabase, adultSources: Boolean, now: Long = System.currentTimeMillis()): RecInput {
+suspend fun loadRecInput(db: AppDatabase, adultSources: Boolean, blockedGenres: Set<String> = emptySet(), now: Long = System.currentTimeMillis()): RecInput {
     val novels = db.novelDao().getAllNovelsOnce()
     val progress = db.novelDao().getAllProgressOnce().associateBy { it.novelId }
     val hidden = db.categoryDao().observeNovelIdsInHiddenCategories().first().toSet()
@@ -254,6 +254,7 @@ suspend fun loadRecInput(db: AppDatabase, adultSources: Boolean, now: Long = Sys
             it.id to RecSource(it.id, it.name, plugins[it.id]?.lang, plugins[it.id]?.nsfw == true)
         },
         adultSources = adultSources,
+        blockedGenres = blockedGenres,
         now = now,
         impressions = db.recommendationDao().getImpressions().associate { it.key to RecImpression(it.timesShown, it.lastShownAt) }
     )

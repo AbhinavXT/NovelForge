@@ -31,12 +31,18 @@ class RecPrefs(private val prefs: SharedPreferences) {
         get() = prefs.getString(KEY_LAST_RUN, null)
         set(v) = prefs.edit().putString(KEY_LAST_RUN, v).apply()
 
+    /** [Recommender.genreKey] keys of genres hidden from recommendations. */
+    var blockedGenres: Set<String>
+        get() = prefs.getStringSet(KEY_BLOCKED_GENRES, emptySet()).orEmpty().toSet()
+        set(v) = prefs.edit().putStringSet(KEY_BLOCKED_GENRES, v.toSet()).apply()
+
     companion object {
         const val PREFS = "recs_prefs"
         const val KEY_ENABLED = "recs_enabled"
         const val KEY_FIRST_RUN_DONE = "recs_first_run_done"
         const val KEY_WIFI_ONLY = "recs_wifi_only"
         const val KEY_ADULT_SOURCES = "recs_adult_sources"
+        const val KEY_BLOCKED_GENRES = "recs_blocked_genres"
         const val KEY_LAST_RUN = "recs_last_run"
     }
 }

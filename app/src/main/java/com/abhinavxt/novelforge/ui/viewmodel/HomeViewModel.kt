@@ -14,6 +14,7 @@ import com.abhinavxt.novelforge.data.recs.RecPrefs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -102,6 +103,31 @@ class HomeViewModel(
     fun recShown(card: RecCard) = recs?.shown(card)
 
     fun recOpened(card: RecCard) = recs?.opened(card)
+
+    // A channel, not a shared flow: the add can finish while Home is off screen, and the message waits for it.
+    private val _recMessages = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.BUFFERED)
+    val recMessages: Flow<String> = _recMessages.receiveAsFlow()
+
+    private val likingRecs = mutableSetOf<String>()
+
+    /** Adds the card's book to the library, liked; counts as opened so the hold-back does not apply. */
+    fun likeAndAddRec(card: RecCard) {
+        if (!likingRecs.add(card.id)) return
+        recs?.hide(card.id)
+        viewModelScope.launch {
+            val ok = try {
+                repository.addAndLikeById(card.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            } finally {
+                likingRecs.remove(card.id)
+            }
+            if (ok) recs?.opened(card) else recs?.unhide(card.id)
+            _recMessages.trySend(if (ok) "Added ${card.title} to library" else "Could not add ${card.title}")
+        }
+    }
     fun undoDismissRec(card: RecCard) = recs?.undo(card)
 
     private val _totalChaptersRead = MutableStateFlow(0)

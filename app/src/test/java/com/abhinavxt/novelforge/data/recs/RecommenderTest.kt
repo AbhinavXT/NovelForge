@@ -147,6 +147,26 @@ class RecommenderTest {
         assertEquals("Ta", r.reasonLabel)
     }
 
+    @Test fun `reason is liked when the heaviest related seed is liked`() {
+        val books = listOf(done("a").copy(liked = true), done("b"))
+        val liked = ranked(input(books, listOf(cand("1", hits = listOf(RecHit("RELATED", "Ta", "a")))))).single()
+        assertEquals("LIKED", liked.reasonKind)
+        assertEquals("a", liked.reasonNovelId)
+        assertEquals("Ta", liked.reasonLabel)
+        val plain = ranked(input(books, listOf(cand("2", hits = listOf(RecHit("RELATED", "Tb", "b")))))).single()
+        assertEquals("RELATED", plain.reasonKind)
+    }
+
+    @Test fun `blocked genre removes candidates including alias and case variants`() {
+        val books = listOf(done("a"))
+        val cands = listOf(
+            cand("ok", genres = listOf("Fantasy")), cand("scifi", genres = listOf("Sci-Fi")),
+            cand("none"), cand("upper", genres = listOf("Fantasy", "SCIENCE FICTION"))
+        )
+        val i = RecInput(books, emptyList(), emptySet(), cands, sources, false, now, blockedGenres = setOf("science fiction"))
+        assertEquals(setOf("ok", "none"), ranked(i).map { it.candidate.id }.toSet())
+    }
+
     @Test fun `reason falls back to author then tag then popular`() {
         val books = listOf(done("a", author = "Ann", genres = listOf("Fantasy")))
         val none = emptyList<RecHit>()

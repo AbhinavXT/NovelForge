@@ -174,6 +174,15 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.26.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Recommended: Picks that come from a book you liked now say \"Because you liked\" and its title",
+            "Recommended: Like a book that isn't in your library yet. The heart on its page, or Like and add to library in a Home card's long-press menu, adds it and likes it",
+            "Recommended: Block genres you never want recommended in Settings > Recommendations > Blocked genres. Matching cards leave Home right away"
+        )
+    ),
+    VersionEntry(
         version = "v2.25.0",
         date = "Dec 2026",
         changes = listOf(
