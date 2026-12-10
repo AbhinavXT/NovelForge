@@ -102,6 +102,24 @@ class HomeViewModel(
     fun recShown(card: RecCard) = recs?.shown(card)
 
     fun recOpened(card: RecCard) = recs?.opened(card)
+
+    private val _recMessages = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val recMessages: Flow<String> = _recMessages
+
+    /** Adds the card's book to the library, liked; counts as opened so the hold-back does not apply. */
+    fun likeAndAddRec(card: RecCard) {
+        viewModelScope.launch {
+            val ok = try {
+                repository.addAndLikeById(card.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            if (ok) recs?.opened(card)
+            _recMessages.tryEmit(if (ok) "Added ${card.title} to library" else "Could not add ${card.title}")
+        }
+    }
     fun undoDismissRec(card: RecCard) = recs?.undo(card)
 
     private val _totalChaptersRead = MutableStateFlow(0)

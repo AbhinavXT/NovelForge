@@ -417,7 +417,7 @@ Home has a **Recommended** section with one row for novels and one for manga and
 
 Suggestions are worked out on this phone from your installed sources only: nothing is sent to an outside service. Until you tap **Find recommendations** nothing runs; after that a daily refresh runs in the background, and the refresh button in the section header runs one now (it shows a spinner while it works). If a refresh finds nothing, Home says so and shows when it last ran.
 
-**Likes:** tap the heart on a book's page (novels and manga, library books only) to like it. Liked books count strongly toward Recommended and are used to find similar titles. Likes are included in backup and sync, and take effect on the next recommendations refresh.
+**Likes:** tap the heart on a book's page (novels and manga) to like it; on a book that isn't in your library yet, the heart adds it to your library and likes it. Long-press a Recommended card on Home for "Like and add to library" or "Not interested". Liked books count strongly toward Recommended and are used to find similar titles. Likes are included in backup and sync, and take effect on the next recommendations refresh.
 
 In **Settings > Recommendations**: show on Home (off removes the section and clears the suggestions), refresh only on Wi-Fi (on by default; applies to the automatic daily refresh, while **Refresh now** and the Home refresh button use any connection), include adult sources (off by default), **Refresh now**, **Blocked genres** (pick genres from your library and past suggestions, or type another; books with a blocked genre never show, and cached cards disappear from Home at once), **Clear "Not interested" list**, and the last-run line.
 

@@ -140,6 +140,7 @@ fun HomeScreen(
             if (result == SnackbarResult.ActionPerformed) viewModel.undoDismissRec(card)
         }
     }
+    LaunchedEffect(viewModel) { viewModel.recMessages.collect { snackbar.showSnackbar(it) } }
     val themePreferences = (LocalContext.current.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication)?.themePreferences
 
     Column(
@@ -291,6 +292,7 @@ fun HomeScreen(
                     onRefresh = viewModel::refreshRecs,
                     onOpen = { viewModel.recOpened(it); onNovelClick(it.id) },
                     onDismiss = viewModel::dismissRec,
+                    onLike = viewModel::likeAndAddRec,
                     onShown = viewModel::recShown
                 )
 
@@ -553,6 +555,7 @@ private fun RecommendedSection(
     onRefresh: () -> Unit,
     onOpen: (RecCard) -> Unit,
     onDismiss: (RecCard) -> Unit,
+    onLike: (RecCard) -> Unit,
     onShown: (RecCard) -> Unit
 ) {
     if (ui.state == RecsState.OFF) return
@@ -574,8 +577,8 @@ private fun RecommendedSection(
     }
     when (ui.state) {
         RecsState.ROWS -> {
-            RecRow("Novels", ui.novels, onOpen, onDismiss, onShown)
-            RecRow("Manga & comics", ui.manga, onOpen, onDismiss, onShown)
+            RecRow("Novels", ui.novels, onOpen, onDismiss, onLike, onShown)
+            RecRow("Manga & comics", ui.manga, onOpen, onDismiss, onLike, onShown)
         }
         RecsState.COLD -> RecMessage("Read a few books and NovelForge will suggest similar titles from your sources.")
         RecsState.LOADING -> RecMessage("Looking through your sources...")
@@ -603,7 +606,7 @@ private fun RecMessage(text: String, button: String? = null, onClick: () -> Unit
 }
 
 @Composable
-private fun RecRow(label: String, cards: List<RecCard>, onOpen: (RecCard) -> Unit, onDismiss: (RecCard) -> Unit, onShown: (RecCard) -> Unit) {
+private fun RecRow(label: String, cards: List<RecCard>, onOpen: (RecCard) -> Unit, onDismiss: (RecCard) -> Unit, onLike: (RecCard) -> Unit, onShown: (RecCard) -> Unit) {
     if (cards.isEmpty()) return
     Text(
         label,
@@ -620,24 +623,27 @@ private fun RecRow(label: String, cards: List<RecCard>, onOpen: (RecCard) -> Uni
                     val b = it.boundsInWindow() // already clipped by the scroll and row viewports
                     if (b.width * b.height >= 0.5f * it.size.width * it.size.height) { counted = true; onShown(card) }
                 }
-            }) { RecCardItem(card, { onOpen(card) }, { onDismiss(card) }) }
+            }) { RecCardItem(card, { onOpen(card) }, { onDismiss(card) }, { onLike(card) }) }
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RecCardItem(card: RecCard, onClick: () -> Unit, onDismiss: () -> Unit) {
+private fun RecCardItem(card: RecCard, onClick: () -> Unit, onDismiss: () -> Unit, onLike: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         Column(
             modifier = Modifier
                 .width(100.dp)
-                .combinedClickable(onClickLabel = "Open details", onLongClickLabel = "Not interested", onClick = onClick, onLongClick = { menu = true })
+                .combinedClickable(onClickLabel = "Open details", onLongClickLabel = "More actions", onClick = onClick, onLongClick = { menu = true })
                 // Same action for TalkBack users without needing a long-press.
                 .semantics(mergeDescendants = true) {
                     contentDescription = "${card.title}. ${card.caption}"
-                    customActions = listOf(CustomAccessibilityAction("Not interested") { onDismiss(); true })
+                    customActions = listOf(
+                        CustomAccessibilityAction("Like and add to library") { onLike(); true },
+                        CustomAccessibilityAction("Not interested") { onDismiss(); true }
+                    )
                 }
         ) {
             NovelCover(coverUrl = card.coverUrl, width = 100.dp, height = 140.dp)
@@ -652,6 +658,7 @@ private fun RecCardItem(card: RecCard, onClick: () -> Unit, onDismiss: () -> Uni
             )
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Like and add to library") }, onClick = { menu = false; onLike() })
             DropdownMenuItem(text = { Text("Not interested") }, onClick = { menu = false; onDismiss() })
         }
     }

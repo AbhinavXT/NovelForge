@@ -64,8 +64,23 @@ class NovelDetailViewModel(
     val liked: StateFlow<Boolean> = repository.observeLiked(novelId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    private var likeBusy = false
+
+    /** In the library: flips the flag. Otherwise adds the book and likes it in one step. */
     fun toggleLiked() {
-        viewModelScope.launch { repository.toggleLiked(novelId) }
+        if (likeBusy) return
+        likeBusy = true
+        viewModelScope.launch {
+            try {
+                val state = _uiState.value
+                if (state is NovelDetailUiState.Success && !state.isInLibrary && !state.isLocalNovel) {
+                    repository.addAndLike(state.novel)
+                    _uiState.update { if (it is NovelDetailUiState.Success) it.copy(isInLibrary = true) else it }
+                } else repository.toggleLiked(novelId)
+            } finally {
+                likeBusy = false
+            }
+        }
     }
 
     /** True while a comic is being rebuilt from its file. */
