@@ -598,6 +598,8 @@ class TTSManager(private val context: Context) : FocusTarget {
         chapterNumber: Int = 0,
         onComplete: (() -> Unit)? = null
     ) {
+        // Before the startup-load wait below: the audiobook must stop on the tap, not when the model is ready.
+        pauseAudiobook()
         val loading = startupLoad
         if (loading != null && loading.isActive) {
             // The user's engine is still loading: wait for it so the first line is not spoken by the wrong one.
@@ -625,7 +627,6 @@ class TTSManager(private val context: Context) : FocusTarget {
             return
         }
 
-        pauseAudiobook()
         // Use stopPlaybackOnly() instead of stop() — preserves the sleep timer.
         // User might set a 30-min timer THEN press play. The old code called stop()
         // here which cancelled the timer before playback even started.
@@ -992,7 +993,9 @@ class TTSManager(private val context: Context) : FocusTarget {
     }
 
     override fun pause() {
-        if (_state.value == TTSState.PLAYING) {
+        // LOADING with a sentence in hand means Sherpa is still generating it; stopping cancels it before it starts.
+        val loadingSentence = _state.value == TTSState.LOADING && pendingSpeak == null && currentIndex < segments.size
+        if (_state.value == TTSState.PLAYING || loadingSentence) {
             cancelPendingPause()
             activeEngine.stop()
             _currentWordRange.value = null
