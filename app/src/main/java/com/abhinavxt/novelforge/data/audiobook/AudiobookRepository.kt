@@ -3,17 +3,27 @@ package com.abhinavxt.novelforge.data.audiobook
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.DocumentsContract
 import com.abhinavxt.novelforge.data.UserFacingException
 import com.abhinavxt.novelforge.data.database.AudiobookDao
 import com.abhinavxt.novelforge.data.database.AudiobookEntity
 import com.abhinavxt.novelforge.data.epub.BookFileAccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 
-class AudiobookRepository(private val dao: AudiobookDao, private val context: Context) {
+class AudiobookRepository(
+    private val dao: AudiobookDao,
+    private val context: Context,
+    // Seams so tests can observe grant handling without a real document provider.
+    private val hold: (Uri) -> Boolean = { BookFileAccess.hold(context, it) },
+    private val release: (Uri) -> Unit = { BookFileAccess.release(context, it) },
+    private val listFolder: (Uri) -> List<Pair<String, Uri>> = { AudiobookSource.listFolder(context, it) },
+    private val displayName: (Uri) -> String? = { AudiobookSource.displayName(context, it) },
+) {
 
     companion object {
         // AudiobookDao.observeImported hardcodes 'imported'; keep it in step with this.
@@ -31,43 +41,53 @@ class AudiobookRepository(private val dao: AudiobookDao, private val context: Co
 
     suspend fun addFile(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            if (!BookFileAccess.hold(context, uri)) {
+            val wasStored = dao.get(idFor(uri.toString())) != null
+            if (!hold(uri)) {
                 throw UserFacingException(
                     "Could not keep access to this file. Try adding its folder instead."
                 )
             }
-            val name = AudiobookSource.displayName(context, uri)
-            if (name != null && !AudiobookSource.isAudioFile(name)) {
-                throw UserFacingException("This doesn't look like an audio file.")
+            releaseUnlessStored(uri, wasStored) {
+                val name = displayName(uri)
+                if (name != null && !AudiobookSource.isAudioFile(name)) {
+                    throw UserFacingException("This doesn't look like an audio file.")
+                }
+                val (title, author) = readTags(uri)
+                store(
+                    uri.toString(), isFolder = false, ORIGIN_IMPORTED,
+                    title ?: AudiobookSource.titleFromFileName(name ?: "Audiobook"), author
+                )
             }
-            val (title, author) = readTags(uri)
-            store(
-                uri.toString(), isFolder = false, ORIGIN_IMPORTED,
-                title ?: AudiobookSource.titleFromFileName(name ?: "Audiobook"), author
-            )
         }.recoverUi()
     }
 
     suspend fun addFolder(treeUri: Uri): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            if (!BookFileAccess.hold(context, treeUri)) {
+            val wasStored = dao.get(idFor(treeUri.toString())) != null
+            if (!hold(treeUri)) {
                 throw UserFacingException(
                     "Could not keep access to this folder. Remove an old library folder or book and try again."
                 )
             }
-            try {
-                if (AudiobookSource.listFolder(context, treeUri).isEmpty()) {
+            releaseUnlessStored(treeUri, wasStored) {
+                if (listFolder(treeUri).isEmpty()) {
                     throw UserFacingException("This folder has no audio files.")
                 }
-            } catch (e: Exception) {
-                BookFileAccess.release(context, treeUri)
-                throw e
+                val folderName = DocumentsContract.getTreeDocumentId(treeUri)
+                    .substringAfterLast('/').substringAfterLast(':').ifBlank { "Audiobook" }
+                store(treeUri.toString(), isFolder = true, ORIGIN_IMPORTED, folderName, null)
             }
-            val folderName = android.provider.DocumentsContract.getTreeDocumentId(treeUri)
-                .substringAfterLast('/').substringAfterLast(':').ifBlank { "Audiobook" }
-            store(treeUri.toString(), isFolder = true, ORIGIN_IMPORTED, folderName, null)
         }.recoverUi()
     }
+
+    /** Frees a grant taken for a failed add, unless a stored book already relies on it. */
+    private suspend fun <T> releaseUnlessStored(uri: Uri, wasStored: Boolean, block: suspend () -> T): T =
+        try {
+            block()
+        } catch (e: Throwable) {
+            if (!wasStored) release(uri)
+            throw e
+        }
 
     suspend fun openGenerated(pathOrFolder: String, isFolder: Boolean): String =
         store(pathOrFolder, isFolder, ORIGIN_GENERATED, AudiobookSource.titleFromFileName(File(pathOrFolder).name), null)
@@ -76,13 +96,19 @@ class AudiobookRepository(private val dao: AudiobookDao, private val context: Co
         val book = dao.get(id)
         dao.delete(id)
         if (book != null && book.origin == ORIGIN_IMPORTED) {
-            BookFileAccess.release(context, Uri.parse(book.rootUri))
+            release(Uri.parse(book.rootUri))
         }
     }
 
     /** Never throws: a book removed mid-play just has no row to update. */
     suspend fun savePosition(id: String, trackUri: String?, positionMs: Long, speed: Float) {
-        runCatching { dao.savePosition(id, trackUri, positionMs, speed, System.currentTimeMillis()) }
+        try {
+            dao.savePosition(id, trackUri, positionMs, speed, System.currentTimeMillis())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Row gone or DB closing: nothing to save.
+        }
     }
 
     /** Re-adding a known book keeps its resume position, speed and last-played time. */

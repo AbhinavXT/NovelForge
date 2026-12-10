@@ -160,6 +160,7 @@ object Mp4Chapters {
         for (i in 0 until n) {
             while (left == 0L && e + 1 < entries) { e++; left = stts.getInt(8 + 8 * e).toLong() and 0xFFFFFFFFL }
             val sz = size(i)
+            if (sz > Int.MAX_VALUE) return emptyList() // malformed: no sample is that big
             if (sz >= 2) {
                 val len = minOf(readAt(ch, offsets[i], 2)?.short?.toInt()?.and(0xFFFF) ?: return emptyList(), (sz - 2).toInt())
                 val t = readAt(ch, offsets[i] + 2, len) ?: return emptyList()

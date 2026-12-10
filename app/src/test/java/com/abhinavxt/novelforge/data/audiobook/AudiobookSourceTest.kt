@@ -49,4 +49,21 @@ class AudiobookSourceTest {
     fun titleFromFileName() {
         assertEquals("01 intro", AudiobookSource.titleFromFileName("01_intro.mp3"))
     }
+
+    @Test
+    fun duplicateNamesAreAllKeptWithStableTieBreak() {
+        val out = AudiobookSource.orderedAudioEntries(
+            listOf("a.mp3" to "u2", "ch10.mp3" to "u3", "a.mp3" to "u1", "ch2.mp3" to "u4", "x.jpg" to "u5")
+        ) { it }
+        assertEquals(listOf("u1", "u2", "u4", "u3"), out.map { it.second })
+    }
+
+    @Test
+    fun mp4FamilyFallsBackToMimeWhenNameMissingOrExtensionless() {
+        assertTrue(AudiobookSource.isMp4Family(null, "audio/x-m4b"))
+        assertTrue(AudiobookSource.isMp4Family("Book", "audio/mp4; codecs=x"))
+        assertTrue(AudiobookSource.isMp4Family("Book.M4B", null))
+        assertFalse(AudiobookSource.isMp4Family("Book", "audio/mpeg"))
+        assertFalse(AudiobookSource.isMp4Family(null, null))
+    }
 }

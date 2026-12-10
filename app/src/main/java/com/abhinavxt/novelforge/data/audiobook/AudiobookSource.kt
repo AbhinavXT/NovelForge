@@ -33,6 +33,17 @@ object AudiobookSource {
     fun titleFromFileName(name: String): String =
         name.substringBeforeLast('.').replace('_', ' ').trim().ifEmpty { name }
 
+    private val MP4_MIMES = setOf("audio/mp4", "audio/x-m4b", "audio/m4b", "audio/m4a", "audio/x-m4a", "video/mp4")
+
+    /** True when the name's extension or, failing that, the provider's MIME type says MP4 family. */
+    fun isMp4Family(name: String?, mime: String?): Boolean =
+        (name != null && isMp4Family(name)) || mime?.lowercase()?.substringBefore(';')?.trim() in MP4_MIMES
+
+    /** Audio entries in human order; equal names keep every entry, tie-broken by [key]. */
+    fun <T> orderedAudioEntries(entries: List<Pair<String, T>>, key: (T) -> String): List<Pair<String, T>> =
+        entries.filter { isAudioFile(it.first) }
+            .sortedWith(compareBy<Pair<String, T>, String>(NaturalOrder) { it.first }.thenBy { key(it.second) })
+
     /** Audio names only, in human order. */
     fun orderedAudioNames(names: List<String>): List<String> =
         names.filter(::isAudioFile).sortedWith(NaturalOrder)
@@ -58,7 +69,7 @@ object AudiobookSource {
         }
         val docId = DocumentsContract.getTreeDocumentId(treeUri)
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
-        val found = mutableMapOf<String, Uri>()
+        val found = mutableListOf<Pair<String, Uri>>()
         try {
             context.contentResolver.query(
                 children,
@@ -71,14 +82,14 @@ object AudiobookSource {
                 while (c.moveToNext()) {
                     val name = c.getString(1) ?: continue
                     if (isAudioFile(name)) {
-                        found[name] = DocumentsContract.buildDocumentUriUsingTree(treeUri, c.getString(0))
+                        found += name to DocumentsContract.buildDocumentUriUsingTree(treeUri, c.getString(0))
                     }
                 }
             }
         } catch (e: Exception) {
             throw UserFacingException("Couldn't read this folder. It may have been moved or deleted.", e)
         }
-        return orderedAudioNames(found.keys.toList()).map { it to found.getValue(it) }
+        return orderedAudioEntries(found) { it.toString() }
     }
 
     fun displayName(context: Context, uri: Uri): String? =
@@ -106,8 +117,8 @@ object AudiobookSource {
         val tracks = if (root.startsWith("content:")) {
             listFolder(context, Uri.parse(root)).map { (name, uri) -> AudioTrack(uri.toString(), titleFromFileName(name)) }
         } else {
-            val files = File(root).listFiles()?.filter { it.isFile }.orEmpty().associateBy { it.name }
-            orderedAudioNames(files.keys.toList()).map { AudioTrack(files.getValue(it).absolutePath, titleFromFileName(it)) }
+            val files = File(root).listFiles()?.filter { it.isFile }.orEmpty().map { it.name to it.absolutePath }
+            orderedAudioEntries(files) { it }.map { (name, path) -> AudioTrack(path, titleFromFileName(name)) }
         }
         if (tracks.isEmpty()) throw UserFacingException("This folder has no audio files.")
         return ResolvedBook(tracks, chaptersFromTracks(tracks))
@@ -115,9 +126,10 @@ object AudiobookSource {
 
     private fun resolveFile(context: Context, root: String): ResolvedBook {
         val isContent = root.startsWith("content:")
-        val name = if (isContent) displayName(context, Uri.parse(root)) ?: "Audiobook" else File(root).name
-        val title = titleFromFileName(name)
-        val marks = if (!isMp4Family(name)) emptyList() else if (isContent) {
+        val rawName = if (isContent) displayName(context, Uri.parse(root)) else File(root).name
+        val mime = if (isContent) runCatching { context.contentResolver.getType(Uri.parse(root)) }.getOrNull() else null
+        val title = titleFromFileName(rawName ?: "Audiobook")
+        val marks = if (!isMp4Family(rawName, mime)) emptyList() else if (isContent) {
             val pfd = context.contentResolver.openFileDescriptor(Uri.parse(root), "r")
                 ?: throw UserFacingException("Couldn't open this audio file.")
             pfd.use { FileInputStream(it.fileDescriptor).use { s -> Mp4Chapters.read(s.channel) } }
