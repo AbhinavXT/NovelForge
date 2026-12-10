@@ -417,7 +417,9 @@ Home has a **Recommended** section with one row for novels and one for manga and
 
 Suggestions are worked out on this phone from your installed sources only: nothing is sent to an outside service. Until you tap **Find recommendations** nothing runs; after that a daily refresh runs in the background, and the refresh button in the section header runs one now (it shows a spinner while it works). If a refresh finds nothing, Home says so and shows when it last ran.
 
-**Likes:** tap the heart on a book's page (novels and manga) to like it; on a book that isn't in your library yet, the heart adds it to your library and likes it. Long-press a Recommended card on Home for "Like and add to library" or "Not interested". Liked books count strongly toward Recommended and are used to find similar titles. Likes are included in backup and sync, and take effect on the next recommendations refresh.
+**Likes:** tap the heart on a book's page (novels and manga) to like it; liking a book that isn't in your library does not add it. Long-press a Recommended card on Home for **Like** or **Not interested**; either removes the card. A like stays when you remove a book from your library, and goes with it when you add it again. Liked books count strongly toward Recommended, are used to find similar titles and are never suggested back. Likes are included in backups; likes on books in your library also sync, while likes on books outside it stay on this phone. They take effect on the next recommendations refresh.
+
+**Collapse:** the arrow next to the Recommended title hides both rows; the choice is remembered.
 
 **Ratings:** books in your library show five stars under the Read button. Tap a star to rate 1 to 5; tap the current star again to clear it. 4 and 5 stars count toward Recommended (5 as strongly as a like), 1 and 2 stars count like a dropped book unless you liked it, and 3 stars changes nothing. Library sort **Rating** puts the highest rated first and unrated books last. Ratings are kept in backups and sync; when two devices rate the same book differently, the one that syncs last wins.
 
@@ -766,7 +768,7 @@ Comics sit in the same library as books, with a "Comic" badge on the cover and i
 Library -> + -> "Import books or comics" takes these files along with EPUBs:
 
 - **CBZ and ZIP.**
-- **CBR** (RAR and RAR5) and **CB7**.
+- **CBR** (RAR and RAR5), **CB7** and **CBT** (tar).
 - **Image-only EPUBs**, and fixed-layout EPUBs. A fixed-layout EPUB becomes a comic only when at least half its pages are just an image. An illustrated light novel stays a text book.
 
 Library -> + -> "Import comic folder" turns a folder of page images into one comic. Pages are put in natural order (page 2 before page 10), and subfolders become chapters. Page images can be JPEG, PNG, WebP, GIF or BMP. Other files, including AVIF images, are skipped. Password-protected archives aren't supported.
