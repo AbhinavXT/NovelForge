@@ -14,6 +14,7 @@ import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -45,8 +46,12 @@ class AudiobookPlayer(
     private val _state = MutableStateFlow(AudiobookPlaybackState())
     val state: StateFlow<AudiobookPlaybackState> = _state.asStateFlow()
 
-    /** T7: the service sets this; called with true when playback starts, false when the player stops or fails. */
+    /** T7: the service sets this; called on every play (must be idempotent) with true when playback starts, false when the player stops or fails. */
     var serviceHook: ((start: Boolean) -> Unit)? = null
+
+    // One thread so saves land in call order.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val saveDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     private val focus = AudioFocusHelper(context, this)
     private var book: ResolvedBook? = null
@@ -69,9 +74,11 @@ class AudiobookPlayer(
             return@withContext
         }
         val gen = ++openGen
+        if (book != null) saveNow() // keep the old book's position before it is released
         releaseAll()
         _state.value = AudiobookPlaybackState(bookId = bookId, isLoading = true)
         val entity = repo.get(bookId)
+        if (gen != openGen) return@withContext
         if (entity == null) return@withContext fail("This audiobook is no longer in your library.", gen)
         _state.update { it.copy(title = entity.title) }
         val resolved = try {
@@ -95,6 +102,7 @@ class AudiobookPlayer(
     }
 
     fun stop() {
+        openGen++ // drops any in-flight open
         saveNow()
         releaseAll()
         _state.value = AudiobookPlaybackState()
@@ -106,7 +114,14 @@ class AudiobookPlayer(
     // region transport
 
     fun play() {
-        val p = current ?: return
+        val p = current
+        if (p == null) {
+            // Finished book (state kept, nothing loaded): reopen from the start.
+            val s = _state.value
+            val id = s.bookId
+            if (id != null && s.error == null && !s.isLoading) scope.launch { open(id, true) }
+            return
+        }
         if (!prepared) { wantPlay = true; return }
         if (!_state.value.isPlaying) startPlayback(p)
     }
@@ -117,6 +132,7 @@ class AudiobookPlayer(
         if (!prepared || !_state.value.isPlaying) return
         runCatching { p.pause() }
         ticker?.cancel()
+        sleepJob?.cancel() // timed countdown waits while paused; remaining is kept in state
         _state.update { it.copy(isPlaying = false, positionMs = position(p)) }
         saveNow()
     }
@@ -186,17 +202,23 @@ class AudiobookPlayer(
         } else if (prepared) {
             prepareNext()
         }
-        if (mode.durationMs > 0) {
-            val deadline = SystemClock.elapsedRealtime() + mode.durationMs
-            sleepJob = scope.launch {
-                while (true) {
-                    val left = AudiobookMath.sleepRemainingMs(deadline, SystemClock.elapsedRealtime())
-                    _state.update { it.copy(sleepRemainingMs = left) }
-                    if (left <= 0) break
-                    delay(minOf(1_000L, left))
-                }
-                sleepFired()
+        if (_state.value.isPlaying) startSleepCountdown()
+    }
+
+    private fun startSleepCountdown() {
+        val mode = _state.value.sleepTimer
+        val remaining = _state.value.sleepRemainingMs
+        sleepJob?.cancel()
+        if (mode.durationMs <= 0 || remaining <= 0) return
+        val deadline = SystemClock.elapsedRealtime() + remaining
+        sleepJob = scope.launch {
+            while (true) {
+                val left = AudiobookMath.sleepRemainingMs(deadline, SystemClock.elapsedRealtime())
+                _state.update { it.copy(sleepRemainingMs = left) }
+                if (left <= 0) break
+                delay(minOf(1_000L, left))
             }
+            sleepFired()
         }
     }
 
@@ -251,7 +273,7 @@ class AudiobookPlayer(
                 Logger.d(TAG, "MediaPlayer error what=$what extra=$extra")
                 when {
                     p === current -> fail("Playback failed. The file may be damaged or no longer accessible.")
-                    p === nextPlayer -> { releasePlayer(p); nextPlayer = null; nextReady = false }
+                    p === nextPlayer -> { runCatching { current?.setNextMediaPlayer(null) }; releasePlayer(p); nextPlayer = null; nextReady = false }
                 }
                 true
             }
@@ -311,16 +333,18 @@ class AudiobookPlayer(
         val id = _state.value.bookId
         releaseAll()
         // A finished book restarts from the top next time.
-        if (id != null) scope.launch(Dispatchers.IO) { repo.savePosition(id, null, 0, _state.value.speed) }
+        if (id != null) scope.launch(saveDispatcher) { repo.savePosition(id, null, 0, _state.value.speed) }
         _state.update { it.copy(isPlaying = false, positionMs = 0, durationMs = 0, chapterIndex = 0, trackIndex = 0) }
         serviceHook?.invoke(false) // T7: stop the service
     }
 
     private fun startPlayback(p: MediaPlayer) {
+        setVolume(1f) // the helper forgets a duck when it re-requests focus
         focus.request() // denial is rare; tapping play must still play
         runCatching { p.start() }.onFailure { return fail("Couldn't start playback.") }
         applySpeed(p)
         _state.update { it.copy(isPlaying = true, error = null) }
+        startSleepCountdown()
         serviceHook?.invoke(true) // T7: start the foreground service
         startTicker()
     }
@@ -342,7 +366,9 @@ class AudiobookPlayer(
                 val ch = AudiobookMath.chapterAt(b.chapters, s.trackIndex, pos)
                 _state.update { it.copy(positionMs = pos, chapterIndex = ch) }
                 val end = AudiobookMath.chapterEndMs(b.chapters, ch, s.durationMs)
-                if (s.sleepTimer == SleepTimerMode.END_OF_CHAPTER && AudiobookMath.reachedChapterEnd(pos, end)) {
+                if (s.sleepTimer == SleepTimerMode.END_OF_CHAPTER &&
+                    AudiobookMath.endOfChapterTriggered(pos, end, s.chapterIndex, ch)
+                ) {
                     sleepFired()
                     break
                 }
@@ -375,7 +401,7 @@ class AudiobookPlayer(
         val id = s.bookId ?: return
         val uri = book?.tracks?.getOrNull(trackIndex)?.uri ?: return
         val position = pos ?: current?.takeIf { prepared }?.let(::position) ?: s.positionMs
-        scope.launch(Dispatchers.IO) { repo.savePosition(id, uri, position, s.speed) }
+        scope.launch(saveDispatcher) { repo.savePosition(id, uri, position, s.speed) }
     }
 
     /** A book removed from the library mid-play stops cleanly instead of playing on without a row. */

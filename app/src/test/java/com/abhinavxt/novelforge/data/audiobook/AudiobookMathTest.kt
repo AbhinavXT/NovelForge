@@ -46,12 +46,23 @@ class AudiobookMathTest {
         assertEquals(0, AudiobookMath.sleepRemainingMs(10_000, 12_000))
     }
 
-    @Test fun globalMappingRoundTrips() {
-        val d = listOf(100L, 200L, 300L)
-        assertEquals(350, AudiobookMath.globalPositionMs(d, 2, 50))
-        assertEquals(2 to 50L, AudiobookMath.locate(d, 350))
-        assertEquals(1 to 0L, AudiobookMath.locate(d, 100))
-        assertEquals(2 to 300L, AudiobookMath.locate(d, 9_999))
-        assertEquals(0 to 0L, AudiobookMath.locate(d, -5))
+    @Test fun lateTickPastBoundaryStillTriggers() {
+        // chapter 1 ends at 120 s; tick lands at 125 s, already in chapter 2, whose end is far away
+        assertTrue(AudiobookMath.endOfChapterTriggered(125_000, 300_000, 1, 2))
+        assertFalse(AudiobookMath.endOfChapterTriggered(100_000, 120_000, 1, 1))
+    }
+
+    @Test fun oneChapterBook() {
+        val one = listOf(AudioChapter(0, 0, "only"))
+        assertEquals(0, AudiobookMath.chapterAt(one, 0, 500_000))
+        assertEquals(500_000, AudiobookMath.chapterEndMs(one, 0, 500_000))
+        assertEquals(0, AudiobookMath.previousChapterTarget(one, 0, 1_000))
+        assertEquals(0, AudiobookMath.previousChapterTarget(one, 0, 90_000))
+    }
+
+    @Test fun sleepRemainingSurvivesPause() {
+        // 10 s left at pause; resumed 5 min later the new deadline still gives 10 s
+        val remaining = AudiobookMath.sleepRemainingMs(70_000, 60_000)
+        assertEquals(10_000, AudiobookMath.sleepRemainingMs(360_000 + remaining, 360_000))
     }
 }

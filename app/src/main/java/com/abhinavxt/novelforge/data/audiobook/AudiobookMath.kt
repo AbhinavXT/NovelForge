@@ -32,18 +32,7 @@ object AudiobookMath {
 
     fun sleepRemainingMs(deadlineMs: Long, nowMs: Long): Long = (deadlineMs - nowMs).coerceAtLeast(0)
 
-    /** Whole-book position from a track position; unknown (negative) durations count as 0. */
-    fun globalPositionMs(trackDurationsMs: List<Long>, trackIndex: Int, positionMs: Long): Long =
-        trackDurationsMs.take(trackIndex).sumOf { it.coerceAtLeast(0) } + positionMs
-
-    /** Inverse of [globalPositionMs]: (track index, position in track); past the end clamps to the last track's end. */
-    fun locate(trackDurationsMs: List<Long>, globalMs: Long): Pair<Int, Long> {
-        var rest = globalMs.coerceAtLeast(0)
-        for ((i, d) in trackDurationsMs.withIndex()) {
-            val len = d.coerceAtLeast(0)
-            if (rest < len || i == trackDurationsMs.lastIndex) return i to minOf(rest, len)
-            rest -= len
-        }
-        return 0 to 0
-    }
+    /** END_OF_CHAPTER fires near the end, or when a late tick already landed in a later chapter. */
+    fun endOfChapterTriggered(positionMs: Long, chapterEndMs: Long, prevChapter: Int, newChapter: Int): Boolean =
+        newChapter > prevChapter || reachedChapterEnd(positionMs, chapterEndMs)
 }
