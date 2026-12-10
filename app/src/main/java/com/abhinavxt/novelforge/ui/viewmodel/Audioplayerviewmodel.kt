@@ -1,80 +1,106 @@
 package com.abhinavxt.novelforge.ui.viewmodel
 
-import android.content.Context
-import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Environment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.abhinavxt.novelforge.data.SleepTimerMode
+import com.abhinavxt.novelforge.data.UserFacingException
+import com.abhinavxt.novelforge.data.audiobook.AudiobookMath
+import com.abhinavxt.novelforge.data.audiobook.AudiobookPlaybackState
+import com.abhinavxt.novelforge.data.audiobook.AudiobookPlayer
+import com.abhinavxt.novelforge.data.audiobook.AudiobookRepository
+import com.abhinavxt.novelforge.data.audiobook.AudiobookSource
+import com.abhinavxt.novelforge.data.database.AudiobookEntity
 import com.abhinavxt.novelforge.util.Logger
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 // ── Data models ──────────────────────────────────────────────────
 
+/** A generated audio file on disk (Music/NovelForge/<novel>/). */
 data class AudioNovel(
     val folderName: String,
     val displayName: String,
-    val chapters: List<AudioChapter>,
+    val chapters: List<AudioFile>,
     val totalDurationMs: Long = 0
 )
 
-data class AudioChapter(
+data class AudioFile(
     val fileName: String,
     val displayName: String,
     val filePath: String,
     val fileSizeBytes: Long = 0
 )
 
-// ── Playback state ───────────────────────────────────────────────
-
-data class PlaybackState(
-    val isPlaying: Boolean = false,
-    val currentChapter: AudioChapter? = null,
-    val currentNovel: AudioNovel? = null,
-    val positionMs: Int = 0,
-    val durationMs: Int = 0,
-    val speed: Float = 1.0f,
-    val isLoading: Boolean = false
-)
-
 // ── ViewModel ────────────────────────────────────────────────────
 
 class AudioPlayerViewModel(
-    private val context: Context
+    private val repo: AudiobookRepository,
+    private val player: AudiobookPlayer,
 ) : ViewModel() {
 
     companion object {
         private const val TAG = "AudioPlayerVM"
         private const val AUDIO_DIR = "NovelForge"
-        private const val SEEK_STEP_MS = 10_000
+        const val ADD_FAILED = "Couldn't add this audiobook."
 
-        fun provideFactory(context: Context): ViewModelProvider.Factory {
+        fun provideFactory(repo: AudiobookRepository, player: AudiobookPlayer): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return AudioPlayerViewModel(context.applicationContext) as T
+                    return AudioPlayerViewModel(repo, player) as T
                 }
             }
         }
+
+        /** The add flow's message for a failure: the app's own wording when it has one, else a generic line. */
+        fun addErrorMessage(t: Throwable): String =
+            if (t is UserFacingException && !t.message.isNullOrBlank()) t.message!! else ADD_FAILED
+
+        /** "Chapter x of y" for the book the player has loaded, null when that is not [bookId] or chapters are unknown. */
+        fun chapterLabel(state: AudiobookPlaybackState, bookId: String): String? =
+            if (state.bookId == bookId && state.chapters.isNotEmpty())
+                "Chapter ${state.chapterIndex + 1} of ${state.chapters.size}" else null
+
+        /** Position of [target] among the audio files [paths], in the player's track order; -1 when absent. */
+        fun trackIndexOf(paths: List<String>, target: String): Int =
+            AudiobookSource.orderedAudioEntries(paths.map { File(it).name to it }) { it }
+                .indexOfFirst { it.second == target }
+
+        /** Start and length of the current chapter within its track, for the chapter-relative seek bar. */
+        fun chapterSpan(state: AudiobookPlaybackState): Pair<Long, Long> {
+            val c = state.chapters.getOrNull(state.chapterIndex) ?: return 0L to state.durationMs
+            val end = AudiobookMath.chapterEndMs(state.chapters, state.chapterIndex, state.durationMs)
+            return c.startMs to (end - c.startMs).coerceAtLeast(0)
+        }
     }
 
-    // Library state
+    // Library state (generated audio on disk)
     private val _novels = MutableStateFlow<List<AudioNovel>>(emptyList())
     val novels: StateFlow<List<AudioNovel>> = _novels.asStateFlow()
 
-    // Playback state
-    private val _playbackState = MutableStateFlow(PlaybackState())
-    val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
+    /** Books the user added, newest played first. */
+    val audiobooks: StateFlow<List<AudiobookEntity>> = repo.observeImported()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private var mediaPlayer: MediaPlayer? = null
-    private var progressJob: Job? = null
+    val playbackState: StateFlow<AudiobookPlaybackState> = player.state
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** One-off messages for a snackbar. */
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     init {
         scanAudioFiles()
@@ -101,10 +127,10 @@ class AudioPlayerViewModel(
                 ?.filter { it.isDirectory }
                 ?.mapNotNull { novelDir ->
                     val chapters = novelDir.listFiles()
-                        ?.filter { it.isFile && it.extension.lowercase() in listOf("wav", "m4b", "m4a", "mp3", "ogg") }
+                        ?.filter { it.isFile && it.extension.lowercase() in AudiobookSource.AUDIO_EXTENSIONS }
                         ?.sortedBy { it.name }
                         ?.map { file ->
-                            AudioChapter(
+                            AudioFile(
                                 fileName = file.nameWithoutExtension,
                                 displayName = file.nameWithoutExtension
                                     .replace("_", " ")
@@ -137,206 +163,77 @@ class AudioPlayerViewModel(
         return _novels.value.find { it.folderName == folderName }
     }
 
-    // ── Playback controls ────────────────────────────────────────
+    // ── Playback ─────────────────────────────────────────────────
 
-    fun play(chapter: AudioChapter, novel: AudioNovel? = null) {
-        // If same chapter is paused, just resume
-        if (_playbackState.value.currentChapter?.filePath == chapter.filePath
-            && mediaPlayer != null && !_playbackState.value.isPlaying) {
-            resume()
-            return
-        }
+    fun openBook(id: String) {
+        viewModelScope.launch { player.open(id) }
+    }
 
-        stop()
-
-        _playbackState.value = _playbackState.value.copy(
-            isLoading = true,
-            currentChapter = chapter,
-            currentNovel = novel
-        )
-
-        try {
-            mediaPlayer = MediaPlayer().apply {
-                setDataSource(chapter.filePath)
-                setOnPreparedListener { mp ->
-                    mp.playbackParams = mp.playbackParams.setSpeed(_playbackState.value.speed)
-                    mp.start()
-                    _playbackState.value = _playbackState.value.copy(
-                        isPlaying = true,
-                        isLoading = false,
-                        durationMs = mp.duration,
-                        positionMs = 0
-                    )
-                    startProgressTracking()
-                }
-                setOnCompletionListener {
-                    onPlaybackComplete()
-                }
-                setOnErrorListener { _, what, extra ->
-                    Logger.e(TAG, "MediaPlayer error: what=$what extra=$extra")
-                    _playbackState.value = _playbackState.value.copy(
-                        isPlaying = false,
-                        isLoading = false
-                    )
-                    true
-                }
-                prepareAsync()
+    /** Generated files play as one folder book, so chapters, resume and next/previous work; jumps to [filePath]. */
+    fun playGenerated(filePath: String) {
+        val file = File(filePath)
+        val folder = file.parent ?: return
+        viewModelScope.launch {
+            val id = repo.openGenerated(folder, true)
+            player.open(id, autoPlay = false)
+            val s = player.state.value
+            if (s.bookId != id || s.error != null) return@launch
+            val paths = withContext(Dispatchers.IO) {
+                File(folder).listFiles()?.filter { it.isFile }?.map { it.absolutePath }.orEmpty()
             }
-        } catch (e: Exception) {
-            Logger.e(TAG, "Failed to play: ${chapter.filePath}", e)
-            _playbackState.value = _playbackState.value.copy(
-                isPlaying = false,
-                isLoading = false
-            )
+            // Folder books have one chapter per track, in the same natural order. No match: start at the top, not the resume point.
+            val track = trackIndexOf(paths, filePath).coerceAtLeast(0)
+            val idx = s.chapters.indexOfFirst { it.trackIndex == track }.coerceAtLeast(0)
+            if (idx != s.chapterIndex) player.jumpToChapter(idx)
+            player.play()
         }
     }
 
-    fun pause() {
-        mediaPlayer?.let {
-            if (it.isPlaying) {
-                it.pause()
-                _playbackState.value = _playbackState.value.copy(isPlaying = false)
-                stopProgressTracking()
-            }
+    fun togglePlayPause() = player.toggle()
+    fun skipForward() = player.skip(AudiobookMath.SKIP_FORWARD_MS)
+    fun skipBackward() = player.skip(-AudiobookMath.SKIP_BACK_MS)
+    fun nextChapter() = player.nextChapter()
+    fun previousChapter() = player.previousChapter()
+    fun jumpToChapter(index: Int) = player.jumpToChapter(index)
+    fun setSpeed(speed: Float) = player.setSpeed(speed)
+    fun setSleepTimer(mode: SleepTimerMode) = player.setSleepTimer(mode)
+
+    /** [fraction] is 0..1 within the current chapter. */
+    fun seekInChapter(fraction: Float) {
+        val (start, length) = chapterSpan(player.state.value)
+        player.seekTo(start + (length * fraction.coerceIn(0f, 1f)).toLong())
+    }
+
+    // ── Adding and removing books ────────────────────────────────
+
+    fun addFile(uri: Uri?) = add(uri) { repo.addFile(it) }
+    fun addFolder(uri: Uri?) = add(uri) { repo.addFolder(it) }
+
+    private fun add(uri: Uri?, block: suspend (Uri) -> Result<String>) {
+        if (uri == null) return
+        viewModelScope.launch {
+            block(uri).onFailure { _messages.tryEmit(addErrorMessage(it)) }
         }
     }
 
-    fun resume() {
-        mediaPlayer?.let {
-            it.start()
-            _playbackState.value = _playbackState.value.copy(isPlaying = true)
-            startProgressTracking()
+    /** Removes the library row only; the user's file is never touched. */
+    fun removeBook(id: String) {
+        viewModelScope.launch {
+            if (player.state.value.bookId == id) player.stop()
+            repo.remove(id)
         }
     }
 
-    fun togglePlayPause() {
-        if (_playbackState.value.isPlaying) pause() else resume()
-    }
+    // ── Delete (generated audio) ─────────────────────────────────
 
-    fun stop() {
-        stopProgressTracking()
-        mediaPlayer?.let {
-            try {
-                if (it.isPlaying) it.stop()
-                it.reset()
-                it.release()
-            } catch (e: Exception) {
-                Logger.w(TAG, "Error stopping player: ${e.message}")
-            }
-        }
-        mediaPlayer = null
-        _playbackState.value = PlaybackState(speed = _playbackState.value.speed)
-    }
-
-    fun seekTo(positionMs: Int) {
-        mediaPlayer?.let {
-            it.seekTo(positionMs)
-            _playbackState.value = _playbackState.value.copy(positionMs = positionMs)
-        }
-    }
-
-    fun skipForward() {
-        val current = _playbackState.value
-        val newPos = minOf(current.positionMs + SEEK_STEP_MS, current.durationMs)
-        seekTo(newPos)
-    }
-
-    fun skipBackward() {
-        val current = _playbackState.value
-        val newPos = maxOf(current.positionMs - SEEK_STEP_MS, 0)
-        seekTo(newPos)
-    }
-
-    fun setSpeed(speed: Float) {
-        _playbackState.value = _playbackState.value.copy(speed = speed)
-        mediaPlayer?.let {
-            try {
-                it.playbackParams = it.playbackParams.setSpeed(speed)
-            } catch (e: Exception) {
-                Logger.w(TAG, "Failed to set speed: ${e.message}")
-            }
-        }
-    }
-
-    // ── Chapter navigation ───────────────────────────────────────
-
-    fun playNextChapter() {
-        val state = _playbackState.value
-        val novel = state.currentNovel ?: return
-        val currentIdx = novel.chapters.indexOfFirst { it.filePath == state.currentChapter?.filePath }
-        if (currentIdx >= 0 && currentIdx < novel.chapters.size - 1) {
-            play(novel.chapters[currentIdx + 1], novel)
-        }
-    }
-
-    fun playPreviousChapter() {
-        val state = _playbackState.value
-        val novel = state.currentNovel ?: return
-        val currentIdx = novel.chapters.indexOfFirst { it.filePath == state.currentChapter?.filePath }
-        if (currentIdx > 0) {
-            play(novel.chapters[currentIdx - 1], novel)
-        }
-    }
-
-    private fun onPlaybackComplete() {
-        _playbackState.value = _playbackState.value.copy(
-            isPlaying = false,
-            positionMs = _playbackState.value.durationMs
-        )
-        stopProgressTracking()
-        // Auto-play next chapter
-        playNextChapter()
-    }
-
-    // ── Progress tracking ────────────────────────────────────────
-
-    private fun startProgressTracking() {
-        stopProgressTracking()
-        progressJob = viewModelScope.launch {
-            while (isActive) {
-                mediaPlayer?.let {
-                    try {
-                        if (it.isPlaying) {
-                            _playbackState.value = _playbackState.value.copy(
-                                positionMs = it.currentPosition
-                            )
-                        }
-                    } catch (_: Exception) {}
-                }
-                delay(250)
-            }
-        }
-    }
-
-    private fun stopProgressTracking() {
-        progressJob?.cancel()
-        progressJob = null
-    }
-
-    // ── Lifecycle ────────────────────────────────────────────────
-
-    override fun onCleared() {
-        stop()
-        super.onCleared()
-    }
-
-    // ── Delete ───────────────────────────────────────────────────
-
-    /**
-     * Delete a single audio chapter file and refresh the library.
-     * Stops playback first if this chapter is currently playing.
-     */
-    fun deleteChapter(chapter: AudioChapter) {
-        // Stop if currently playing this chapter
-        if (_playbackState.value.currentChapter?.filePath == chapter.filePath) {
-            stop()
-        }
-
+    /** Deletes one generated file. Stops playback first if its novel is the open book. */
+    fun deleteChapter(chapter: AudioFile) {
         viewModelScope.launch {
             try {
                 val file = File(chapter.filePath)
+                stopIfPlaying(file.parent)
                 if (file.exists()) {
-                    file.delete()
+                    withContext(Dispatchers.IO) { file.delete() }
                     Logger.d(TAG, "Deleted audio: ${chapter.filePath}")
                 }
                 scanAudioFiles()
@@ -346,28 +243,26 @@ class AudioPlayerViewModel(
         }
     }
 
-    /**
-     * Delete all audio files for a novel (entire folder) and refresh.
-     * Stops playback first if playing from this novel.
-     */
+    /** Deletes all generated audio for a novel and refreshes. Stops playback first if it is the open book. */
     fun deleteNovel(novel: AudioNovel) {
-        // Stop if currently playing from this novel
-        if (_playbackState.value.currentNovel?.folderName == novel.folderName) {
-            stop()
-        }
-
         viewModelScope.launch {
             try {
                 val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
                 val novelDir = File(musicDir, "$AUDIO_DIR/${novel.folderName}")
+                stopIfPlaying(novelDir.absolutePath)
                 if (novelDir.exists()) {
-                    novelDir.deleteRecursively()
+                    withContext(Dispatchers.IO) { novelDir.deleteRecursively() }
                     Logger.d(TAG, "Deleted novel audio folder: ${novel.folderName}")
                 }
+                repo.remove(AudiobookRepository.idFor(novelDir.absolutePath))
                 scanAudioFiles()
             } catch (e: Exception) {
                 Logger.e(TAG, "Failed to delete novel: ${novel.folderName}", e)
             }
         }
+    }
+
+    private fun stopIfPlaying(folder: String?) {
+        if (folder != null && player.state.value.bookId == AudiobookRepository.idFor(folder)) player.stop()
     }
 }

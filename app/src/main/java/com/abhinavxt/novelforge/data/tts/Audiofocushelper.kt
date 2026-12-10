@@ -5,8 +5,15 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
-import com.abhinavxt.novelforge.data.TTSManager
 import com.abhinavxt.novelforge.util.Logger
+
+/** What [AudioFocusHelper] pauses, resumes and ducks. */
+interface FocusTarget {
+    fun isPlaying(): Boolean
+    fun pause()
+    fun resume()
+    fun setVolume(volume: Float)
+}
 
 /**
  * Manages audio focus on behalf of TTS playback.
@@ -56,7 +63,7 @@ import com.abhinavxt.novelforge.util.Logger
  */
 class AudioFocusHelper(
     private val context: Context,
-    private val ttsManager: TTSManager
+    private val target: FocusTarget
 ) {
 
     companion object {
@@ -100,7 +107,7 @@ class AudioFocusHelper(
                 // Un-duck first if we were ducking. Volume restore is cheap
                 // even if we weren't actually ducked.
                 if (currentlyDucked) {
-                    ttsManager.setVolume(NORMAL_VOLUME)
+                    target.setVolume(NORMAL_VOLUME)
                     currentlyDucked = false
                 }
                 // Resume ONLY if we paused due to a transient loss. A
@@ -108,7 +115,7 @@ class AudioFocusHelper(
                 // paused; user must resume manually.
                 if (pausedByFocusLoss && shouldResumeOnRegain) {
                     Logger.d(TAG, "Auto-resuming after transient interruption")
-                    ttsManager.resume()
+                    target.resume()
                 }
                 pausedByFocusLoss = false
                 shouldResumeOnRegain = false
@@ -117,8 +124,8 @@ class AudioFocusHelper(
             AudioManager.AUDIOFOCUS_LOSS -> {
                 Logger.d(TAG, "AUDIOFOCUS_LOSS — permanent, pausing")
                 // Permanent loss. Pause if playing, remember why.
-                if (ttsManager.isPlaying()) {
-                    ttsManager.pause()
+                if (target.isPlaying()) {
+                    target.pause()
                     pausedByFocusLoss = true
                     shouldResumeOnRegain = false   // no auto-resume
                 }
@@ -129,8 +136,8 @@ class AudioFocusHelper(
 
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 Logger.d(TAG, "AUDIOFOCUS_LOSS_TRANSIENT — pausing for interruption")
-                if (ttsManager.isPlaying()) {
-                    ttsManager.pause()
+                if (target.isPlaying()) {
+                    target.pause()
                     pausedByFocusLoss = true
                     shouldResumeOnRegain = true    // auto-resume on GAIN
                 }
@@ -143,7 +150,7 @@ class AudioFocusHelper(
                 // Duck rather than pause. TTS continues quietly under
                 // the interruption (e.g. a nav voice direction).
                 if (!currentlyDucked) {
-                    ttsManager.setVolume(DUCK_VOLUME)
+                    target.setVolume(DUCK_VOLUME)
                     currentlyDucked = true
                 }
             }

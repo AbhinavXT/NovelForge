@@ -242,6 +242,21 @@ class TTSForegroundService : Service() {
         createNotificationChannel()
         setupMediaSession()
         setupAudioFocus()
+        // TTS is also paused outside this service (reader panel, audiobook start); keep the media card in step.
+        getTtsManager()?.let { mgr ->
+            serviceScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                mgr.state.collect { s ->
+                    if (s == TTSState.PAUSED) {
+                        releaseWakeLock()
+                        updatePlaybackState(PlaybackState.STATE_PAUSED)
+                        refreshNotification(false)
+                    } else if (s == TTSState.PLAYING) {
+                        acquireWakeLock()
+                        updatePlaybackState(PlaybackState.STATE_PLAYING)
+                    }
+                }
+            }
+        }
     }
 
     /**

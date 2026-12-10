@@ -11,17 +11,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.TimerOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
@@ -40,15 +47,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.abhinavxt.novelforge.data.SleepTimerMode
+import com.abhinavxt.novelforge.data.audiobook.AudiobookPlaybackState
 import com.abhinavxt.novelforge.ui.viewmodel.AudioPlayerViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Player for a book from the Audio tab (route `audiobook/{id}`). */
+@Composable
+fun AudiobookPlayerScreen(
+    viewModel: AudioPlayerViewModel,
+    bookId: String,
+    onBackClick: () -> Unit
+) {
+    // Opening is idempotent for the loaded book, so a recreated screen does not restart it.
+    LaunchedEffect(bookId) { viewModel.openBook(bookId) }
+    AudiobookPlayerContent(viewModel, onBackClick)
+}
+
+/** Player for a generated file (route `audio_player/{folder}/{file}`); plays its folder as one book. */
 @Composable
 fun AudioPlayerScreen(
     viewModel: AudioPlayerViewModel,
@@ -56,23 +78,33 @@ fun AudioPlayerScreen(
     chapterFilePath: String,
     onBackClick: () -> Unit
 ) {
-    val playbackState by viewModel.playbackState.collectAsState()
-    val novel = viewModel.getNovel(novelFolderName)
-
-    // Auto-play on entry if not already playing this chapter
+    // Survives rotation, so a recreated screen does not jump back to the tapped file.
+    var started by rememberSaveable(chapterFilePath) { mutableStateOf(false) }
     LaunchedEffect(chapterFilePath) {
-        val chapter = novel?.chapters?.find { it.filePath == chapterFilePath }
-        if (chapter != null && playbackState.currentChapter?.filePath != chapterFilePath) {
-            viewModel.play(chapter, novel)
+        if (!started) {
+            started = true
+            viewModel.playGenerated(chapterFilePath)
         }
     }
+    AudiobookPlayerContent(viewModel, onBackClick)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AudiobookPlayerContent(
+    viewModel: AudioPlayerViewModel,
+    onBackClick: () -> Unit
+) {
+    val state by viewModel.playbackState.collectAsState()
+    var showChapters by rememberSaveable { mutableStateOf(false) }
+    val chapterTitle = state.chapters.getOrNull(state.chapterIndex)?.title
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = novel?.displayName ?: "Audio Player",
+                        text = state.title.ifEmpty { "Audio Player" },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -84,6 +116,11 @@ fun AudioPlayerScreen(
                             contentDescription = "Back"
                         )
                     }
+                },
+                actions = {
+                    IconButton(onClick = { showChapters = true }, enabled = state.chapters.isNotEmpty()) {
+                        Icon(Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Chapters")
+                    }
                 }
             )
         }
@@ -92,13 +129,12 @@ fun AudioPlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(modifier = Modifier.height(16.dp))
 
-            // ── Album art / icon area ──
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 shape = MaterialTheme.shapes.extraLarge,
@@ -116,71 +152,73 @@ fun AudioPlayerScreen(
 
             Spacer(modifier = Modifier.height(32.dp))
 
-            // ── Chapter title ──
+            val error = state.error
+            if (error != null) {
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center
+                )
+                return@Column
+            }
+
             Text(
-                text = playbackState.currentChapter?.displayName ?: "Select a chapter",
+                text = chapterTitle ?: if (state.isLoading) "Loading…" else "",
                 style = MaterialTheme.typography.headlineSmall,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Novel name subtitle
-            Text(
-                text = novel?.displayName ?: "",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.outline,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
             Spacer(modifier = Modifier.height(32.dp))
 
-            // ── Seek bar ──
+            val (chapterStart, chapterLength) = AudioPlayerViewModel.chapterSpan(state)
             SeekBar(
-                positionMs = playbackState.positionMs,
-                durationMs = playbackState.durationMs,
-                onSeek = { viewModel.seekTo(it) }
+                positionMs = (state.positionMs - chapterStart).coerceIn(0, chapterLength),
+                durationMs = chapterLength,
+                onSeek = { viewModel.seekInChapter(it) }
             )
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // ── Playback controls ──
             PlaybackControls(
-                isPlaying = playbackState.isPlaying,
-                isLoading = playbackState.isLoading,
-                hasNext = run {
-                    val idx = novel?.chapters?.indexOfFirst {
-                        it.filePath == playbackState.currentChapter?.filePath
-                    } ?: -1
-                    idx >= 0 && idx < (novel?.chapters?.size ?: 0) - 1
-                },
-                hasPrevious = run {
-                    val idx = novel?.chapters?.indexOfFirst {
-                        it.filePath == playbackState.currentChapter?.filePath
-                    } ?: -1
-                    idx > 0
-                },
+                isPlaying = state.isPlaying,
+                isLoading = state.isLoading,
+                hasNext = state.chapterIndex < state.chapters.size - 1,
+                hasPrevious = state.chapters.isNotEmpty(),
                 onPlayPause = { viewModel.togglePlayPause() },
                 onSkipForward = { viewModel.skipForward() },
                 onSkipBackward = { viewModel.skipBackward() },
-                onNext = { viewModel.playNextChapter() },
-                onPrevious = { viewModel.playPreviousChapter() }
+                onNext = { viewModel.nextChapter() },
+                onPrevious = { viewModel.previousChapter() }
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // ── Speed control ──
+            SleepTimerControl(
+                state = state,
+                onSelect = { viewModel.setSleepTimer(it) }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             SpeedControl(
-                currentSpeed = playbackState.speed,
+                currentSpeed = state.speed,
                 onSpeedChange = { viewModel.setSpeed(it) }
             )
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showChapters) {
+        AudiobookChapterSheet(
+            chapters = state.chapters,
+            currentIndex = state.chapterIndex,
+            onJump = { viewModel.jumpToChapter(it) },
+            onDismiss = { showChapters = false }
+        )
     }
 }
 
@@ -188,9 +226,9 @@ fun AudioPlayerScreen(
 
 @Composable
 private fun SeekBar(
-    positionMs: Int,
-    durationMs: Int,
-    onSeek: (Int) -> Unit
+    positionMs: Long,
+    durationMs: Long,
+    onSeek: (Float) -> Unit
 ) {
     var isDragging by remember { mutableStateOf(false) }
     var dragPosition by remember { mutableFloatStateOf(0f) }
@@ -206,7 +244,7 @@ private fun SeekBar(
             },
             onValueChangeFinished = {
                 isDragging = false
-                onSeek((dragPosition * durationMs).toInt())
+                onSeek(dragPosition)
             },
             modifier = Modifier.fillMaxWidth()
         )
@@ -216,7 +254,7 @@ private fun SeekBar(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = formatTime(if (isDragging) (dragPosition * durationMs).toInt() else positionMs),
+                text = formatTime(if (isDragging) (dragPosition * durationMs).toLong() else positionMs),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline
             )
@@ -248,11 +286,7 @@ private fun PlaybackControls(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Previous chapter
-        IconButton(
-            onClick = onPrevious,
-            enabled = hasPrevious
-        ) {
+        IconButton(onClick = onPrevious, enabled = hasPrevious) {
             Icon(
                 imageVector = Icons.Default.SkipPrevious,
                 contentDescription = "Previous chapter",
@@ -262,18 +296,16 @@ private fun PlaybackControls(
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        // Skip back 10s
         IconButton(onClick = onSkipBackward) {
             Icon(
                 imageVector = Icons.Default.Replay10,
-                contentDescription = "Back 10s",
+                contentDescription = "Back 10 seconds",
                 modifier = Modifier.size(32.dp)
             )
         }
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        // Play/Pause (large button)
         FilledIconButton(
             onClick = onPlayPause,
             modifier = Modifier.size(64.dp),
@@ -287,8 +319,7 @@ private fun PlaybackControls(
                 )
             } else {
                 Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause
-                    else Icons.Default.PlayArrow,
+                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                     contentDescription = if (isPlaying) "Pause" else "Play",
                     modifier = Modifier.size(32.dp)
                 )
@@ -297,26 +328,76 @@ private fun PlaybackControls(
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        // Skip forward 10s
         IconButton(onClick = onSkipForward) {
             Icon(
-                imageVector = Icons.Default.Forward10,
-                contentDescription = "Forward 10s",
+                imageVector = Icons.Default.Forward30,
+                contentDescription = "Forward 30 seconds",
                 modifier = Modifier.size(32.dp)
             )
         }
 
         Spacer(modifier = Modifier.width(8.dp))
 
-        // Next chapter
-        IconButton(
-            onClick = onNext,
-            enabled = hasNext
-        ) {
+        IconButton(onClick = onNext, enabled = hasNext) {
             Icon(
                 imageVector = Icons.Default.SkipNext,
                 contentDescription = "Next chapter",
                 modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+}
+
+// ── Sleep timer (same modes and labels as the TTS reader panel) ──
+
+@Composable
+private fun SleepTimerControl(
+    state: AudiobookPlaybackState,
+    onSelect: (SleepTimerMode) -> Unit
+) {
+    var showMenu by remember { mutableStateOf(false) }
+    val active = state.sleepTimer != SleepTimerMode.NONE
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box {
+            IconButton(onClick = { showMenu = true }) {
+                Icon(
+                    imageVector = if (active) Icons.Default.Timer else Icons.Default.TimerOff,
+                    contentDescription = "Sleep timer",
+                    tint = if (active) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                SleepTimerMode.entries.forEach { mode ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = mode.label,
+                                color = if (mode == state.sleepTimer) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                        },
+                        onClick = {
+                            onSelect(mode)
+                            showMenu = false
+                        }
+                    )
+                }
+            }
+        }
+        if (active) {
+            val text = if (state.sleepTimer == SleepTimerMode.END_OF_CHAPTER) {
+                "Stopping at end of chapter"
+            } else if (state.sleepRemainingMs > 0) {
+                "Sleep in ${formatTime(state.sleepRemainingMs)}"
+            } else {
+                state.sleepTimer.label
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
             )
         }
     }
@@ -329,7 +410,7 @@ private fun SpeedControl(
     currentSpeed: Float,
     onSpeedChange: (Float) -> Unit
 ) {
-    val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+    val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -343,8 +424,7 @@ private fun SpeedControl(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Two rows of 3 chips
-        for (rowSpeeds in speeds.chunked(3)) {
+        for (rowSpeeds in speeds.chunked(4)) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
@@ -371,7 +451,7 @@ private fun SpeedControl(
 
 // ── Utilities ────────────────────────────────────────────────────
 
-private fun formatTime(ms: Int): String {
+private fun formatTime(ms: Long): String {
     if (ms <= 0) return "0:00"
     val totalSeconds = ms / 1000
     val hours = totalSeconds / 3600

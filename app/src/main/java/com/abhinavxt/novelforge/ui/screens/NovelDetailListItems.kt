@@ -152,7 +152,8 @@ internal fun ChapterListItem(
             // Chapter title, with the upload date under it when the source gave one
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = chapter.title,
+                    // A line break inside a title would end the single line early, ellipsized at half width.
+                    text = remember(chapter.title) { chapter.title.replace(Regex("\\s+"), " ").trim() },
                     style = MaterialTheme.typography.bodyMedium,
                     // Read chapters recede, so the unread ones stand out.
                     color = if (isRead) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)

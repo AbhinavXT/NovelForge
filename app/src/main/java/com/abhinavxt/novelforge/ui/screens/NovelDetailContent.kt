@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -431,7 +432,7 @@ internal fun NovelDetailContent(
                                         )
                                         TextButton(
                                             onClick = onCancelExport,
-                                            modifier = Modifier.height(28.dp),
+                                            modifier = Modifier.heightIn(min = 28.dp),
                                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                         ) {
                                             Text("Cancel", style = MaterialTheme.typography.labelSmall)
@@ -439,7 +440,7 @@ internal fun NovelDetailContent(
                                     } else if (exportedCount < totalCount) {
                                         TextButton(
                                             onClick = onExportAllAudio,
-                                            modifier = Modifier.height(28.dp),
+                                            modifier = Modifier.heightIn(min = 28.dp),
                                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                         ) {
                                             Icon(
@@ -455,7 +456,7 @@ internal fun NovelDetailContent(
                                         }
                                         TextButton(
                                             onClick = { showExportRangeDialog = true },
-                                            modifier = Modifier.height(28.dp),
+                                            modifier = Modifier.heightIn(min = 28.dp),
                                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                         ) {
                                             Text("Range", style = MaterialTheme.typography.labelSmall)
@@ -616,20 +617,20 @@ internal fun NovelDetailContent(
                                 selected = !filters.isActive,
                                 onClick = { updateFilters(com.abhinavxt.novelforge.data.ChapterFilters()) },
                                 label = { Text("All", style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.height(28.dp)
+                                modifier = Modifier.heightIn(min = 28.dp)
                             )
                             FilterChip(
                                 selected = filters.unread,
                                 onClick = { updateFilters(filters.copy(unread = !filters.unread)) },
                                 label = { Text("Unread", style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.height(28.dp)
+                                modifier = Modifier.heightIn(min = 28.dp)
                             )
                             if (downloadedCount > 0 || filters.downloaded) {
                                 FilterChip(
                                     selected = filters.downloaded,
                                     onClick = { updateFilters(filters.copy(downloaded = !filters.downloaded)) },
                                     label = { Text("Downloaded ($downloadedCount)", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.height(28.dp)
+                                    modifier = Modifier.heightIn(min = 28.dp)
                                 )
                             }
                             if (anyBookmarkIds.isNotEmpty() || chapterBookmarkIds.isNotEmpty() || filters.bookmarked) {
@@ -637,7 +638,7 @@ internal fun NovelDetailContent(
                                     selected = filters.bookmarked,
                                     onClick = { updateFilters(filters.copy(bookmarked = !filters.bookmarked)) },
                                     label = { Text("Bookmarked", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.height(28.dp)
+                                    modifier = Modifier.heightIn(min = 28.dp)
                                 )
                             }
 
@@ -646,11 +647,10 @@ internal fun NovelDetailContent(
                                     selected = !groupPrefs.isDefault,
                                     onClick = { showGroupsDialog = true },
                                     label = { Text("Groups", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.height(28.dp)
+                                    modifier = Modifier.heightIn(min = 28.dp)
                                 )
                             }
 
-                            }
                             FilterChip(
                                 selected = chapterSortMode == com.abhinavxt.novelforge.data.ChapterSortMode.NUMBER,
                                 onClick = {
@@ -661,7 +661,7 @@ internal fun NovelDetailContent(
                                     )
                                 },
                                 label = { Text("By number", style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.height(28.dp)
+                                modifier = Modifier.heightIn(min = 28.dp)
                             )
                             if (hasUploadDates || chapterSortMode == com.abhinavxt.novelforge.data.ChapterSortMode.DATE) {
                                 FilterChip(
@@ -674,7 +674,7 @@ internal fun NovelDetailContent(
                                         )
                                     },
                                     label = { Text("By date", style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.height(28.dp)
+                                    modifier = Modifier.heightIn(min = 28.dp)
                                 )
                             }
                             IconButton(onClick = onToggleChapterOrder, modifier = Modifier.size(28.dp)) {
@@ -687,7 +687,7 @@ internal fun NovelDetailContent(
                             if (!isLocalNovel && AppConfig.ONLINE_SOURCES_ENABLED) {
                                 TextButton(
                                     onClick = { showDownloadRangeDialog = true },
-                                    modifier = Modifier.height(28.dp),
+                                    modifier = Modifier.heightIn(min = 28.dp),
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                 ) {
                                     Icon(
@@ -698,6 +698,7 @@ internal fun NovelDetailContent(
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Range", style = MaterialTheme.typography.labelSmall)
                                 }
+                            }
                             }
                         }
 

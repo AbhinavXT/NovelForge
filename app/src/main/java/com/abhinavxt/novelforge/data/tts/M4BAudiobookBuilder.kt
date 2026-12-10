@@ -664,7 +664,7 @@ class M4BAudiobookBuilder(private val context: Context) {
      * Build the raw bytes for a Nero `chpl` atom (without the atom header).
      * Returns: [size:4][type:4='chpl'][version:1][flags:3][reserved:1][count:4]
      */
-    private fun buildChplAtom(chapters: List<ChapterMark>): ByteArray {
+    internal fun buildChplAtom(chapters: List<ChapterMark>): ByteArray {
         // Calculate total size
         var chapterDataSize = 0
         for (ch in chapters) {
@@ -865,7 +865,7 @@ class M4BAudiobookBuilder(private val context: Context) {
     /**
      * A chapter marker with its start timestamp and title.
      */
-    private data class ChapterMark(
+    internal data class ChapterMark(
         val title: String,
         val timestampUs: Long  // microseconds from start of audiobook
     )

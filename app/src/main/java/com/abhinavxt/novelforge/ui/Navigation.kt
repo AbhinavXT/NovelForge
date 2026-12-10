@@ -187,6 +187,14 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         }
     }
 
+    object Audiobook : Screen(
+        route = "audiobook/{id}",
+        title = "Audiobook",
+        icon = Icons.Default.LibraryMusic
+    ) {
+        fun createRoute(id: String) = "audiobook/$id"
+    }
+
     object Pronunciation : Screen(
         route = "pronunciation",
         title = "Pronunciation",
@@ -922,6 +930,19 @@ fun NavigationHost(
                         onNovelClick = { folderName ->
                             navController.navigate(Screen.AudioChapters.createRoute(folderName))
                         },
+                        onBookClick = { id -> navController.navigate(Screen.Audiobook.createRoute(id)) },
+                        onBackClick = { navController.popBackStack() }
+                    )
+                }
+
+                // The id is a SHA-1 hex from AudiobookRepository.idFor, so it needs no URL encoding.
+                composable(
+                    route = Screen.Audiobook.route,
+                    arguments = listOf(navArgument("id") { type = NavType.StringType })
+                ) { backStackEntry ->
+                    AudiobookPlayerScreen(
+                        viewModel = audioPlayerViewModel,
+                        bookId = backStackEntry.arguments?.getString("id")!!,
                         onBackClick = { navController.popBackStack() }
                     )
                 }
