@@ -935,6 +935,7 @@ fun NavigationHost(
                     )
                 }
 
+                // The id is a SHA-1 hex from AudiobookRepository.idFor, so it needs no URL encoding.
                 composable(
                     route = Screen.Audiobook.route,
                     arguments = listOf(navArgument("id") { type = NavType.StringType })
