@@ -73,6 +73,7 @@ class AudiobookPlaybackService : Service() {
         private const val ACTION_CLOSE = "CLOSE_AUDIOBOOK"
         private const val REWIND_MS = 10_000L
         private const val FORWARD_MS = 30_000L
+        private const val IDLE_STOP_MS = 10 * 60_000L
 
         /** Idempotent: a second start only re-enters onStartCommand. */
         fun start(context: Context) {
@@ -89,6 +90,7 @@ class AudiobookPlaybackService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var session: MediaSession? = null
     private var compatToken: MediaSessionCompat.Token? = null
+    private var idleJob: kotlinx.coroutines.Job? = null
     private var noisyRegistered = false
     private var inForeground = false
     private var shownKey: List<Any?>? = null
@@ -179,6 +181,16 @@ class AudiobookPlaybackService : Service() {
             )
         }
         setNoisy(s.isPlaying)
+        // A paused service does not linger: stop it (saving the position) after 10 minutes without play.
+        if (s.isPlaying || s.isLoading) {
+            idleJob?.cancel(); idleJob = null
+        } else if (idleJob?.isActive != true) {
+            idleJob = scope.launch {
+                kotlinx.coroutines.delay(IDLE_STOP_MS)
+                player.savePosition()
+                player.stop()
+            }
+        }
         val key = listOf(s.bookId, s.title, AudiobookSessionMapper.subtitle(s), s.isPlaying, s.durationMs, art?.second)
         if (key == shownKey) return
         shownKey = key
@@ -199,13 +211,7 @@ class AudiobookPlaybackService : Service() {
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
                 inForeground = false
             }
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.notify(NOTIFICATION_ID, n)
-            // The detach is asynchronous: a notify that wins the race keeps the foreground no-clear flag, so post again once it settled.
-            scope.launch {
-                kotlinx.coroutines.delay(300)
-                if (!player.state.value.isPlaying && player.state.value.bookId != null) nm.notify(NOTIFICATION_ID, n)
-            }
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, n)
         }
     }
 

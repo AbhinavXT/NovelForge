@@ -625,6 +625,7 @@ class TTSManager(private val context: Context) : FocusTarget {
             return
         }
 
+        pauseAudiobook()
         // Use stopPlaybackOnly() instead of stop() — preserves the sleep timer.
         // User might set a 30-min timer THEN press play. The old code called stop()
         // here which cancelled the timer before playback even started.
@@ -999,8 +1000,17 @@ class TTSManager(private val context: Context) : FocusTarget {
         }
     }
 
+    /** D4 fallback: audio focus does not reliably displace the audiobook inside one app. Pausing never starts the other player, so no loop. */
+    private fun pauseAudiobook() {
+        handler.post {
+            (context.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication)
+                ?.audiobookPlayer?.takeIf { it.isPlaying() }?.pause()
+        }
+    }
+
     override fun resume() {
         if (_state.value == TTSState.PAUSED) {
+            pauseAudiobook()
             speakCurrentSentence()
         }
     }
