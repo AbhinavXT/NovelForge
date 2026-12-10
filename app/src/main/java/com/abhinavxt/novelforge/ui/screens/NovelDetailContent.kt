@@ -1,5 +1,11 @@
 package com.abhinavxt.novelforge.ui.screens
 
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import com.abhinavxt.novelforge.data.source.SourceManager
+import com.abhinavxt.novelforge.ui.components.NovelCover
+import com.abhinavxt.novelforge.ui.viewmodel.NovelDetailViewModel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.style.TextOverflow
@@ -984,29 +990,32 @@ private fun GroupsDialog(
 
 
 @Composable
-private fun MoreLikeThis(viewModel: com.abhinavxt.novelforge.ui.viewmodel.NovelDetailViewModel, novel: Novel, onOpen: (String, String) -> Unit) {
+private fun MoreLikeThis(viewModel: NovelDetailViewModel, novel: Novel, onOpen: (String, String) -> Unit) {
     val state by viewModel.moreLike.collectAsState()
     val items = state.items
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         when {
             state.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(12.dp))
                 Text("Finding similar books...", style = MaterialTheme.typography.bodyMedium)
             }
-            items == null -> androidx.compose.material3.OutlinedButton(onClick = { viewModel.loadMoreLike(novel) }) { Text("More like this") }
+            items == null -> Column {
+                OutlinedButton(onClick = { viewModel.loadMoreLike(novel) }) { Text("More like this") }
+                if (state.failed) Text("Could not load suggestions. Try again.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
             items.isEmpty() -> Text("Nothing found", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
             else -> {
-                Text("More like this", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("More like this", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(items, key = { it.id }) { c ->
                         Column(
                             Modifier.width(100.dp).clickable(onClickLabel = "Open details") {
-                                onOpen(c.id, com.abhinavxt.novelforge.data.source.SourceManager.constructNovelUrl(c.id))
+                                onOpen(c.id, SourceManager.constructNovelUrl(c.id))
                             }
                         ) {
-                            com.abhinavxt.novelforge.ui.components.NovelCover(coverUrl = c.coverUrl, width = 100.dp, height = 140.dp)
+                            NovelCover(coverUrl = c.coverUrl, width = 100.dp, height = 140.dp)
                             Spacer(Modifier.height(6.dp))
                             Text(c.title, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }

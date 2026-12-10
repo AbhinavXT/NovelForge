@@ -161,4 +161,15 @@ class RecFetcherTest {
         assertTrue(out.none { it.candidate.id == "seed" || it.candidate.id == "lib" })
         assertEquals(listOf("Ann"), s1.searches)
     }
+
+    @Test fun `more like drops other-source copies of a seed that is not in the library`() = runBlocking {
+        val list = (1..3).map { NovelPreview("n$it", "New $it", "", null, "", "s1") } +
+            NovelPreview("copy", "Title seed", "", null, "", "s1")
+        val s1 = Fake("s1", onCall = { list })
+        val seed = book("seed", "s1", "Ann")
+        val f = RecFetcher(listOf(s1), false, { false }, { false }, { "https://x/$it" }, related = { s, _ -> s.getPopular(1) })
+        val out = f.moreLike(seed, input(listOf(book("lib", "s1", "Bob")), listOf(s1)))
+        assertTrue(out.isNotEmpty())
+        assertTrue(out.none { it.candidate.id == "copy" })
+    }
 }

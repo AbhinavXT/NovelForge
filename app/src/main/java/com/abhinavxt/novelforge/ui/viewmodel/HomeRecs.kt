@@ -4,6 +4,7 @@ import com.abhinavxt.novelforge.data.database.RecDismissalEntity
 import com.abhinavxt.novelforge.data.database.RecommendationEntity
 import com.abhinavxt.novelforge.data.recs.RecPrefs
 import com.abhinavxt.novelforge.data.recs.Recommender
+import com.abhinavxt.novelforge.data.source.plugin.PluginManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -74,7 +75,8 @@ class HomeRecs(
     running: Flow<Boolean>,
     hasSignals: Flow<Boolean>,
     private val refreshNow: () -> Unit,
-    private val now: () -> Long = System::currentTimeMillis
+    private val now: () -> Long = System::currentTimeMillis,
+    private val languages: () -> Map<String, String> = { PluginManager.installed.value.associate { it.sourceId to it.lang } }
 ) {
     // Prefs are not observable; bumped when Home resumes (e.g. back from Settings) and after a refresh request.
     private val tick = MutableStateFlow(0)
@@ -88,8 +90,11 @@ class HomeRecs(
         combine(store.observe("MANGA"), pending) { l, p -> l.filter { it.id !in p } }, hasSignals
     ) { isRunning, _, novels, manga, signals ->
         val blocked = prefs.blockedGenres
+        val allowed = prefs.allowedLanguages
+        val langOf = if (allowed.isEmpty()) emptyMap() else languages()
         fun List<RecommendationEntity>.visible() = filter { r ->
-            blocked.isEmpty() || r.genres.orEmpty().split('\n').none { it.isNotBlank() && Recommender.genreKey(it) in blocked }
+            (allowed.isEmpty() || langOf[r.sourceId]?.let { Recommender.lang(it) in allowed } != false) && (
+            blocked.isEmpty() || r.genres.orEmpty().split('\n').none { it.isNotBlank() && Recommender.genreKey(it) in blocked })
         }.map { it.toCard() }
         val n = novels.visible()
         val m = manga.visible()

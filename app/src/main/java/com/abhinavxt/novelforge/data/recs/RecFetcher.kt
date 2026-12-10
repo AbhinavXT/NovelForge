@@ -161,7 +161,9 @@ class RecFetcher(
         val s = seed.copy(readingStatus = "COMPLETED", hidden = false, hasProgress = true, lastReadAt = input.now)
         val profiles = Recommender.profiles(input.copy(books = listOf(s)))
         val found = collect(input.copy(books = listOf(s)), profiles).filter { it.id != seed.id }
-        return Recommender.rank(input.copy(candidates = found), profiles)[seed.contentType].orEmpty().take(limit)
+        // Other-source copies of the seed itself, even when the seed is not in the library.
+        val skip = input.dismissedKeys + Recommender.dismissalKey(seed.contentType, seed.title)
+        return Recommender.rank(input.copy(candidates = found, dismissedKeys = skip), profiles)[seed.contentType].orEmpty().take(limit)
     }
 
     private suspend fun runType(type: String, p: RecProfile, input: RecInput) {

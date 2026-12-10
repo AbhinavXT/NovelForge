@@ -2345,7 +2345,7 @@ private fun RecLanguagesDialog(languages: List<String>, selected: Set<String>, o
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "Only suggest books from sources in the chosen languages. Choose none for all. Applies at the next refresh.",
+                    "Only suggest books from sources in the chosen languages. Choose none for all.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -2353,11 +2353,12 @@ private fun RecLanguagesDialog(languages: List<String>, selected: Set<String>, o
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     all.forEach { l ->
                         val on = l in selected
+                        val name = java.util.Locale(l).displayLanguage.ifBlank { l }
                         FilterChip(
                             selected = on,
                             onClick = { onToggle(l) },
-                            label = { Text(java.util.Locale(l).displayLanguage.ifBlank { l }) },
-                            modifier = Modifier.semantics { contentDescription = "$l, ${if (on) "selected" else "not selected"}" }
+                            label = { Text(name) },
+                            modifier = Modifier.semantics { contentDescription = "$name, ${if (on) "selected" else "not selected"}" }
                         )
                     }
                 }

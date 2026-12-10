@@ -14,6 +14,7 @@ import com.abhinavxt.novelforge.data.database.AudiobookEntity
 import com.abhinavxt.novelforge.data.recs.RecPrefs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,6 +89,7 @@ class HomeViewModel(
             filterHidden(mergeContinue(list, audio), { it.novel.id }, hidden, shown)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    private val rereadTick = MutableStateFlow(0)
     private val _rawReread = MutableStateFlow<List<Novel>>(emptyList())
     /** "Read it again": finished books left alone for over 60 days. */
     val rereadList: StateFlow<List<Novel>> =
@@ -108,7 +110,7 @@ class HomeViewModel(
     val recsUi: StateFlow<RecsUi> = recs?.ui ?: MutableStateFlow(RecsUi())
     val recsDismissed: Flow<RecCard> = recs?.dismissed ?: emptyFlow()
     fun refreshRecs() = recs?.refresh()
-    fun reloadRecs() = recs?.reload()
+    fun reloadRecs() { rereadTick.value++; recs?.reload() }
     fun dismissRec(card: RecCard) = recs?.dismiss(card)
 
     fun recShown(card: RecCard) = recs?.shown(card)
@@ -166,10 +168,11 @@ class HomeViewModel(
         viewModelScope.launch { repository.observeStartedAudiobooks().collect { _rawAudiobooks.value = it } }
 
         viewModelScope.launch {
-            repository.observeCompletedReads().collect { rows ->
-                _rawReread.value = selectReread(rows, System.currentTimeMillis())
-                    .mapNotNull { repository.getNovelById(it) }
-            }
+            // The tick re-evaluates the 60-day cutoff on resume; unchanged ids do not recompute.
+            combine(repository.observeCompletedReads(), rereadTick) { rows, _ -> selectReread(rows, System.currentTimeMillis()) }
+                .distinctUntilChanged()
+                .combine(_rawLibrary) { ids, lib -> val byId = lib.associateBy { it.id }; ids.mapNotNull { byId[it] } }
+                .collect { _rawReread.value = it }
         }
 
         viewModelScope.launch {

@@ -132,6 +132,21 @@ class HomeRecsTest {
     }
 
     @Test
+    fun allowedLanguagesFilterAtDisplayTimeAndUnknownPasses() {
+        recs = HomeRecs(CoroutineScope(Dispatchers.Unconfined), store, prefs, running, signals, { refreshes++ },
+            languages = { mapOf("en" to "en-US", "fr" to "fr") })
+        fun r(id: String, src: String) = row(id, id).copy(sourceId = src)
+        store.rows.value = listOf(r("A", "en"), r("B", "fr"), r("C", "zz"))
+        assertEquals(3, recs.ui.value.novels.size)
+        prefs.allowedLanguages = setOf("en")
+        recs.reload()
+        assertEquals(listOf("A", "C"), recs.ui.value.novels.map { it.title })
+        prefs.allowedLanguages = emptySet()
+        recs.reload()
+        assertEquals(3, recs.ui.value.novels.size)
+    }
+
+    @Test
     fun hiddenCardLeavesAtOnceAndReturnsOnUnhide() {
         store.rows.value = listOf(row("a", "Alpha"), row("b", "Beta"))
         recs.hide("a")

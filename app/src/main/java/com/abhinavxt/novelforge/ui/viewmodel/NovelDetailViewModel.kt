@@ -50,7 +50,11 @@ sealed interface NovelDetailUiState {
 }
 
 /** "More like this": [items] is null until asked for, empty when nothing was found. */
-data class MoreLikeUi(val loading: Boolean = false, val items: List<RecCandidate>? = null)
+data class MoreLikeUi(val loading: Boolean = false, val items: List<RecCandidate>? = null, val failed: Boolean = false)
+
+/** A failed load (null) goes back to the idle state with [MoreLikeUi.failed] so the button returns for a retry. */
+internal fun moreLikeResult(items: List<RecCandidate>?) =
+    if (items == null) MoreLikeUi(failed = true) else MoreLikeUi(items = items)
 
 class NovelDetailViewModel(
     private val novelId: String,
@@ -102,9 +106,9 @@ class NovelDetailViewModel(
                 throw e
             } catch (e: Exception) {
                 Logger.e("NovelDetailViewModel", "More like this failed: ${e.message}")
-                emptyList()
+                null
             }
-            _moreLike.value = MoreLikeUi(items = items)
+            _moreLike.value = moreLikeResult(items)
         }
     }
 
