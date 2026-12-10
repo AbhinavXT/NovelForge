@@ -174,6 +174,18 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.27.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Library: A Liked filter shows only the books you liked, and Reading stats counts them",
+            "Home: Audiobooks you are partway through show in Continue reading and open the player",
+            "Home: A Read it again row suggests finished books you last read over two months ago, liked ones first",
+            "Recommended: More like this on a book's page finds similar titles from your sources when you tap it",
+            "Recommended: Choose which languages to see in Settings > Recommendations > Languages. Other languages leave Home right away",
+            "Audio: The Chapters and Sleep timer buttons in the player now have text labels"
+        )
+    ),
+    VersionEntry(
         version = "v2.26.0",
         date = "Dec 2026",
         changes = listOf(

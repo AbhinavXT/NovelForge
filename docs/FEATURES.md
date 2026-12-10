@@ -419,7 +419,9 @@ Suggestions are worked out on this phone from your installed sources only: nothi
 
 **Likes:** tap the heart on a book's page (novels and manga) to like it; on a book that isn't in your library yet, the heart adds it to your library and likes it. Long-press a Recommended card on Home for "Like and add to library" or "Not interested". Liked books count strongly toward Recommended and are used to find similar titles. Likes are included in backup and sync, and take effect on the next recommendations refresh.
 
-In **Settings > Recommendations**: show on Home (off removes the section and clears the suggestions), refresh only on Wi-Fi (on by default; applies to the automatic daily refresh, while **Refresh now** and the Home refresh button use any connection), include adult sources (off by default), **Refresh now**, **Blocked genres** (pick genres from your library and past suggestions, or type another; books with a blocked genre never show, and cached cards disappear from Home at once), **Clear "Not interested" list**, and the last-run line.
+**More like this:** on a book's page, above the chapter list, **More like this** looks for similar titles from your installed sources, using the same rules as Recommended (no library books, no blocked genres or languages). It runs only when you tap it, since it goes online; if it fails, tap it again. Tap a cover to open that book.
+
+In **Settings > Recommendations**: show on Home (off removes the section and clears the suggestions), refresh only on Wi-Fi (on by default; applies to the automatic daily refresh, while **Refresh now** and the Home refresh button use any connection), include adult sources (off by default), **Refresh now**, **Languages** (pick the languages of your sources to show; none picked shows all, a source with no language always shows, and cards in other languages leave Home at once), **Blocked genres** (pick genres from your library and past suggestions, or type another; books with a blocked genre never show, and cached cards disappear from Home at once), **Clear "Not interested" list**, and the last-run line.
 
 Your own Komga and Kavita servers are not used for suggestions. Suggestions also use the genres stored for each book where the source provides them (plugin API 5 adds optional genres and related titles; older plugins keep working). [Backups](#backup-and-restore) include genres and the Not interested list.
 
@@ -513,7 +515,11 @@ The library is your collection of novels you've added. Find it in the bottom nav
 
 **Update badges:** when a source has new chapters since you last opened a novel, the library card shows an "N new" badge. Tap into the novel and the new chapters are at the bottom of the chapter list.
 
-**Continue reading card:** the home screen shows the most-recently-read novel at the top with a single tap to resume. Below it, a 3-cover strip of your library.
+**Continue reading card:** the home screen shows the most-recently-read novel at the top with a single tap to resume. Below it, a 3-cover strip of your library. Audiobooks you are partway through appear in Continue reading too, marked **Audiobook**, and open the player.
+
+**Read it again:** a Home row, below From Your Library, of books marked Completed that you last read more than 60 days ago: liked ones first, then the longest-unread, up to 10. It is hidden when there are none.
+
+**Liked filter:** the **Liked** chip (after the status chips) shows only books you liked with the heart. Reading stats show how many liked books are in your library.
 
 **Status:** every book can have a status: Reading, Plan to read, On hold, Completed or Dropped. The filter chips under the search field show one status at a time. Long-press a novel to select it, then use **Status** in the selection bar to change it (or **Options** → **Set status** with one book selected). The app also sets a few for you: opening a book that has no status, or is Plan to read, makes it Reading; reaching the end of the last chapter makes it Completed, but only for an imported book or one its source calls complete, never an ongoing web novel. A status you chose yourself (On hold, Dropped) is never changed. Books you read before statuses existed show under Reading.
 
