@@ -135,6 +135,14 @@ class RoomSyncStoreApplyTest {
         up(SyncKind.BOOK, "t:$fp", "imported" to true, "title" to "T", "author" to "Au", "source" to "local",
             "textFingerprint" to fp, "contentHash" to hash, "addedToLibraryAt" to 1000L)
 
+    @Test
+    fun insertClaimsOutsideLike() = runBlocking {
+        b.likedBookDao().put(com.abhinavxt.novelforge.data.database.LikedBookEntity("rr_1", "Royal Road", "T", "Au", null, "NOVEL", null, 5L))
+        storeB.apply(listOf(onlineBook("rr_1")))
+        assertTrue(b.novelDao().getNovelById("rr_1")!!.liked)
+        assertNull(b.likedBookDao().get("rr_1"))
+    }
+
     // ---- round trip -------------------------------------------------------------------------
 
     @Test

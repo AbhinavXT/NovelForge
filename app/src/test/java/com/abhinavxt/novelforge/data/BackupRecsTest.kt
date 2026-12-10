@@ -144,4 +144,16 @@ class BackupRecsTest {
         assertTrue(manager.restoreBackup(Uri.fromFile(big)) is BackupResult.Success)
         assertEquals(5, db.novelDao().getNovelById("n1")!!.rating)
     }
+
+    @Test
+    fun badLikedBookRowIsSkippedAndRestoreSucceeds() = runBlocking {
+        val json = """{"version":3,"createdAt":1,"novels":[],"chapters":[],"readingProgress":[],"likedBooks":[
+            {"novelId":"A","sourceId":"s","title":"Ta","author":"","contentType":"NOVEL","likedAt":1},
+            {"novelId":"B","sourceId":"s","title":"","author":"","contentType":"NOVEL","likedAt":2},
+            {"novelId":"  ","sourceId":"s","title":"Blank id","author":"","contentType":"NOVEL","likedAt":3},
+            {"novelId":"C","sourceId":"s","title":"Tc","author":"","contentType":"NOVEL","likedAt":4}]}"""
+        val file = File(app.cacheDir, "liked-bad.json").apply { writeText(json) }
+        assertTrue(manager.restoreBackup(Uri.fromFile(file)) is BackupResult.Success)
+        assertEquals(setOf("A", "C"), db.likedBookDao().getAll().map { it.novelId }.toSet())
+    }
 }
