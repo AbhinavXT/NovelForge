@@ -114,6 +114,10 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
     // Download manager - depends on database
     val downloadManager by lazy { DownloadManager(this, database, appScope) }
 
+    val audiobookRepository by lazy {
+        com.abhinavxt.novelforge.data.audiobook.AudiobookRepository(database.audiobookDao(), this)
+    }
+
     // TTS manager
     val ttsManager by lazy { TTSManager(this) }
 
