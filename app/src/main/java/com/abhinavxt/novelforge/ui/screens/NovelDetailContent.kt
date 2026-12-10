@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.ui.text.font.FontWeight
@@ -1006,10 +1007,15 @@ private fun MoreLikeThis(viewModel: NovelDetailViewModel, novel: Novel, onOpen: 
                 OutlinedButton(onClick = { viewModel.loadMoreLike(novel) }) { Text("More like this") }
                 if (state.failed) Text("Could not load suggestions. Try again.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            items.isEmpty() -> Text("Nothing found", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
+            items.isEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Nothing found", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
+                IconButton(onClick = { viewModel.loadMoreLike(novel) }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh suggestions") }
+            }
             else -> {
-                Text("More like this", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("More like this", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = { viewModel.loadMoreLike(novel) }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh suggestions") }
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(items, key = { it.id }) { c ->
                         Column(
