@@ -60,6 +60,17 @@ class SettingsViewModelRecsTest {
     }
 
     @Test
+    fun togglingABlockedGenreStoresItsKey() {
+        val m = vm()
+        m.toggleBlockedGenre("Sci-Fi")
+        assertEquals(setOf("science fiction"), prefs.blockedGenres)
+        idle()
+        assertEquals(setOf("science fiction"), m.recs.value.blockedGenres)
+        m.toggleBlockedGenre("SCIENCE FICTION")
+        assertEquals(emptySet<String>(), prefs.blockedGenres)
+    }
+
+    @Test
     fun disablingReturnsHomeToTheFindState() {
         prefs.firstRunDone = true
         prefs.lastRun = """{"time":1000}"""

@@ -48,6 +48,12 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.abhinavxt.novelforge.data.recs.Recommender
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -1100,6 +1106,21 @@ fun SettingsScreen(
                 checked = recs.adultSources,
                 onCheckedChange = viewModel::setRecsAdultSources
             )
+            var showBlockedGenres by remember { mutableStateOf(false) }
+            TextButton(
+                onClick = { viewModel.loadKnownGenres(); showBlockedGenres = true },
+                modifier = Modifier.semantics { contentDescription = "Blocked genres, ${recs.blockedGenres.size} blocked" }
+            ) {
+                Text(if (recs.blockedGenres.isEmpty()) "Blocked genres" else "Blocked genres (${recs.blockedGenres.size})")
+            }
+            if (showBlockedGenres) {
+                val known by viewModel.knownGenres.collectAsState()
+                BlockedGenresDialog(
+                    known = known, blocked = recs.blockedGenres,
+                    onToggle = viewModel::toggleBlockedGenre,
+                    onDismiss = { showBlockedGenres = false }
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = viewModel::refreshRecsNow, enabled = recs.enabled && !recs.running) {
                     Text(if (recs.running) "Refreshing..." else "Refresh now")
@@ -2240,4 +2261,61 @@ private fun InfoRow(label: String, value: String) {
             fontWeight = FontWeight.Medium
         )
     }
+}
+
+/** Genres to hide from recommendations: chips for known genres (selected = blocked) plus a field for any other. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BlockedGenresDialog(
+    known: List<String>,
+    blocked: Set<String>,
+    onToggle: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var typed by remember { mutableStateOf("") }
+    val knownKeys = known.map { Recommender.genreKey(it) }.toSet()
+    // Blocked genres no longer in the library or cache still need a chip to be unblocked.
+    val all = (known + blocked.filter { it !in knownKeys }).sortedBy { it.lowercase() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Blocked genres") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Books with a blocked genre are left out of Recommended.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    all.forEach { g ->
+                        val on = Recommender.genreKey(g) in blocked
+                        FilterChip(
+                            selected = on,
+                            onClick = { onToggle(g) },
+                            label = { Text(g) },
+                            modifier = Modifier.semantics { contentDescription = "$g, ${if (on) "blocked" else "not blocked"}" }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = typed, onValueChange = { typed = it },
+                        label = { Text("Other genre") }, singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            val k = Recommender.genreKey(typed)
+                            if (k.isNotEmpty() && k !in blocked) onToggle(typed)
+                            typed = ""
+                        },
+                        enabled = typed.isNotBlank()
+                    ) { Text("Add") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
+    )
 }

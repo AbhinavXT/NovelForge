@@ -157,6 +157,16 @@ class RecommenderTest {
         assertEquals("RELATED", plain.reasonKind)
     }
 
+    @Test fun `blocked genre removes candidates including alias and case variants`() {
+        val books = listOf(done("a"))
+        val cands = listOf(
+            cand("ok", genres = listOf("Fantasy")), cand("scifi", genres = listOf("Sci-Fi")),
+            cand("none"), cand("upper", genres = listOf("Fantasy", "SCIENCE FICTION"))
+        )
+        val i = RecInput(books, emptyList(), emptySet(), cands, sources, false, now, blockedGenres = setOf("science fiction"))
+        assertEquals(setOf("ok", "none"), ranked(i).map { it.candidate.id }.toSet())
+    }
+
     @Test fun `reason falls back to author then tag then popular`() {
         val books = listOf(done("a", author = "Ann", genres = listOf("Fantasy")))
         val none = emptyList<RecHit>()

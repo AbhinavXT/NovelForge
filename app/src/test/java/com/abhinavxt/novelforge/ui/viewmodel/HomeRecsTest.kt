@@ -62,8 +62,8 @@ class HomeRecsTest {
         recs = HomeRecs(CoroutineScope(Dispatchers.Unconfined), store, prefs, running, signals, { refreshes++ })
     }
 
-    private fun row(id: String, title: String, type: String = "NOVEL", kind: String = "RELATED", label: String = "Seed") =
-        RecommendationEntity(id, type, "src", title, "A", null, "", null, 1.0, 0, kind, label, null, 1)
+    private fun row(id: String, title: String, type: String = "NOVEL", kind: String = "RELATED", label: String = "Seed", genres: String? = null) =
+        RecommendationEntity(id, type, "src", title, "A", null, "", genres, 1.0, 0, kind, label, null, 1)
 
     private val state get() = recs.ui.value.state
 
@@ -120,6 +120,15 @@ class HomeRecsTest {
         assertEquals(RecsState.ROWS, ui.state)
         assertEquals(listOf("Because you read Seed", "By Writer", "Because you liked Hit"), ui.novels.map { it.caption })
         assertEquals(listOf("New on Src"), ui.manga.map { it.caption })
+    }
+
+    @Test
+    fun blockedGenresHideCachedRowsOnReload() {
+        store.rows.value = listOf(row("a", "Alpha", genres = "Fantasy\nSci-Fi"), row("b", "Beta", genres = "Romance"), row("c", "Gamma"))
+        assertEquals(3, recs.ui.value.novels.size)
+        prefs.blockedGenres = setOf("science fiction")
+        recs.reload()
+        assertEquals(listOf("Beta", "Gamma"), recs.ui.value.novels.map { it.title })
     }
 
     @Test

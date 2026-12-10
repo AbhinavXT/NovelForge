@@ -80,7 +80,9 @@ class RecInput(
     val adultSources: Boolean,
     val now: Long,
     /** rec_impressions by key; only those within [Recommender.IMPRESSION_TTL_MS] of [now] count. */
-    val impressions: Map<String, RecImpression> = emptyMap()
+    val impressions: Map<String, RecImpression> = emptyMap(),
+    /** Recommender genre keys the user never wants to see ([Recommender.genreKey]). */
+    val blockedGenres: Set<String> = emptySet()
 )
 
 data class RecImpression(val timesShown: Int, val lastShownAt: Long)
@@ -180,7 +182,8 @@ object Recommender {
         val eligible = i.candidates.filter { c ->
             val key = dismissalKey(c.contentType, c.title)
             normalizeTitle(c.title).isNotEmpty() && c.id !in ownedIds && key !in ownedKeys &&
-                key !in i.dismissedKeys && (i.adultSources || i.sources[c.sourceId]?.nsfw != true)
+                key !in i.dismissedKeys && (i.adultSources || i.sources[c.sourceId]?.nsfw != true) &&
+                (i.blockedGenres.isEmpty() || c.genres.none { genreKey(it) in i.blockedGenres })
         }
         return profiles(i).mapValues { (type, p) ->
             val scored = dedupe(eligible.filter { it.contentType == type }, p)

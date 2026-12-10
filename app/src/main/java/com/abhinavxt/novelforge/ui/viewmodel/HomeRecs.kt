@@ -84,8 +84,12 @@ class HomeRecs(
     val ui: StateFlow<RecsUi> = combine(
         running, tick, store.observe("NOVEL"), store.observe("MANGA"), hasSignals
     ) { isRunning, _, novels, manga, signals ->
-        val n = novels.map { it.toCard() }
-        val m = manga.map { it.toCard() }
+        val blocked = prefs.blockedGenres
+        fun List<RecommendationEntity>.visible() = filter { r ->
+            blocked.isEmpty() || r.genres.orEmpty().split('\n').none { it.isNotBlank() && Recommender.genreKey(it) in blocked }
+        }.map { it.toCard() }
+        val n = novels.visible()
+        val m = manga.visible()
         val state = when {
             !prefs.enabled -> RecsState.OFF
             n.isNotEmpty() || m.isNotEmpty() -> RecsState.ROWS

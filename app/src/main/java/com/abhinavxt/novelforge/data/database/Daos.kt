@@ -1673,6 +1673,9 @@ abstract class RecommendationDao {
     @Query("DELETE FROM rec_impressions WHERE lastShownAt < :before")
     abstract suspend fun pruneImpressions(before: Long)
 
+    @Query("SELECT genres FROM novels WHERE genres IS NOT NULL AND genres != '' UNION ALL SELECT genres FROM recommendations WHERE genres IS NOT NULL AND genres != ''")
+    abstract suspend fun getKnownGenreRows(): List<String>
+
     @Query("SELECT genres FROM novels WHERE id = :id")
     abstract suspend fun getGenres(id: String): String?
 
