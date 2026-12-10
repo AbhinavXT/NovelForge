@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.data.recs
 
+import com.abhinavxt.novelforge.data.database.RecImpressionEntity
 import com.abhinavxt.novelforge.data.normalizeTitle
 import kotlin.math.ln
 import kotlin.math.max
@@ -23,7 +24,9 @@ data class RecBook(
     val lastReadAt: Long,
     val genres: List<String>,
     /** In a hidden category: never a seed, never contributes to the profile. */
-    val hidden: Boolean = false
+    val hidden: Boolean = false,
+    /** The reader liked it: weight at least 2.0 (even if dropped) and preferred as a seed. */
+    val liked: Boolean = false
 )
 
 /** A merge member (merge_members row): its id and title still count as "already owned". */
@@ -75,13 +78,18 @@ class RecInput(
     val candidates: List<RecCandidate>,
     val sources: Map<String, RecSource>,
     val adultSources: Boolean,
-    val now: Long
+    val now: Long,
+    /** rec_impressions by key; only those within [Recommender.IMPRESSION_TTL_MS] of [now] count. */
+    val impressions: Map<String, RecImpression> = emptyMap()
 )
+
+data class RecImpression(val timesShown: Int, val lastShownAt: Long)
 
 /** Pure ranking for the Recommended section (design: docs/state/M18_RECS.md, sections 1 and 4). */
 object Recommender {
     const val PER_TYPE = 20
     private const val DAY_MS = 86_400_000.0
+    const val IMPRESSION_TTL_MS = 21 * 86_400_000L
     private val IGNORED_AUTHORS = setOf("unknown", "various", "anonymous")
     private val ALIASES = mapOf(
         "sci fi" to "science fiction", "scifi" to "science fiction",
@@ -93,6 +101,13 @@ object Recommender {
     private val SPACES = Regex("\\s+")
 
     fun dismissalKey(contentType: String, title: String) = "$contentType|${normalizeTitle(title)}"
+
+    /** The row to store when a card of batch [batchAt] is shown, or null when it was already counted for that batch. */
+    fun countImpression(old: RecImpressionEntity?, key: String, batchAt: Long, now: Long): RecImpressionEntity? {
+        if (old != null && old.batchAt == batchAt) return null
+        val times = if (old == null || now - old.lastShownAt > IMPRESSION_TTL_MS) 1 else old.timesShown + 1
+        return RecImpressionEntity(key, batchAt, times, now)
+    }
 
     fun genreKey(g: String): String {
         val k = g.lowercase().replace("&", " and ").replace(PUNCT, " ").replace(SPACES, " ").trim()
@@ -116,7 +131,10 @@ object Recommender {
             b.totalChapters - b.currentChapter >= 5
 
     /** Section 1 weight table, first match wins. */
-    fun bookWeight(b: RecBook, now: Long): Double {
+    fun bookWeight(b: RecBook, now: Long): Double =
+        if (b.liked) max(2.0, baseWeight(b, now)) else baseWeight(b, now)
+
+    private fun baseWeight(b: RecBook, now: Long): Double {
         val f = fraction(b)
         return when {
             b.readingStatus == "DROPPED" -> -1.0
@@ -150,7 +168,7 @@ object Recommender {
             }
             val langs = positive.flatMap { (b, _) -> b.sourceIds.mapNotNull { i.sources[it]?.language } }
                 .map(::lang).toSet()
-            val seeds = positive.sortedByDescending { it.second }.take(5).map { RecSeed(it.first, it.second) }
+            val seeds = positive.sortedWith(compareByDescending<Pair<RecBook, Double>> { it.first.liked }.thenByDescending { it.second }).take(5).map { RecSeed(it.first, it.second) }
             type to RecProfile(tags, authors, sources, langs, seeds)
         }.toMap()
 
@@ -210,6 +228,8 @@ object Recommender {
         var s = tagPart + 1.5 * authorMatch + 2.0 * related + 0.3 * ln(1.0 + c.hits.size) + 0.2 * popular
         val l = i.sources[c.sourceId]?.language
         if (l != null && p.languages.isNotEmpty() && lang(l) !in p.languages) s *= 0.5
+        i.impressions[dismissalKey(c.contentType, c.title)]?.takeIf { i.now - it.lastShownAt <= IMPRESSION_TTL_MS }
+            ?.let { s *= max(0.3, 1 - 0.3 * it.timesShown) }
         return s.takeIf { it > 0 }
     }
 

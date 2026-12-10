@@ -413,9 +413,11 @@ One horizontal row of covers per source: your pinned sources, or with none pinne
 
 ## Recommended
 
-Home has a **Recommended** section with one row for novels and one for manga and comics. Each card says why it is there: "Because you read ...", "By ...", "Popular in ..." or "New on ...". Tap a card to open its page, as you would from Browse. Long-press a card (or use its **Not interested** accessibility action) to hide that title; a snackbar offers **Undo**. Titles already in your library, merged into a book, or marked Not interested never show, and books in hidden categories are never used or shown.
+Home has a **Recommended** section with one row for novels and one for manga and comics. Each card says why it is there: "Because you read ...", "By ...", "Popular in ..." or "New on ...". Tap a card to open its page, as you would from Browse. Long-press a card (or use its **Not interested** accessibility action) to hide that title; a snackbar offers **Undo**. Titles already in your library, merged into a book, or marked Not interested never show, and books in hidden categories are never used or shown. Refresh favours picks you have not seen recently (a card counts as seen once half of it has been on screen): cards that were on screen but ignored drop down the list for about three weeks and then come back, while opening a card keeps it in play.
 
 Suggestions are worked out on this phone from your installed sources only: nothing is sent to an outside service. Until you tap **Find recommendations** nothing runs; after that a daily refresh runs in the background, and the refresh button in the section header runs one now (it shows a spinner while it works). If a refresh finds nothing, Home says so and shows when it last ran.
+
+**Likes:** tap the heart on a book's page (novels and manga, library books only) to like it. Liked books count strongly toward Recommended and are used to find similar titles. Likes are included in backup and sync, and take effect on the next recommendations refresh.
 
 In **Settings > Recommendations**: show on Home (off removes the section and clears the suggestions), refresh only on Wi-Fi (on by default; applies to the automatic daily refresh, while **Refresh now** and the Home refresh button use any connection), include adult sources (off by default), **Refresh now**, **Clear "Not interested" list**, and the last-run line.
 

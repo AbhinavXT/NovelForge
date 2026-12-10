@@ -257,6 +257,7 @@ class MergeRepository(
         val cats = database.categoryDao().getCategoryIdsForNovel(absorbed.id)
         if (cats.isNotEmpty()) database.categoryDao().insertCrossRefs(cats.map { NovelCategoryCrossRef(entryId, it) })
         if (entry.readingStatus == null && absorbed.readingStatus != null) novelDao.setReadingStatus(entryId, absorbed.readingStatus)
+        if (!entry.liked && absorbed.liked) novelDao.setLiked(entryId, true)
     }
 
     // ============ 4.2 Refresh ============
@@ -439,7 +440,7 @@ class MergeRepository(
                 id = memberId, title = member.title, author = member.author, coverUrl = member.coverUrl, description = "",
                 source = sourceName ?: runCatching { SourceManager.getSourceFromNovelId(memberId)?.name }.getOrNull() ?: "",
                 status = member.status, totalChapters = count, addedToLibraryAt = now, lastUpdatedAt = now,
-                previousTotalChapters = count, readingStatus = entry.readingStatus,
+                previousTotalChapters = count, readingStatus = entry.readingStatus, liked = entry.liked,
                 language = entry.language, contentType = entry.contentType,
             ))
             var extra = (listing.maxOfOrNull { it.number } ?: 0)

@@ -7,6 +7,7 @@ object SyncKind {
     const val BOOK = "book"
     const val STATUS = "status"
     const val LOOK = "look"
+    const val LIKE = "like"
     const val PROGRESS = "progress"
     const val BOOKMARK = "bookmark"
     const val HIGHLIGHT = "highlight"
@@ -15,7 +16,7 @@ object SyncKind {
     const val STAT = "stat"
 
     /** Kinds that belong to one book and die with it. */
-    val CHILDREN: Set<String> = setOf(STATUS, LOOK, PROGRESS, BOOKMARK, HIGHLIGHT, CATLINK)
+    val CHILDREN: Set<String> = setOf(STATUS, LOOK, LIKE, PROGRESS, BOOKMARK, HIGHLIGHT, CATLINK)
 
     /** Kinds the merger and the local store understand. Everything else is carried verbatim. */
     val KNOWN: Set<String> = CHILDREN + setOf(BOOK, CATEGORY, STAT)

@@ -64,7 +64,10 @@ object RecScheduler {
         wm(context).cancelUniqueWork(PERIODIC_WORK)
         wm(context).cancelUniqueWork(NOW_WORK)
         val db = AppDatabase.getDatabase(context.applicationContext)
-        CoroutineScope(Dispatchers.IO).launch { db.recommendationDao().clearRecommendations() }
+        CoroutineScope(Dispatchers.IO).launch {
+            db.recommendationDao().clearRecommendations()
+            db.recommendationDao().clearImpressions()
+        }
     }
 
     /** A manual run counts while queued too (waiting for network or a retry); the periodic job is queued between runs. */

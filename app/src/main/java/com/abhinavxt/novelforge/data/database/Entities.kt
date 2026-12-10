@@ -83,6 +83,9 @@ data class NovelEntity(
     /** The reader's own shelf: a [ReadingStatus] name, or null when never set. NEW in v24. */
     val readingStatus: String? = null,
 
+    /** The reader liked this title; a strong signal for recommendations. NEW in v40. */
+    val liked: Boolean = false,
+
     /** This book's own font, size and theme as JSON (see BookLook), or null to follow the app. NEW in v24. */
     val readerSettingsJson: String? = null,
 
@@ -652,6 +655,17 @@ data class RecDismissalEntity(
     val novelId: String?,
     val title: String,
     val dismissedAt: Long
+)
+
+/** How often a recommendation card was shown without being opened (v41); ephemeral, not backed up or synced. */
+@Entity(tableName = "rec_impressions")
+data class RecImpressionEntity(
+    @PrimaryKey
+    val key: String,
+    /** createdAt of the recommendation row when last counted. */
+    val batchAt: Long,
+    val timesShown: Int,
+    val lastShownAt: Long
 )
 
 /** A user's audiobook (v39); id = sha1(rootUri). trackUri/positionMs/speed hold the resume position. */

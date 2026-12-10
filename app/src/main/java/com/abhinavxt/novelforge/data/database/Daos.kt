@@ -8,6 +8,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import com.abhinavxt.novelforge.data.normalizeTitle
+import com.abhinavxt.novelforge.data.recs.Recommender
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 
@@ -82,6 +83,9 @@ interface NovelDao {
 
     @Query("SELECT customCover FROM novels WHERE id = :novelId")
     suspend fun getCustomCover(novelId: String): String?
+
+    @Query("SELECT liked FROM novels WHERE id = :novelId")
+    fun observeLiked(novelId: String): kotlinx.coroutines.flow.Flow<Boolean?>
 
     @Query("SELECT customCover FROM novels WHERE id = :novelId")
     fun observeCustomCover(novelId: String): kotlinx.coroutines.flow.Flow<String?>
@@ -195,6 +199,12 @@ interface NovelDao {
 
     @Query("UPDATE novels SET readingStatus = :status WHERE id = :novelId")
     suspend fun setReadingStatus(novelId: String, status: String?)
+
+    @Query("UPDATE novels SET liked = :liked WHERE id = :novelId")
+    suspend fun setLiked(novelId: String, liked: Boolean)
+
+    @Query("UPDATE novels SET liked = NOT liked WHERE id = :novelId")
+    suspend fun toggleLiked(novelId: String)
 
     /** Starting a book moves it from nothing or Plan to read onto Reading; any other choice the reader made stays. */
     @Query("UPDATE novels SET readingStatus = 'READING' WHERE id = :novelId AND (readingStatus IS NULL OR readingStatus = 'PLAN_TO_READ')")
@@ -1638,6 +1648,30 @@ abstract class RecommendationDao {
 
     @Query("DELETE FROM rec_dismissals")
     abstract suspend fun clearDismissals()
+
+    @Query("SELECT * FROM rec_impressions WHERE `key` = :key")
+    protected abstract suspend fun getImpression(key: String): RecImpressionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun putImpression(row: RecImpressionEntity)
+
+    /** Counts a card as shown once per batch; see [Recommender.countImpression]. */
+    @Transaction
+    open suspend fun recordShown(key: String, batchAt: Long, now: Long) {
+        Recommender.countImpression(getImpression(key), key, batchAt, now)?.let { putImpression(it) }
+    }
+
+    /** Opened: zero shows for this batch, so re-displaying it is a no-op and a later batch counts from 0. */
+    open suspend fun markOpened(key: String, batchAt: Long, now: Long) = putImpression(RecImpressionEntity(key, batchAt, 0, now))
+
+    @Query("DELETE FROM rec_impressions")
+    abstract suspend fun clearImpressions()
+
+    @Query("SELECT * FROM rec_impressions")
+    abstract suspend fun getImpressions(): List<RecImpressionEntity>
+
+    @Query("DELETE FROM rec_impressions WHERE lastShownAt < :before")
+    abstract suspend fun pruneImpressions(before: Long)
 
     @Query("SELECT genres FROM novels WHERE id = :id")
     abstract suspend fun getGenres(id: String): String?

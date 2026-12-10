@@ -14,9 +14,9 @@ class RecommenderTest {
     private fun book(
         id: String = "b", title: String = "T$id", author: String = "", status: String? = null,
         progress: Boolean = false, cur: Int = 0, total: Int = 100, daysAgo: Double = 0.0,
-        genres: List<String> = emptyList(), source: String = "lib", type: String = "NOVEL", hidden: Boolean = false
+        genres: List<String> = emptyList(), source: String = "lib", type: String = "NOVEL", hidden: Boolean = false, liked: Boolean = false
     ) = RecBook(id, listOf(source), title, author, type, status, progress, cur, total,
-        now - (daysAgo * day).toLong(), genres, hidden)
+        now - (daysAgo * day).toLong(), genres, hidden, liked)
 
     private fun done(id: String, author: String = "", genres: List<String> = emptyList(), source: String = "lib") =
         book(id, author = author, status = "COMPLETED", genres = genres, source = source)
@@ -286,5 +286,72 @@ class RecommenderTest {
         val out = ranked(input(listOf(done("a")), (1..4).map { cand("c$it", source = "s$it") }))
         assertEquals(listOf(0, 1, 2, 3), out.map { it.rank })
         assertNotNull(out.first().reasonLabel)
+    }
+
+    @Test fun `liked book outweighs a completed one`() {
+        val books = listOf(
+            book("l", author = "Ann", genres = listOf("Romance"), liked = true),
+            done("c", author = "Bob", genres = listOf("Action"))
+        )
+        val p = Recommender.profiles(input(books, emptyList()))["NOVEL"]!!
+        assertEquals(2.0, Recommender.bookWeight(books[0], now), 1e-9)
+        assertTrue(p.tagScore.getValue("romance") > p.tagScore.getValue("action"))
+        assertTrue(p.authorScore.getValue("ann") > p.authorScore.getValue("bob"))
+    }
+
+    @Test fun `liked overrides dropped`() {
+        assertEquals(2.0, Recommender.bookWeight(book("d", status = "DROPPED", liked = true), now), 1e-9)
+        assertEquals(-1.0, Recommender.bookWeight(book("d", status = "DROPPED"), now), 1e-9)
+    }
+
+    @Test fun `liked books come first among seeds`() {
+        val books = (1..6).map { done("c$it") } + book("l", liked = true)
+        val seeds = Recommender.profiles(input(books, emptyList()))["NOVEL"]!!.seeds
+        assertEquals("l", seeds.first().book.id)
+        assertEquals(5, seeds.size)
+    }
+
+    // --- recently shown ---
+
+    private val t0 = now
+    private fun shownPair(imp: Map<String, RecImpression>): List<String> {
+        val base = input(listOf(book(status = "COMPLETED")), listOf(cand("ca", title = "Alpha"), cand("cb", title = "Beta")))
+        return ranked(RecInput(base.books, base.members, base.dismissedKeys, base.candidates, base.sources, base.adultSources, now, imp)).map { it.candidate.id }
+    }
+
+    @Test fun `recently shown candidate ranks below an equal one`() {
+        val key = Recommender.dismissalKey("NOVEL", "Alpha")
+        assertEquals(listOf("ca", "cb"), shownPair(emptyMap()))
+        assertEquals(listOf("cb", "ca"), shownPair(mapOf(key to RecImpression(1, t0 - 1000))))
+    }
+
+    @Test fun `expired impression is ignored`() {
+        val key = Recommender.dismissalKey("NOVEL", "Alpha")
+        val old = t0 - Recommender.IMPRESSION_TTL_MS - 1
+        assertEquals(listOf("ca", "cb"), shownPair(mapOf(key to RecImpression(5, old))))
+    }
+
+    @Test fun `penalty floors at 0_3`() {
+        fun scoreOf(times: Int): Double {
+            val key = Recommender.dismissalKey("NOVEL", "Alpha")
+            val base = input(listOf(book(status = "COMPLETED")), listOf(cand("ca", title = "Alpha")))
+            return ranked(RecInput(base.books, base.members, base.dismissedKeys, base.candidates, base.sources, base.adultSources, now,
+                mapOf(key to RecImpression(times, t0)))).single().score
+        }
+        val plain = scoreOf(0)
+        assertEquals(plain * 0.7, scoreOf(1), 1e-9)
+        assertEquals(plain * 0.3, scoreOf(3), 1e-9)
+        assertEquals(plain * 0.3, scoreOf(10), 1e-9)
+    }
+
+    @Test fun `impression counting rule`() {
+        val k = "NOVEL|alpha"
+        val first = Recommender.countImpression(null, k, 10, 100)!!
+        assertEquals(1, first.timesShown)
+        assertNull(Recommender.countImpression(first, k, 10, 200))
+        val second = Recommender.countImpression(first, k, 20, 300)!!
+        assertEquals(2, second.timesShown)
+        val stale = Recommender.countImpression(second, k, 30, 300 + Recommender.IMPRESSION_TTL_MS + 1)!!
+        assertEquals(1, stale.timesShown)
     }
 }

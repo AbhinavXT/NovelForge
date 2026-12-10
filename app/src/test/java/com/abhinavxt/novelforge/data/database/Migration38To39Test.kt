@@ -27,10 +27,15 @@ class Migration38To39Test {
             context.getDatabasePath(name).path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE
         ).use {
             it.execSQL("DROP TABLE audiobooks")
+            it.execSQL("PRAGMA writable_schema=ON")
+            val ddl = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='novels'", null)
+                .use { c -> c.moveToFirst(); c.getString(0) }
+            it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='novels'", arrayOf(ddl.replace(Regex(",\\s*`liked` INTEGER NOT NULL"), "")))
+            it.execSQL("PRAGMA writable_schema=OFF")
             it.version = 38
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_38_39).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_38_39, AppDatabase.MIGRATION_39_40, AppDatabase.MIGRATION_40_41).allowMainThreadQueries().build()
         try {
             val dao = migrated.audiobookDao()
             assertNull(dao.get("a"))

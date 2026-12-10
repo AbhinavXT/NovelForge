@@ -238,6 +238,7 @@ class NovelRepository(
                     contentType = if (it.contentType == ContentType.MANGA) ContentType.MANGA else existing.contentType,
                     readerMode = existing.readerMode,
                     customCover = existing.customCover,
+                    liked = existing.liked,
                     genres = existing.genres,
                     // A Novel read back from the database shows the custom cover as its coverUrl; keep the source's.
                     coverUrl = if (existing.customCover != null && it.coverUrl == existing.customCover) existing.coverUrl else it.coverUrl
@@ -546,6 +547,10 @@ class NovelRepository(
             Logger.e("NovelRepository", "widget hook (move) failed", e)
         }
     }
+
+    fun observeLiked(novelId: String): Flow<Boolean> = novelDao.observeLiked(novelId).map { it == true }
+
+    suspend fun toggleLiked(novelId: String) = novelDao.toggleLiked(novelId)
 
     /**
      * Marks the whole title read: the position goes to the last chapter (stored order) and the shelf
@@ -1084,6 +1089,7 @@ class NovelRepository(
                     addedToLibraryAt = old.addedToLibraryAt,
                     previousTotalChapters = target.chapters.size,
                     readingStatus = old.readingStatus,
+                    liked = old.liked,
                     readerSettingsJson = old.readerSettingsJson,
                     language = old.language,
                     contentType = old.contentType,

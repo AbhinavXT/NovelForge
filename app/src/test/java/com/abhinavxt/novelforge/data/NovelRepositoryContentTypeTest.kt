@@ -53,6 +53,14 @@ class NovelRepositoryContentTypeTest {
     }
 
     @Test
+    fun readdingKeepsLiked() = runBlocking {
+        repo.addToLibrary(novel("p_1", "NOVEL"))
+        db.novelDao().setLiked("p_1", true)
+        repo.addToLibrary(novel("p_1", "NOVEL"))
+        assertEquals(true, db.novelDao().getNovelById("p_1")!!.liked)
+    }
+
+    @Test
     fun localComicStaysManga() = runBlocking {
         repo.addToLibrary(novel("local_1", "MANGA", source = "local"))
         repo.addToLibrary(novel("local_1", "NOVEL", source = "local"))

@@ -117,6 +117,8 @@ data class NovelBackup(
     val textFingerprint: String? = null,
     // v24 shelf status and per-book look; null in older backups.
     val readingStatus: String? = null,
+    // v40 liked flag; null in older backups.
+    val liked: Boolean? = null,
     val readerSettingsJson: String? = null,
     // v25 book language; null in older backups.
     val language: String? = null,
@@ -335,6 +337,7 @@ class BackupManager(
                     archivedAt = novel.archivedAt,
                     textFingerprint = novel.textFingerprint,
                     readingStatus = novel.readingStatus,
+                    liked = novel.liked,
                     readerSettingsJson = novel.readerSettingsJson,
                     language = novel.language,
                     translate = novel.translate,
@@ -566,6 +569,7 @@ class BackupManager(
                         } else null,
                     textFingerprint = novelBackup.textFingerprint,
                     readingStatus = novelBackup.readingStatus,
+                    liked = novelBackup.liked == true,
                     readerSettingsJson = novelBackup.readerSettingsJson,
                     language = novelBackup.language,
                     translate = novelBackup.translate == true,

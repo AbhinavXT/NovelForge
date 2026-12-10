@@ -51,6 +51,8 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -287,8 +289,9 @@ fun HomeScreen(
                 RecommendedSection(
                     ui = recs,
                     onRefresh = viewModel::refreshRecs,
-                    onOpen = { onNovelClick(it.id) },
-                    onDismiss = viewModel::dismissRec
+                    onOpen = { viewModel.recOpened(it); onNovelClick(it.id) },
+                    onDismiss = viewModel::dismissRec,
+                    onShown = viewModel::recShown
                 )
 
                 // ── A highlight from the past, a different one each day ──
@@ -549,7 +552,8 @@ private fun RecommendedSection(
     ui: RecsUi,
     onRefresh: () -> Unit,
     onOpen: (RecCard) -> Unit,
-    onDismiss: (RecCard) -> Unit
+    onDismiss: (RecCard) -> Unit,
+    onShown: (RecCard) -> Unit
 ) {
     if (ui.state == RecsState.OFF) return
     Row(
@@ -570,8 +574,8 @@ private fun RecommendedSection(
     }
     when (ui.state) {
         RecsState.ROWS -> {
-            RecRow("Novels", ui.novels, onOpen, onDismiss)
-            RecRow("Manga & comics", ui.manga, onOpen, onDismiss)
+            RecRow("Novels", ui.novels, onOpen, onDismiss, onShown)
+            RecRow("Manga & comics", ui.manga, onOpen, onDismiss, onShown)
         }
         RecsState.COLD -> RecMessage("Read a few books and NovelForge will suggest similar titles from your sources.")
         RecsState.LOADING -> RecMessage("Looking through your sources...")
@@ -599,7 +603,7 @@ private fun RecMessage(text: String, button: String? = null, onClick: () -> Unit
 }
 
 @Composable
-private fun RecRow(label: String, cards: List<RecCard>, onOpen: (RecCard) -> Unit, onDismiss: (RecCard) -> Unit) {
+private fun RecRow(label: String, cards: List<RecCard>, onOpen: (RecCard) -> Unit, onDismiss: (RecCard) -> Unit, onShown: (RecCard) -> Unit) {
     if (cards.isEmpty()) return
     Text(
         label,
@@ -608,7 +612,16 @@ private fun RecRow(label: String, cards: List<RecCard>, onOpen: (RecCard) -> Uni
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
     )
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
-        items(cards, key = { it.id }) { card -> RecCardItem(card, { onOpen(card) }, { onDismiss(card) }) }
+        items(cards, key = { it.id }) { card ->
+            // Home is a scrolling Column, so composed does not mean seen: count once, when half the card is on screen.
+            var counted by remember(card.dismissKey, card.batchAt) { mutableStateOf(false) }
+            Box(Modifier.onGloballyPositioned {
+                if (!counted && it.size.width > 0 && it.size.height > 0) {
+                    val b = it.boundsInWindow() // already clipped by the scroll and row viewports
+                    if (b.width * b.height >= 0.5f * it.size.width * it.size.height) { counted = true; onShown(card) }
+                }
+            }) { RecCardItem(card, { onOpen(card) }, { onDismiss(card) }) }
+        }
     }
 }
 

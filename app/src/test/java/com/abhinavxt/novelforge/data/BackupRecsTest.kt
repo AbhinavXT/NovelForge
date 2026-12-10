@@ -10,6 +10,7 @@ import com.abhinavxt.novelforge.data.database.RecDismissalEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -52,6 +53,25 @@ class BackupRecsTest {
         assertTrue(manager.restoreBackup(Uri.fromFile(file)) is BackupResult.Success)
         assertEquals("Fantasy\nAction", db.novelDao().getNovelById("n1")!!.genres)
         assertEquals(listOf("NOVEL|x"), db.recommendationDao().getDismissals().map { it.key })
+    }
+
+    @Test
+    fun likedRoundTripsAndOldBackupWithoutItRestoresAsNotLiked() = runBlocking {
+        seed(null)
+        db.novelDao().setLiked("n1", true)
+        val file = File(app.cacheDir, "liked.json")
+        manager.createBackup(Uri.fromFile(file))
+        db.novelDao().deleteNovelById("n1")
+        assertTrue(manager.restoreBackup(Uri.fromFile(file)) is BackupResult.Success)
+        assertTrue(db.novelDao().getNovelById("n1")!!.liked)
+
+        db.novelDao().deleteNovelById("n1")
+        val old = """{"version":3,"createdAt":1,"novels":[{"id":"n1","title":"Book","author":"","description":"","source":"src",
+            "sourceUrl":"n1","status":"","totalChapters":0,"addedToLibraryAt":1,"lastUpdatedAt":1}],
+            "chapters":[],"readingProgress":[]}"""
+        val oldFile = File(app.cacheDir, "old-liked.json").apply { writeText(old) }
+        assertTrue(manager.restoreBackup(Uri.fromFile(oldFile)) is BackupResult.Success)
+        assertFalse(db.novelDao().getNovelById("n1")!!.liked)
     }
 
     @Test

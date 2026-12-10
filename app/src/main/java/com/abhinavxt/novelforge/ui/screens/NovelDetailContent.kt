@@ -220,9 +220,12 @@ internal fun NovelDetailContent(
     ) {
         // Novel header (cover, title, buttons) — unchanged
         item {
+            val liked = viewModel?.liked?.collectAsState()?.value ?: false
             NovelHeader(
                 novel = novel,
                 isInLibrary = isInLibrary,
+                liked = liked,
+                onToggleLiked = { viewModel?.toggleLiked() },
                 isLocalNovel = isLocalNovel,
                 isArchived = isArchived,
                 downloadState = downloadState,

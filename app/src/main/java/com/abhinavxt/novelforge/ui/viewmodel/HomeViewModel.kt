@@ -98,6 +98,10 @@ class HomeViewModel(
     fun refreshRecs() = recs?.refresh()
     fun reloadRecs() = recs?.reload()
     fun dismissRec(card: RecCard) = recs?.dismiss(card)
+
+    fun recShown(card: RecCard) = recs?.shown(card)
+
+    fun recOpened(card: RecCard) = recs?.opened(card)
     fun undoDismissRec(card: RecCard) = recs?.undo(card)
 
     private val _totalChaptersRead = MutableStateFlow(0)

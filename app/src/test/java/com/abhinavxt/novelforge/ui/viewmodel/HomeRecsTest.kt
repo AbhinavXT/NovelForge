@@ -3,6 +3,8 @@ package com.abhinavxt.novelforge.ui.viewmodel
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.abhinavxt.novelforge.data.database.RecDismissalEntity
+import com.abhinavxt.novelforge.data.database.RecImpressionEntity
+import com.abhinavxt.novelforge.data.recs.Recommender
 import com.abhinavxt.novelforge.data.database.RecommendationEntity
 import com.abhinavxt.novelforge.data.recs.RecPrefs
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +37,11 @@ internal class FakeRecsStore : RecsStore {
     override suspend fun undismiss(key: String) { dismissed.value = dismissed.value - key }
     override fun observeDismissalCount(): Flow<Int> = dismissed.map { it.size }
     override suspend fun clearDismissals() { dismissed.value = emptyMap() }
+    val impressions = mutableMapOf<String, RecImpressionEntity>()
+    override suspend fun recordShown(key: String, batchAt: Long, now: Long) {
+        Recommender.countImpression(impressions[key], key, batchAt, now)?.let { impressions[key] = it }
+    }
+    override suspend fun markOpened(key: String, batchAt: Long, now: Long) { impressions[key] = RecImpressionEntity(key, batchAt, 0, now) }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -59,6 +66,21 @@ class HomeRecsTest {
         RecommendationEntity(id, type, "src", title, "A", null, "", null, 1.0, 0, kind, label, null, 1)
 
     private val state get() = recs.ui.value.state
+
+    @Test
+    fun shownCountsOncePerBatchAndOpenedResetsIt() {
+        val card = row("a", "Alpha").toCard()
+        recs.shown(card); recs.shown(card)
+        assertEquals(1, store.impressions[card.dismissKey]?.timesShown)
+        recs.shown(card.copy(batchAt = 2))
+        assertEquals(2, store.impressions[card.dismissKey]?.timesShown)
+        recs.opened(card)
+        assertEquals(0, store.impressions[card.dismissKey]?.timesShown)
+        recs.shown(card) // back from the detail page, same batch
+        assertEquals(0, store.impressions[card.dismissKey]?.timesShown)
+        recs.shown(card.copy(batchAt = 3))
+        assertEquals(1, store.impressions[card.dismissKey]?.timesShown)
+    }
 
     @Test
     fun coldStartWithoutSignals() {

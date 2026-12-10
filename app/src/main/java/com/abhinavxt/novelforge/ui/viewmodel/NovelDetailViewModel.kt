@@ -61,6 +61,13 @@ class NovelDetailViewModel(
         .map { novelId in it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    val liked: StateFlow<Boolean> = repository.observeLiked(novelId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun toggleLiked() {
+        viewModelScope.launch { repository.toggleLiked(novelId) }
+    }
+
     /** True while a comic is being rebuilt from its file. */
     private val _reimporting = MutableStateFlow(false)
     val reimporting: StateFlow<Boolean> = _reimporting.asStateFlow()
