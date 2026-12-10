@@ -182,7 +182,7 @@ private val changelogEntries = listOf(
             "Audio: Sleep timer in minutes or at the end of the chapter. Your place is saved and you resume where you stopped. Playback continues in the background with a notification and lock-screen controls",
             "Audio: Files are read where they are and never copied or deleted; Remove from Audio only removes the entry. Audio NovelForge generates now gets chapters and resume too. Text-to-speech and audiobooks pause each other",
             "Fixes: The notification permission is now asked once per install, and the audio permission is asked in the Audio library",
-            "Fixes: Filter chips on Novel Detail now grow with the font size",
+            "Fixes: Filter chips on Novel Detail now grow with the font size and all scroll together, so none are cut off; long chapter titles use the full row width",
             "Fixes: The text-to-speech notification now shows paused when TTS is paused from the reader"
         )
     ),
