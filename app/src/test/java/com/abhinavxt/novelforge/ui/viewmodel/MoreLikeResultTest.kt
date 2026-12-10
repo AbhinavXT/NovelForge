@@ -13,6 +13,11 @@ class MoreLikeResultTest {
         assertEquals(false, ui.loading)
     }
 
+    @Test fun cachedNullStaysIdleAndCachedItemsShow() {
+        assertEquals(MoreLikeUi(), moreLikeCached(null))
+        assertEquals(emptyList<Any>(), moreLikeCached(emptyList()).items)
+    }
+
     @Test fun emptyResultIsNothingFoundNotAFailure() {
         val ui = moreLikeResult(emptyList())
         assertEquals(emptyList<Any>(), ui.items)
