@@ -2275,7 +2275,7 @@ private fun BlockedGenresDialog(
     var typed by remember { mutableStateOf("") }
     val knownKeys = known.map { Recommender.genreKey(it) }.toSet()
     // Blocked genres no longer in the library or cache still need a chip to be unblocked.
-    val all = (known + blocked.filter { it !in knownKeys }).sortedBy { it.lowercase() }
+    val all = (known + blocked.filter { it !in knownKeys }.map { k -> k.split(' ').joinToString(" ") { w -> w.replaceFirstChar(Char::uppercase) } }).sortedBy { it.lowercase() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Blocked genres") },

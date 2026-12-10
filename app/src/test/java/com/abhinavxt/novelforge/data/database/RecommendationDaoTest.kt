@@ -3,7 +3,13 @@ package com.abhinavxt.novelforge.data.database
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -41,6 +47,19 @@ class RecommendationDaoTest {
         id = id, title = "T$id", author = "A", coverUrl = null, description = "", source = "S", status = "Ongoing",
         totalChapters = 0, genres = genres
     )
+
+    @Test
+    fun cardLeavesLiveFlowWhenBookIsAdded() = runBlocking {
+        val manga = "js-mangakatana_aHR0cHM6Ly9tYW5nYWthdGFuYS5jb20vbWFuZ2EvaG93LXRv"
+        dao.replaceForType("MANGA", listOf(rec(manga, "How to Love", 0, "MANGA")))
+        val seen = mutableListOf<List<String>>()
+        val job = launch(Dispatchers.IO) { dao.observe("MANGA").collect { seen += it.map { r -> r.id } } }
+        withTimeout(5000) { while (seen.isEmpty()) delay(20) }
+        db.withTransaction { db.novelDao().insertNovel(novel(manga)); db.novelDao().setLiked(manga, true) }
+        withTimeout(5000) { while (seen.last().isNotEmpty()) delay(20) }
+        job.cancel()
+        assertEquals(listOf(manga), seen.first())
+    }
 
     @Test
     fun observeAppliesReadTimeExclusions() = runBlocking {

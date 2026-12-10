@@ -132,6 +132,15 @@ class HomeRecsTest {
     }
 
     @Test
+    fun hiddenCardLeavesAtOnceAndReturnsOnUnhide() {
+        store.rows.value = listOf(row("a", "Alpha"), row("b", "Beta"))
+        recs.hide("a")
+        assertEquals(listOf("Beta"), recs.ui.value.novels.map { it.title })
+        recs.unhide("a")
+        assertEquals(2, recs.ui.value.novels.size)
+    }
+
+    @Test
     fun rowsStayWhileRefreshing() {
         store.rows.value = listOf(row("a", "Alpha"))
         running.value = true

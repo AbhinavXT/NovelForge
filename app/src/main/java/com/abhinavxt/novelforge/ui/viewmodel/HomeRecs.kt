@@ -78,11 +78,14 @@ class HomeRecs(
 ) {
     // Prefs are not observable; bumped when Home resumes (e.g. back from Settings) and after a refresh request.
     private val tick = MutableStateFlow(0)
+    // Cards being added to the library: hidden at once, since the add waits on a network fetch.
+    private val pending = MutableStateFlow<Set<String>>(emptySet())
     private val _dismissed = MutableSharedFlow<RecCard>(extraBufferCapacity = 8)
     val dismissed: SharedFlow<RecCard> = _dismissed.asSharedFlow()
 
     val ui: StateFlow<RecsUi> = combine(
-        running, tick, store.observe("NOVEL"), store.observe("MANGA"), hasSignals
+        running, tick, combine(store.observe("NOVEL"), pending) { l, p -> l.filter { it.id !in p } },
+        combine(store.observe("MANGA"), pending) { l, p -> l.filter { it.id !in p } }, hasSignals
     ) { isRunning, _, novels, manga, signals ->
         val blocked = prefs.blockedGenres
         fun List<RecommendationEntity>.visible() = filter { r ->
@@ -99,6 +102,10 @@ class HomeRecs(
         }
         if (state == RecsState.OFF) RecsUi() else RecsUi(state, isRunning, n, m, prefs.lastRun)
     }.stateIn(scope, SharingStarted.Eagerly, RecsUi())
+
+    fun hide(id: String) { pending.value += id }
+
+    fun unhide(id: String) { pending.value -= id }
 
     fun reload() { tick.value++ }
 
