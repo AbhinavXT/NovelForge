@@ -49,4 +49,14 @@ class LibraryCountsTest {
     @Test fun recentlyAddedSortsByDateAdded() {
         assertEquals(listOf("b", "c", "a", "d"), library.sortedByCounts(LibrarySort.RECENTLY_ADDED, counts, none).map { it.id })
     }
+
+    @Test
+    fun likedFilterKeepsOnlyLikedBooks() {
+        assertEquals(listOf("a", "c"), library.filterByCounts(LibraryFilter.LIKED, counts, none, setOf("a", "c", "z")).map { it.id })
+    }
+
+    @Test
+    fun likedCountSkipsHiddenTitles() {
+        assertEquals(1, likedCount(setOf("a", "b"), setOf("b")))
+    }
 }

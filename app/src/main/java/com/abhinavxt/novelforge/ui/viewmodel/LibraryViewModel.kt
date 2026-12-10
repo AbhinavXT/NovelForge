@@ -127,7 +127,8 @@ enum class LibraryFilter(val displayName: String, val status: ReadingStatus? = n
     PLAN_TO_READ("Plan to read", ReadingStatus.PLAN_TO_READ),
     ON_HOLD("On hold", ReadingStatus.ON_HOLD),
     COMPLETED("Completed", ReadingStatus.COMPLETED),
-    DROPPED("Dropped", ReadingStatus.DROPPED)
+    DROPPED("Dropped", ReadingStatus.DROPPED),
+    LIKED("Liked")
 }
 
 /** Books, comics, or both. Composes with the status filter, search and category. */
@@ -171,8 +172,10 @@ fun unreadFor(counts: BookCounts?, status: ReadingStatus?): Int =
 fun List<Novel>.filterByCounts(
     filter: LibraryFilter,
     counts: Map<String, BookCounts>,
-    statuses: Map<String, ReadingStatus>
+    statuses: Map<String, ReadingStatus>,
+    liked: Set<String> = emptySet()
 ): List<Novel> = when (filter) {
+    LibraryFilter.LIKED -> filter { it.id in liked }
     LibraryFilter.UNREAD -> filter { unreadFor(counts[it.id], statuses[it.id]) > 0 }
     LibraryFilter.DOWNLOADED -> filter { (counts[it.id]?.downloaded ?: 0) > 0 }
     else -> this
@@ -280,6 +283,7 @@ class LibraryViewModel(
     val bookProgress: StateFlow<Map<String, BookProgress>> = _bookProgress.asStateFlow()
 
     // novelId → the status the reader set (or the app set on starting / finishing a book)
+    private val _likedIds = MutableStateFlow<Set<String>>(emptySet())
     private val _readingStatuses = MutableStateFlow<Map<String, ReadingStatus>>(emptyMap())
     val readingStatuses: StateFlow<Map<String, ReadingStatus>> = _readingStatuses.asStateFlow()
 
@@ -336,6 +340,12 @@ class LibraryViewModel(
         }
         viewModelScope.launch {
             repository.getArchivedNovelIds().collect { _archivedIds.value = it }
+        }
+        viewModelScope.launch {
+            repository.getLikedIds().collect {
+                _likedIds.value = it
+                applyFilterAndSort()
+            }
         }
         viewModelScope.launch {
             repository.getReadingStatuses().collect {
@@ -597,6 +607,7 @@ class LibraryViewModel(
         val filtered = when (filter) {
             LibraryFilter.ALL -> categorized
             LibraryFilter.UNREAD -> categorized.filterByCounts(filter, _bookCounts.value, _readingStatuses.value)
+            LibraryFilter.LIKED -> categorized.filterByCounts(filter, _bookCounts.value, _readingStatuses.value, _likedIds.value)
             LibraryFilter.DOWNLOADED -> categorized.filter {
                 it.id in withDownloads || (_bookCounts.value[it.id]?.downloaded ?: 0) > 0
             }

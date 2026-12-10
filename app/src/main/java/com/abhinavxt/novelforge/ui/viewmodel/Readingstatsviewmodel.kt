@@ -68,6 +68,7 @@ data class StatsUiState(
     val bestDayWords: Int = 0,
     val bestDayDate: String = "",
     val distinctNovelsRead: Int = 0,
+    val likedCount: Int = 0,
 
     // Weekly comparison (this week vs last)
     val thisWeekWords: Int = 0,
@@ -103,6 +104,9 @@ data class YearReviewUiState(
     val review: YearInReview? = null,
     val books: List<YearBook> = emptyList()
 )
+
+/** Liked books, leaving out hidden titles until they are revealed. */
+fun likedCount(liked: Set<String>, hidden: Set<String>): Int = (liked - hidden).size
 
 class ReadingStatsViewModel(
     private val tracker: ReadingStatsTracker,
@@ -244,6 +248,7 @@ class ReadingStatsViewModel(
                 bestDayWords = records.bestDayWords,
                 bestDayDate = records.bestDayDate,
                 distinctNovelsRead = records.distinctNovelsRead,
+                likedCount = likedCount(repository.getLikedIds().first(), hiddenToDrop()),
                 thisWeekWords = weekly.thisWeekWords,
                 lastWeekWords = weekly.lastWeekWords,
                 thisWeekTimeMs = weekly.thisWeekTimeMs,

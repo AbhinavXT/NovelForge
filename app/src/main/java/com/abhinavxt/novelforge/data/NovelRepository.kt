@@ -965,6 +965,8 @@ class NovelRepository(
 
     // ============ READING STATUS ============
 
+    fun getLikedIds(): Flow<Set<String>> = novelDao.observeLikedIds().map { it.toSet() }
+
     fun getReadingStatuses(): Flow<Map<String, ReadingStatus>> =
         novelDao.getReadingStatuses().map { rows ->
             rows.mapNotNull { row ->

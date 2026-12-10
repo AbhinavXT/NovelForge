@@ -1167,6 +1167,13 @@ fun LibraryScreen(
                                         subtitle = "Start reading a novel to see it here"
                                     )
                                 }
+                                LibraryFilter.LIKED -> {
+                                    EmptyFilterState(
+                                        icon = Icons.Default.MenuBook,
+                                        title = "No liked novels",
+                                        subtitle = "Like a novel to see it here"
+                                    )
+                                }
                                 else -> {
                                     EmptyFilterState(
                                         icon = Icons.Default.MenuBook,

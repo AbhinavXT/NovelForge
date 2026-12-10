@@ -210,6 +210,9 @@ interface NovelDao {
     @Query("UPDATE novels SET readingStatus = 'READING' WHERE id = :novelId AND (readingStatus IS NULL OR readingStatus = 'PLAN_TO_READ')")
     suspend fun markReading(novelId: String)
 
+    @Query("SELECT id FROM novels WHERE liked = 1")
+    fun observeLikedIds(): Flow<List<String>>
+
     @Query("SELECT id, readingStatus FROM novels WHERE readingStatus IS NOT NULL")
     fun getReadingStatuses(): Flow<List<NovelStatusRow>>
 
