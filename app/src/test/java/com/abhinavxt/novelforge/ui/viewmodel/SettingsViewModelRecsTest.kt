@@ -71,6 +71,17 @@ class SettingsViewModelRecsTest {
     }
 
     @Test
+    fun togglingALanguageStoresItsCode() {
+        val m = vm()
+        m.toggleAllowedLanguage("pt-BR")
+        assertEquals(setOf("pt"), prefs.allowedLanguages)
+        idle()
+        assertEquals(setOf("pt"), m.recs.value.allowedLanguages)
+        m.toggleAllowedLanguage("PT")
+        assertEquals(emptySet<String>(), prefs.allowedLanguages)
+    }
+
+    @Test
     fun disablingReturnsHomeToTheFindState() {
         prefs.firstRunDone = true
         prefs.lastRun = """{"time":1000}"""
