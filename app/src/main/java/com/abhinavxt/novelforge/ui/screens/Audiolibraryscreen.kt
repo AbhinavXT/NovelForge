@@ -65,9 +65,21 @@ fun AudioLibraryScreen(
     val novels by viewModel.novels.collectAsState()
     val playbackState by viewModel.playbackState.collectAsState()
 
+    // The scan lists Music/NovelForge, which needs READ_MEDIA_AUDIO (API 33+) or storage read (older).
+    // Asked here, when the user opens the library, and the scan reruns once they answer.
+    val audioPermission = if (android.os.Build.VERSION.SDK_INT >= 33)
+        android.Manifest.permission.READ_MEDIA_AUDIO else android.Manifest.permission.READ_EXTERNAL_STORAGE
+    val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { viewModel.scanAudioFiles() }
+    val context = androidx.compose.ui.platform.LocalContext.current
+
     // Refresh on entry
     LaunchedEffect(Unit) {
         viewModel.scanAudioFiles()
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, audioPermission) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) permissionLauncher.launch(audioPermission)
     }
 
     Scaffold(
