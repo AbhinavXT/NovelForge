@@ -169,7 +169,7 @@ fun HomeScreen(
         Text(
             text = if (libraryNovels.isNotEmpty()) {
                 val count = libraryNovels.size
-                "$count ${if (count == 1) "novel" else "novels"} in your library"
+                "$count ${if (count == 1) "title" else "titles"} in your library"
             } else "Start building your library",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.outline,
