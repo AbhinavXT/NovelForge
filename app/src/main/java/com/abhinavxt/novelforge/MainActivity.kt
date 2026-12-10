@@ -480,7 +480,10 @@ fun NovelReaderApp(
     }
 
     val audioPlayerViewModel: AudioPlayerViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
-        factory = AudioPlayerViewModel.provideFactory(context)
+        factory = AudioPlayerViewModel.provideFactory(
+            (context.applicationContext as NovelReaderApplication).audiobookRepository,
+            (context.applicationContext as NovelReaderApplication).audiobookPlayer
+        )
     )
 
     val updateStatus by updateChecker.status.collectAsState()
