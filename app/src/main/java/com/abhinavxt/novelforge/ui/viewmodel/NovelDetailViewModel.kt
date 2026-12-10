@@ -9,7 +9,15 @@ import com.abhinavxt.novelforge.NovelReaderApplication
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.TTSManager
+import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
+import com.abhinavxt.novelforge.data.recs.RecBook
+import com.abhinavxt.novelforge.data.recs.RecCandidate
+import com.abhinavxt.novelforge.data.recs.RecPrefs
+import com.abhinavxt.novelforge.data.recs.appRecFetcher
+import com.abhinavxt.novelforge.data.recs.loadRecInput
+import com.abhinavxt.novelforge.data.source.SourceManager
+import com.abhinavxt.novelforge.data.source.health.SourceHealthStore
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.data.tts.AudioExporter
@@ -41,6 +49,9 @@ sealed interface NovelDetailUiState {
     data class Error(val message: String) : NovelDetailUiState
 }
 
+/** "More like this": [items] is null until asked for, empty when nothing was found. */
+data class MoreLikeUi(val loading: Boolean = false, val items: List<RecCandidate>? = null)
+
 class NovelDetailViewModel(
     private val novelId: String,
     private val novelUrl: String,
@@ -65,6 +76,37 @@ class NovelDetailViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     private var likeBusy = false
+
+    private val _moreLike = MutableStateFlow(MoreLikeUi())
+    val moreLike: StateFlow<MoreLikeUi> = _moreLike.asStateFlow()
+
+    /** On demand only (it uses the network). Results are shown, never stored. */
+    fun loadMoreLike(novel: Novel) {
+        if (_moreLike.value.loading) return
+        _moreLike.value = MoreLikeUi(loading = true)
+        viewModelScope.launch {
+            val items = try {
+                withContext(Dispatchers.IO) {
+                    val prefs = RecPrefs(appContext)
+                    SourceHealthStore.load(appContext)
+                    val input = loadRecInput(AppDatabase.getDatabase(appContext), prefs.adultSources, prefs.blockedGenres, prefs.allowedLanguages)
+                    val seed = input.books.firstOrNull { it.id == novelId } ?: RecBook(
+                        id = novelId, sourceIds = listOfNotNull(SourceManager.getSourceFromNovelId(novelId)?.id),
+                        title = novel.title, author = novel.author, contentType = novel.contentType, readingStatus = null,
+                        hasProgress = false, currentChapter = 0, totalChapters = novel.chapters.size, lastReadAt = input.now,
+                        genres = novel.genres
+                    )
+                    appRecFetcher(prefs.adultSources).moreLike(seed, input).map { it.candidate }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e("NovelDetailViewModel", "More like this failed: ${e.message}")
+                emptyList()
+            }
+            _moreLike.value = MoreLikeUi(items = items)
+        }
+    }
 
     /** In the library: flips the flag. Otherwise adds the book and likes it in one step. */
     fun toggleLiked() {

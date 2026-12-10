@@ -167,6 +167,15 @@ class RecommenderTest {
         assertEquals(setOf("ok", "none"), ranked(i).map { it.candidate.id }.toSet())
     }
 
+    @Test fun `allowed languages keep matching and unknown-language sources only`() {
+        val cands = listOf(cand("en", source = "s1"), cand("fr", source = "fr"), cand("unk", source = "nowhere"))
+        fun ids(langs: Set<String>) = ranked(RecInput(listOf(done("a")), emptyList(), emptySet(), cands, sources, false, now, allowedLanguages = langs))
+            .map { it.candidate.id }.toSet()
+        assertEquals(setOf("en", "fr", "unk"), ids(emptySet()))
+        assertEquals(setOf("en", "unk"), ids(setOf("en")))
+        assertEquals(setOf("fr", "unk"), ids(setOf("fr")))
+    }
+
     @Test fun `reason falls back to author then tag then popular`() {
         val books = listOf(done("a", author = "Ann", genres = listOf("Fantasy")))
         val none = emptyList<RecHit>()

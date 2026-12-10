@@ -672,6 +672,7 @@ fun NovelDetailScreen(
                         onReadFrom = if (isMerged) { chapter -> sourcesVm.openReadFrom(chapter.id); Unit } else null,
                         mergedSourcesLabel = mergedLabel,
                         onOpenSources = { showSources = true },
+                        onOpenNovel = onOpenNovel,
                         onSetReadingPosition = { chapter ->
                             viewModel.startReadingFrom(chapter)
                         },
