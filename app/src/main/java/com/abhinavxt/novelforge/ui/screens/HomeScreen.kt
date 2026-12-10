@@ -51,6 +51,8 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -611,8 +613,15 @@ private fun RecRow(label: String, cards: List<RecCard>, onOpen: (RecCard) -> Uni
     )
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
         items(cards, key = { it.id }) { card ->
-            LaunchedEffect(card.dismissKey, card.batchAt) { onShown(card) }
-            RecCardItem(card, { onOpen(card) }, { onDismiss(card) }) }
+            // Home is a scrolling Column, so composed does not mean seen: count once, when half the card is on screen.
+            var counted by remember(card.dismissKey, card.batchAt) { mutableStateOf(false) }
+            Box(Modifier.onGloballyPositioned {
+                if (!counted && it.size.width > 0 && it.size.height > 0) {
+                    val b = it.boundsInWindow() // already clipped by the scroll and row viewports
+                    if (b.width * b.height >= 0.5f * it.size.width * it.size.height) { counted = true; onShown(card) }
+                }
+            }) { RecCardItem(card, { onOpen(card) }, { onDismiss(card) }) }
+        }
     }
 }
 

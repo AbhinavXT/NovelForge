@@ -1661,8 +1661,11 @@ abstract class RecommendationDao {
         Recommender.countImpression(getImpression(key), key, batchAt, now)?.let { putImpression(it) }
     }
 
-    @Query("DELETE FROM rec_impressions WHERE `key` = :key")
-    abstract suspend fun clearImpression(key: String)
+    /** Opened: zero shows for this batch, so re-displaying it is a no-op and a later batch counts from 0. */
+    open suspend fun markOpened(key: String, batchAt: Long, now: Long) = putImpression(RecImpressionEntity(key, batchAt, 0, now))
+
+    @Query("DELETE FROM rec_impressions")
+    abstract suspend fun clearImpressions()
 
     @Query("SELECT * FROM rec_impressions")
     abstract suspend fun getImpressions(): List<RecImpressionEntity>

@@ -41,7 +41,7 @@ internal class FakeRecsStore : RecsStore {
     override suspend fun recordShown(key: String, batchAt: Long, now: Long) {
         Recommender.countImpression(impressions[key], key, batchAt, now)?.let { impressions[key] = it }
     }
-    override suspend fun clearImpression(key: String) { impressions.remove(key) }
+    override suspend fun markOpened(key: String, batchAt: Long, now: Long) { impressions[key] = RecImpressionEntity(key, batchAt, 0, now) }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -68,14 +68,18 @@ class HomeRecsTest {
     private val state get() = recs.ui.value.state
 
     @Test
-    fun shownCountsOncePerBatchAndOpenedClearsIt() {
+    fun shownCountsOncePerBatchAndOpenedResetsIt() {
         val card = row("a", "Alpha").toCard()
         recs.shown(card); recs.shown(card)
         assertEquals(1, store.impressions[card.dismissKey]?.timesShown)
         recs.shown(card.copy(batchAt = 2))
         assertEquals(2, store.impressions[card.dismissKey]?.timesShown)
         recs.opened(card)
-        assertEquals(null, store.impressions[card.dismissKey])
+        assertEquals(0, store.impressions[card.dismissKey]?.timesShown)
+        recs.shown(card) // back from the detail page, same batch
+        assertEquals(0, store.impressions[card.dismissKey]?.timesShown)
+        recs.shown(card.copy(batchAt = 3))
+        assertEquals(1, store.impressions[card.dismissKey]?.timesShown)
     }
 
     @Test

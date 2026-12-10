@@ -38,7 +38,9 @@ class Migration40To41Test {
             assertEquals(1, dao.getImpressions().single().timesShown)
             dao.recordShown("NOVEL|a", 2, 300)
             assertEquals(2, dao.getImpressions().single().timesShown)
-            dao.clearImpression("NOVEL|a")
+            dao.markOpened("NOVEL|a", 2, 400)
+            assertEquals(0, dao.getImpressions().single().timesShown)
+            dao.clearImpressions()
             assertTrue(dao.getImpressions().isEmpty())
         } finally {
             migrated.close()

@@ -111,9 +111,9 @@ class HomeRecs(
         scope.launch { store.recordShown(card.dismissKey, card.batchAt, now()) }
     }
 
-    /** The user opened [card]: interest, so it is not held back. */
+    /** The user opened [card]: interest, so it is not held back (zero shows for its batch). */
     fun opened(card: RecCard) {
-        scope.launch { store.clearImpression(card.dismissKey) }
+        scope.launch { store.markOpened(card.dismissKey, card.batchAt, now()) }
     }
 
     fun undo(card: RecCard) {
