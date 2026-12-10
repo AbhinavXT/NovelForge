@@ -174,6 +174,15 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.25.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Recommended: Like a novel or manga with the heart next to Read on its page. Liked books count strongly toward Recommended and are used first to find similar titles, even ones you dropped",
+            "Recommended: Refresh now brings fresh picks. Cards you saw but didn't open move down for about three weeks, then can come back; opening a card keeps it in play",
+            "Likes are kept in backups and sync, and when you move a book to another source or merge entries"
+        )
+    ),
+    VersionEntry(
         version = "v2.24.0",
         date = "Dec 2026",
         changes = listOf(
