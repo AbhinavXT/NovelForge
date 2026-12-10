@@ -32,6 +32,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -435,6 +439,8 @@ private fun SpeedControl(
                     FilterChip(
                         selected = currentSpeed == speed,
                         onClick = { onSpeedChange(speed) },
+                        // Compose maps Selected to the accessibility node's selected flag only for Role.Tab; without it the chip only reports checked.
+                        modifier = Modifier.semantics { role = Role.Tab; selected = currentSpeed == speed },
                         label = {
                             Text(
                                 text = label,

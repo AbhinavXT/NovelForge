@@ -71,10 +71,8 @@ class AudiobookPlayer(
     // region open / close
 
     suspend fun open(bookId: String, autoPlay: Boolean = true) = withContext(Dispatchers.Main.immediate) {
-        if (_state.value.bookId == bookId && current != null) {
-            if (autoPlay) play()
-            return@withContext
-        }
+        // Already loaded (or loading): keep position, play/pause state, speed and timer. Only a failed load retries.
+        if (_state.value.bookId == bookId && (current != null || _state.value.isLoading)) return@withContext
         val gen = ++openGen
         if (book != null) saveNow() // keep the old book's position before it is released
         releaseAll()
@@ -135,7 +133,9 @@ class AudiobookPlayer(
         runCatching { p.pause() }
         ticker?.cancel()
         sleepJob?.cancel() // timed countdown waits while paused; remaining is kept in state
-        _state.update { it.copy(isPlaying = false, positionMs = position(p)) }
+        val pos = position(p)
+        _state.update { it.copy(isPlaying = false, positionMs = pos) }
+        publishPosition(pos) // also refreshes the chapter, so the Audio tab row is not a tick behind
         saveNow()
     }
 
