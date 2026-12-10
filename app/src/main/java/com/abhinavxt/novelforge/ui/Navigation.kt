@@ -279,6 +279,14 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.MenuBook
     )
 
+    object Tag : Screen(
+        route = "tag/{contentType}/{tag}",
+        title = "Tag",
+        icon = Icons.Default.MenuBook
+    ) {
+        fun createRoute(tag: String, contentType: String) = "tag/$contentType/${android.net.Uri.encode(tag)}"
+    }
+
     object UpdateErrors : Screen(
         route = "update_errors",
         title = "Failed updates",
@@ -451,6 +459,24 @@ fun NavigationHost(
                             }
                         )
                         }
+                    }
+
+                    composable(
+                        route = Screen.Tag.route,
+                        arguments = listOf(
+                            navArgument("contentType") { type = NavType.StringType },
+                            navArgument("tag") { type = NavType.StringType }
+                        )
+                    ) { backStackEntry ->
+                        com.abhinavxt.novelforge.ui.screens.TagScreen(
+                            repository = repository,
+                            tag = backStackEntry.arguments?.getString("tag").orEmpty(),
+                            contentType = backStackEntry.arguments?.getString("contentType").orEmpty(),
+                            onBackClick = { navController.popBackStack() },
+                            onOpenNovel = { id ->
+                                navController.navigate(Screen.Detail.createRoute(id, constructNovelUrl(id)))
+                            }
+                        )
                     }
 
                     composable(Screen.UpdateErrors.route) {
@@ -799,6 +825,9 @@ fun NavigationHost(
                             },
                             onOpenNovel = { id, url ->
                                 navController.navigate(Screen.Detail.createRoute(id, url))
+                            },
+                            onOpenTag = { tag, type ->
+                                navController.navigate(Screen.Tag.createRoute(tag, type))
                             },
                             onCodexClick = {
                                 navController.navigate(Screen.Codex.createRoute(novelId))

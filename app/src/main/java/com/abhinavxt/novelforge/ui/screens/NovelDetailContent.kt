@@ -158,6 +158,7 @@ internal fun NovelDetailContent(
     mergedSourcesLabel: String? = null,
     onOpenSources: () -> Unit = {},
     onOpenNovel: (novelId: String, novelUrl: String) -> Unit = { _, _ -> },
+    onOpenTag: (tag: String, contentType: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     // Audio export, voices and M4B all read chapter text; a comic has none.
@@ -310,6 +311,10 @@ internal fun NovelDetailContent(
 
         item {
             NovelDescription(description = novel.description)
+        }
+
+        item {
+            TagChips(novel.genres, onTagClick = { onOpenTag(it, novel.contentType) })
         }
 
         // On demand: it goes to the network. Above the tabs, since the chapter list below can be thousands long.

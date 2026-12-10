@@ -147,6 +147,10 @@ fun List<Novel>.filterByType(filter: LibraryTypeFilter): List<Novel> = when (fil
     LibraryTypeFilter.COMICS -> filter { it.isComic }
 }
 
+/** Books carrying the tag whose [com.abhinavxt.novelforge.data.Tags.key] is [tagKey]; null keeps all. */
+fun List<Novel>.filterByTag(tagKey: String?): List<Novel> =
+    if (tagKey == null) this else filter { com.abhinavxt.novelforge.data.Tags.has(it.genres, tagKey) }
+
 enum class LibrarySort(val displayName: String) {
     LAST_READ("Last Read"),
     RECENTLY_ADDED("Recently Added"),
@@ -222,6 +226,14 @@ class LibraryViewModel(
 
     private val _typeFilter = MutableStateFlow(LibraryTypeFilter.ALL)
     val typeFilter: StateFlow<LibraryTypeFilter> = _typeFilter.asStateFlow()
+
+    private val _tagFilter = MutableStateFlow<String?>(null)
+    /** [com.abhinavxt.novelforge.data.Tags.key] of the tag the library is narrowed to, or null. */
+    val tagFilter: StateFlow<String?> = _tagFilter.asStateFlow()
+
+    private val _tagCounts = MutableStateFlow<List<com.abhinavxt.novelforge.data.TagCount>>(emptyList())
+    /** Every tag in the visible library with its book count. */
+    val tagCounts: StateFlow<List<com.abhinavxt.novelforge.data.TagCount>> = _tagCounts.asStateFlow()
 
     private val _currentSort = MutableStateFlow(LibrarySort.LAST_READ)
     val currentSort: StateFlow<LibrarySort> = _currentSort.asStateFlow()
@@ -571,7 +583,8 @@ class LibraryViewModel(
         val query = _searchQuery.value.trim()
 
         // Type filter (books / comics) composes with everything below
-        val typed = novels.filterByType(_typeFilter.value)
+        _tagCounts.value = com.abhinavxt.novelforge.data.Tags.counts(novels.map { it.genres })
+        val typed = novels.filterByType(_typeFilter.value).filterByTag(_tagFilter.value)
 
         // Search — title or author, case-insensitive
         val searched = if (query.isEmpty()) {
@@ -645,6 +658,11 @@ class LibraryViewModel(
 
     fun setFilter(filter: LibraryFilter) {
         _currentFilter.value = filter
+        applyFilterAndSort()
+    }
+
+    fun setTagFilter(tagKey: String?) {
+        _tagFilter.value = tagKey
         applyFilterAndSort()
     }
 
