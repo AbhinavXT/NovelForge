@@ -651,7 +651,6 @@ internal fun NovelDetailContent(
                                 )
                             }
 
-                            }
                             FilterChip(
                                 selected = chapterSortMode == com.abhinavxt.novelforge.data.ChapterSortMode.NUMBER,
                                 onClick = {
@@ -699,6 +698,7 @@ internal fun NovelDetailContent(
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Range", style = MaterialTheme.typography.labelSmall)
                                 }
+                            }
                             }
                         }
 
