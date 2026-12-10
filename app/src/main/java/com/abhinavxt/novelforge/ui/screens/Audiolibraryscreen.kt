@@ -16,7 +16,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.GraphicEq
@@ -24,6 +26,10 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,10 +52,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.abhinavxt.novelforge.ui.viewmodel.AudioChapter
+import com.abhinavxt.novelforge.data.audiobook.AudiobookPlaybackState
+import com.abhinavxt.novelforge.data.audiobook.AudiobookRepository
+import com.abhinavxt.novelforge.data.audiobook.AudiobookSource
+import com.abhinavxt.novelforge.data.database.AudiobookEntity
+import com.abhinavxt.novelforge.ui.viewmodel.AudioFile
 import com.abhinavxt.novelforge.ui.viewmodel.AudioNovel
 import com.abhinavxt.novelforge.ui.viewmodel.AudioPlayerViewModel
-import com.abhinavxt.novelforge.ui.viewmodel.PlaybackState
 
 /**
  * Screen 1: Lists all novels that have exported audio chapters.
@@ -60,10 +69,24 @@ import com.abhinavxt.novelforge.ui.viewmodel.PlaybackState
 fun AudioLibraryScreen(
     viewModel: AudioPlayerViewModel,
     onNovelClick: (String) -> Unit,  // folderName
+    onBookClick: (String) -> Unit,   // audiobook id
     onBackClick: () -> Unit
 ) {
     val novels by viewModel.novels.collectAsState()
+    val books by viewModel.audiobooks.collectAsState()
     val playbackState by viewModel.playbackState.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    var showAddMenu by remember { mutableStateOf(false) }
+    var bookToRemove by remember { mutableStateOf<AudiobookEntity?>(null) }
+
+    // Providers often label .m4b as octet-stream, so that type is offered too.
+    val filePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { viewModel.addFile(it) }
+    val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { viewModel.addFolder(it) }
+    LaunchedEffect(Unit) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
 
     // The scan lists Music/NovelForge, which needs READ_MEDIA_AUDIO (API 33+) or storage read (older).
     // Asked here, when the user opens the library, and the scan reruns once they answer.
@@ -83,9 +106,33 @@ fun AudioLibraryScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("Audio Library") },
+                actions = {
+                    Box {
+                        IconButton(onClick = { showAddMenu = true }) {
+                            Icon(Icons.Default.Add, contentDescription = "Add audiobook")
+                        }
+                        DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Add audiobook file") },
+                                onClick = {
+                                    showAddMenu = false
+                                    filePicker.launch(arrayOf("audio/*", "application/octet-stream"))
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Add audiobook folder") },
+                                onClick = {
+                                    showAddMenu = false
+                                    folderPicker.launch(null)
+                                }
+                            )
+                        }
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
                         Icon(
@@ -97,7 +144,7 @@ fun AudioLibraryScreen(
             )
         }
     ) { padding ->
-        if (novels.isEmpty()) {
+        if (novels.isEmpty() && books.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -119,7 +166,7 @@ fun AudioLibraryScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Export chapters as audio from the novel detail screen",
+                        text = "Add your own with +, or export chapters as audio from the novel detail screen",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.outline
                     )
@@ -132,6 +179,20 @@ fun AudioLibraryScreen(
                     .padding(padding),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                if (books.isNotEmpty()) {
+                    item(key = "header_books") { SectionHeader("Audiobooks") }
+                    items(books, key = { "book_" + it.id }) { book ->
+                        AudiobookCard(
+                            book = book,
+                            playbackState = playbackState,
+                            onClick = { onBookClick(book.id) },
+                            onRemove = { bookToRemove = book }
+                        )
+                    }
+                }
+                if (novels.isNotEmpty()) {
+                    item(key = "header_generated") { SectionHeader("Generated by NovelForge") }
+                }
                 items(novels, key = { it.folderName }) { novel ->
                     AudioNovelCard(
                         novel = novel,
@@ -143,16 +204,105 @@ fun AudioLibraryScreen(
             }
         }
     }
+
+    bookToRemove?.let { book ->
+        AlertDialog(
+            onDismissRequest = { bookToRemove = null },
+            title = { Text("Remove from Audio") },
+            text = { Text("Remove \"${book.title}\" from the Audio tab? The file itself is not deleted.") },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.removeBook(book.id)
+                    bookToRemove = null
+                }) { Text("Remove") }
+            },
+            dismissButton = { OutlinedButton(onClick = { bookToRemove = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+    )
+}
+
+@Composable
+private fun AudiobookCard(
+    book: AudiobookEntity,
+    playbackState: AudiobookPlaybackState,
+    onClick: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val isCurrent = playbackState.bookId == book.id && playbackState.isPlaying
+    var menu by remember { mutableStateOf(false) }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = if (isCurrent) Icons.Default.GraphicEq else Icons.Default.AudioFile,
+                contentDescription = null,
+                modifier = Modifier.size(28.dp),
+                tint = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val sub = AudioPlayerViewModel.chapterLabel(playbackState, book.id) ?: book.author
+                if (sub != null) {
+                    Text(
+                        text = sub,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More options for ${book.title}")
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Remove from Audio") },
+                        onClick = {
+                            menu = false
+                            onRemove()
+                        }
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun AudioNovelCard(
     novel: AudioNovel,
-    playbackState: PlaybackState,
+    playbackState: AudiobookPlaybackState,
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val isCurrentlyPlaying = playbackState.currentNovel?.folderName == novel.folderName
+    val isCurrentlyPlaying = playbackState.bookId != null && playbackState.bookId == generatedBookId(novel)
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     Card(
@@ -204,9 +354,10 @@ private fun AudioNovelCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline
                 )
-                if (isCurrentlyPlaying && playbackState.currentChapter != null) {
+                val playingTitle = playbackState.chapters.getOrNull(playbackState.chapterIndex)?.title
+                if (isCurrentlyPlaying && playingTitle != null) {
                     Text(
-                        text = "Playing: ${playbackState.currentChapter.displayName}",
+                        text = "Playing: $playingTitle",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
@@ -346,10 +497,11 @@ fun AudioChapterListScreen(
                 items(novel.chapters, key = { it.filePath }) { chapter ->
                     AudioChapterItem(
                         chapter = chapter,
-                        isPlaying = playbackState.currentChapter?.filePath == chapter.filePath
-                                && playbackState.isPlaying,
+                        isPlaying = playbackState.isPlaying && playbackState.bookId == generatedBookId(novel) &&
+                                playbackState.chapters.getOrNull(playbackState.chapterIndex)?.title ==
+                                AudiobookSource.titleFromFileName(java.io.File(chapter.filePath).name),
                         onClick = { onChapterClick(novelFolderName, chapter.filePath) },
-                        onPlayClick = { viewModel.play(chapter, novel) },
+                        onPlayClick = { viewModel.playGenerated(chapter.filePath) },
                         onDelete = { viewModel.deleteChapter(chapter) }
                     )
                 }
@@ -445,7 +597,7 @@ fun AudioChapterListScreen(
 
 @Composable
 private fun AudioChapterItem(
-    chapter: AudioChapter,
+    chapter: AudioFile,
     isPlaying: Boolean,
     onClick: () -> Unit,
     onPlayClick: () -> Unit,
@@ -539,3 +691,7 @@ private fun AudioChapterItem(
         )
     }
 }
+
+/** Id of the folder book the player uses for a generated novel (see AudioPlayerViewModel.playGenerated). */
+private fun generatedBookId(novel: AudioNovel): String? =
+    novel.chapters.firstOrNull()?.let { java.io.File(it.filePath).parent }?.let(AudiobookRepository::idFor)
