@@ -42,6 +42,7 @@ object AudiobookMath {
     fun skipTarget(positionMs: Long, deltaMs: Long, durationMs: Long): SkipTarget {
         val t = positionMs + deltaMs
         return when {
+            durationMs <= 0 -> SkipTarget(0, t.coerceAtLeast(0)) // unknown duration: stay in this track
             t < 0 -> SkipTarget(-1, -t)
             t > durationMs -> SkipTarget(1, t - durationMs)
             else -> SkipTarget(0, t)

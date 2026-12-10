@@ -118,7 +118,7 @@ class AudiobookPlayer(
     fun play() {
         val p = current
         if (p == null) {
-            // Finished book (state kept, nothing loaded): reopen from the start.
+            // Nothing loaded (released after an error or a failed load): reopen from the start.
             val s = _state.value
             val id = s.bookId
             if (id != null && s.error == null && !s.isLoading) scope.launch { open(id, true) }
@@ -249,7 +249,7 @@ class AudiobookPlayer(
     // region MediaPlayer plumbing
 
     /** [carryMs] is a skip that overflowed the previous track: + into this one from its start, - back from its end (needs the duration). */
-    private fun loadTrack(index: Int, startMs: Long, play: Boolean, carryMs: Long = 0) {
+    private fun loadTrack(index: Int, startMs: Long, play: Boolean, carryMs: Long = 0, userInitiated: Boolean = true) {
         val b = book ?: return
         releasePlayers()
         wantPlay = play
@@ -259,7 +259,7 @@ class AudiobookPlayer(
                 chapterIndex = AudiobookMath.chapterAt(b.chapters, index, startMs), error = null
             )
         }
-        eocChapter = _state.value.chapterIndex
+        if (userInitiated) eocChapter = _state.value.chapterIndex
         val mp = createPlayer(index) ?: return fail("Couldn't play this audio file.")
         current = mp
         mp.setOnPreparedListener {
@@ -270,7 +270,7 @@ class AudiobookPlayer(
                 val t = AudiobookMath.skipTarget(if (carryMs > 0) 0 else dur, carryMs, dur)
                 val next = index + t.step
                 if (t.step != 0 && next in 0 until b.tracks.size) {
-                    loadTrack(next, 0, wantPlay, carryMs = t.step * t.ms)
+                    loadTrack(next, 0, wantPlay, carryMs = t.step * t.ms, userInitiated = userInitiated)
                     return@setOnPreparedListener
                 }
                 start = if (t.step == 0) t.ms else if (t.step < 0) 0 else dur
@@ -280,7 +280,7 @@ class AudiobookPlayer(
             _state.update { s ->
                 s.copy(isLoading = false, durationMs = dur, positionMs = start, chapterIndex = AudiobookMath.chapterAt(b.chapters, index, start))
             }
-            eocChapter = _state.value.chapterIndex
+            if (userInitiated) eocChapter = _state.value.chapterIndex
             if (wantPlay) startPlayback(it)
             prepareNext()
         }
@@ -355,7 +355,7 @@ class AudiobookPlayer(
             idx + 1 < b.tracks.size -> {
                 if (atEoc) sleepFired()
                 saveNow(idx + 1, 0)
-                loadTrack(idx + 1, 0, play = !atEoc)
+                loadTrack(idx + 1, 0, play = !atEoc, userInitiated = false)
             }
             else -> finishBook()
         }
@@ -374,7 +374,7 @@ class AudiobookPlayer(
     private fun startPlayback(p: MediaPlayer) {
         setVolume(1f) // the helper forgets a duck when it re-requests focus
         // D4 fallback: audio focus does not displace TTS inside one app, so pause it explicitly.
-        (context.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication)?.ttsManager?.pause()
+        (context.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication)?.ttsManagerIfCreated?.pause()
         focus.request() // denial is rare; tapping play must still play
         runCatching { p.start() }.onFailure { return fail("Couldn't start playback.") }
         applySpeed(p)

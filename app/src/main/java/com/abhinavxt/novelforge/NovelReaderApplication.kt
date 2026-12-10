@@ -118,7 +118,7 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         com.abhinavxt.novelforge.data.audiobook.AudiobookRepository(database.audiobookDao(), this)
     }
 
-    val audiobookPlayer by lazy {
+    private val audiobookPlayerLazy = lazy {
         com.abhinavxt.novelforge.data.audiobook.AudiobookPlayer(this, audiobookRepository).also { p ->
             p.serviceHook = { start ->
                 val svc = com.abhinavxt.novelforge.data.audiobook.AudiobookPlaybackService
@@ -127,8 +127,14 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         }
     }
 
+    val audiobookPlayer get() = audiobookPlayerLazy.value
+    /** For the TTS side: pausing a player that was never created must not construct it. */
+    val audiobookPlayerIfCreated get() = if (audiobookPlayerLazy.isInitialized()) audiobookPlayerLazy.value else null
+
     // TTS manager
-    val ttsManager by lazy { TTSManager(this) }
+    private val ttsManagerLazy = lazy { TTSManager(this) }
+    val ttsManager get() = ttsManagerLazy.value
+    val ttsManagerIfCreated get() = if (ttsManagerLazy.isInitialized()) ttsManagerLazy.value else null
 
     // Backup manager - depends on repository
     val backupManager by lazy { BackupManager(this, repository, recDao = database.recommendationDao()) }

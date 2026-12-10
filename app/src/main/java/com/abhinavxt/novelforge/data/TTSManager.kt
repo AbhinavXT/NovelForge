@@ -1004,7 +1004,7 @@ class TTSManager(private val context: Context) : FocusTarget {
     private fun pauseAudiobook() {
         handler.post {
             (context.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication)
-                ?.audiobookPlayer?.takeIf { it.isPlaying() }?.pause()
+                ?.audiobookPlayerIfCreated?.takeIf { it.isPlaying() }?.pause()
         }
     }
 

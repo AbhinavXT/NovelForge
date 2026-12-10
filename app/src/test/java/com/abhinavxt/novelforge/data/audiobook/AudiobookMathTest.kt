@@ -76,6 +76,11 @@ class AudiobookMathTest {
         assertEquals(AudiobookMath.SkipTarget(0, 10_000), AudiobookMath.skipTarget(5_000, 5_000, 18_000))
     }
 
+    @Test fun unknownDurationClampsInsteadOfChaining() {
+        assertEquals(AudiobookMath.SkipTarget(0, 30_000), AudiobookMath.skipTarget(0, 30_000, 0))
+        assertEquals(AudiobookMath.SkipTarget(0, 0), AudiobookMath.skipTarget(5_000, -10_000, 0))
+    }
+
     @Test fun skipBackOverflowGoesToPreviousTrackEnd() {
         assertEquals(AudiobookMath.SkipTarget(-1, 4_000), AudiobookMath.skipTarget(6_000, -10_000, 18_000))
         assertEquals(AudiobookMath.SkipTarget(0, 14_000), AudiobookMath.skipTarget(18_000, -4_000, 18_000))
