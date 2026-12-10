@@ -72,8 +72,8 @@ class NovelDetailViewModel(
         likeBusy = true
         viewModelScope.launch {
             try {
-                val state = _uiState.value
-                if (state is NovelDetailUiState.Success && !state.isInLibrary && !state.isLocalNovel) {
+                val state = _uiState.value as? NovelDetailUiState.Success ?: return@launch
+                if (!state.isInLibrary && !state.isLocalNovel) {
                     repository.addAndLike(state.novel)
                     _uiState.update { if (it is NovelDetailUiState.Success) it.copy(isInLibrary = true) else it }
                 } else repository.toggleLiked(novelId)
