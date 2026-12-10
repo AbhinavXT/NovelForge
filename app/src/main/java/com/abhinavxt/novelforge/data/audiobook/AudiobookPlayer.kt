@@ -144,6 +144,9 @@ class AudiobookPlayer(
         runCatching { current?.setVolume(volume, volume) }
     }
 
+    /** T7: lets the service persist the position when the task is removed while playing. */
+    fun savePosition() = saveNow()
+
     fun toggle() = if (_state.value.isPlaying) pause() else play()
 
     fun seekTo(ms: Long) {

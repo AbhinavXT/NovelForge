@@ -81,6 +81,11 @@
             android:foregroundServiceType="mediaPlayback"
             android:exported="false" />
 
+        <service
+            android:name=".data.audiobook.AudiobookPlaybackService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="false" />
+
         <!-- WorkManager's own service, given the type the chapter download worker promotes itself with. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

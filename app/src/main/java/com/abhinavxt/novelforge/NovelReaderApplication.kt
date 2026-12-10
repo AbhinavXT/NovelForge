@@ -119,7 +119,12 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
     }
 
     val audiobookPlayer by lazy {
-        com.abhinavxt.novelforge.data.audiobook.AudiobookPlayer(this, audiobookRepository)
+        com.abhinavxt.novelforge.data.audiobook.AudiobookPlayer(this, audiobookRepository).also { p ->
+            p.serviceHook = { start ->
+                val svc = com.abhinavxt.novelforge.data.audiobook.AudiobookPlaybackService
+                if (start) svc.start(this) else svc.stop(this)
+            }
+        }
     }
 
     // TTS manager
