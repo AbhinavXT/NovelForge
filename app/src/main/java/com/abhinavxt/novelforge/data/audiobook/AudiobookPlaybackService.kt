@@ -55,8 +55,9 @@ internal object AudiobookSessionMapper {
         else -> PlaybackState.STATE_PAUSED
     }
 
-    fun chapterTitle(s: AudiobookPlaybackState): String =
-        s.chapters.getOrNull(s.chapterIndex)?.title?.takeIf { it.isNotBlank() } ?: s.title
+    /** Second line of the media card: the chapter, empty when it would only repeat the book title. */
+    fun subtitle(s: AudiobookPlaybackState): String =
+        s.chapters.getOrNull(s.chapterIndex)?.title?.takeIf { it.isNotBlank() && it != s.title } ?: ""
 }
 
 /** Foreground service that keeps the app-scoped [AudiobookPlayer] alive in the background and exposes it to the system. */
@@ -178,14 +179,14 @@ class AudiobookPlaybackService : Service() {
             )
         }
         setNoisy(s.isPlaying)
-        val key = listOf(s.bookId, s.title, AudiobookSessionMapper.chapterTitle(s), s.isPlaying, s.durationMs, art?.second)
+        val key = listOf(s.bookId, s.title, AudiobookSessionMapper.subtitle(s), s.isPlaying, s.durationMs, art?.second)
         if (key == shownKey) return
         shownKey = key
         if (art?.first != s.bookId) loadArt(s.bookId)
         session?.setMetadata(
             MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, AudiobookSessionMapper.chapterTitle(s))
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, s.title)
+                .putString(MediaMetadata.METADATA_KEY_TITLE, s.title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, AudiobookSessionMapper.subtitle(s))
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, s.durationMs)
                 .apply { art?.second?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) } }
                 .build()
@@ -198,7 +199,13 @@ class AudiobookPlaybackService : Service() {
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
                 inForeground = false
             }
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, n)
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(NOTIFICATION_ID, n)
+            // The detach is asynchronous: a notify that wins the race keeps the foreground no-clear flag, so post again once it settled.
+            scope.launch {
+                kotlinx.coroutines.delay(300)
+                if (!player.state.value.isPlaying && player.state.value.bookId != null) nm.notify(NOTIFICATION_ID, n)
+            }
         }
     }
 
@@ -271,12 +278,13 @@ class AudiobookPlaybackService : Service() {
             .setShowActionsInCompactView(0, 1, 2).setShowCancelButton(true).setCancelButtonIntent(close)
         compatToken?.let { style.setMediaSession(it) }
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(AudiobookSessionMapper.chapterTitle(s).ifBlank { "Audiobook" })
-            .setContentText(s.title)
+            .setContentTitle(s.title.ifBlank { "Audiobook" })
+            .setContentText(AudiobookSessionMapper.subtitle(s))
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(art?.second)
             .setOngoing(playing)
             .setContentIntent(open)
+            .setDeleteIntent(close) // swiping it away while paused stops the service and saves the position
             .addAction(android.R.drawable.ic_media_rew, "Back 10 seconds", action(ACTION_REWIND, 1))
             .addAction(
                 if (playing) R.drawable.ic_media_pause else R.drawable.ic_media_play,

@@ -35,4 +35,16 @@ object AudiobookMath {
     /** END_OF_CHAPTER fires near the end, or when a late tick already landed in a later chapter. */
     fun endOfChapterTriggered(positionMs: Long, chapterEndMs: Long, prevChapter: Int, newChapter: Int): Boolean =
         newChapter > prevChapter || reachedChapterEnd(positionMs, chapterEndMs)
+
+    /** Where a skip lands: [step] tracks away (0 = same track); for step != 0, [ms] is the overflow past the track edge. */
+    data class SkipTarget(val step: Int, val ms: Long)
+
+    fun skipTarget(positionMs: Long, deltaMs: Long, durationMs: Long): SkipTarget {
+        val t = positionMs + deltaMs
+        return when {
+            t < 0 -> SkipTarget(-1, -t)
+            t > durationMs -> SkipTarget(1, t - durationMs)
+            else -> SkipTarget(0, t)
+        }
+    }
 }

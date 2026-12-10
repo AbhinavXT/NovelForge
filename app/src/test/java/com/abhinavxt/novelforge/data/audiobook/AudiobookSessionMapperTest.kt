@@ -28,8 +28,9 @@ class AudiobookSessionMapperTest {
         assertTrue(first and PlaybackState.ACTION_PAUSE != 0L)
     }
 
-    @Test fun chapterTitleFallsBackToBookTitle() {
-        assertEquals("Two", AudiobookSessionMapper.chapterTitle(AudiobookPlaybackState(title = "Book", chapters = chapters, chapterIndex = 1)))
-        assertEquals("Book", AudiobookSessionMapper.chapterTitle(AudiobookPlaybackState(title = "Book")))
+    @Test fun subtitleIsChapterNotBookTitle() {
+        assertEquals("Two", AudiobookSessionMapper.subtitle(AudiobookPlaybackState(title = "Book", chapters = chapters, chapterIndex = 1)))
+        assertEquals("", AudiobookSessionMapper.subtitle(AudiobookPlaybackState(title = "Book")))
+        assertEquals("", AudiobookSessionMapper.subtitle(AudiobookPlaybackState(title = "One", chapters = chapters, chapterIndex = 0)))
     }
 }

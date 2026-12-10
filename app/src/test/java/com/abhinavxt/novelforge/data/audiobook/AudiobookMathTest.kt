@@ -65,4 +65,24 @@ class AudiobookMathTest {
         val remaining = AudiobookMath.sleepRemainingMs(70_000, 60_000)
         assertEquals(10_000, AudiobookMath.sleepRemainingMs(360_000 + remaining, 360_000))
     }
+
+    @Test fun skipOverflowCarriesIntoLaterTracks() {
+        // 18 s files: 17 s + 30 s overflows 29 s into track 2 (18 s), then 11 s into track 3
+        val first = AudiobookMath.skipTarget(17_000, 30_000, 18_000)
+        assertEquals(AudiobookMath.SkipTarget(1, 29_000), first)
+        val second = AudiobookMath.skipTarget(0, first.ms, 18_000)
+        assertEquals(AudiobookMath.SkipTarget(1, 11_000), second)
+        assertEquals(AudiobookMath.SkipTarget(0, 11_000), AudiobookMath.skipTarget(0, second.ms, 18_000))
+        assertEquals(AudiobookMath.SkipTarget(0, 10_000), AudiobookMath.skipTarget(5_000, 5_000, 18_000))
+    }
+
+    @Test fun skipBackOverflowGoesToPreviousTrackEnd() {
+        assertEquals(AudiobookMath.SkipTarget(-1, 4_000), AudiobookMath.skipTarget(6_000, -10_000, 18_000))
+        assertEquals(AudiobookMath.SkipTarget(0, 14_000), AudiobookMath.skipTarget(18_000, -4_000, 18_000))
+    }
+
+    @Test fun endOfChapterArmedBeforePlayFiresAfterHandOver() {
+        // armed on chapter 0 while paused; a gapless hand-over already moved the live chapter to 1
+        assertTrue(AudiobookMath.endOfChapterTriggered(200, 18_000, 0, 1))
+    }
 }
