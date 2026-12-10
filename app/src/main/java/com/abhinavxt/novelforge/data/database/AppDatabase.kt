@@ -46,9 +46,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MergeMemberEntity::class,        // NEW in v37 — source novels inside a merged entry
         MergeChapterEntity::class,       // NEW in v37 — each member's raw chapter listing
         RecommendationEntity::class,     // NEW in v38 — cached recommendations
-        RecDismissalEntity::class        // NEW in v38 — "Not interested" titles
+        RecDismissalEntity::class,       // NEW in v38 — "Not interested" titles
+        AudiobookEntity::class           // NEW in v39 — audiobooks and resume positions
     ],
-    version = 38,
+    version = 39,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -74,6 +75,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun updateErrorDao(): UpdateErrorDao        // NEW in v35
     abstract fun mergeDao(): MergeDao                    // NEW in v37
     abstract fun recommendationDao(): RecommendationDao  // NEW in v38
+    abstract fun audiobookDao(): AudiobookDao            // NEW in v39
 
     companion object {
         @Volatile
@@ -587,6 +589,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v39: audiobooks. One new empty table. */
+        internal val MIGRATION_38_39 = object : Migration(38, 39) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `audiobooks` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, `author` TEXT, " +
+                        "`rootUri` TEXT NOT NULL, `isFolder` INTEGER NOT NULL, `origin` TEXT NOT NULL, `trackUri` TEXT, " +
+                        "`positionMs` INTEGER NOT NULL, `speed` REAL NOT NULL, `addedAt` INTEGER NOT NULL, `lastPlayedAt` INTEGER, " +
+                        "PRIMARY KEY(`id`))"
+                )
+            }
+        }
+
         /** Must match what Room generates for [MangaPageEntity]; a test compares the two. */
         internal fun createMangaPagesTable(db: SupportSQLiteDatabase) {
             db.execSQL(
@@ -670,7 +684,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38)
+                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39)
                     // No fallbackToDestructiveMigration() — if a migration is missing,
                     // the app crashes instead of silently wiping the user's library,
                     // bookmarks, reading progress, and stats. Always write migrations.

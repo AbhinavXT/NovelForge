@@ -1654,3 +1654,21 @@ abstract class RecommendationDao {
         if (joined.isEmpty()) markNoGenres(id) else overwriteGenres(id, joined)
     }
 }
+
+@Dao
+interface AudiobookDao {
+    @Query("SELECT * FROM audiobooks WHERE origin = 'imported' ORDER BY COALESCE(lastPlayedAt, addedAt) DESC")
+    fun observeImported(): Flow<List<AudiobookEntity>>
+
+    @Query("SELECT * FROM audiobooks WHERE id = :id")
+    suspend fun get(id: String): AudiobookEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(e: AudiobookEntity)
+
+    @Query("UPDATE audiobooks SET trackUri = :trackUri, positionMs = :positionMs, speed = :speed, lastPlayedAt = :lastPlayedAt WHERE id = :id")
+    suspend fun savePosition(id: String, trackUri: String?, positionMs: Long, speed: Float, lastPlayedAt: Long)
+
+    @Query("DELETE FROM audiobooks WHERE id = :id")
+    suspend fun delete(id: String)
+}

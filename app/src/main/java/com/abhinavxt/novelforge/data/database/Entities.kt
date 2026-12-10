@@ -653,3 +653,20 @@ data class RecDismissalEntity(
     val title: String,
     val dismissedAt: Long
 )
+
+/** A user's audiobook (v39); id = sha1(rootUri). trackUri/positionMs/speed hold the resume position. */
+@Entity(tableName = "audiobooks")
+data class AudiobookEntity(
+    @PrimaryKey
+    val id: String,
+    val title: String,
+    val author: String?,
+    val rootUri: String,
+    val isFolder: Boolean,
+    val origin: String,
+    val trackUri: String?,
+    val positionMs: Long = 0,
+    val speed: Float = 1.0f,
+    val addedAt: Long,
+    val lastPlayedAt: Long? = null
+)
