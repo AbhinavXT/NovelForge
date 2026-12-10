@@ -89,4 +89,50 @@ class Mp4ChaptersTest {
         val bad = ByteBuffer.allocate(8).putInt(0x7FFFFFFF).put("moov".toByteArray()).array()
         assertEquals(emptyList<ChapterMark>(), Mp4Chapters.read(MemChannel(bad)))
     }
+
+    private fun i32(vararg v: Int) = ByteBuffer.allocate(4 * v.size).also { b -> v.forEach(b::putInt) }.array()
+    private fun full(type: String, vararg v: Int) = box(type, i32(*v))
+
+    private fun sample(t: String) = t.toByteArray().let { ByteBuffer.allocate(2 + it.size).putShort(it.size.toShort()).put(it).array() }
+
+    /** ftyp + mdat(3 text samples) + moov(audio trak with tref/chap -> track 2, text trak 2). */
+    private fun qtFile(wide: Boolean = false, withChpl: Boolean = false): ByteArray {
+        val samples = listOf(sample("One"), sample("Tw\u00f3"), sample("Three"))
+        val head = ftyp
+        val dataStart = head.size + 8L
+        val offs = samples.runningFold(dataStart) { a, x -> a + x.size }.take(2) // chunk1: 2 samples, chunk2: 1
+        val offs2 = listOf(offs[0], offs[0] + samples[0].size + samples[1].size)
+        val stco = if (wide) box("co64", i32(0, 2) + offs2.flatMap { listOf(0, it.toInt()) }.let { i32(*it.toIntArray()) })
+        else full("stco", 0, 2, offs2[0].toInt(), offs2[1].toInt())
+        val stbl = box("stbl",
+            full("stts", 0, 2, 1, 1000, 2, 500) + // 1 sample of 1000, 2 of 500 (timescale 1000)
+                full("stsc", 0, 1, 1, 2, 1) + stco +
+                full("stsz", 0, 0, 3, samples[0].size, samples[1].size, samples[2].size))
+        val text = box("trak", box("tkhd", i32(0, 0, 0, 2)) +
+            box("mdia", box("mdhd", i32(0, 0, 0, 1000, 0)) + box("minf", stbl)))
+        val audio = box("trak", box("tkhd", i32(0, 0, 0, 1)) + box("tref", box("chap", i32(2))))
+        val udta = if (withChpl) box("udta", chplV1()) else ByteArray(0)
+        return head + box("mdat", samples.reduce { a, b -> a + b }) + box("moov", audio + text + udta)
+    }
+
+    private val qtExpected = listOf(ChapterMark(0, "One"), ChapterMark(1000, "Tw\u00f3"), ChapterMark(1500, "Three"))
+
+    @Test fun quickTimeChapterTrack() {
+        assertEquals(qtExpected, Mp4Chapters.read(MemChannel(qtFile())))
+        assertEquals(qtExpected, Mp4Chapters.read(MemChannel(qtFile(wide = true))))
+    }
+
+    @Test fun chplWinsOverChapterTrack() {
+        assertEquals(expected, Mp4Chapters.read(MemChannel(qtFile(withChpl = true))))
+    }
+
+    @Test fun truncatedChapterTrackNeverThrows() {
+        val file = qtFile()
+        for (n in 0 until file.size) Mp4Chapters.read(MemChannel(file.copyOf(n)))
+        // huge sample count must be rejected, not allocated
+        val bad = qtFile()
+        val at = String(bad, Charsets.ISO_8859_1).indexOf("stsz") + 4 + 8
+        ByteBuffer.wrap(bad).putInt(at, 0x7FFFFFFF)
+        assertEquals(emptyList<ChapterMark>(), Mp4Chapters.read(MemChannel(bad)))
+    }
 }
