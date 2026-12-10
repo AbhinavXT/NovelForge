@@ -174,6 +174,15 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.29.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Tags: A book's page shows its tags (from the source, or from an EPUB's subjects and a comic's ComicInfo genres when you import them). Tap a tag to see your books with it and search your sources for more",
+            "Library: Filter by tag with the Tags button; each tag shows how many of your books have it",
+            "More like this: Results are remembered for a week, so they show straight away next time. Tap Refresh to look again; if that fails, the old results stay"
+        )
+    ),
+    VersionEntry(
         version = "v2.28.0",
         date = "Dec 2026",
         changes = listOf(
