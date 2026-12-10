@@ -75,7 +75,9 @@ class AudiobookPlaybackService : Service() {
 
         /** Idempotent: a second start only re-enters onStartCommand. */
         fun start(context: Context) {
-            ContextCompat.startForegroundService(context, Intent(context, AudiobookPlaybackService::class.java))
+            // Android 12+ refuses this from the background (focus regain, sleep-timer resume); playback must go on without the service.
+            runCatching { ContextCompat.startForegroundService(context, Intent(context, AudiobookPlaybackService::class.java)) }
+                .onFailure { Logger.w(TAG, "Service start refused: ${it.message}") }
         }
 
         fun stop(context: Context) {
@@ -89,6 +91,9 @@ class AudiobookPlaybackService : Service() {
     private var noisyRegistered = false
     private var inForeground = false
     private var shownKey: List<Any?>? = null
+    private var sessionKey: List<Any?>? = null
+    private var sessionPos = 0L
+    private var sessionAt = 0L
     private var art: Pair<String, Bitmap?>? = null // one book plays at a time
     private val player get() = (application as NovelReaderApplication).audiobookPlayer
 
@@ -132,7 +137,7 @@ class AudiobookPlaybackService : Service() {
             else -> {
                 // startForegroundService() demands startForeground() soon, book or not.
                 val s = player.state.value
-                promote(buildNotification(s, true))
+                promote(buildNotification(s, s.isPlaying))
                 if (s.bookId == null) stopSelf()
             }
         }
@@ -147,21 +152,31 @@ class AudiobookPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        player.savePosition()
         scope.cancel()
         setNoisy(false)
         session?.apply { isActive = false; release() }
         session = null
         stopForeground(STOP_FOREGROUND_REMOVE)
+        // After a pause the notification is detached, so stopForeground no longer owns it.
+        getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         super.onDestroy()
     }
 
     private fun onState(s: AudiobookPlaybackState) {
         if (s.bookId == null) { stopSelf(); return }
-        session?.setPlaybackState(
-            PlaybackState.Builder()
-                .setState(AudiobookSessionMapper.state(s), s.positionMs, if (s.isPlaying) s.speed else 0f)
-                .setActions(AudiobookSessionMapper.actions(s)).build()
-        )
+        // The system extrapolates position from position + speed + update time, so only republish on a change or a seek.
+        val now = android.os.SystemClock.elapsedRealtime()
+        val expected = if (s.isPlaying) sessionPos + ((now - sessionAt) * s.speed).toLong() else sessionPos
+        val psKey = listOf(AudiobookSessionMapper.state(s), AudiobookSessionMapper.actions(s), s.chapterIndex, s.speed)
+        if (psKey != sessionKey || kotlin.math.abs(s.positionMs - expected) > 1_500) {
+            sessionKey = psKey; sessionPos = s.positionMs; sessionAt = now
+            session?.setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(AudiobookSessionMapper.state(s), s.positionMs, if (s.isPlaying) s.speed else 0f)
+                    .setActions(AudiobookSessionMapper.actions(s)).build()
+            )
+        }
         setNoisy(s.isPlaying)
         val key = listOf(s.bookId, s.title, AudiobookSessionMapper.chapterTitle(s), s.isPlaying, s.durationMs, art?.second)
         if (key == shownKey) return
@@ -194,7 +209,10 @@ class AudiobookPlaybackService : Service() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
             )
             inForeground = true
-        }.onFailure { Logger.w(TAG, "startForeground failed: ${it.message}") }
+        }.onFailure {
+            Logger.w(TAG, "startForeground failed: ${it.message}")
+            stopSelf() // otherwise the system kills the app for never calling startForeground
+        }
     }
 
     private fun setNoisy(on: Boolean) {
