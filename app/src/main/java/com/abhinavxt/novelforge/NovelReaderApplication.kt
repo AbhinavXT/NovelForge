@@ -118,6 +118,10 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         com.abhinavxt.novelforge.data.audiobook.AudiobookRepository(database.audiobookDao(), this)
     }
 
+    val audiobookPlayer by lazy {
+        com.abhinavxt.novelforge.data.audiobook.AudiobookPlayer(this, audiobookRepository)
+    }
+
     // TTS manager
     val ttsManager by lazy { TTSManager(this) }
 
