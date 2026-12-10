@@ -650,6 +650,21 @@ data class RecommendationEntity(
     val createdAt: Long
 )
 
+/** A book the user liked without adding it to the library (v43); moves onto its novels row if it is added later. */
+@Entity(tableName = "liked_books")
+data class LikedBookEntity(
+    @PrimaryKey
+    val novelId: String,
+    val sourceId: String,
+    val title: String,
+    val author: String,
+    val coverUrl: String?,
+    val contentType: String,
+    /** Genres joined by '\n', as in [NovelEntity.genres]. */
+    val genres: String?,
+    val likedAt: Long
+)
+
 /** A title the user marked "Not interested" (v38); key = contentType|normalizeTitle(title). */
 @Entity(tableName = "rec_dismissals")
 data class RecDismissalEntity(

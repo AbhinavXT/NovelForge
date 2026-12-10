@@ -275,8 +275,17 @@ suspend fun loadRecInput(db: AppDatabase, adultSources: Boolean, blockedGenres: 
             rating = n.rating
         )
     }
+    // Liked outside the library: seeds with the liked weight, and owned for exclusion like library books.
+    val likedOutside = db.likedBookDao().getAll().map { l ->
+        RecBook(
+            id = l.novelId, sourceIds = listOfNotNull(sourceOf(l.novelId) ?: l.sourceId.takeIf { it.isNotBlank() }),
+            title = l.title, author = l.author, contentType = l.contentType, readingStatus = null,
+            hasProgress = false, currentChapter = 0, totalChapters = 0, lastReadAt = l.likedAt,
+            genres = l.genres.orEmpty().split('\n').filter { it.isNotBlank() }, liked = true
+        )
+    }.filter { l -> books.none { it.id == l.id } }
     return RecInput(
-        books = books,
+        books = books + likedOutside,
         members = members.map { RecMember(it.memberId, it.title, typeOf[it.entryId] ?: ContentType.NOVEL) },
         dismissedKeys = db.recommendationDao().getDismissals().map { it.key }.toSet(),
         candidates = emptyList(),

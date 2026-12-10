@@ -120,17 +120,16 @@ class NovelDetailViewModel(
         }
     }
 
-    /** In the library: flips the flag. Otherwise adds the book and likes it in one step. */
+    /** In the library: flips the flag. Otherwise likes or unlikes the book without adding it. */
     fun toggleLiked() {
         if (likeBusy) return
         likeBusy = true
         viewModelScope.launch {
             try {
                 val state = _uiState.value as? NovelDetailUiState.Success ?: return@launch
-                if (!state.isInLibrary && !state.isLocalNovel) {
-                    repository.addAndLike(state.novel)
-                    _uiState.update { if (it is NovelDetailUiState.Success) it.copy(isInLibrary = true) else it }
-                } else repository.toggleLiked(novelId)
+                // Outside the library the like is stored on its own; the book is not added.
+                if (!state.isInLibrary && !state.isLocalNovel) repository.toggleLikedOutside(state.novel)
+                else repository.toggleLiked(novelId)
             } finally {
                 likeBusy = false
             }
