@@ -108,4 +108,34 @@ class LikedOutsideTest {
         assertNull(db.likedBookDao().get("rr_2"))
         assertNotNull(db.likedBookDao().get("rr_9"))
     }
+
+    @Test
+    fun `a leftover outside row cannot keep the heart lit after toggling`() = runBlocking {
+        repo.addToLibrary(book)
+        db.likedBookDao().put(LikedBookEntity("rr_2", "s", "T", "A", null, "NOVEL", null, 1))
+        assertTrue(repo.observeLiked("rr_2").first())
+        repo.toggleLiked("rr_2")
+        assertFalse(repo.observeLiked("rr_2").first())
+        assertNull(db.likedBookDao().get("rr_2"))
+        repo.toggleLiked("rr_2")
+        assertTrue(repo.observeLiked("rr_2").first())
+    }
+
+    @Test
+    fun `migrating to a target with an outside like claims the row`() = runBlocking {
+        repo.addToLibrary(book)
+        db.likedBookDao().put(LikedBookEntity("rr_7", "s", "T", "A", null, "NOVEL", null, 1))
+        repo.migrateNovel("rr_2", book.copy(id = "rr_7", chapters = listOf(com.abhinavxt.novelforge.data.model.Chapter(id = "rr_7_c1", number = 1, title = "C", url = "u"))))
+        assertEquals(true, db.novelDao().getNovelById("rr_7")?.liked)
+        assertNull(db.likedBookDao().get("rr_7"))
+    }
+
+    @Test
+    fun `removing an imported liked book leaves no outside row`() = runBlocking {
+        val local = com.abhinavxt.novelforge.data.epub.LocalBookArchive.LOCAL_SOURCE
+        repo.addToLibrary(book.copy(id = "local_1", source = local))
+        db.novelDao().setLiked("local_1", true)
+        repo.removeFromLibrary("local_1")
+        assertNull(db.likedBookDao().get("local_1"))
+    }
 }

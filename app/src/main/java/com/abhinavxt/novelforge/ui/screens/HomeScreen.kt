@@ -59,6 +59,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import com.abhinavxt.novelforge.ui.viewmodel.RecCard
@@ -614,7 +615,7 @@ private fun RecommendedSection(
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh recommendations")
             }
         }
-        IconButton(onClick = onToggleCollapsed) {
+        IconButton(onClick = onToggleCollapsed, modifier = Modifier.semantics { stateDescription = if (ui.collapsed) "Collapsed" else "Expanded" }) {
             Icon(
                 if (ui.collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
                 contentDescription = if (ui.collapsed) "Expand recommendations" else "Collapse recommendations"

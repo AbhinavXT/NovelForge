@@ -115,6 +115,26 @@ class MergeRepositoryTest {
     // ── merge ───────────────────────────────────────────────
 
     @Test
+    fun absorbingALikedLibraryBook_leavesNoLikedBooksRowAndLikesTheEntry() = runBlocking {
+        seed(E, 1..3)
+        seed(M, 2..5)
+        db.novelDao().setLiked(M, true)
+        assertTrue(merge.mergeInto(E, novel(M, 2..5)).absorbedLibraryBook)
+        assertNull(db.likedBookDao().get(M))
+        assertEquals(true, db.novelDao().getNovelById(E)!!.liked)
+    }
+
+    @Test
+    fun splittingOffABook_claimsAnOutsideLikeRow() = runBlocking {
+        seed(E, 1..3)
+        merge.mergeInto(E, novel(M, 2..5))
+        db.likedBookDao().put(com.abhinavxt.novelforge.data.database.LikedBookEntity(M, "s", "T", "A", null, "NOVEL", null, 1))
+        merge.splitOff(E, M)
+        assertEquals(true, db.novelDao().getNovelById(M)!!.liked)
+        assertNull(db.likedBookDao().get(M))
+    }
+
+    @Test
     fun mergeTwoListings_extendsTheEntryAndRecordsMembers() = runBlocking {
         seed(E, 1..3)
         download(cid(E, 2))

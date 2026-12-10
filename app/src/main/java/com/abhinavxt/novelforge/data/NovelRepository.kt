@@ -11,6 +11,8 @@ import com.abhinavxt.novelforge.data.database.HighlightEntity
 import com.abhinavxt.novelforge.util.ParagraphSplitter
 import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.data.database.LikedBookEntity
+import com.abhinavxt.novelforge.data.database.claimOutsideLike
+import com.abhinavxt.novelforge.data.sync.BookIdentity
 import com.abhinavxt.novelforge.data.database.ReadingProgressEntity
 import com.abhinavxt.novelforge.data.database.ReaderSettingsEntity
 import com.abhinavxt.novelforge.data.database.CategoryEntity
@@ -315,11 +317,11 @@ class NovelRepository(
     }
 
     /** The database part of a removal; safe inside a larger transaction (a rollback undoes it fully). */
-    suspend fun removeRowsFromLibrary(novelId: String) {
+    suspend fun removeRowsFromLibrary(novelId: String, keepLike: Boolean = true) {
         database.withTransaction {
             // A like survives leaving the library.
-            novelDao.getNovelById(novelId)?.takeIf { it.liked }?.let {
-                likedBookDao.put(LikedBookEntity(it.id, SourceManager.getSourceFromNovelId(it.id)?.id ?: it.source, it.title, it.author,
+            novelDao.getNovelById(novelId)?.takeIf { it.liked && keepLike && !BookIdentity.isImported(it) }?.let {
+                likedBookDao.put(LikedBookEntity(it.id, SourceManager.getSourceFromNovelId(it.id)?.id ?: "", it.title, it.author,
                     it.coverUrl, it.contentType, it.genres, System.currentTimeMillis()))
             }
             novelDao.deleteNovelById(novelId)
@@ -587,14 +589,16 @@ class NovelRepository(
     }
 
     /** Called inside a transaction after a library row is written: a like given outside the library moves onto it. */
-    private suspend fun claimOutsideLike(novelId: String) {
-        if (likedBookDao.get(novelId) != null) {
-            novelDao.setLiked(novelId, true)
+    private suspend fun claimOutsideLike(novelId: String) = database.claimOutsideLike(novelId)
+
+    /** Flips the combined state shown by [observeLiked]; a leftover outside row must not keep the heart lit. */
+    suspend fun toggleLiked(novelId: String) {
+        database.withTransaction {
+            val lit = novelDao.getNovelById(novelId)?.liked == true || likedBookDao.get(novelId) != null
+            novelDao.setLiked(novelId, !lit)
             likedBookDao.delete(novelId)
         }
     }
-
-    suspend fun toggleLiked(novelId: String) = novelDao.toggleLiked(novelId)
 
     fun observeRating(novelId: String): Flow<Int> = novelDao.observeRating(novelId).map { it ?: 0 }
 
@@ -1157,6 +1161,7 @@ class NovelRepository(
                     customCover = old.customCover
                 )
             )
+            database.claimOutsideLike(target.id)
             recommendationDao.setGenres(target.id, target.genres)
             upsertChapterListing(target.chapters.map {
                 ChapterEntity(

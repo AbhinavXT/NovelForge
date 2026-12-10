@@ -1741,6 +1741,14 @@ interface AudiobookDao {
     suspend fun delete(id: String)
 }
 
+/** After a library row is written: a like given outside the library moves onto it. Call inside a transaction. */
+suspend fun AppDatabase.claimOutsideLike(novelId: String) {
+    if (likedBookDao().get(novelId) != null) {
+        novelDao().setLiked(novelId, true)
+        likedBookDao().delete(novelId)
+    }
+}
+
 /** Liked books that are not in the library (v43). */
 @Dao
 interface LikedBookDao {

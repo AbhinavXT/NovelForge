@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.abhinavxt.novelforge.data.LibraryRemover
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.claimOutsideLike
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.database.CategoryEntity
 import com.abhinavxt.novelforge.data.database.HighlightEntity
@@ -255,6 +256,7 @@ class RoomSyncStore(
                         previousTotalChapters = total, language = p.str("language"),
                     )
                     novelDao.insertNovel(n)
+                    db.claimOutsideLike(id)
                     novels[id] = n
                 } else if (BookIdentity.isImported(local)) {
                     return null
