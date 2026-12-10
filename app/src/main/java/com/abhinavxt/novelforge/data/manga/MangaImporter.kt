@@ -30,7 +30,7 @@ import java.util.zip.ZipFile
 import kotlin.coroutines.coroutineContext
 
 /**
- * Imports comics (CBZ/ZIP, CBR/CB7 files and folders of images) as MANGA books.
+ * Imports comics (CBZ/ZIP, CBR/CB7/CBT files and folders of images) as MANGA books.
  *
  * Pages are extracted to `filesDir/manga/<novelId>/<chapterNo>/<0001>.<ext>`;
  * [MangaPageEntity.fileName] is the path relative to the book directory
@@ -123,7 +123,7 @@ class MangaImporter(
     }
 
     /**
-     * Import a CBR (RAR4/RAR5) or CB7 (7z) file with libarchive. Archives are read
+     * Import a CBR (RAR4/RAR5), CB7 (7z) or CBT (tar) file with libarchive. Archives are read
      * forward-only, so pages and ComicInfo.xml are first extracted to a private
      * directory under the staging root and then fed through the same pipeline as CBZ.
      */
@@ -143,12 +143,12 @@ class MangaImporter(
                 } catch (e: me.zhanghai.android.libarchive.ArchiveException) {
                     Logger.e(TAG, "Not a readable archive", e)
                     return@importFile ImportResult.Error(
-                        "Could not open this file as a CBR/CB7 archive. It may be corrupt or in an unsupported format."
+                        "Could not open this file as a CBR/CB7/CBT archive. It may be corrupt or in an unsupported format."
                     )
                 } catch (e: Throwable) {
                     if (e !is UnsatisfiedLinkError && e !is NoClassDefFoundError && e !is ExceptionInInitializerError) throw e
                     Logger.e(TAG, "libarchive unavailable", e)
-                    return@importFile ImportResult.Error("CBR/CB7 import is not available on this device.")
+                    return@importFile ImportResult.Error("CBR/CB7/CBT import is not available on this device.")
                 }
                 val entries = extracted.map { x ->
                     Entry(x.name, x.file.length(), x.file) { x.file.inputStream() }
@@ -477,7 +477,7 @@ class MangaImporter(
         when (DocumentFormat.detect(context, target)) {
             DocumentFormat.CBZ -> importCbz(target, null, novel)
             DocumentFormat.COMIC_ARCHIVE -> importArchive(target, null, novel)
-            else -> ImportResult.Error("Pick the original CBZ, CBR or CB7 file.")
+            else -> ImportResult.Error("Pick the original CBZ, CBR, CB7 or CBT file.")
         }
     }
 
@@ -570,7 +570,7 @@ class MangaImporter(
     companion object {
         private const val TAG = "MangaImporter"
         const val DIFFERENT_COMIC = "This file is a different comic"
-        const val NEEDS_FILE = "Pick the original CBZ, CBR or CB7 file, or the original folder."
+        const val NEEDS_FILE = "Pick the original CBZ, CBR, CB7 or CBT file, or the original folder."
 
         const val NO_HASH = "This comic can't be verified; delete it and import the file again"
 

@@ -105,7 +105,7 @@ internal object ArchiveExtractor {
     }
 }
 
-/** [EntrySource] over libarchive for RAR (4 and 5), 7z and ZIP files. Native; not exercised by JVM tests. */
+/** [EntrySource] over libarchive for RAR (4 and 5), 7z, tar and ZIP files. Native; not exercised by JVM tests. */
 internal class LibArchiveEntrySource(file: File) : EntrySource {
     private var archive: Long = 0
 
@@ -117,6 +117,7 @@ internal class LibArchiveEntrySource(file: File) : EntrySource {
                 Archive.readSupportFormatRar5(a)
                 Archive.readSupportFormat7zip(a)
                 Archive.readSupportFormatZip(a)
+                Archive.readSupportFormatTar(a)
                 Archive.readOpenFileName(a, file.path.toByteArray(Charsets.UTF_8) + 0, 64 * 1024L)
             }
         } catch (e: Throwable) {
