@@ -247,8 +247,9 @@ object SyncMerger {
                         val mine = claim(l, 0L)
                         if (mine.beats(c)) claimed(id, l, mine) else adopt(id, c, hasRow = true)
                     }
-                } else if (l.kind == SyncKind.LIKE && l.editedAt == null && isJoin(id)) {
-                    // Joining: a like another device already removed stays removed.
+                } else if (l.kind == SyncKind.LIKE && l.editedAt == null && shadow.isEmpty()) {
+                    // Joining (never synced: empty shadow): a like another device already removed stays removed.
+                    // An established device that re-added and liked a book is making a new like, not joining.
                     adopt(id, c, hasRow = true)
                 } else if (l.kind == SyncKind.BOOK) {
                     // A local book against a tombstone: stale (created before it), or a real re-add.

@@ -550,7 +550,7 @@ class NovelRepository(
 
     fun observeLiked(novelId: String): Flow<Boolean> = novelDao.observeLiked(novelId).map { it == true }
 
-    suspend fun setLiked(novelId: String, liked: Boolean) = novelDao.setLiked(novelId, liked)
+    suspend fun toggleLiked(novelId: String) = novelDao.toggleLiked(novelId)
 
     /**
      * Marks the whole title read: the position goes to the last chapter (stored order) and the shelf

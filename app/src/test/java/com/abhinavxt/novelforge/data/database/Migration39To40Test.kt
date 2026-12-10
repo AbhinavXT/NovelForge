@@ -53,6 +53,9 @@ class Migration39To40Test {
             assertTrue(dao.getNovelById("n1")!!.liked)
             dao.setLiked("n1", false)
             assertEquals(false, dao.getNovelById("n1")!!.liked)
+            dao.toggleLiked("n1")
+            dao.toggleLiked("n1")
+            assertEquals(false, dao.getNovelById("n1")!!.liked)
         } finally {
             migrated.close()
             context.deleteDatabase(name)

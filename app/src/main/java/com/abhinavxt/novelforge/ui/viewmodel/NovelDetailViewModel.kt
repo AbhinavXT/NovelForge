@@ -65,7 +65,7 @@ class NovelDetailViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     fun toggleLiked() {
-        viewModelScope.launch { repository.setLiked(novelId, !liked.value) }
+        viewModelScope.launch { repository.toggleLiked(novelId) }
     }
 
     /** True while a comic is being rebuilt from its file. */

@@ -666,6 +666,19 @@ class SyncMergerTest {
     }
 
     @Test
+    fun establishedDevice_reAddedAndLikedBook_keepsItsLike() {
+        // Like, unlike, remove the book, then re-add and like it: the shadow holds both tombstones.
+        val bookTomb = rec("book", "o:1", 5_000, "me", deleted = true)
+        val likeTomb = rec("like", "o:1", 4_000, "me", deleted = true)
+        val res = merge(
+            listOf(ShadowEntry(bookTomb, false, null), ShadowEntry(likeTomb, false, null)),
+            listOf(lr("book", "o:1", createdAt = 900_000), lr("like", "o:1")),
+            listOf(file("me", bookTomb, likeTomb)),
+        )
+        assertFalse(res.get("like", "o:1")!!.deleted)
+    }
+
+    @Test
     fun preferShadow_stillClaimsRowsWithNoShadowEntry() {
         val res = merge(emptyList(), listOf(lr("status", "o:1", editedAt = null)), preferShadow = true)
         assertEquals("me", res.get("status", "o:1")!!.origin)

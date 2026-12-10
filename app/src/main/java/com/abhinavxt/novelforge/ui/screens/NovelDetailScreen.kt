@@ -12,9 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -84,7 +82,6 @@ fun NovelDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val isArchived by viewModel.isArchived.collectAsState()
-    val liked by viewModel.liked.collectAsState()
     val reimporting by viewModel.reimporting.collectAsState()
     val screenContext = androidx.compose.ui.platform.LocalContext.current
     // Re-import of a comic whose pages are missing: pick the original file.
@@ -477,16 +474,6 @@ fun NovelDetailScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Notes,
                             contentDescription = "The story so far"
-                        )
-                    }
-                }
-
-                // Liking feeds recommendations; only a stored (library) row has the flag
-                if ((uiState as? NovelDetailUiState.Success)?.isInLibrary == true) {
-                    IconButton(onClick = viewModel::toggleLiked) {
-                        Icon(
-                            imageVector = if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = if (liked) "Unlike" else "Like"
                         )
                     }
                 }

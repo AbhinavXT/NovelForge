@@ -202,6 +202,9 @@ interface NovelDao {
     @Query("UPDATE novels SET liked = :liked WHERE id = :novelId")
     suspend fun setLiked(novelId: String, liked: Boolean)
 
+    @Query("UPDATE novels SET liked = NOT liked WHERE id = :novelId")
+    suspend fun toggleLiked(novelId: String)
+
     /** Starting a book moves it from nothing or Plan to read onto Reading; any other choice the reader made stays. */
     @Query("UPDATE novels SET readingStatus = 'READING' WHERE id = :novelId AND (readingStatus IS NULL OR readingStatus = 'PLAN_TO_READ')")
     suspend fun markReading(novelId: String)

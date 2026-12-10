@@ -20,6 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LibraryAdd
@@ -30,6 +32,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -69,6 +72,8 @@ import java.io.File
 internal fun NovelHeader(
     novel: Novel,
     isInLibrary: Boolean,
+    liked: Boolean = false,
+    onToggleLiked: () -> Unit = {},
     isLocalNovel: Boolean,
     isArchived: Boolean = false,
     downloadState: NovelDownloadState?,
@@ -358,8 +363,7 @@ internal fun NovelHeader(
                 Button(
                     onClick = if (needsReimport) onReimport else onStartReading,
                     enabled = if (needsReimport) !reimporting else novel.chapters.isNotEmpty(),
-                    modifier = if (isLocalNovel || !AppConfig.ONLINE_SOURCES_ENABLED)
-                        Modifier.fillMaxWidth() else Modifier.weight(1f)
+                    modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         when {
@@ -374,6 +378,16 @@ internal fun NovelHeader(
                             )
                         }
                     )
+                }
+
+                // Liking feeds recommendations; only a stored (library) row has the flag
+                if (isInLibrary) {
+                    IconToggleButton(checked = liked, onCheckedChange = { onToggleLiked() }) {
+                        Icon(
+                            imageVector = if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = "Like"
+                        )
+                    }
                 }
             }
 
