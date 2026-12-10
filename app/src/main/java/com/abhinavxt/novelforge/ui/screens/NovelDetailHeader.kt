@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
@@ -41,6 +42,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.Color
@@ -371,18 +373,29 @@ internal fun NovelHeader(
                     enabled = if (needsReimport) !reimporting else novel.chapters.isNotEmpty(),
                     modifier = Modifier.weight(1f)
                 ) {
+                    val comicResume = !needsReimport && novel.contentType == "MANGA" && hasProgress
+                    val label = when {
+                        needsReimport && reimporting -> "Re-importing..."
+                        needsReimport -> "Re-import file"
+                        else -> com.abhinavxt.novelforge.ui.viewmodel.readButtonLabel(
+                            isComic = novel.contentType == "MANGA",
+                            hasProgress = hasProgress,
+                            currentChapterNumber = currentChapterNumber,
+                            pageIndex = currentPageIndex,
+                            firstChapterNumber = novel.chapters.minOfOrNull { it.number }
+                        )
+                    }
+                    if (comicResume) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
                     Text(
-                        when {
-                            needsReimport && reimporting -> "Re-importing..."
-                            needsReimport -> "Re-import file"
-                            else -> com.abhinavxt.novelforge.ui.viewmodel.readButtonLabel(
-                                isComic = novel.contentType == "MANGA",
-                                hasProgress = hasProgress,
-                                currentChapterNumber = currentChapterNumber,
-                                pageIndex = currentPageIndex,
-                                firstChapterNumber = novel.chapters.minOfOrNull { it.number }
-                            )
-                        }
+                        label,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = if (comicResume) Modifier.semantics {
+                            contentDescription = "Continue chapter $currentChapterNumber, page ${currentPageIndex.coerceAtLeast(0) + 1}"
+                        } else Modifier
                     )
                 }
 
