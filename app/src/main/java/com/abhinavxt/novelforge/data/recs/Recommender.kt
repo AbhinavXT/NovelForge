@@ -23,7 +23,9 @@ data class RecBook(
     val lastReadAt: Long,
     val genres: List<String>,
     /** In a hidden category: never a seed, never contributes to the profile. */
-    val hidden: Boolean = false
+    val hidden: Boolean = false,
+    /** The reader liked it: weight at least 2.0 (even if dropped) and preferred as a seed. */
+    val liked: Boolean = false
 )
 
 /** A merge member (merge_members row): its id and title still count as "already owned". */
@@ -116,7 +118,10 @@ object Recommender {
             b.totalChapters - b.currentChapter >= 5
 
     /** Section 1 weight table, first match wins. */
-    fun bookWeight(b: RecBook, now: Long): Double {
+    fun bookWeight(b: RecBook, now: Long): Double =
+        if (b.liked) max(2.0, baseWeight(b, now)) else baseWeight(b, now)
+
+    private fun baseWeight(b: RecBook, now: Long): Double {
         val f = fraction(b)
         return when {
             b.readingStatus == "DROPPED" -> -1.0
@@ -150,7 +155,7 @@ object Recommender {
             }
             val langs = positive.flatMap { (b, _) -> b.sourceIds.mapNotNull { i.sources[it]?.language } }
                 .map(::lang).toSet()
-            val seeds = positive.sortedByDescending { it.second }.take(5).map { RecSeed(it.first, it.second) }
+            val seeds = positive.sortedWith(compareByDescending<Pair<RecBook, Double>> { it.first.liked }.thenByDescending { it.second }).take(5).map { RecSeed(it.first, it.second) }
             type to RecProfile(tags, authors, sources, langs, seeds)
         }.toMap()
 
