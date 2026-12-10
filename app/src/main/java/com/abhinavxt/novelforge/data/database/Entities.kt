@@ -105,7 +105,10 @@ data class NovelEntity(
     val customCover: String? = null,
 
     /** v38: display genres joined by '\n'; null = never fetched, "" = the source has none. Not synced. */
-    val genres: String? = null
+    val genres: String? = null,
+
+    /** The reader's star rating, 1..5; 0 = unrated. A recommendation signal. NEW in v42. */
+    val rating: Int = 0
 )
 
 /** Values of [NovelEntity.contentType]. */
@@ -645,6 +648,21 @@ data class RecommendationEntity(
     val reasonLabel: String,
     val reasonNovelId: String?,
     val createdAt: Long
+)
+
+/** A book the user liked without adding it to the library (v43); moves onto its novels row if it is added later. */
+@Entity(tableName = "liked_books")
+data class LikedBookEntity(
+    @PrimaryKey
+    val novelId: String,
+    val sourceId: String,
+    val title: String,
+    val author: String,
+    val coverUrl: String?,
+    val contentType: String,
+    /** Genres joined by '\n', as in [NovelEntity.genres]. */
+    val genres: String?,
+    val likedAt: Long
 )
 
 /** A title the user marked "Not interested" (v38); key = contentType|normalizeTitle(title). */

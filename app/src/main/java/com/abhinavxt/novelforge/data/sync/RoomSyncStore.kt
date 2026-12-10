@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.abhinavxt.novelforge.data.LibraryRemover
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.claimOutsideLike
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.database.CategoryEntity
 import com.abhinavxt.novelforge.data.database.HighlightEntity
@@ -129,6 +130,12 @@ class RoomSyncStore(
                     novelDao.setLiked(id, true)
                     AppliedRow(id, digest("like"))
                 }
+                SyncKind.RATING -> {
+                    val id = bookOf(r.key) ?: return null
+                    val stars = p.int("rating")?.takeIf { it in 1..5 } ?: return null
+                    novelDao.setRating(id, stars)
+                    AppliedRow(id, digest("rating", stars.toString()))
+                }
                 SyncKind.LOOK -> {
                     val id = bookOf(r.key) ?: return null
                     val json = p.str("json") ?: return null
@@ -249,6 +256,7 @@ class RoomSyncStore(
                         previousTotalChapters = total, language = p.str("language"),
                     )
                     novelDao.insertNovel(n)
+                    db.claimOutsideLike(id)
                     novels[id] = n
                 } else if (BookIdentity.isImported(local)) {
                     return null
@@ -346,6 +354,7 @@ class RoomSyncStore(
                 }
                 SyncKind.STATUS -> bookOf(r.key)?.let { novelDao.setReadingStatus(it, null) }
                 SyncKind.LIKE -> bookOf(r.key)?.let { novelDao.setLiked(it, false) }
+                SyncKind.RATING -> bookOf(r.key)?.let { novelDao.setRating(it, 0) }
                 SyncKind.LOOK -> bookOf(r.key)?.let { novelDao.setReaderSettingsJson(it, null) }
                 SyncKind.PROGRESS -> bookOf(r.key)?.let { db.readingProgressDao().deleteProgress(it) }
                 else -> Unit // stats are never deleted; unknown kinds are carried only
@@ -581,7 +590,13 @@ class RoomSyncStore(
                 SyncKind.STATUS, key, JsonObject().apply { addProperty("status", it) }, digest("status", it),
             )
         }
+        // Likes on books outside the library (liked_books) are local only and never synced.
         if (n.liked) list += LocalRecord(SyncKind.LIKE, key, JsonObject(), digest("like"))
+        if (n.rating in 1..5) {
+            list += LocalRecord(
+                SyncKind.RATING, key, JsonObject().apply { addProperty("rating", n.rating) }, digest("rating", n.rating.toString()),
+            )
+        }
         n.readerSettingsJson?.let {
             list += LocalRecord(
                 SyncKind.LOOK, key, JsonObject().apply { addProperty("json", it) }, digest("look", it),

@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -40,6 +41,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -56,6 +59,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import com.abhinavxt.novelforge.ui.viewmodel.RecCard
@@ -102,6 +106,7 @@ fun HomeScreen(
     onBrowseClick: () -> Unit,
     onNovelClick: (novelId: String) -> Unit,
     onContinueReading: (novelId: String, chapterId: String, chapterUrl: String, novelUrl: String) -> Unit = { novelId, _, _, _ -> onNovelClick(novelId) },
+    onOpenAudiobook: (id: String) -> Unit = {},
     onSeeLibrary: () -> Unit = {},
     onSeeUpdates: () -> Unit = {},
     onSeeHighlights: () -> Unit = {},
@@ -121,6 +126,7 @@ fun HomeScreen(
 ) {
     val libraryNovels by viewModel.libraryNovels.collectAsState()
     val continueReadingList by viewModel.continueReadingList.collectAsState()
+    val rereadList by viewModel.rereadList.collectAsState()
     val readingActivity by viewModel.readingActivity.collectAsState()
     val recentlyUpdated by viewModel.recentlyUpdated.collectAsState()
     val recs by viewModel.recsUi.collectAsState()
@@ -164,7 +170,7 @@ fun HomeScreen(
         Text(
             text = if (libraryNovels.isNotEmpty()) {
                 val count = libraryNovels.size
-                "$count ${if (count == 1) "novel" else "novels"} in your library"
+                "$count ${if (count == 1) "title" else "titles"} in your library"
             } else "Start building your library",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.outline,
@@ -273,7 +279,7 @@ fun HomeScreen(
                             ContinueReadingCard(
                                 data = data,
                                 onClick = {
-                                    onContinueReading(
+                                    if (data.audiobookId != null) onOpenAudiobook(data.audiobookId) else onContinueReading(
                                         data.novel.id,
                                         data.chapterId,
                                         data.chapterUrl,
@@ -292,7 +298,8 @@ fun HomeScreen(
                     onRefresh = viewModel::refreshRecs,
                     onOpen = { viewModel.recOpened(it); onNovelClick(it.id) },
                     onDismiss = viewModel::dismissRec,
-                    onLike = viewModel::likeAndAddRec,
+                    onLike = viewModel::likeRec,
+                    onToggleCollapsed = { viewModel.setRecsCollapsed(!recs.collapsed) },
                     onShown = viewModel::recShown
                 )
 
@@ -373,6 +380,23 @@ fun HomeScreen(
                             // Keep cell widths stable on a short last row
                             repeat(3 - rowNovels.size) {
                                 Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                // ── Read it again ───────────────────────────────
+                if (rereadList.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(24.dp))
+                    SectionHeader(title = "Read it again")
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp)
+                    ) {
+                        items(items = rereadList, key = { it.id }) { novel ->
+                            Box(modifier = Modifier.width(110.dp)) {
+                                CoverRailItem(novel = novel, onClick = { onNovelClick(novel.id) })
                             }
                         }
                     }
@@ -524,6 +548,22 @@ private fun ContinueReadingCard(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
+                if (data.audiobookId != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Headphones, contentDescription = null,
+                            modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Audiobook",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    return@Column
+                }
+
                 // Animated progress bar
                 val animatedProgress by animateFloatAsState(
                     targetValue = progress,
@@ -556,7 +596,8 @@ private fun RecommendedSection(
     onOpen: (RecCard) -> Unit,
     onDismiss: (RecCard) -> Unit,
     onLike: (RecCard) -> Unit,
-    onShown: (RecCard) -> Unit
+    onShown: (RecCard) -> Unit,
+    onToggleCollapsed: () -> Unit
 ) {
     if (ui.state == RecsState.OFF) return
     Row(
@@ -564,7 +605,7 @@ private fun RecommendedSection(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("Recommended", style = MaterialTheme.typography.titleMedium)
+        Text("Recommended", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         if (ui.running) {
             Box(Modifier.size(48.dp).semantics { contentDescription = "Finding recommendations" }, contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -574,7 +615,15 @@ private fun RecommendedSection(
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh recommendations")
             }
         }
+        IconButton(onClick = onToggleCollapsed, modifier = Modifier.semantics { stateDescription = if (ui.collapsed) "Collapsed" else "Expanded" }) {
+            Icon(
+                if (ui.collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                contentDescription = if (ui.collapsed) "Expand recommendations" else "Collapse recommendations"
+            )
+        }
     }
+    // Collapsed composes nothing below the header, so no card is counted as shown meanwhile.
+    if (ui.collapsed) { Spacer(modifier = Modifier.height(24.dp)); return }
     when (ui.state) {
         RecsState.ROWS -> {
             RecRow("Novels", ui.novels, onOpen, onDismiss, onLike, onShown)
@@ -641,7 +690,7 @@ private fun RecCardItem(card: RecCard, onClick: () -> Unit, onDismiss: () -> Uni
                 .semantics(mergeDescendants = true) {
                     contentDescription = "${card.title}. ${card.caption}"
                     customActions = listOf(
-                        CustomAccessibilityAction("Like and add to library") { onLike(); true },
+                        CustomAccessibilityAction("Like") { onLike(); true },
                         CustomAccessibilityAction("Not interested") { onDismiss(); true }
                     )
                 }
@@ -658,7 +707,7 @@ private fun RecCardItem(card: RecCard, onClick: () -> Unit, onDismiss: () -> Uni
             )
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Like and add to library") }, onClick = { menu = false; onLike() })
+            DropdownMenuItem(text = { Text("Like") }, onClick = { menu = false; onLike() })
             DropdownMenuItem(text = { Text("Not interested") }, onClick = { menu = false; onDismiss() })
         }
     }

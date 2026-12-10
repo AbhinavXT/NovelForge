@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.UserFacingException
 import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.claimOutsideLike
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.ContentType
@@ -186,7 +187,7 @@ class MergeRepository(
                 tr.addTerms(tr.getGlossary(absorbed.id).map { it.copy(id = 0, novelId = entryId) })
                 codexDao.clearNames(target.id)
                 codexDao.clearScanInfo(target.id)
-                repository.removeRowsFromLibrary(target.id)
+                repository.removeRowsFromLibrary(target.id, keepLike = false)
                 absorbedEntity = absorbed
             }
             val total = chapterDao.getChapterCount(entryId)
@@ -258,6 +259,7 @@ class MergeRepository(
         if (cats.isNotEmpty()) database.categoryDao().insertCrossRefs(cats.map { NovelCategoryCrossRef(entryId, it) })
         if (entry.readingStatus == null && absorbed.readingStatus != null) novelDao.setReadingStatus(entryId, absorbed.readingStatus)
         if (!entry.liked && absorbed.liked) novelDao.setLiked(entryId, true)
+        if (entry.rating == 0 && absorbed.rating != 0) novelDao.setRating(entryId, absorbed.rating)
     }
 
     // ============ 4.2 Refresh ============
@@ -440,9 +442,10 @@ class MergeRepository(
                 id = memberId, title = member.title, author = member.author, coverUrl = member.coverUrl, description = "",
                 source = sourceName ?: runCatching { SourceManager.getSourceFromNovelId(memberId)?.name }.getOrNull() ?: "",
                 status = member.status, totalChapters = count, addedToLibraryAt = now, lastUpdatedAt = now,
-                previousTotalChapters = count, readingStatus = entry.readingStatus, liked = entry.liked,
+                previousTotalChapters = count, readingStatus = entry.readingStatus, liked = entry.liked, rating = entry.rating,
                 language = entry.language, contentType = entry.contentType,
             ))
+            database.claimOutsideLike(memberId)
             var extra = (listing.maxOfOrNull { it.number } ?: 0)
             for (r in served) {
                 mergeDao.moveChapterRow(r.id, entryId, memberId, null, ownNumber[r.id] ?: ++extra)

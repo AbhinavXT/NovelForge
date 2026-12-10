@@ -28,8 +28,8 @@ class ChapterListLogicTest {
 
     @Test
     fun comicResumeLabelNamesChapterAndOneBasedPage() {
-        assertEquals("Continue Ch. 12 \u00B7 p. 7", readButtonLabel(true, true, 12, 6, 1))
-        assertEquals("Continue Ch. 3 \u00B7 p. 1", readButtonLabel(true, true, 3, 0, 1))
+        assertEquals("Ch. 12 \u00B7 p. 7", readButtonLabel(true, true, 12, 6, 1))
+        assertEquals("Ch. 3 \u00B7 p. 1", readButtonLabel(true, true, 3, 0, 1))
     }
 
     @Test
@@ -76,7 +76,7 @@ class ChapterListLogicTest {
         // Position in chapter 0: nothing is read yet, but a saved position exists.
         assertFalse(isChapterRead(0, 0, true))
         assertTrue(isChapterRead(0, 1, true))
-        assertEquals("Continue Ch. 0 \u00B7 p. 3", readButtonLabel(true, true, 0, 2, 0))
+        assertEquals("Ch. 0 \u00B7 p. 3", readButtonLabel(true, true, 0, 2, 0))
     }
 
     private val list = (1..5).map { com.abhinavxt.novelforge.data.model.Chapter("c$it", it, "Ch $it", "u$it", false) }

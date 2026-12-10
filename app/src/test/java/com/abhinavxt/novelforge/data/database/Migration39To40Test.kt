@@ -29,7 +29,7 @@ class Migration39To40Test {
             it.execSQL("PRAGMA writable_schema=ON")
             val ddl = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='novels'", null)
                 .use { c -> c.moveToFirst(); c.getString(0) }
-            val stripped = ddl.replace(Regex(",\\s*`liked` INTEGER NOT NULL"), "")
+            val stripped = ddl.replace(Regex(",\\s*`liked` INTEGER NOT NULL"), "").replace(Regex(",\\s*`rating` INTEGER NOT NULL"), "")
             assertTrue("liked not found in novels", stripped.length < ddl.length - 5)
             it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='novels'", arrayOf(stripped))
             it.execSQL("PRAGMA writable_schema=OFF")
@@ -45,7 +45,7 @@ class Migration39To40Test {
             )
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_39_40, AppDatabase.MIGRATION_40_41).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_39_40, AppDatabase.MIGRATION_40_41, AppDatabase.MIGRATION_41_42, AppDatabase.MIGRATION_42_43).allowMainThreadQueries().build()
         try {
             val dao = migrated.novelDao()
             assertFalse(dao.getNovelById("n1")!!.liked)

@@ -471,6 +471,11 @@ private fun PersonalRecords(state: StatsUiState) {
         PRCard("Novels Read", "${state.distinctNovelsRead}",
             booksWorth(state.booksEquivalent), Modifier.weight(1f))
     }
+    Spacer(Modifier.height(2.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PRCard("Liked books", "${state.likedCount}", "In your library", Modifier.weight(1f))
+        Spacer(Modifier.weight(1f))
+    }
 }
 
 @Composable

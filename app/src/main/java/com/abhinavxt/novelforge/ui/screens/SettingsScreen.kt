@@ -1121,6 +1121,20 @@ fun SettingsScreen(
                     onDismiss = { showBlockedGenres = false }
                 )
             }
+            var showLanguages by remember { mutableStateOf(false) }
+            TextButton(
+                onClick = { showLanguages = true },
+                modifier = Modifier.semantics { contentDescription = "Languages, ${if (recs.allowedLanguages.isEmpty()) "all" else "${recs.allowedLanguages.size} selected"}" }
+            ) {
+                Text(if (recs.allowedLanguages.isEmpty()) "Languages" else "Languages (${recs.allowedLanguages.size})")
+            }
+            if (showLanguages) {
+                RecLanguagesDialog(
+                    languages = remember { viewModel.installedLanguages() }, selected = recs.allowedLanguages,
+                    onToggle = viewModel::toggleAllowedLanguage,
+                    onDismiss = { showLanguages = false }
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = viewModel::refreshRecsNow, enabled = recs.enabled && !recs.running) {
                     Text(if (recs.running) "Refreshing..." else "Refresh now")
@@ -2313,6 +2327,40 @@ private fun BlockedGenresDialog(
                         },
                         enabled = typed.isNotBlank()
                     ) { Text("Add") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
+    )
+}
+
+/** Languages recommendations may come from: chips for the installed sources' languages; none selected = all. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecLanguagesDialog(languages: List<String>, selected: Set<String>, onToggle: (String) -> Unit, onDismiss: () -> Unit) {
+    val all = (languages + selected).distinct().sorted()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Languages") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Only suggest books from sources in the chosen languages. Choose none for all.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    all.forEach { l ->
+                        val on = l in selected
+                        val name = java.util.Locale(l).displayLanguage.ifBlank { l }
+                        FilterChip(
+                            selected = on,
+                            onClick = { onToggle(l) },
+                            label = { Text(name) },
+                            modifier = Modifier.semantics { contentDescription = "$name, ${if (on) "selected" else "not selected"}" }
+                        )
+                    }
                 }
             }
         },

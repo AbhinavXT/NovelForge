@@ -5,15 +5,12 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.RecommendationEntity
-import com.abhinavxt.novelforge.data.recs.RecFetcher
+import com.abhinavxt.novelforge.data.recs.appRecFetcher
 import com.abhinavxt.novelforge.data.recs.RecInput
 import com.abhinavxt.novelforge.data.recs.RecPrefs
 import com.abhinavxt.novelforge.data.recs.Recommender
 import com.abhinavxt.novelforge.data.recs.loadRecInput
-import com.abhinavxt.novelforge.data.source.SourceManager
-import com.abhinavxt.novelforge.data.source.health.HealthStatus
 import com.abhinavxt.novelforge.data.source.health.SourceHealthStore
-import com.abhinavxt.novelforge.data.source.plugin.PluginManager
 import com.abhinavxt.novelforge.util.Logger
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
@@ -39,30 +36,23 @@ class RecommendationWorker(
         try {
             SourceHealthStore.load(context)
             val db = AppDatabase.getDatabase(context)
-            val nsfw = PluginManager.installed.value.filter { it.nsfw }.map { it.sourceId }.toSet()
-            val fetcher = RecFetcher(
-                sources = SourceManager.getAllSources(),
-                adultSources = prefs.adultSources,
-                isNsfw = { it in nsfw },
-                isUnhealthy = { SourceHealthStore.get(it).status.let { s -> s == HealthStatus.DOWN || s == HealthStatus.CLOUDFLARE } },
-                urlFor = SourceManager::constructNovelUrl
-            )
+            val fetcher = appRecFetcher(prefs.adultSources)
 
             db.recommendationDao().pruneImpressions(System.currentTimeMillis() - Recommender.IMPRESSION_TTL_MS)
-            var input = loadRecInput(db, prefs.adultSources, prefs.blockedGenres)
+            var input = loadRecInput(db, prefs.adultSources, prefs.blockedGenres, prefs.allowedLanguages)
             val noGenres = db.novelDao().getAllNovelsOnce().filter { it.genres == null }.map { it.id }.toSet()
             val filled = fetcher.backfillGenres(
                 input.books.filter { it.id in noGenres && !it.hidden && it.sourceIds.isNotEmpty() }.sortedByDescending { it.lastReadAt }
             )
             if (filled.isNotEmpty()) {
                 filled.forEach { (id, genres) -> db.recommendationDao().setGenres(id, genres) }
-                input = loadRecInput(db, prefs.adultSources, prefs.blockedGenres)
+                input = loadRecInput(db, prefs.adultSources, prefs.blockedGenres, prefs.allowedLanguages)
             }
 
             val profiles = Recommender.profiles(input)
             val candidates = fetcher.collect(input, profiles)
             val ranked = Recommender.rank(
-                RecInput(input.books, input.members, input.dismissedKeys, candidates, input.sources, input.adultSources, input.now, input.impressions, input.blockedGenres)
+                RecInput(input.books, input.members, input.dismissedKeys, candidates, input.sources, input.adultSources, input.now, input.impressions, input.blockedGenres, input.allowedLanguages)
             )
             val now = System.currentTimeMillis()
             // Turned off (or cancelled) while collecting: writing now would resurrect rows after the clear.

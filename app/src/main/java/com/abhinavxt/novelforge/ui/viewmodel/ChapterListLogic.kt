@@ -18,7 +18,8 @@ internal fun <T> orderChapters(chapters: List<T>, descending: Boolean): List<T> 
 
 /**
  * Text of the detail page's read button. Books say "Continue" or "Read". A comic names where it will open:
- * "Continue Ch. 12 · p. 7" (the page is 1-based; [pageIndex] is the saved 0-based one) or "Start Ch. 1".
+ * "Ch. 12 · p. 7" (shown after a play icon, so it fits one line; the page is 1-based; [pageIndex] is the saved
+ * 0-based one) or "Start Ch. 1".
  */
 internal fun readButtonLabel(
     isComic: Boolean,
@@ -28,7 +29,7 @@ internal fun readButtonLabel(
     firstChapterNumber: Int?
 ): String = when {
     !isComic -> if (hasProgress) "Continue" else "Read"
-    hasProgress -> "Continue Ch. $currentChapterNumber \u00B7 p. ${pageIndex.coerceAtLeast(0) + 1}"
+    hasProgress -> "Ch. $currentChapterNumber \u00B7 p. ${pageIndex.coerceAtLeast(0) + 1}"
     firstChapterNumber != null -> "Start Ch. $firstChapterNumber"
     else -> "Read"
 }

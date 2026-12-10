@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -60,6 +61,16 @@ class HomeRecsTest {
         ctx.getSharedPreferences(RecPrefs.PREFS, 0).edit().clear().commit()
         prefs = RecPrefs(ctx)
         recs = HomeRecs(CoroutineScope(Dispatchers.Unconfined), store, prefs, running, signals, { refreshes++ })
+    }
+
+    @Test fun `collapsed defaults to false, persists and shows in the ui`() {
+        assertFalse(prefs.collapsed)
+        assertFalse(recs.ui.value.collapsed)
+        recs.setCollapsed(true)
+        assertTrue(RecPrefs(ApplicationProvider.getApplicationContext<Application>()).collapsed)
+        assertTrue(prefs.collapsed)
+        recs.setCollapsed(false)
+        assertFalse(prefs.collapsed)
     }
 
     private fun row(id: String, title: String, type: String = "NOVEL", kind: String = "RELATED", label: String = "Seed", genres: String? = null) =
@@ -129,6 +140,21 @@ class HomeRecsTest {
         prefs.blockedGenres = setOf("science fiction")
         recs.reload()
         assertEquals(listOf("Beta", "Gamma"), recs.ui.value.novels.map { it.title })
+    }
+
+    @Test
+    fun allowedLanguagesFilterAtDisplayTimeAndUnknownPasses() {
+        recs = HomeRecs(CoroutineScope(Dispatchers.Unconfined), store, prefs, running, signals, { refreshes++ },
+            languages = { mapOf("en" to "en-US", "fr" to "fr") })
+        fun r(id: String, src: String) = row(id, id).copy(sourceId = src)
+        store.rows.value = listOf(r("A", "en"), r("B", "fr"), r("C", "zz"))
+        assertEquals(3, recs.ui.value.novels.size)
+        prefs.allowedLanguages = setOf("en")
+        recs.reload()
+        assertEquals(listOf("A", "C"), recs.ui.value.novels.map { it.title })
+        prefs.allowedLanguages = emptySet()
+        recs.reload()
+        assertEquals(3, recs.ui.value.novels.size)
     }
 
     @Test

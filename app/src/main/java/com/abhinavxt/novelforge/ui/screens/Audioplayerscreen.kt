@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -118,8 +120,11 @@ private fun AudiobookPlayerContent(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showChapters = true }, enabled = state.chapters.isNotEmpty()) {
-                        Icon(Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = "Chapters")
+                    // Icon is decorative: the visible label is the button's one announcement.
+                    androidx.compose.material3.TextButton(onClick = { showChapters = true }, enabled = state.chapters.isNotEmpty()) {
+                        Icon(Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Chapters")
                     }
                 }
             )
@@ -358,47 +363,48 @@ private fun SleepTimerControl(
     var showMenu by remember { mutableStateOf(false) }
     val active = state.sleepTimer != SleepTimerMode.NONE
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box {
-            IconButton(onClick = { showMenu = true }) {
-                Icon(
-                    imageVector = if (active) Icons.Default.Timer else Icons.Default.TimerOff,
-                    contentDescription = "Sleep timer",
-                    tint = if (active) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
+    val label = if (!active) {
+        "Sleep timer"
+    } else if (state.sleepTimer == SleepTimerMode.END_OF_CHAPTER) {
+        "Stopping at end of chapter"
+    } else if (state.sleepRemainingMs > 0) {
+        "Sleep in ${formatTime(state.sleepRemainingMs)}"
+    } else {
+        state.sleepTimer.label
+    }
+    val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Box {
+        // One clickable column: its merged semantics announce the visible label once.
+        Column(
+            modifier = Modifier
+                .clickable(role = Role.Button) { showMenu = true }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = if (active) Icons.Default.Timer else Icons.Default.TimerOff,
+                contentDescription = null,
+                tint = tint
+            )
+            Text(text = label, style = MaterialTheme.typography.labelSmall, color = tint)
+        }
+        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            SleepTimerMode.entries.forEach { mode ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = mode.label,
+                            color = if (mode == state.sleepTimer) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    onClick = {
+                        onSelect(mode)
+                        showMenu = false
+                    }
                 )
             }
-            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                SleepTimerMode.entries.forEach { mode ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = mode.label,
-                                color = if (mode == state.sleepTimer) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface
-                            )
-                        },
-                        onClick = {
-                            onSelect(mode)
-                            showMenu = false
-                        }
-                    )
-                }
-            }
-        }
-        if (active) {
-            val text = if (state.sleepTimer == SleepTimerMode.END_OF_CHAPTER) {
-                "Stopping at end of chapter"
-            } else if (state.sleepRemainingMs > 0) {
-                "Sleep in ${formatTime(state.sleepRemainingMs)}"
-            } else {
-                state.sleepTimer.label
-            }
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
         }
     }
 }

@@ -26,7 +26,9 @@ data class RecBook(
     /** In a hidden category: never a seed, never contributes to the profile. */
     val hidden: Boolean = false,
     /** The reader liked it: weight at least 2.0 (even if dropped) and preferred as a seed. */
-    val liked: Boolean = false
+    val liked: Boolean = false,
+    /** Star rating 1..5, 0 = unrated: 4-5 raise the weight, 1-2 count as dropped. */
+    val rating: Int = 0
 )
 
 /** A merge member (merge_members row): its id and title still count as "already owned". */
@@ -70,7 +72,7 @@ data class Rec(
     val reasonNovelId: String?
 )
 
-class RecInput(
+data class RecInput(
     val books: List<RecBook>,
     val members: List<RecMember>,
     /** Keys from [Recommender.dismissalKey] (rec_dismissals.key). */
@@ -82,7 +84,9 @@ class RecInput(
     /** rec_impressions by key; only those within [Recommender.IMPRESSION_TTL_MS] of [now] count. */
     val impressions: Map<String, RecImpression> = emptyMap(),
     /** Recommender genre keys the user never wants to see ([Recommender.genreKey]). */
-    val blockedGenres: Set<String> = emptySet()
+    val blockedGenres: Set<String> = emptySet(),
+    /** Language codes ([Recommender.lang]) recommendations may come from; empty = all. Sources of unknown language pass. */
+    val allowedLanguages: Set<String> = emptySet()
 )
 
 data class RecImpression(val timesShown: Int, val lastShownAt: Long)
@@ -121,7 +125,7 @@ object Recommender {
         return if (k in IGNORED_AUTHORS) "" else k
     }
 
-    private fun lang(l: String) = l.lowercase().substringBefore('-').substringBefore('_')
+    fun lang(l: String) = l.lowercase().substringBefore('-').substringBefore('_')
 
     private fun fraction(b: RecBook) =
         if (b.totalChapters <= 0) 0.0 else (b.currentChapter.toDouble() / b.totalChapters).coerceIn(0.0, 1.0)
@@ -134,7 +138,12 @@ object Recommender {
 
     /** Section 1 weight table, first match wins. */
     fun bookWeight(b: RecBook, now: Long): Double =
-        if (b.liked) max(2.0, baseWeight(b, now)) else baseWeight(b, now)
+        when {
+            b.liked || b.rating == 5 -> max(2.0, baseWeight(b, now))
+            b.rating == 4 -> max(1.5, baseWeight(b, now))
+            b.rating in 1..2 -> -1.0
+            else -> baseWeight(b, now)
+        }
 
     private fun baseWeight(b: RecBook, now: Long): Double {
         val f = fraction(b)
@@ -175,7 +184,7 @@ object Recommender {
         }.toMap()
 
     /** Ranked recommendations per content type (at most [PER_TYPE] each), best first. */
-    fun rank(i: RecInput): Map<String, List<Rec>> {
+    fun rank(i: RecInput, profiles: Map<String, RecProfile> = profiles(i)): Map<String, List<Rec>> {
         val ownedIds = i.books.map { it.id }.toSet() + i.members.map { it.memberId }
         val ownedKeys = (i.books.map { dismissalKey(it.contentType, it.title) } +
             i.members.map { dismissalKey(it.contentType, it.title) }).toSet()
@@ -183,9 +192,10 @@ object Recommender {
             val key = dismissalKey(c.contentType, c.title)
             normalizeTitle(c.title).isNotEmpty() && c.id !in ownedIds && key !in ownedKeys &&
                 key !in i.dismissedKeys && (i.adultSources || i.sources[c.sourceId]?.nsfw != true) &&
-                (i.blockedGenres.isEmpty() || c.genres.none { genreKey(it) in i.blockedGenres })
+                (i.blockedGenres.isEmpty() || c.genres.none { genreKey(it) in i.blockedGenres }) &&
+                (i.allowedLanguages.isEmpty() || i.sources[c.sourceId]?.language?.let { lang(it) in i.allowedLanguages } != false)
         }
-        return profiles(i).mapValues { (type, p) ->
+        return profiles.mapValues { (type, p) ->
             val scored = dedupe(eligible.filter { it.contentType == type }, p)
                 .mapNotNull { c -> score(c, p, i)?.let { c to it } }
                 .sortedByDescending { it.second }

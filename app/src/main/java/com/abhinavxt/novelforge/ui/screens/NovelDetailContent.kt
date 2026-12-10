@@ -1,6 +1,14 @@
 package com.abhinavxt.novelforge.ui.screens
 
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import com.abhinavxt.novelforge.data.source.SourceManager
+import com.abhinavxt.novelforge.ui.components.NovelCover
+import com.abhinavxt.novelforge.ui.viewmodel.NovelDetailViewModel
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -149,6 +157,7 @@ internal fun NovelDetailContent(
     /** Merged book: the source line ("Royal Road + NovelBin"), opening the Sources sheet. */
     mergedSourcesLabel: String? = null,
     onOpenSources: () -> Unit = {},
+    onOpenNovel: (novelId: String, novelUrl: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     // Audio export, voices and M4B all read chapter text; a comic has none.
@@ -226,6 +235,8 @@ internal fun NovelDetailContent(
                 isInLibrary = isInLibrary,
                 liked = liked,
                 onToggleLiked = { viewModel?.toggleLiked() },
+                rating = viewModel?.rating?.collectAsState()?.value ?: 0,
+                onRate = { viewModel?.rate(it) },
                 isLocalNovel = isLocalNovel,
                 isArchived = isArchived,
                 downloadState = downloadState,
@@ -299,6 +310,11 @@ internal fun NovelDetailContent(
 
         item {
             NovelDescription(description = novel.description)
+        }
+
+        // On demand: it goes to the network. Above the tabs, since the chapter list below can be thousands long.
+        if (viewModel != null) item {
+            MoreLikeThis(viewModel, novel, onOpenNovel)
         }
 
         // ===== TAB ROW: Chapters / Bookmarks =====
@@ -974,3 +990,40 @@ private fun GroupsDialog(
     )
 }
 
+
+@Composable
+private fun MoreLikeThis(viewModel: NovelDetailViewModel, novel: Novel, onOpen: (String, String) -> Unit) {
+    val state by viewModel.moreLike.collectAsState()
+    val items = state.items
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        when {
+            state.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(12.dp))
+                Text("Finding similar books...", style = MaterialTheme.typography.bodyMedium)
+            }
+            items == null -> Column {
+                OutlinedButton(onClick = { viewModel.loadMoreLike(novel) }) { Text("More like this") }
+                if (state.failed) Text("Could not load suggestions. Try again.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            items.isEmpty() -> Text("Nothing found", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
+            else -> {
+                Text("More like this", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(items, key = { it.id }) { c ->
+                        Column(
+                            Modifier.width(100.dp).clickable(onClickLabel = "Open details") {
+                                onOpen(c.id, SourceManager.constructNovelUrl(c.id))
+                            }
+                        ) {
+                            NovelCover(coverUrl = c.coverUrl, width = 100.dp, height = 140.dp)
+                            Spacer(Modifier.height(6.dp))
+                            Text(c.title, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -9,7 +9,15 @@ import com.abhinavxt.novelforge.NovelReaderApplication
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.TTSManager
+import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
+import com.abhinavxt.novelforge.data.recs.RecBook
+import com.abhinavxt.novelforge.data.recs.RecCandidate
+import com.abhinavxt.novelforge.data.recs.RecPrefs
+import com.abhinavxt.novelforge.data.recs.appRecFetcher
+import com.abhinavxt.novelforge.data.recs.loadRecInput
+import com.abhinavxt.novelforge.data.source.SourceManager
+import com.abhinavxt.novelforge.data.source.health.SourceHealthStore
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.data.tts.AudioExporter
@@ -41,6 +49,13 @@ sealed interface NovelDetailUiState {
     data class Error(val message: String) : NovelDetailUiState
 }
 
+/** "More like this": [items] is null until asked for, empty when nothing was found. */
+data class MoreLikeUi(val loading: Boolean = false, val items: List<RecCandidate>? = null, val failed: Boolean = false)
+
+/** A failed load (null) goes back to the idle state with [MoreLikeUi.failed] so the button returns for a retry. */
+internal fun moreLikeResult(items: List<RecCandidate>?) =
+    if (items == null) MoreLikeUi(failed = true) else MoreLikeUi(items = items)
+
 class NovelDetailViewModel(
     private val novelId: String,
     private val novelUrl: String,
@@ -64,19 +79,57 @@ class NovelDetailViewModel(
     val liked: StateFlow<Boolean> = repository.observeLiked(novelId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    val rating: StateFlow<Int> = repository.observeRating(novelId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    /** Tap star [stars]; tapping the current rating clears it. */
+    fun rate(stars: Int) {
+        viewModelScope.launch { repository.toggleRating(novelId, stars) }
+    }
+
     private var likeBusy = false
 
-    /** In the library: flips the flag. Otherwise adds the book and likes it in one step. */
+    private val _moreLike = MutableStateFlow(MoreLikeUi())
+    val moreLike: StateFlow<MoreLikeUi> = _moreLike.asStateFlow()
+
+    /** On demand only (it uses the network). Results are shown, never stored. */
+    fun loadMoreLike(novel: Novel) {
+        if (_moreLike.value.loading) return
+        _moreLike.value = MoreLikeUi(loading = true)
+        viewModelScope.launch {
+            val items = try {
+                withContext(Dispatchers.IO) {
+                    val prefs = RecPrefs(appContext)
+                    SourceHealthStore.load(appContext)
+                    val input = loadRecInput(AppDatabase.getDatabase(appContext), prefs.adultSources, prefs.blockedGenres, prefs.allowedLanguages)
+                    val seed = input.books.firstOrNull { it.id == novelId } ?: RecBook(
+                        id = novelId, sourceIds = listOfNotNull(SourceManager.getSourceFromNovelId(novelId)?.id),
+                        title = novel.title, author = novel.author, contentType = novel.contentType, readingStatus = null,
+                        hasProgress = false, currentChapter = 0, totalChapters = novel.chapters.size, lastReadAt = input.now,
+                        genres = novel.genres
+                    )
+                    appRecFetcher(prefs.adultSources).moreLike(seed, input).map { it.candidate }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e("NovelDetailViewModel", "More like this failed: ${e.message}")
+                null
+            }
+            _moreLike.value = moreLikeResult(items)
+        }
+    }
+
+    /** In the library: flips the flag. Otherwise likes or unlikes the book without adding it. */
     fun toggleLiked() {
         if (likeBusy) return
         likeBusy = true
         viewModelScope.launch {
             try {
                 val state = _uiState.value as? NovelDetailUiState.Success ?: return@launch
-                if (!state.isInLibrary && !state.isLocalNovel) {
-                    repository.addAndLike(state.novel)
-                    _uiState.update { if (it is NovelDetailUiState.Success) it.copy(isInLibrary = true) else it }
-                } else repository.toggleLiked(novelId)
+                // Outside the library the like is stored on its own; the book is not added.
+                if (!state.isInLibrary && !state.isLocalNovel) repository.toggleLikedOutside(state.novel)
+                else repository.toggleLiked(novelId)
             } finally {
                 likeBusy = false
             }

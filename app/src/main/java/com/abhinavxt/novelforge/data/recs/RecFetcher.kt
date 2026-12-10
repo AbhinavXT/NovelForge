@@ -9,6 +9,8 @@ import com.abhinavxt.novelforge.data.server.ServerSource
 import com.abhinavxt.novelforge.data.source.BrowseSource
 import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.SourceManager
+import com.abhinavxt.novelforge.data.source.health.HealthStatus
+import com.abhinavxt.novelforge.data.source.health.SourceHealthStore
 import com.abhinavxt.novelforge.data.source.plugin.JsPluginSource
 import com.abhinavxt.novelforge.data.source.plugin.PluginManager
 import com.abhinavxt.novelforge.ui.viewmodel.GlobalSearcher
@@ -150,6 +152,20 @@ class RecFetcher(
         return synchronized(candidates) { candidates.values.toList() }
     }
 
+    /**
+     * Up to [limit] suggestions for one book: the same related/author/tag gathering as a full run, seeded on [seed] alone,
+     * ranked against the whole library in [input] (owned books, blocked genres and languages apply). Nothing is stored.
+     */
+    suspend fun moreLike(seed: RecBook, input: RecInput, limit: Int = MORE_LIKE): List<Rec> {
+        // A positive weight whatever the library says about it (dropped, hidden, unread).
+        val s = seed.copy(readingStatus = "COMPLETED", hidden = false, hasProgress = true, lastReadAt = input.now)
+        val profiles = Recommender.profiles(input.copy(books = listOf(s)))
+        val found = collect(input.copy(books = listOf(s)), profiles).filter { it.id != seed.id }
+        // Other-source copies of the seed itself, even when the seed is not in the library.
+        val skip = input.dismissedKeys + Recommender.dismissalKey(seed.contentType, seed.title)
+        return Recommender.rank(input.copy(candidates = found, dismissedKeys = skip), profiles)[seed.contentType].orEmpty().take(limit)
+    }
+
     private suspend fun runType(type: String, p: RecProfile, input: RecInput) {
         val byId = sources.filter { typeOf(it) == type && usable(it) }.associateBy { it.id }
 
@@ -214,6 +230,7 @@ class RecFetcher(
         const val CALL_TIMEOUT_MS = 15_000L
         const val RUN_BUDGET_MS = 4 * 60_000L
         const val BACKFILL_MAX = 12
+        const val MORE_LIKE = 10
         private const val AUTHORS = 4
         private const val TOP_SOURCES = 4
         private const val TAGS = 3
@@ -222,8 +239,20 @@ class RecFetcher(
     }
 }
 
+/** A fetcher over the installed sources with the app's health and adult-source filters. */
+fun appRecFetcher(adultSources: Boolean): RecFetcher {
+    val nsfw = PluginManager.installed.value.filter { it.nsfw }.map { it.sourceId }.toSet()
+    return RecFetcher(
+        sources = SourceManager.getAllSources(),
+        adultSources = adultSources,
+        isNsfw = { it in nsfw },
+        isUnhealthy = { SourceHealthStore.get(it).status.let { s -> s == HealthStatus.DOWN || s == HealthStatus.CLOUDFLARE } },
+        urlFor = SourceManager::constructNovelUrl
+    )
+}
+
 /** The library as the recommender sees it, plus the sources available to this run (no candidates yet). */
-suspend fun loadRecInput(db: AppDatabase, adultSources: Boolean, blockedGenres: Set<String> = emptySet(), now: Long = System.currentTimeMillis()): RecInput {
+suspend fun loadRecInput(db: AppDatabase, adultSources: Boolean, blockedGenres: Set<String> = emptySet(), allowedLanguages: Set<String> = emptySet(), now: Long = System.currentTimeMillis()): RecInput {
     val novels = db.novelDao().getAllNovelsOnce()
     val progress = db.novelDao().getAllProgressOnce().associateBy { it.novelId }
     val hidden = db.categoryDao().observeNovelIdsInHiddenCategories().first().toSet()
@@ -242,11 +271,21 @@ suspend fun loadRecInput(db: AppDatabase, adultSources: Boolean, blockedGenres: 
             lastReadAt = p?.lastReadAt ?: n.addedToLibraryAt,
             genres = n.genres.orEmpty().split('\n').filter { it.isNotBlank() },
             hidden = n.id in hidden,
-            liked = n.liked
+            liked = n.liked,
+            rating = n.rating
         )
     }
+    // Liked outside the library: seeds with the liked weight, and owned for exclusion like library books.
+    val likedOutside = db.likedBookDao().getAll().map { l ->
+        RecBook(
+            id = l.novelId, sourceIds = listOfNotNull(sourceOf(l.novelId) ?: l.sourceId.takeIf { it.isNotBlank() }),
+            title = l.title, author = l.author, contentType = l.contentType, readingStatus = null,
+            hasProgress = false, currentChapter = 0, totalChapters = 0, lastReadAt = l.likedAt,
+            genres = l.genres.orEmpty().split('\n').filter { it.isNotBlank() }, liked = true
+        )
+    }.filter { l -> books.none { it.id == l.id } }
     return RecInput(
-        books = books,
+        books = books + likedOutside,
         members = members.map { RecMember(it.memberId, it.title, typeOf[it.entryId] ?: ContentType.NOVEL) },
         dismissedKeys = db.recommendationDao().getDismissals().map { it.key }.toSet(),
         candidates = emptyList(),
@@ -255,6 +294,7 @@ suspend fun loadRecInput(db: AppDatabase, adultSources: Boolean, blockedGenres: 
         },
         adultSources = adultSources,
         blockedGenres = blockedGenres,
+        allowedLanguages = allowedLanguages,
         now = now,
         impressions = db.recommendationDao().getImpressions().associate { it.key to RecImpression(it.timesShown, it.lastShownAt) }
     )

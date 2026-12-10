@@ -75,6 +75,25 @@ class BackupRecsTest {
     }
 
     @Test
+    fun ratingRoundTripsAndOldBackupWithoutItRestoresAsUnrated() = runBlocking {
+        seed(null)
+        db.novelDao().setRating("n1", 4)
+        val file = File(app.cacheDir, "rating.json")
+        manager.createBackup(Uri.fromFile(file))
+        db.novelDao().deleteNovelById("n1")
+        assertTrue(manager.restoreBackup(Uri.fromFile(file)) is BackupResult.Success)
+        assertEquals(4, db.novelDao().getNovelById("n1")!!.rating)
+
+        db.novelDao().deleteNovelById("n1")
+        val old = """{"version":3,"createdAt":1,"novels":[{"id":"n1","title":"Book","author":"","description":"","source":"src",
+            "sourceUrl":"n1","status":"","totalChapters":0,"addedToLibraryAt":1,"lastUpdatedAt":1}],
+            "chapters":[],"readingProgress":[]}"""
+        val oldFile = File(app.cacheDir, "old-rating.json").apply { writeText(old) }
+        assertTrue(manager.restoreBackup(Uri.fromFile(oldFile)) is BackupResult.Success)
+        assertEquals(0, db.novelDao().getNovelById("n1")!!.rating)
+    }
+
+    @Test
     fun restoreTwiceIsIdempotentAndNeverWipesGenres() = runBlocking {
         seed("Fantasy")
         db.recommendationDao().dismiss(RecDismissalEntity("NOVEL|x", null, "X", 5L))
@@ -97,5 +116,45 @@ class BackupRecsTest {
         assertTrue(manager.restoreBackup(Uri.fromFile(file)) is BackupResult.Success)
         assertEquals("Romance", db.novelDao().getNovelById("n1")!!.genres)
         assertEquals(1, db.recommendationDao().dismissalCount())
+    }
+
+    private fun novelJson(extra: String) = """{"version":3,"createdAt":1,"novels":[{"id":"n1","title":"Book","author":"","description":"","source":"src",
+        "sourceUrl":"n1","status":"","totalChapters":0,"addedToLibraryAt":1,"lastUpdatedAt":1$extra}],
+        "chapters":[],"readingProgress":[]}"""
+
+    @Test
+    fun backupWithoutRatingOrLikedKeepsDeviceValues() = runBlocking {
+        seed(null)
+        db.novelDao().setRating("n1", 4)
+        db.novelDao().setLiked("n1", true)
+        val file = File(app.cacheDir, "keep-rl.json").apply { writeText(novelJson("")) }
+        assertTrue(manager.restoreBackup(Uri.fromFile(file)) is BackupResult.Success)
+        val n = db.novelDao().getNovelById("n1")!!
+        assertEquals(4, n.rating)
+        assertTrue(n.liked)
+    }
+
+    @Test
+    fun fractionalOrOutOfRangeRatingDoesNotFailImport() = runBlocking {
+        seed(null)
+        val frac = File(app.cacheDir, "frac.json").apply { writeText(novelJson(""","rating":3.6""")) }
+        assertTrue(manager.restoreBackup(Uri.fromFile(frac)) is BackupResult.Success)
+        assertEquals(4, db.novelDao().getNovelById("n1")!!.rating)
+        val big = File(app.cacheDir, "big.json").apply { writeText(novelJson(""","rating":99""")) }
+        assertTrue(manager.restoreBackup(Uri.fromFile(big)) is BackupResult.Success)
+        assertEquals(5, db.novelDao().getNovelById("n1")!!.rating)
+    }
+
+    @Test
+    fun badLikedBookRowIsSkippedAndRestoreSucceeds() = runBlocking {
+        val json = """{"version":3,"createdAt":1,"novels":[],"chapters":[],"readingProgress":[],"likedBooks":[
+            {"novelId":"A","sourceId":"s","title":"Ta","author":"","contentType":"NOVEL","likedAt":1},
+            {"novelId":"B","sourceId":"s","title":"","author":"","contentType":"NOVEL","likedAt":2},
+            {"novelId":"  ","sourceId":"s","title":"Blank id","author":"","contentType":"NOVEL","likedAt":3},
+            {"novelId":"D","sourceId":"s","title":null,"author":"","contentType":"NOVEL","likedAt":5},
+            {"novelId":"C","sourceId":"s","title":"Tc","author":"","contentType":"NOVEL","likedAt":4}]}"""
+        val file = File(app.cacheDir, "liked-bad.json").apply { writeText(json) }
+        assertTrue(manager.restoreBackup(Uri.fromFile(file)) is BackupResult.Success)
+        assertEquals(setOf("A", "C"), db.likedBookDao().getAll().map { it.novelId }.toSet())
     }
 }

@@ -27,10 +27,16 @@ class Migration40To41Test {
             context.getDatabasePath(name).path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE
         ).use {
             it.execSQL("DROP TABLE rec_impressions")
+            // MIGRATION_41_42 adds rating again, so the v40 file must not have it.
+            it.execSQL("PRAGMA writable_schema=ON")
+            val ddl = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='novels'", null)
+                .use { c -> c.moveToFirst(); c.getString(0) }
+            it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='novels'", arrayOf(ddl.replace(Regex(",\\s*`rating` INTEGER NOT NULL"), "")))
+            it.execSQL("PRAGMA writable_schema=OFF")
             it.version = 40
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_40_41).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_40_41, AppDatabase.MIGRATION_41_42, AppDatabase.MIGRATION_42_43).allowMainThreadQueries().build()
         try {
             val dao = migrated.recommendationDao()
             dao.recordShown("NOVEL|a", 1, 100)

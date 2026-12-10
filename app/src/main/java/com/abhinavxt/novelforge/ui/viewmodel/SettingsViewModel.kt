@@ -34,6 +34,8 @@ data class RecsSettingsUi(
     val dismissedCount: Int = 0,
     /** [Recommender.genreKey] keys. */
     val blockedGenres: Set<String> = emptySet(),
+    /** [Recommender.lang] codes; empty = all. */
+    val allowedLanguages: Set<String> = emptySet(),
     val lastRun: String? = null
 )
 
@@ -68,6 +70,7 @@ class SettingsViewModel(
         wifiOnly = recPrefs?.wifiOnly ?: true,
         adultSources = recPrefs?.adultSources ?: false,
         blockedGenres = recPrefs?.blockedGenres ?: emptySet(),
+        allowedLanguages = recPrefs?.allowedLanguages ?: emptySet(),
         lastRun = recPrefs?.lastRun
     )
 
@@ -111,6 +114,18 @@ class SettingsViewModel(
         val key = Recommender.genreKey(name).ifEmpty { return }
         val cur = recPrefs?.blockedGenres ?: return
         recPrefs.blockedGenres = if (key in cur) cur - key else cur + key
+        _recs.value = readRecs()
+    }
+
+    /** Languages of the installed sources, as lower-case codes, sorted. */
+    fun installedLanguages(): List<String> =
+        com.abhinavxt.novelforge.data.source.plugin.PluginManager.installed.value
+            .map { Recommender.lang(it.lang) }.filter { it.isNotEmpty() }.distinct().sorted()
+
+    fun toggleAllowedLanguage(code: String) {
+        val key = Recommender.lang(code).ifEmpty { return }
+        val cur = recPrefs?.allowedLanguages ?: return
+        recPrefs.allowedLanguages = if (key in cur) cur - key else cur + key
         _recs.value = readRecs()
     }
 

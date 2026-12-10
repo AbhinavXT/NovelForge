@@ -115,6 +115,26 @@ class MergeRepositoryTest {
     // ── merge ───────────────────────────────────────────────
 
     @Test
+    fun absorbingALikedLibraryBook_leavesNoLikedBooksRowAndLikesTheEntry() = runBlocking {
+        seed(E, 1..3)
+        seed(M, 2..5)
+        db.novelDao().setLiked(M, true)
+        assertTrue(merge.mergeInto(E, novel(M, 2..5)).absorbedLibraryBook)
+        assertNull(db.likedBookDao().get(M))
+        assertEquals(true, db.novelDao().getNovelById(E)!!.liked)
+    }
+
+    @Test
+    fun splittingOffABook_claimsAnOutsideLikeRow() = runBlocking {
+        seed(E, 1..3)
+        merge.mergeInto(E, novel(M, 2..5))
+        db.likedBookDao().put(com.abhinavxt.novelforge.data.database.LikedBookEntity(M, "s", "T", "A", null, "NOVEL", null, 1))
+        merge.splitOff(E, M)
+        assertEquals(true, db.novelDao().getNovelById(M)!!.liked)
+        assertNull(db.likedBookDao().get(M))
+    }
+
+    @Test
     fun mergeTwoListings_extendsTheEntryAndRecordsMembers() = runBlocking {
         seed(E, 1..3)
         download(cid(E, 2))
@@ -229,6 +249,27 @@ class MergeRepositoryTest {
     }
 
     // ── split off ───────────────────────────────────────────
+
+    @Test
+    fun ratings_surviveAbsorbSplitOffAndMigration() = runBlocking {
+        seed(E, 1..3)
+        seed(M, 1..5, added = 500L)
+        db.novelDao().setRating(M, 4)
+        merge.mergeInto(E, novel(M, 1..5))
+        assertEquals(4, db.novelDao().getNovelById(E)!!.rating)
+
+        val e2 = "rr_2"; val m2 = "nb_8"
+        seed(e2, 1..3)
+        merge.mergeInto(e2, novel(m2, 2..5))
+        db.novelDao().setRating(e2, 5)
+        merge.splitOff(e2, m2, sourceName = "NovelBin")
+        assertEquals(5, db.novelDao().getNovelById(m2)!!.rating)
+
+        seed("old_1", 1..3)
+        db.novelDao().setRating("old_1", 2)
+        repo.migrateNovel("old_1", novel("new_1", 1..3))
+        assertEquals(2, db.novelDao().getNovelById("new_1")!!.rating)
+    }
 
     @Test
     fun likes_surviveAbsorbSplitOffAndMigration() = runBlocking {

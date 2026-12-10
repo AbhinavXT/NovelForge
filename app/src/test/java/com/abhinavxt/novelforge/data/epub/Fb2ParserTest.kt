@@ -231,6 +231,8 @@ class Fb2ParserTest {
         assertEquals(DocumentFormat.FB2, DocumentFormat.fromFileName("a.fb2"))
         assertEquals(DocumentFormat.FB2, DocumentFormat.fromFileName("A.FB2.ZIP"))
         assertEquals(DocumentFormat.CBZ, DocumentFormat.fromFileName("a.zip"))
+        assertEquals(DocumentFormat.COMIC_ARCHIVE, DocumentFormat.fromFileName("a.cbt"))
+        assertEquals(DocumentFormat.COMIC_ARCHIVE, DocumentFormat.fromFileName("a.CB7"))
         assertTrue(DocumentFormat.PICKER_MIME_TYPES.contains("application/x-fictionbook+xml"))
     }
 

@@ -14,9 +14,9 @@ class RecommenderTest {
     private fun book(
         id: String = "b", title: String = "T$id", author: String = "", status: String? = null,
         progress: Boolean = false, cur: Int = 0, total: Int = 100, daysAgo: Double = 0.0,
-        genres: List<String> = emptyList(), source: String = "lib", type: String = "NOVEL", hidden: Boolean = false, liked: Boolean = false
+        genres: List<String> = emptyList(), source: String = "lib", type: String = "NOVEL", hidden: Boolean = false, liked: Boolean = false, rating: Int = 0
     ) = RecBook(id, listOf(source), title, author, type, status, progress, cur, total,
-        now - (daysAgo * day).toLong(), genres, hidden, liked)
+        now - (daysAgo * day).toLong(), genres, hidden, liked, rating)
 
     private fun done(id: String, author: String = "", genres: List<String> = emptyList(), source: String = "lib") =
         book(id, author = author, status = "COMPLETED", genres = genres, source = source)
@@ -167,6 +167,15 @@ class RecommenderTest {
         assertEquals(setOf("ok", "none"), ranked(i).map { it.candidate.id }.toSet())
     }
 
+    @Test fun `allowed languages keep matching and unknown-language sources only`() {
+        val cands = listOf(cand("en", source = "s1"), cand("fr", source = "fr"), cand("unk", source = "nowhere"))
+        fun ids(langs: Set<String>) = ranked(RecInput(listOf(done("a")), emptyList(), emptySet(), cands, sources, false, now, allowedLanguages = langs))
+            .map { it.candidate.id }.toSet()
+        assertEquals(setOf("en", "fr", "unk"), ids(emptySet()))
+        assertEquals(setOf("en", "unk"), ids(setOf("en")))
+        assertEquals(setOf("fr", "unk"), ids(setOf("fr")))
+    }
+
     @Test fun `reason falls back to author then tag then popular`() {
         val books = listOf(done("a", author = "Ann", genres = listOf("Fantasy")))
         val none = emptyList<RecHit>()
@@ -188,6 +197,14 @@ class RecommenderTest {
             cand("a"), cand("x", title = "owned book!"), cand("ok")
         )))
         assertEquals(listOf("ok"), out.map { it.candidate.id })
+    }
+
+    @Test fun `a book liked outside the library is a liked seed and is never recommended`() {
+        val likedOutside = RecBook("lo", listOf("lib"), "Liked Out", "", "NOVEL", null, false, 0, 0, now, emptyList(), liked = true)
+        val i = input(listOf(likedOutside), listOf(cand("lo"), cand("x", title = "liked out"), cand("ok")))
+        assertEquals(2.0, Recommender.bookWeight(likedOutside, now), 0.0)
+        assertEquals(listOf("lo"), Recommender.profiles(i)["NOVEL"]!!.seeds.map { it.book.id })
+        assertEquals(listOf("ok"), ranked(i).map { it.candidate.id })
     }
 
     @Test fun `cross-source duplicate of a merge member is excluded`() {
@@ -317,6 +334,20 @@ class RecommenderTest {
         assertEquals(2.0, Recommender.bookWeight(books[0], now), 1e-9)
         assertTrue(p.tagScore.getValue("romance") > p.tagScore.getValue("action"))
         assertTrue(p.authorScore.getValue("ann") > p.authorScore.getValue("bob"))
+    }
+
+    @Test fun `ratings 5 and 4 raise the weight, 1 and 2 count as dropped, 3 and unrated change nothing`() {
+        assertEquals(2.0, Recommender.bookWeight(book("a", rating = 5), now), 1e-9)
+        assertEquals(1.5, Recommender.bookWeight(book("a", rating = 4), now), 1e-9)
+        assertEquals(-1.0, Recommender.bookWeight(book("a", rating = 1), now), 1e-9)
+        assertEquals(-1.0, Recommender.bookWeight(book("a", rating = 2), now), 1e-9)
+        assertEquals(Recommender.bookWeight(book("a"), now), Recommender.bookWeight(book("a", rating = 3), now), 1e-9)
+        // A 4 never lowers a heavier book: a completed one keeps its own weight.
+        assertEquals(Recommender.bookWeight(done("c"), now), Recommender.bookWeight(done("c").copy(rating = 3), now), 1e-9)
+    }
+
+    @Test fun `liked beats a low rating`() {
+        assertEquals(2.0, Recommender.bookWeight(book("a", liked = true, rating = 1), now), 1e-9)
     }
 
     @Test fun `liked overrides dropped`() {

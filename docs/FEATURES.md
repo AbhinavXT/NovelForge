@@ -417,9 +417,15 @@ Home has a **Recommended** section with one row for novels and one for manga and
 
 Suggestions are worked out on this phone from your installed sources only: nothing is sent to an outside service. Until you tap **Find recommendations** nothing runs; after that a daily refresh runs in the background, and the refresh button in the section header runs one now (it shows a spinner while it works). If a refresh finds nothing, Home says so and shows when it last ran.
 
-**Likes:** tap the heart on a book's page (novels and manga) to like it; on a book that isn't in your library yet, the heart adds it to your library and likes it. Long-press a Recommended card on Home for "Like and add to library" or "Not interested". Liked books count strongly toward Recommended and are used to find similar titles. Likes are included in backup and sync, and take effect on the next recommendations refresh.
+**Likes:** tap the heart on a book's page (novels and manga) to like it; liking a book that isn't in your library does not add it. Long-press a Recommended card on Home for **Like** or **Not interested**; either removes the card. A like stays when you remove a book from your library, and goes with it when you add it again. Liked books count strongly toward Recommended, are used to find similar titles and are never suggested back. Likes are included in backups; likes on books in your library also sync, while likes on books outside it stay on this phone. They take effect on the next recommendations refresh.
 
-In **Settings > Recommendations**: show on Home (off removes the section and clears the suggestions), refresh only on Wi-Fi (on by default; applies to the automatic daily refresh, while **Refresh now** and the Home refresh button use any connection), include adult sources (off by default), **Refresh now**, **Blocked genres** (pick genres from your library and past suggestions, or type another; books with a blocked genre never show, and cached cards disappear from Home at once), **Clear "Not interested" list**, and the last-run line.
+**Collapse:** the arrow next to the Recommended title hides both rows; the choice is remembered.
+
+**Ratings:** books in your library show five stars under the Read button. Tap a star to rate 1 to 5; tap the current star again to clear it. 4 and 5 stars count toward Recommended (5 as strongly as a like), 1 and 2 stars count like a dropped book unless you liked it, and 3 stars changes nothing. Library sort **Rating** puts the highest rated first and unrated books last. Ratings are kept in backups and sync; when two devices rate the same book differently, the one that syncs last wins.
+
+**More like this:** on a book's page, above the chapter list, **More like this** looks for similar titles from your installed sources, using the same rules as Recommended (no library books, no blocked genres or languages). It runs only when you tap it, since it goes online; if it fails, tap it again. Tap a cover to open that book.
+
+In **Settings > Recommendations**: show on Home (off removes the section and clears the suggestions), refresh only on Wi-Fi (on by default; applies to the automatic daily refresh, while **Refresh now** and the Home refresh button use any connection), include adult sources (off by default), **Refresh now**, **Languages** (pick the languages of your sources to show; none picked shows all, a source with no language always shows, and cards in other languages leave Home at once), **Blocked genres** (pick genres from your library and past suggestions, or type another; books with a blocked genre never show, and cached cards disappear from Home at once), **Clear "Not interested" list**, and the last-run line.
 
 Your own Komga and Kavita servers are not used for suggestions. Suggestions also use the genres stored for each book where the source provides them (plugin API 5 adds optional genres and related titles; older plugins keep working). [Backups](#backup-and-restore) include genres and the Not interested list.
 
@@ -513,7 +519,11 @@ The library is your collection of novels you've added. Find it in the bottom nav
 
 **Update badges:** when a source has new chapters since you last opened a novel, the library card shows an "N new" badge. Tap into the novel and the new chapters are at the bottom of the chapter list.
 
-**Continue reading card:** the home screen shows the most-recently-read novel at the top with a single tap to resume. Below it, a 3-cover strip of your library.
+**Continue reading card:** the home screen shows the most-recently-read novel at the top with a single tap to resume. Below it, a 3-cover strip of your library. Audiobooks you are partway through appear in Continue reading too, marked **Audiobook**, and open the player.
+
+**Read it again:** a Home row, below From Your Library, of books marked Completed that you last read more than 60 days ago: liked ones first, then the longest-unread, up to 10. It is hidden when there are none.
+
+**Liked filter:** the **Liked** chip (after the status chips) shows only books you liked with the heart. Reading stats show how many liked books are in your library.
 
 **Status:** every book can have a status: Reading, Plan to read, On hold, Completed or Dropped. The filter chips under the search field show one status at a time. Long-press a novel to select it, then use **Status** in the selection bar to change it (or **Options** → **Set status** with one book selected). The app also sets a few for you: opening a book that has no status, or is Plan to read, makes it Reading; reaching the end of the last chapter makes it Completed, but only for an imported book or one its source calls complete, never an ongoing web novel. A status you chose yourself (On hold, Dropped) is never changed. Books you read before statuses existed show under Reading.
 
@@ -758,7 +768,7 @@ Comics sit in the same library as books, with a "Comic" badge on the cover and i
 Library -> + -> "Import books or comics" takes these files along with EPUBs:
 
 - **CBZ and ZIP.**
-- **CBR** (RAR and RAR5) and **CB7**.
+- **CBR** (RAR and RAR5), **CB7** and **CBT** (tar).
 - **Image-only EPUBs**, and fixed-layout EPUBs. A fixed-layout EPUB becomes a comic only when at least half its pages are just an image. An illustrated light novel stays a text book.
 
 Library -> + -> "Import comic folder" turns a folder of page images into one comic. Pages are put in natural order (page 2 before page 10), and subfolders become chapters. Page images can be JPEG, PNG, WebP, GIF or BMP. Other files, including AVIF images, are skipped. Password-protected archives aren't supported.

@@ -18,6 +18,14 @@ interface NovelDao {
     @Query("SELECT * FROM novels ORDER BY lastUpdatedAt DESC")
     fun getAllNovels(): Flow<List<NovelEntity>>
 
+    /** Completed books that have been opened, with when they were last read; the "Read it again" candidates. */
+    @Query("""
+        SELECT n.id AS novelId, n.liked AS liked, p.lastReadAt AS lastReadAt
+        FROM novels n JOIN reading_progress p ON p.novelId = n.id
+        WHERE n.readingStatus = 'COMPLETED' AND p.lastReadAt > 0
+    """)
+    fun observeCompletedReads(): Flow<List<CompletedReadRow>>
+
     /** Source name and remote cover of every novel that has one; used to rebuild the plugin cover-host map. */
     @Query("SELECT DISTINCT source, coverUrl FROM novels WHERE coverUrl LIKE 'http%'")
     suspend fun getRemoteCovers(): List<RemoteCoverRow>
@@ -86,6 +94,9 @@ interface NovelDao {
 
     @Query("SELECT liked FROM novels WHERE id = :novelId")
     fun observeLiked(novelId: String): kotlinx.coroutines.flow.Flow<Boolean?>
+
+    @Query("SELECT rating FROM novels WHERE id = :novelId")
+    fun observeRating(novelId: String): kotlinx.coroutines.flow.Flow<Int?>
 
     @Query("SELECT customCover FROM novels WHERE id = :novelId")
     fun observeCustomCover(novelId: String): kotlinx.coroutines.flow.Flow<String?>
@@ -206,9 +217,22 @@ interface NovelDao {
     @Query("UPDATE novels SET liked = NOT liked WHERE id = :novelId")
     suspend fun toggleLiked(novelId: String)
 
+    @Query("UPDATE novels SET rating = :rating WHERE id = :novelId")
+    suspend fun setRating(novelId: String, rating: Int)
+
+    /** Tap [stars]: sets it, or clears it when it is already the rating, in one statement. */
+    @Query("UPDATE novels SET rating = CASE WHEN rating = :stars THEN 0 ELSE :stars END WHERE id = :novelId")
+    suspend fun toggleRating(novelId: String, stars: Int)
+
     /** Starting a book moves it from nothing or Plan to read onto Reading; any other choice the reader made stays. */
     @Query("UPDATE novels SET readingStatus = 'READING' WHERE id = :novelId AND (readingStatus IS NULL OR readingStatus = 'PLAN_TO_READ')")
     suspend fun markReading(novelId: String)
+
+    @Query("SELECT id FROM novels WHERE liked = 1")
+    fun observeLikedIds(): Flow<List<String>>
+
+    @Query("SELECT id, rating FROM novels WHERE rating > 0")
+    fun observeRatings(): Flow<List<NovelRatingRow>>
 
     @Query("SELECT id, readingStatus FROM novels WHERE readingStatus IS NOT NULL")
     fun getReadingStatuses(): Flow<List<NovelStatusRow>>
@@ -272,6 +296,7 @@ data class StatSyncRow(
 )
 
 data class NovelStatusRow(val id: String, val readingStatus: String)
+data class NovelRatingRow(val id: String, val rating: Int)
 
 /** A highlight with what it takes to show it outside its book and open the reader at it. */
 data class HighlightWithBook(
@@ -1602,7 +1627,7 @@ data class EntryChapterRow(
 @Dao
 abstract class RecommendationDao {
 
-    @Query("SELECT * FROM recommendations WHERE contentType = :type AND id NOT IN (SELECT id FROM novels) AND id NOT IN (SELECT memberId FROM merge_members) ORDER BY rank")
+    @Query("SELECT * FROM recommendations WHERE contentType = :type AND id NOT IN (SELECT id FROM novels) AND id NOT IN (SELECT memberId FROM merge_members) AND id NOT IN (SELECT novelId FROM liked_books) ORDER BY rank")
     protected abstract fun observeUnowned(type: String): Flow<List<RecommendationEntity>>
 
     @Query("SELECT `key` FROM rec_dismissals")
@@ -1692,8 +1717,14 @@ abstract class RecommendationDao {
     }
 }
 
+data class CompletedReadRow(val novelId: String, val liked: Boolean, val lastReadAt: Long)
+
 @Dao
 interface AudiobookDao {
+    /** Imported audiobooks with a saved position, for the Home Continue row. */
+    @Query("SELECT * FROM audiobooks WHERE origin = 'imported' AND positionMs > 0")
+    fun observeStarted(): Flow<List<AudiobookEntity>>
+
     @Query("SELECT * FROM audiobooks WHERE origin = 'imported' ORDER BY COALESCE(lastPlayedAt, addedAt) DESC")
     fun observeImported(): Flow<List<AudiobookEntity>>
 
@@ -1707,5 +1738,32 @@ interface AudiobookDao {
     suspend fun savePosition(id: String, trackUri: String?, positionMs: Long, speed: Float, lastPlayedAt: Long)
 
     @Query("DELETE FROM audiobooks WHERE id = :id")
+    suspend fun delete(id: String)
+}
+
+/** After a library row is written: a like given outside the library moves onto it. Call inside a transaction. */
+suspend fun AppDatabase.claimOutsideLike(novelId: String) {
+    if (likedBookDao().get(novelId) != null) {
+        novelDao().setLiked(novelId, true)
+        likedBookDao().delete(novelId)
+    }
+}
+
+/** Liked books that are not in the library (v43). */
+@Dao
+interface LikedBookDao {
+    @Query("SELECT * FROM liked_books")
+    suspend fun getAll(): List<LikedBookEntity>
+
+    @Query("SELECT * FROM liked_books WHERE novelId = :id")
+    suspend fun get(id: String): LikedBookEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM liked_books WHERE novelId = :id)")
+    fun observeExists(id: String): Flow<Boolean>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(row: LikedBookEntity)
+
+    @Query("DELETE FROM liked_books WHERE novelId = :id")
     suspend fun delete(id: String)
 }

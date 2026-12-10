@@ -4,6 +4,7 @@ import com.abhinavxt.novelforge.data.database.RecDismissalEntity
 import com.abhinavxt.novelforge.data.database.RecommendationEntity
 import com.abhinavxt.novelforge.data.recs.RecPrefs
 import com.abhinavxt.novelforge.data.recs.Recommender
+import com.abhinavxt.novelforge.data.source.plugin.PluginManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -39,7 +40,11 @@ data class RecCard(
     val caption: String,
     val dismissKey: String,
     /** createdAt of the cache row: one refresh batch. */
-    val batchAt: Long = 0
+    val batchAt: Long = 0,
+    val sourceId: String = "",
+    val author: String = "",
+    /** Genres joined by '\n'. */
+    val genres: String? = null
 )
 
 data class RecsUi(
@@ -48,7 +53,8 @@ data class RecsUi(
     val novels: List<RecCard> = emptyList(),
     /** Manga and comics are both stored as MANGA. */
     val manga: List<RecCard> = emptyList(),
-    val lastRun: String? = null
+    val lastRun: String? = null,
+    val collapsed: Boolean = false
 )
 
 fun recCaption(kind: String, label: String): String = when (kind) {
@@ -63,7 +69,8 @@ fun recCaption(kind: String, label: String): String = when (kind) {
 fun RecommendationEntity.toCard() = RecCard(
     id = id, contentType = contentType, title = title, coverUrl = coverUrl,
     caption = recCaption(reasonKind, reasonLabel),
-    dismissKey = Recommender.dismissalKey(contentType, title), batchAt = createdAt
+    dismissKey = Recommender.dismissalKey(contentType, title), batchAt = createdAt,
+    sourceId = sourceId, author = author, genres = genres
 )
 
 /** Home's Recommended section: reads the cache only; the work itself runs in the background worker. */
@@ -74,7 +81,8 @@ class HomeRecs(
     running: Flow<Boolean>,
     hasSignals: Flow<Boolean>,
     private val refreshNow: () -> Unit,
-    private val now: () -> Long = System::currentTimeMillis
+    private val now: () -> Long = System::currentTimeMillis,
+    private val languages: () -> Map<String, String> = { PluginManager.installed.value.associate { it.sourceId to it.lang } }
 ) {
     // Prefs are not observable; bumped when Home resumes (e.g. back from Settings) and after a refresh request.
     private val tick = MutableStateFlow(0)
@@ -88,8 +96,11 @@ class HomeRecs(
         combine(store.observe("MANGA"), pending) { l, p -> l.filter { it.id !in p } }, hasSignals
     ) { isRunning, _, novels, manga, signals ->
         val blocked = prefs.blockedGenres
+        val allowed = prefs.allowedLanguages
+        val langOf = if (allowed.isEmpty()) emptyMap() else languages()
         fun List<RecommendationEntity>.visible() = filter { r ->
-            blocked.isEmpty() || r.genres.orEmpty().split('\n').none { it.isNotBlank() && Recommender.genreKey(it) in blocked }
+            (allowed.isEmpty() || langOf[r.sourceId]?.let { Recommender.lang(it) in allowed } != false) && (
+            blocked.isEmpty() || r.genres.orEmpty().split('\n').none { it.isNotBlank() && Recommender.genreKey(it) in blocked })
         }.map { it.toCard() }
         val n = novels.visible()
         val m = manga.visible()
@@ -100,7 +111,7 @@ class HomeRecs(
             !prefs.firstRunDone -> if (signals) RecsState.FIND_FIRST else RecsState.COLD
             else -> RecsState.EMPTY
         }
-        if (state == RecsState.OFF) RecsUi() else RecsUi(state, isRunning, n, m, prefs.lastRun)
+        if (state == RecsState.OFF) RecsUi() else RecsUi(state, isRunning, n, m, prefs.lastRun, prefs.collapsed)
     }.stateIn(scope, SharingStarted.Eagerly, RecsUi())
 
     fun hide(id: String) { pending.value += id }
@@ -108,6 +119,8 @@ class HomeRecs(
     fun unhide(id: String) { pending.value -= id }
 
     fun reload() { tick.value++ }
+
+    fun setCollapsed(v: Boolean) { prefs.collapsed = v; reload() }
 
     fun refresh() { refreshNow(); reload() }
 

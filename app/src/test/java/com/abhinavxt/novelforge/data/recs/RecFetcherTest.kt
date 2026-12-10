@@ -148,4 +148,28 @@ class RecFetcherTest {
         runBlocking { f.collect(i, Recommender.profiles(i)) }
         assertEquals(0, f.requests)
     }
+
+    @Test fun `more like seeds on one book only, skips the library and the seed, caps at ten`() = runBlocking {
+        val list = (1..15).map { NovelPreview("n$it", "New $it", "", null, "", "s1") } +
+            listOf(NovelPreview("seed", "Title seed", "", null, "", "s1"), NovelPreview("lib", "Title lib", "", null, "", "s1"))
+        val s1 = Fake("s1", onCall = { list })
+        val seed = book("seed", "s1", "Ann"); val other = book("lib", "s1", "Bob")
+        val f = RecFetcher(listOf(s1), false, { false }, { false }, { "https://x/$it" }, related = { s, _ -> s.getPopular(1) })
+        val i = input(listOf(seed, other), listOf(s1))
+        val out = f.moreLike(seed, i)
+        assertEquals(10, out.size)
+        assertTrue(out.none { it.candidate.id == "seed" || it.candidate.id == "lib" })
+        assertEquals(listOf("Ann"), s1.searches)
+    }
+
+    @Test fun `more like drops other-source copies of a seed that is not in the library`() = runBlocking {
+        val list = (1..3).map { NovelPreview("n$it", "New $it", "", null, "", "s1") } +
+            NovelPreview("copy", "Title seed", "", null, "", "s1")
+        val s1 = Fake("s1", onCall = { list })
+        val seed = book("seed", "s1", "Ann")
+        val f = RecFetcher(listOf(s1), false, { false }, { false }, { "https://x/$it" }, related = { s, _ -> s.getPopular(1) })
+        val out = f.moreLike(seed, input(listOf(book("lib", "s1", "Bob")), listOf(s1)))
+        assertTrue(out.isNotEmpty())
+        assertTrue(out.none { it.candidate.id == "copy" })
+    }
 }

@@ -135,6 +135,14 @@ class RoomSyncStoreApplyTest {
         up(SyncKind.BOOK, "t:$fp", "imported" to true, "title" to "T", "author" to "Au", "source" to "local",
             "textFingerprint" to fp, "contentHash" to hash, "addedToLibraryAt" to 1000L)
 
+    @Test
+    fun insertClaimsOutsideLike() = runBlocking {
+        b.likedBookDao().put(com.abhinavxt.novelforge.data.database.LikedBookEntity("rr_1", "Royal Road", "T", "Au", null, "NOVEL", null, 5L))
+        storeB.apply(listOf(onlineBook("rr_1")))
+        assertTrue(b.novelDao().getNovelById("rr_1")!!.liked)
+        assertNull(b.likedBookDao().get("rr_1"))
+    }
+
     // ---- round trip -------------------------------------------------------------------------
 
     @Test
@@ -344,6 +352,22 @@ class RoomSyncStoreApplyTest {
         assertTrue(b.novelDao().getNovelById("rr_1")!!.liked)
         storeB.apply(listOf(del(SyncKind.LIKE, "o:rr_1")))
         assertFalse(b.novelDao().getNovelById("rr_1")!!.liked)
+    }
+
+    @Test
+    fun ratingSyncsAcrossDevicesAndDeleteClearsIt() = runBlocking {
+        a.novelDao().insertNovel(novel("rr_1", "Royal Road"))
+        b.novelDao().insertNovel(novel("rr_1", "Royal Road"))
+        a.novelDao().setRating("rr_1", 4)
+        val fileA = fileOf(storeA, "A")
+        round(storeB, "B", fileA)
+        assertEquals(4, b.novelDao().getNovelById("rr_1")!!.rating)
+        // A remote that never heard of ratings leaves the local value alone.
+        val oldFile = SyncFile(1, "C", "C", "t", 0, fileA.records.filter { it.kind == SyncKind.BOOK })
+        round(storeB, "B", oldFile)
+        assertEquals(4, b.novelDao().getNovelById("rr_1")!!.rating)
+        storeB.apply(listOf(del(SyncKind.RATING, "o:rr_1")))
+        assertEquals(0, b.novelDao().getNovelById("rr_1")!!.rating)
     }
 
     @Test

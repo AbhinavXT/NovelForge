@@ -9,10 +9,13 @@ import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.filterHidden
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.model.Novel
+import com.abhinavxt.novelforge.data.database.LikedBookEntity
 import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.AudiobookEntity
 import com.abhinavxt.novelforge.data.recs.RecPrefs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +36,9 @@ data class ContinueReadingData(
     val chapterUrl: String,
     val novelUrl: String = "",
     val chapterTitle: String = "",
-    val lastReadAt: Long = 0L
+    val lastReadAt: Long = 0L,
+    /** Set for an audiobook card; the other fields then hold no chapter data. */
+    val audiobookId: String? = null
 )
 
 /**
@@ -79,9 +84,18 @@ class HomeViewModel(
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _rawContinueList = MutableStateFlow<List<ContinueReadingData>>(emptyList())
+    private val _rawAudiobooks = MutableStateFlow<List<AudiobookEntity>>(emptyList())
     val continueReadingList: StateFlow<List<ContinueReadingData>> =
-        combine(_rawContinueList, hiddenIds, revealed) { list, hidden, shown ->
-            filterHidden(list, { it.novel.id }, hidden, shown)
+        combine(_rawContinueList, _rawAudiobooks, hiddenIds, revealed) { list, audio, hidden, shown ->
+            filterHidden(mergeContinue(list, audio), { it.novel.id }, hidden, shown)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val rereadTick = MutableStateFlow(0)
+    private val _rawReread = MutableStateFlow<List<Novel>>(emptyList())
+    /** "Read it again": finished books left alone for over 60 days. */
+    val rereadList: StateFlow<List<Novel>> =
+        combine(_rawReread, hiddenIds, revealed) { novels, hidden, shown ->
+            filterHidden(novels, { it.id }, hidden, shown)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val continueReading: StateFlow<ContinueReadingData?> =
@@ -97,7 +111,7 @@ class HomeViewModel(
     val recsUi: StateFlow<RecsUi> = recs?.ui ?: MutableStateFlow(RecsUi())
     val recsDismissed: Flow<RecCard> = recs?.dismissed ?: emptyFlow()
     fun refreshRecs() = recs?.refresh()
-    fun reloadRecs() = recs?.reload()
+    fun reloadRecs() { rereadTick.value++; recs?.reload() }
     fun dismissRec(card: RecCard) = recs?.dismiss(card)
 
     fun recShown(card: RecCard) = recs?.shown(card)
@@ -108,26 +122,24 @@ class HomeViewModel(
     private val _recMessages = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.BUFFERED)
     val recMessages: Flow<String> = _recMessages.receiveAsFlow()
 
-    private val likingRecs = mutableSetOf<String>()
-
-    /** Adds the card's book to the library, liked; counts as opened so the hold-back does not apply. */
-    fun likeAndAddRec(card: RecCard) {
-        if (!likingRecs.add(card.id)) return
+    /** Saves the card's book as liked without adding it to the library; counts as opened so the hold-back does not apply. */
+    fun likeRec(card: RecCard) {
         recs?.hide(card.id)
         viewModelScope.launch {
-            val ok = try {
-                repository.addAndLikeById(card.id)
+            try {
+                repository.likeOutside(LikedBookEntity(card.id, card.sourceId, card.title, card.author, card.coverUrl,
+                    card.contentType, card.genres, System.currentTimeMillis()))
+                recs?.opened(card)
+                _recMessages.trySend("Liked")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                false
-            } finally {
-                likingRecs.remove(card.id)
+                recs?.unhide(card.id)
+                _recMessages.trySend("Could not like ${card.title}")
             }
-            if (ok) recs?.opened(card) else recs?.unhide(card.id)
-            _recMessages.trySend(if (ok) "Added ${card.title} to library" else "Could not add ${card.title}")
         }
     }
+    fun setRecsCollapsed(v: Boolean) = recs?.setCollapsed(v)
     fun undoDismissRec(card: RecCard) = recs?.undo(card)
 
     private val _totalChaptersRead = MutableStateFlow(0)
@@ -150,6 +162,16 @@ class HomeViewModel(
                 _rawLibrary.value = novels
                 _updatedIds.value = loadUpdatedIds()
             }
+        }
+
+        viewModelScope.launch { repository.observeStartedAudiobooks().collect { _rawAudiobooks.value = it } }
+
+        viewModelScope.launch {
+            // The tick re-evaluates the 60-day cutoff on resume; unchanged ids do not recompute.
+            combine(repository.observeCompletedReads(), rereadTick) { rows, _ -> selectReread(rows, System.currentTimeMillis()) }
+                .distinctUntilChanged()
+                .combine(_rawLibrary) { ids, lib -> val byId = lib.associateBy { it.id }; ids.mapNotNull { byId[it] } }
+                .collect { _rawReread.value = it }
         }
 
         viewModelScope.launch {
