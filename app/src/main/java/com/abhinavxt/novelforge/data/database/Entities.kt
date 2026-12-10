@@ -640,7 +640,7 @@ data class RecommendationEntity(
     val genres: String?,
     val score: Double,
     val rank: Int,
-    /** RELATED | AUTHOR | TAG | POPULAR | LATEST */
+    /** LIKED | RELATED | AUTHOR | TAG | POPULAR | LATEST */
     val reasonKind: String,
     val reasonLabel: String,
     val reasonNovelId: String?,

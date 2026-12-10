@@ -113,11 +113,12 @@ class HomeRecsTest {
         store.rows.value = listOf(
             row("a", "Alpha", kind = "RELATED", label = "Seed"),
             row("b", "Beta", type = "MANGA", kind = "LATEST", label = "Src"),
-            row("c", "Gamma", kind = "AUTHOR", label = "Writer")
+            row("c", "Gamma", kind = "AUTHOR", label = "Writer"),
+            row("d", "Delta", kind = "LIKED", label = "Hit")
         )
         val ui = recs.ui.value
         assertEquals(RecsState.ROWS, ui.state)
-        assertEquals(listOf("Because you read Seed", "By Writer"), ui.novels.map { it.caption })
+        assertEquals(listOf("Because you read Seed", "By Writer", "Because you liked Hit"), ui.novels.map { it.caption })
         assertEquals(listOf("New on Src"), ui.manga.map { it.caption })
     }
 

@@ -147,6 +147,16 @@ class RecommenderTest {
         assertEquals("Ta", r.reasonLabel)
     }
 
+    @Test fun `reason is liked when the heaviest related seed is liked`() {
+        val books = listOf(done("a").copy(liked = true), done("b"))
+        val liked = ranked(input(books, listOf(cand("1", hits = listOf(RecHit("RELATED", "Ta", "a")))))).single()
+        assertEquals("LIKED", liked.reasonKind)
+        assertEquals("a", liked.reasonNovelId)
+        assertEquals("Ta", liked.reasonLabel)
+        val plain = ranked(input(books, listOf(cand("2", hits = listOf(RecHit("RELATED", "Tb", "b")))))).single()
+        assertEquals("RELATED", plain.reasonKind)
+    }
+
     @Test fun `reason falls back to author then tag then popular`() {
         val books = listOf(done("a", author = "Ann", genres = listOf("Fantasy")))
         val none = emptyList<RecHit>()

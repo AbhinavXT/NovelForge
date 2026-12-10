@@ -52,6 +52,7 @@ data class RecsUi(
 )
 
 fun recCaption(kind: String, label: String): String = when (kind) {
+    "LIKED" -> "Because you liked $label"
     "RELATED" -> "Because you read $label"
     "AUTHOR" -> "By $label"
     "TAG" -> "Popular in $label"

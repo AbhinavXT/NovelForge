@@ -64,7 +64,7 @@ data class Rec(
     val candidate: RecCandidate,
     val score: Double,
     val rank: Int,
-    /** RELATED | AUTHOR | TAG | POPULAR | LATEST */
+    /** LIKED | RELATED | AUTHOR | TAG | POPULAR | LATEST */
     val reasonKind: String,
     val reasonLabel: String,
     val reasonNovelId: String?
@@ -239,7 +239,10 @@ object Recommender {
         val hit = c.hits.filter { it.kind in PRIORITY }.minWithOrNull(
             compareBy<RecHit> { PRIORITY.indexOf(it.kind) }.thenByDescending { seedWeights[it.seedId] ?: 0.0 }
         )
-        if (hit != null) return Rec(c, s, 0, hit.kind, hit.label, hit.seedId)
+        if (hit != null) {
+            val liked = hit.kind == "RELATED" && p.seeds.any { it.book.id == hit.seedId && it.book.liked }
+            return Rec(c, s, 0, if (liked) "LIKED" else hit.kind, hit.label, hit.seedId)
+        }
         val a = authorKey(c.author)
         if (a.isNotEmpty() && (p.authorScore[a] ?: 0.0) > 0) return Rec(c, s, 0, "AUTHOR", c.author, null)
         val tag = c.genres.maxByOrNull { p.tagScore[genreKey(it)] ?: 0.0 }
