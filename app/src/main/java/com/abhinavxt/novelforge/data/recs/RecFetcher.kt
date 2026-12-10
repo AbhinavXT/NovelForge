@@ -254,6 +254,7 @@ suspend fun loadRecInput(db: AppDatabase, adultSources: Boolean, now: Long = Sys
             it.id to RecSource(it.id, it.name, plugins[it.id]?.lang, plugins[it.id]?.nsfw == true)
         },
         adultSources = adultSources,
-        now = now
+        now = now,
+        impressions = db.recommendationDao().getImpressions().associate { it.key to RecImpression(it.timesShown, it.lastShownAt) }
     )
 }

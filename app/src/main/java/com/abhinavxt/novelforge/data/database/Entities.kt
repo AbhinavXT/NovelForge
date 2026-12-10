@@ -657,6 +657,17 @@ data class RecDismissalEntity(
     val dismissedAt: Long
 )
 
+/** How often a recommendation card was shown without being opened (v41); ephemeral, not backed up or synced. */
+@Entity(tableName = "rec_impressions")
+data class RecImpressionEntity(
+    @PrimaryKey
+    val key: String,
+    /** createdAt of the recommendation row when last counted. */
+    val batchAt: Long,
+    val timesShown: Int,
+    val lastShownAt: Long
+)
+
 /** A user's audiobook (v39); id = sha1(rootUri). trackUri/positionMs/speed hold the resume position. */
 @Entity(tableName = "audiobooks")
 data class AudiobookEntity(

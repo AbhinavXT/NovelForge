@@ -46,7 +46,7 @@ class Migration36To37Test {
             it.version = 36
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_36_37, AppDatabase.MIGRATION_37_38, AppDatabase.MIGRATION_38_39, AppDatabase.MIGRATION_39_40).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_36_37, AppDatabase.MIGRATION_37_38, AppDatabase.MIGRATION_38_39, AppDatabase.MIGRATION_39_40, AppDatabase.MIGRATION_40_41).allowMainThreadQueries().build()
         try {
             val row = migrated.chapterDao().getChapterById("c1")!!
             assertEquals(7, row.number)

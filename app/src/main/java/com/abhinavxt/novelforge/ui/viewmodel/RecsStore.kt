@@ -12,6 +12,8 @@ interface RecsStore {
     suspend fun undismiss(key: String)
     fun observeDismissalCount(): Flow<Int>
     suspend fun clearDismissals()
+    suspend fun recordShown(key: String, batchAt: Long, now: Long)
+    suspend fun clearImpression(key: String)
 }
 
 class DaoRecsStore(private val dao: RecommendationDao) : RecsStore {
@@ -20,4 +22,6 @@ class DaoRecsStore(private val dao: RecommendationDao) : RecsStore {
     override suspend fun undismiss(key: String) = dao.undismiss(key)
     override fun observeDismissalCount() = dao.observeDismissalCount()
     override suspend fun clearDismissals() = dao.clearDismissals()
+    override suspend fun recordShown(key: String, batchAt: Long, now: Long) = dao.recordShown(key, batchAt, now)
+    override suspend fun clearImpression(key: String) = dao.clearImpression(key)
 }

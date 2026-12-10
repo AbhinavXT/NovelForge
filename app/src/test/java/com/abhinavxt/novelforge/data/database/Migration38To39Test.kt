@@ -35,7 +35,7 @@ class Migration38To39Test {
             it.version = 38
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_38_39, AppDatabase.MIGRATION_39_40).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_38_39, AppDatabase.MIGRATION_39_40, AppDatabase.MIGRATION_40_41).allowMainThreadQueries().build()
         try {
             val dao = migrated.audiobookDao()
             assertNull(dao.get("a"))

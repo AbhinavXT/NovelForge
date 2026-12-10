@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.data.recs
 
+import com.abhinavxt.novelforge.data.database.RecImpressionEntity
 import com.abhinavxt.novelforge.data.normalizeTitle
 import kotlin.math.ln
 import kotlin.math.max
@@ -77,13 +78,18 @@ class RecInput(
     val candidates: List<RecCandidate>,
     val sources: Map<String, RecSource>,
     val adultSources: Boolean,
-    val now: Long
+    val now: Long,
+    /** rec_impressions by key; only those within [Recommender.IMPRESSION_TTL_MS] of [now] count. */
+    val impressions: Map<String, RecImpression> = emptyMap()
 )
+
+data class RecImpression(val timesShown: Int, val lastShownAt: Long)
 
 /** Pure ranking for the Recommended section (design: docs/state/M18_RECS.md, sections 1 and 4). */
 object Recommender {
     const val PER_TYPE = 20
     private const val DAY_MS = 86_400_000.0
+    const val IMPRESSION_TTL_MS = 21 * 86_400_000L
     private val IGNORED_AUTHORS = setOf("unknown", "various", "anonymous")
     private val ALIASES = mapOf(
         "sci fi" to "science fiction", "scifi" to "science fiction",
@@ -95,6 +101,13 @@ object Recommender {
     private val SPACES = Regex("\\s+")
 
     fun dismissalKey(contentType: String, title: String) = "$contentType|${normalizeTitle(title)}"
+
+    /** The row to store when a card of batch [batchAt] is shown, or null when it was already counted for that batch. */
+    fun countImpression(old: RecImpressionEntity?, key: String, batchAt: Long, now: Long): RecImpressionEntity? {
+        if (old != null && old.batchAt == batchAt) return null
+        val times = if (old == null || now - old.lastShownAt > IMPRESSION_TTL_MS) 1 else old.timesShown + 1
+        return RecImpressionEntity(key, batchAt, times, now)
+    }
 
     fun genreKey(g: String): String {
         val k = g.lowercase().replace("&", " and ").replace(PUNCT, " ").replace(SPACES, " ").trim()
@@ -215,6 +228,8 @@ object Recommender {
         var s = tagPart + 1.5 * authorMatch + 2.0 * related + 0.3 * ln(1.0 + c.hits.size) + 0.2 * popular
         val l = i.sources[c.sourceId]?.language
         if (l != null && p.languages.isNotEmpty() && lang(l) !in p.languages) s *= 0.5
+        i.impressions[dismissalKey(c.contentType, c.title)]?.takeIf { i.now - it.lastShownAt <= IMPRESSION_TTL_MS }
+            ?.let { s *= max(0.3, 1 - 0.3 * it.timesShown) }
         return s.takeIf { it > 0 }
     }
 

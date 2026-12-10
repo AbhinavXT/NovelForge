@@ -310,4 +310,48 @@ class RecommenderTest {
         assertEquals("l", seeds.first().book.id)
         assertEquals(5, seeds.size)
     }
+
+    // --- recently shown ---
+
+    private val t0 = now
+    private fun shownPair(imp: Map<String, RecImpression>): List<String> {
+        val base = input(listOf(book(status = "COMPLETED")), listOf(cand("ca", title = "Alpha"), cand("cb", title = "Beta")))
+        return ranked(RecInput(base.books, base.members, base.dismissedKeys, base.candidates, base.sources, base.adultSources, now, imp)).map { it.candidate.id }
+    }
+
+    @Test fun `recently shown candidate ranks below an equal one`() {
+        val key = Recommender.dismissalKey("NOVEL", "Alpha")
+        assertEquals(listOf("ca", "cb"), shownPair(emptyMap()))
+        assertEquals(listOf("cb", "ca"), shownPair(mapOf(key to RecImpression(1, t0 - 1000))))
+    }
+
+    @Test fun `expired impression is ignored`() {
+        val key = Recommender.dismissalKey("NOVEL", "Alpha")
+        val old = t0 - Recommender.IMPRESSION_TTL_MS - 1
+        assertEquals(listOf("ca", "cb"), shownPair(mapOf(key to RecImpression(5, old))))
+    }
+
+    @Test fun `penalty floors at 0_3`() {
+        fun scoreOf(times: Int): Double {
+            val key = Recommender.dismissalKey("NOVEL", "Alpha")
+            val base = input(listOf(book(status = "COMPLETED")), listOf(cand("ca", title = "Alpha")))
+            return ranked(RecInput(base.books, base.members, base.dismissedKeys, base.candidates, base.sources, base.adultSources, now,
+                mapOf(key to RecImpression(times, t0)))).single().score
+        }
+        val plain = scoreOf(0)
+        assertEquals(plain * 0.7, scoreOf(1), 1e-9)
+        assertEquals(plain * 0.3, scoreOf(3), 1e-9)
+        assertEquals(plain * 0.3, scoreOf(10), 1e-9)
+    }
+
+    @Test fun `impression counting rule`() {
+        val k = "NOVEL|alpha"
+        val first = Recommender.countImpression(null, k, 10, 100)!!
+        assertEquals(1, first.timesShown)
+        assertNull(Recommender.countImpression(first, k, 10, 200))
+        val second = Recommender.countImpression(first, k, 20, 300)!!
+        assertEquals(2, second.timesShown)
+        val stale = Recommender.countImpression(second, k, 30, 300 + Recommender.IMPRESSION_TTL_MS + 1)!!
+        assertEquals(1, stale.timesShown)
+    }
 }

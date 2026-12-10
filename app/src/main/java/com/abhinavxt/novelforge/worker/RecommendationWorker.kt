@@ -48,6 +48,7 @@ class RecommendationWorker(
                 urlFor = SourceManager::constructNovelUrl
             )
 
+            db.recommendationDao().pruneImpressions(System.currentTimeMillis() - Recommender.IMPRESSION_TTL_MS)
             var input = loadRecInput(db, prefs.adultSources)
             val noGenres = db.novelDao().getAllNovelsOnce().filter { it.genres == null }.map { it.id }.toSet()
             val filled = fetcher.backfillGenres(
@@ -61,7 +62,7 @@ class RecommendationWorker(
             val profiles = Recommender.profiles(input)
             val candidates = fetcher.collect(input, profiles)
             val ranked = Recommender.rank(
-                RecInput(input.books, input.members, input.dismissedKeys, candidates, input.sources, input.adultSources, input.now)
+                RecInput(input.books, input.members, input.dismissedKeys, candidates, input.sources, input.adultSources, input.now, input.impressions)
             )
             val now = System.currentTimeMillis()
             // Turned off (or cancelled) while collecting: writing now would resurrect rows after the clear.

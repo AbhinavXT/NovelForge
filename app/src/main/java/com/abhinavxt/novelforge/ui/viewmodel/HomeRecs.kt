@@ -37,7 +37,9 @@ data class RecCard(
     val title: String,
     val coverUrl: String?,
     val caption: String,
-    val dismissKey: String
+    val dismissKey: String,
+    /** createdAt of the cache row: one refresh batch. */
+    val batchAt: Long = 0
 )
 
 data class RecsUi(
@@ -60,7 +62,7 @@ fun recCaption(kind: String, label: String): String = when (kind) {
 fun RecommendationEntity.toCard() = RecCard(
     id = id, contentType = contentType, title = title, coverUrl = coverUrl,
     caption = recCaption(reasonKind, reasonLabel),
-    dismissKey = Recommender.dismissalKey(contentType, title)
+    dismissKey = Recommender.dismissalKey(contentType, title), batchAt = createdAt
 )
 
 /** Home's Recommended section: reads the cache only; the work itself runs in the background worker. */
@@ -102,6 +104,16 @@ class HomeRecs(
             store.dismiss(RecDismissalEntity(card.dismissKey, card.id, card.title, now()))
             _dismissed.emit(card)
         }
+    }
+
+    /** Home displayed [card]; counted once per refresh batch. */
+    fun shown(card: RecCard) {
+        scope.launch { store.recordShown(card.dismissKey, card.batchAt, now()) }
+    }
+
+    /** The user opened [card]: interest, so it is not held back. */
+    fun opened(card: RecCard) {
+        scope.launch { store.clearImpression(card.dismissKey) }
     }
 
     fun undo(card: RecCard) {

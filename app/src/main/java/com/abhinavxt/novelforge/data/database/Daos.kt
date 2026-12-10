@@ -8,6 +8,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import com.abhinavxt.novelforge.data.normalizeTitle
+import com.abhinavxt.novelforge.data.recs.Recommender
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 
@@ -1647,6 +1648,27 @@ abstract class RecommendationDao {
 
     @Query("DELETE FROM rec_dismissals")
     abstract suspend fun clearDismissals()
+
+    @Query("SELECT * FROM rec_impressions WHERE `key` = :key")
+    protected abstract suspend fun getImpression(key: String): RecImpressionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun putImpression(row: RecImpressionEntity)
+
+    /** Counts a card as shown once per batch; see [Recommender.countImpression]. */
+    @Transaction
+    open suspend fun recordShown(key: String, batchAt: Long, now: Long) {
+        Recommender.countImpression(getImpression(key), key, batchAt, now)?.let { putImpression(it) }
+    }
+
+    @Query("DELETE FROM rec_impressions WHERE `key` = :key")
+    abstract suspend fun clearImpression(key: String)
+
+    @Query("SELECT * FROM rec_impressions")
+    abstract suspend fun getImpressions(): List<RecImpressionEntity>
+
+    @Query("DELETE FROM rec_impressions WHERE lastShownAt < :before")
+    abstract suspend fun pruneImpressions(before: Long)
 
     @Query("SELECT genres FROM novels WHERE id = :id")
     abstract suspend fun getGenres(id: String): String?

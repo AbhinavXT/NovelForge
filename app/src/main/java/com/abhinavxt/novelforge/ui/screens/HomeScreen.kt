@@ -287,8 +287,9 @@ fun HomeScreen(
                 RecommendedSection(
                     ui = recs,
                     onRefresh = viewModel::refreshRecs,
-                    onOpen = { onNovelClick(it.id) },
-                    onDismiss = viewModel::dismissRec
+                    onOpen = { viewModel.recOpened(it); onNovelClick(it.id) },
+                    onDismiss = viewModel::dismissRec,
+                    onShown = viewModel::recShown
                 )
 
                 // ── A highlight from the past, a different one each day ──
@@ -549,7 +550,8 @@ private fun RecommendedSection(
     ui: RecsUi,
     onRefresh: () -> Unit,
     onOpen: (RecCard) -> Unit,
-    onDismiss: (RecCard) -> Unit
+    onDismiss: (RecCard) -> Unit,
+    onShown: (RecCard) -> Unit
 ) {
     if (ui.state == RecsState.OFF) return
     Row(
@@ -570,8 +572,8 @@ private fun RecommendedSection(
     }
     when (ui.state) {
         RecsState.ROWS -> {
-            RecRow("Novels", ui.novels, onOpen, onDismiss)
-            RecRow("Manga & comics", ui.manga, onOpen, onDismiss)
+            RecRow("Novels", ui.novels, onOpen, onDismiss, onShown)
+            RecRow("Manga & comics", ui.manga, onOpen, onDismiss, onShown)
         }
         RecsState.COLD -> RecMessage("Read a few books and NovelForge will suggest similar titles from your sources.")
         RecsState.LOADING -> RecMessage("Looking through your sources...")
@@ -599,7 +601,7 @@ private fun RecMessage(text: String, button: String? = null, onClick: () -> Unit
 }
 
 @Composable
-private fun RecRow(label: String, cards: List<RecCard>, onOpen: (RecCard) -> Unit, onDismiss: (RecCard) -> Unit) {
+private fun RecRow(label: String, cards: List<RecCard>, onOpen: (RecCard) -> Unit, onDismiss: (RecCard) -> Unit, onShown: (RecCard) -> Unit) {
     if (cards.isEmpty()) return
     Text(
         label,
@@ -608,7 +610,9 @@ private fun RecRow(label: String, cards: List<RecCard>, onOpen: (RecCard) -> Uni
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
     )
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
-        items(cards, key = { it.id }) { card -> RecCardItem(card, { onOpen(card) }, { onDismiss(card) }) }
+        items(cards, key = { it.id }) { card ->
+            LaunchedEffect(card.dismissKey, card.batchAt) { onShown(card) }
+            RecCardItem(card, { onOpen(card) }, { onDismiss(card) }) }
     }
 }
 
