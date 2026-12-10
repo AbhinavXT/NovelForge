@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -102,6 +103,7 @@ fun HomeScreen(
     onBrowseClick: () -> Unit,
     onNovelClick: (novelId: String) -> Unit,
     onContinueReading: (novelId: String, chapterId: String, chapterUrl: String, novelUrl: String) -> Unit = { novelId, _, _, _ -> onNovelClick(novelId) },
+    onOpenAudiobook: (id: String) -> Unit = {},
     onSeeLibrary: () -> Unit = {},
     onSeeUpdates: () -> Unit = {},
     onSeeHighlights: () -> Unit = {},
@@ -121,6 +123,7 @@ fun HomeScreen(
 ) {
     val libraryNovels by viewModel.libraryNovels.collectAsState()
     val continueReadingList by viewModel.continueReadingList.collectAsState()
+    val rereadList by viewModel.rereadList.collectAsState()
     val readingActivity by viewModel.readingActivity.collectAsState()
     val recentlyUpdated by viewModel.recentlyUpdated.collectAsState()
     val recs by viewModel.recsUi.collectAsState()
@@ -273,7 +276,7 @@ fun HomeScreen(
                             ContinueReadingCard(
                                 data = data,
                                 onClick = {
-                                    onContinueReading(
+                                    if (data.audiobookId != null) onOpenAudiobook(data.audiobookId) else onContinueReading(
                                         data.novel.id,
                                         data.chapterId,
                                         data.chapterUrl,
@@ -373,6 +376,23 @@ fun HomeScreen(
                             // Keep cell widths stable on a short last row
                             repeat(3 - rowNovels.size) {
                                 Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                // ── Read it again ───────────────────────────────
+                if (rereadList.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(24.dp))
+                    SectionHeader(title = "Read it again")
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp)
+                    ) {
+                        items(items = rereadList, key = { it.id }) { novel ->
+                            Box(modifier = Modifier.width(110.dp)) {
+                                CoverRailItem(novel = novel, onClick = { onNovelClick(novel.id) })
                             }
                         }
                     }
@@ -523,6 +543,22 @@ private fun ContinueReadingCard(
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
+
+                if (data.audiobookId != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Headphones, contentDescription = null,
+                            modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Audiobook",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    return@Column
+                }
 
                 // Animated progress bar
                 val animatedProgress by animateFloatAsState(

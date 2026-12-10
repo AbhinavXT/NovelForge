@@ -10,6 +10,7 @@ import com.abhinavxt.novelforge.data.filterHidden
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.AudiobookEntity
 import com.abhinavxt.novelforge.data.recs.RecPrefs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -33,7 +34,9 @@ data class ContinueReadingData(
     val chapterUrl: String,
     val novelUrl: String = "",
     val chapterTitle: String = "",
-    val lastReadAt: Long = 0L
+    val lastReadAt: Long = 0L,
+    /** Set for an audiobook card; the other fields then hold no chapter data. */
+    val audiobookId: String? = null
 )
 
 /**
@@ -79,9 +82,17 @@ class HomeViewModel(
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _rawContinueList = MutableStateFlow<List<ContinueReadingData>>(emptyList())
+    private val _rawAudiobooks = MutableStateFlow<List<AudiobookEntity>>(emptyList())
     val continueReadingList: StateFlow<List<ContinueReadingData>> =
-        combine(_rawContinueList, hiddenIds, revealed) { list, hidden, shown ->
-            filterHidden(list, { it.novel.id }, hidden, shown)
+        combine(_rawContinueList, _rawAudiobooks, hiddenIds, revealed) { list, audio, hidden, shown ->
+            filterHidden(mergeContinue(list, audio), { it.novel.id }, hidden, shown)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _rawReread = MutableStateFlow<List<Novel>>(emptyList())
+    /** "Read it again": finished books left alone for over 60 days. */
+    val rereadList: StateFlow<List<Novel>> =
+        combine(_rawReread, hiddenIds, revealed) { novels, hidden, shown ->
+            filterHidden(novels, { it.id }, hidden, shown)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val continueReading: StateFlow<ContinueReadingData?> =
@@ -149,6 +160,15 @@ class HomeViewModel(
             repository.getLibraryNovels().collect { novels ->
                 _rawLibrary.value = novels
                 _updatedIds.value = loadUpdatedIds()
+            }
+        }
+
+        viewModelScope.launch { repository.observeStartedAudiobooks().collect { _rawAudiobooks.value = it } }
+
+        viewModelScope.launch {
+            repository.observeCompletedReads().collect { rows ->
+                _rawReread.value = selectReread(rows, System.currentTimeMillis())
+                    .mapNotNull { repository.getNovelById(it) }
             }
         }
 

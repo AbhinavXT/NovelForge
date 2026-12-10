@@ -392,6 +392,7 @@ fun NavigationHost(
                                     val url = constructNovelUrl(novelId)
                                     navController.navigate(Screen.Detail.createRoute(novelId, url))
                                 },
+                                onOpenAudiobook = { id -> navController.navigate(Screen.Audiobook.createRoute(id)) },
                                 onContinueReading = { novelId, chapterId, chapterUrl, novelUrl ->
                                     navController.navigate(
                                         Screen.Reader.createRoute(

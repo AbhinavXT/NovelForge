@@ -659,6 +659,10 @@ class NovelRepository(
         return chapterDao.getLibraryCounts().map { rows -> rows.associateBy { it.novelId } }
     }
 
+    fun observeStartedAudiobooks() = database.audiobookDao().observeStarted()
+
+    fun observeCompletedReads() = novelDao.observeCompletedReads()
+
     fun getAllReadingProgress(): Flow<List<ReadingProgressEntity>> {
         return progressDao.getAllProgress()
     }

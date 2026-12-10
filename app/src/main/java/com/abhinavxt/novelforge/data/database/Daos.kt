@@ -18,6 +18,14 @@ interface NovelDao {
     @Query("SELECT * FROM novels ORDER BY lastUpdatedAt DESC")
     fun getAllNovels(): Flow<List<NovelEntity>>
 
+    /** Completed books that have been opened, with when they were last read; the "Read it again" candidates. */
+    @Query("""
+        SELECT n.id AS novelId, n.liked AS liked, p.lastReadAt AS lastReadAt
+        FROM novels n JOIN reading_progress p ON p.novelId = n.id
+        WHERE n.readingStatus = 'COMPLETED' AND p.lastReadAt > 0
+    """)
+    fun observeCompletedReads(): Flow<List<CompletedReadRow>>
+
     /** Source name and remote cover of every novel that has one; used to rebuild the plugin cover-host map. */
     @Query("SELECT DISTINCT source, coverUrl FROM novels WHERE coverUrl LIKE 'http%'")
     suspend fun getRemoteCovers(): List<RemoteCoverRow>
@@ -1692,8 +1700,14 @@ abstract class RecommendationDao {
     }
 }
 
+data class CompletedReadRow(val novelId: String, val liked: Boolean, val lastReadAt: Long)
+
 @Dao
 interface AudiobookDao {
+    /** Imported audiobooks with a saved position, for the Home Continue row. */
+    @Query("SELECT * FROM audiobooks WHERE origin = 'imported' AND positionMs > 0")
+    fun observeStarted(): Flow<List<AudiobookEntity>>
+
     @Query("SELECT * FROM audiobooks WHERE origin = 'imported' ORDER BY COALESCE(lastPlayedAt, addedAt) DESC")
     fun observeImported(): Flow<List<AudiobookEntity>>
 
