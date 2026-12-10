@@ -241,7 +241,8 @@ suspend fun loadRecInput(db: AppDatabase, adultSources: Boolean, now: Long = Sys
             hasProgress = p != null, currentChapter = p?.currentChapterNumber ?: 0, totalChapters = n.totalChapters,
             lastReadAt = p?.lastReadAt ?: n.addedToLibraryAt,
             genres = n.genres.orEmpty().split('\n').filter { it.isNotBlank() },
-            hidden = n.id in hidden
+            hidden = n.id in hidden,
+            liked = n.liked
         )
     }
     return RecInput(
