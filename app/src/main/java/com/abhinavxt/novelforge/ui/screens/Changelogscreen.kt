@@ -174,6 +174,16 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.28.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Ratings: Rate a book in your library from 1 to 5 stars on its page. Tap the current star again to clear it",
+            "Library: Sort by Rating, highest first, unrated books last",
+            "Recommended: 4 and 5 star books count toward Recommended like a like does; 1 and 2 stars count like a dropped book unless you liked it",
+            "Ratings are kept in backups and sync, and when you move a book to another source or merge entries. Restoring an older backup no longer clears your likes or ratings"
+        )
+    ),
+    VersionEntry(
         version = "v2.27.0",
         date = "Dec 2026",
         changes = listOf(
