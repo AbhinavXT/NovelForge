@@ -83,6 +83,9 @@ interface NovelDao {
     @Query("SELECT customCover FROM novels WHERE id = :novelId")
     suspend fun getCustomCover(novelId: String): String?
 
+    @Query("SELECT liked FROM novels WHERE id = :novelId")
+    fun observeLiked(novelId: String): kotlinx.coroutines.flow.Flow<Boolean?>
+
     @Query("SELECT customCover FROM novels WHERE id = :novelId")
     fun observeCustomCover(novelId: String): kotlinx.coroutines.flow.Flow<String?>
 

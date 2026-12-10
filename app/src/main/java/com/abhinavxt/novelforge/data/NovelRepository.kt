@@ -547,6 +547,8 @@ class NovelRepository(
         }
     }
 
+    fun observeLiked(novelId: String): Flow<Boolean> = novelDao.observeLiked(novelId).map { it == true }
+
     suspend fun setLiked(novelId: String, liked: Boolean) = novelDao.setLiked(novelId, liked)
 
     /**
