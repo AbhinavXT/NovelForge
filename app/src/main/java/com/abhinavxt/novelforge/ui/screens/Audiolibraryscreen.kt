@@ -369,7 +369,6 @@ private fun AudioNovelCard(
             // Delete button
             IconButton(
                 onClick = { showDeleteConfirm = true },
-                modifier = Modifier.size(36.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Delete,
@@ -649,7 +648,6 @@ private fun AudioChapterItem(
             // Delete button
             IconButton(
                 onClick = { showDeleteConfirm = true },
-                modifier = Modifier.size(36.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Delete,

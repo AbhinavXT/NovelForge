@@ -41,4 +41,16 @@ class AudioPlayerViewModelTest {
         assertEquals(150_000L to 150_000L, chapterSpan(state(2)))
         assertEquals(0L to 300_000L, chapterSpan(AudiobookPlaybackState(durationMs = 300_000)))
     }
+
+    @Test
+    fun `track index tells apart files with the same stem`() {
+        val paths = listOf("/m/n/a.wav", "/m/n/a.mp3", "/m/n/ch_1.mp3", "/m/n/ch 1.mp3", "/m/n/notes.txt")
+        val ordered = com.abhinavxt.novelforge.data.audiobook.AudiobookSource
+            .orderedAudioEntries(paths.map { java.io.File(it).name to it }) { it }.map { it.second }
+        paths.filter { it != "/m/n/notes.txt" }.forEach {
+            assertEquals(ordered.indexOf(it), AudioPlayerViewModel.trackIndexOf(paths, it))
+        }
+        assertEquals(-1, AudioPlayerViewModel.trackIndexOf(paths, "/m/n/missing.mp3"))
+        assertEquals(-1, AudioPlayerViewModel.trackIndexOf(paths, "/m/n/notes.txt"))
+    }
 }

@@ -75,6 +75,11 @@ class AudioPlayerViewModel(
             if (state.bookId == bookId && state.chapters.isNotEmpty())
                 "Chapter ${state.chapterIndex + 1} of ${state.chapters.size}" else null
 
+        /** Position of [target] among the audio files [paths], in the player's track order; -1 when absent. */
+        fun trackIndexOf(paths: List<String>, target: String): Int =
+            AudiobookSource.orderedAudioEntries(paths.map { File(it).name to it }) { it }
+                .indexOfFirst { it.second == target }
+
         /** Start and length of the current chapter within its track, for the chapter-relative seek bar. */
         fun chapterSpan(state: AudiobookPlaybackState): Pair<Long, Long> {
             val c = state.chapters.getOrNull(state.chapterIndex) ?: return 0L to state.durationMs
@@ -173,8 +178,13 @@ class AudioPlayerViewModel(
             player.open(id, autoPlay = false)
             val s = player.state.value
             if (s.bookId != id || s.error != null) return@launch
-            val idx = s.chapters.indexOfFirst { it.title == AudiobookSource.titleFromFileName(file.name) }
-            if (idx >= 0 && idx != s.chapterIndex) player.jumpToChapter(idx)
+            val paths = withContext(Dispatchers.IO) {
+                File(folder).listFiles()?.filter { it.isFile }?.map { it.absolutePath }.orEmpty()
+            }
+            // Folder books have one chapter per track, in the same natural order. No match: start at the top, not the resume point.
+            val track = trackIndexOf(paths, filePath).coerceAtLeast(0)
+            val idx = s.chapters.indexOfFirst { it.trackIndex == track }.coerceAtLeast(0)
+            if (idx != s.chapterIndex) player.jumpToChapter(idx)
             player.play()
         }
     }
