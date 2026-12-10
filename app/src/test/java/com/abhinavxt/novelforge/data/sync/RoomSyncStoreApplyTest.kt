@@ -331,6 +331,22 @@ class RoomSyncStoreApplyTest {
     }
 
     @Test
+    fun likeSyncsAcrossDevicesAndDeleteClearsIt() = runBlocking {
+        a.novelDao().insertNovel(novel("rr_1", "Royal Road"))
+        b.novelDao().insertNovel(novel("rr_1", "Royal Road"))
+        a.novelDao().setLiked("rr_1", true)
+        val fileA = fileOf(storeA, "A")
+        round(storeB, "B", fileA)
+        assertTrue(b.novelDao().getNovelById("rr_1")!!.liked)
+        // A remote that never heard of likes leaves the local flag alone.
+        val oldFile = SyncFile(1, "C", "C", "t", 0, fileA.records.filter { it.kind == SyncKind.BOOK })
+        round(storeB, "B", oldFile)
+        assertTrue(b.novelDao().getNovelById("rr_1")!!.liked)
+        storeB.apply(listOf(del(SyncKind.LIKE, "o:rr_1")))
+        assertFalse(b.novelDao().getNovelById("rr_1")!!.liked)
+    }
+
+    @Test
     fun childForUnknownBookIsNotApplied() = runBlocking {
         val report = storeB.apply(listOf(
             up(SyncKind.STATUS, "o:ghost", "status" to "READING"),

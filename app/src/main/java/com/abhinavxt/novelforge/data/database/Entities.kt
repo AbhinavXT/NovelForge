@@ -83,6 +83,9 @@ data class NovelEntity(
     /** The reader's own shelf: a [ReadingStatus] name, or null when never set. NEW in v24. */
     val readingStatus: String? = null,
 
+    /** The reader liked this title; a strong signal for recommendations. NEW in v40. */
+    val liked: Boolean = false,
+
     /** This book's own font, size and theme as JSON (see BookLook), or null to follow the app. NEW in v24. */
     val readerSettingsJson: String? = null,
 

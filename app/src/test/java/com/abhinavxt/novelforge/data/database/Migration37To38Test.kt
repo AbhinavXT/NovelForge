@@ -31,19 +31,19 @@ class Migration37To38Test {
             it.execSQL("PRAGMA writable_schema=ON")
             val ddl = it.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name='novels'", null)
                 .use { c -> c.moveToFirst(); c.getString(0) }
-            val stripped = ddl.replace(Regex(",\\s*`genres` TEXT"), "")
+            val stripped = ddl.replace(Regex(",\\s*`genres` TEXT"), "").replace(Regex(",\\s*`liked` INTEGER NOT NULL"), "")
             assertTrue("genres not found in novels", stripped.length < ddl.length - 5)
             it.execSQL("UPDATE sqlite_master SET sql=? WHERE type='table' AND name='novels'", arrayOf(stripped))
             it.execSQL("PRAGMA writable_schema=OFF")
             it.execSQL(
                 "INSERT INTO novels (id, title, author, coverUrl, description, source, status, totalChapters, addedToLibraryAt, " +
-                    "lastUpdatedAt, previousTotalChapters, translate, contentType) " +
-                    "VALUES ('n1', 'Title', 'Auth', NULL, 'Desc', 'Src', 'Ongoing', 12, 1, 2, 3, 0, 'NOVEL')"
+                    "lastUpdatedAt, previousTotalChapters, translate, contentType, liked) " +
+                    "VALUES ('n1', 'Title', 'Auth', NULL, 'Desc', 'Src', 'Ongoing', 12, 1, 2, 3, 0, 'NOVEL', 0)"
             )
             it.version = 37
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_37_38, AppDatabase.MIGRATION_38_39).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_37_38, AppDatabase.MIGRATION_38_39, AppDatabase.MIGRATION_39_40).allowMainThreadQueries().build()
         try {
             val row = migrated.novelDao().getNovelById("n1")!!
             assertEquals("Title", row.title)

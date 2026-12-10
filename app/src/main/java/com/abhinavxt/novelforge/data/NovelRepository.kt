@@ -547,6 +547,8 @@ class NovelRepository(
         }
     }
 
+    suspend fun setLiked(novelId: String, liked: Boolean) = novelDao.setLiked(novelId, liked)
+
     /**
      * Marks the whole title read: the position goes to the last chapter (stored order) and the shelf
      * status becomes Completed (the library counts Completed as fully read). Keeps lastReadAt.
