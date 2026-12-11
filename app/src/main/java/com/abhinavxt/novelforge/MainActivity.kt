@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import com.abhinavxt.novelforge.data.TTSState
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -136,14 +137,21 @@ class MainActivity : ComponentActivity() {
         volumeKeyNavEnabled = enabled
     }
 
+    // Not while locked: the page underneath would turn unseen. Not while
+    // read-aloud plays: the buttons must change its volume.
+    private fun interceptVolumeKeys(): Boolean {
+        val tts = (application as NovelReaderApplication).ttsManagerIfCreated?.state?.value
+        return isReaderScreenActive && volumeKeyNavEnabled && !appLock.locked.value &&
+            tts != TTSState.PLAYING && tts != TTSState.LOADING
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         // Intercept volume keys ONLY when (a) we're on the reader screen
         // AND (b) the user has enabled volume-key scrolling. Otherwise,
         // fall through to system default (volume bar appears, volume
         // changes). This fixes the bug where disabling the setting
         // silently swallowed volume presses.
-        // Not while locked: the page underneath would turn unseen.
-        if (isReaderScreenActive && volumeKeyNavEnabled && !appLock.locked.value) {
+        if (interceptVolumeKeys()) {
             when (keyCode) {
                 KeyEvent.KEYCODE_VOLUME_UP -> {
                     (application as NovelReaderApplication).emitVolumeKey(VolumeKeyEvent.UP)
@@ -162,7 +170,7 @@ class MainActivity : ComponentActivity() {
         // Must also intercept KEYUP when we intercepted KEYDOWN, otherwise
         // the system receives an unmatched KEYUP and on some OEMs plays
         // the volume click sound or flashes the volume bar briefly.
-        if (isReaderScreenActive && volumeKeyNavEnabled && !appLock.locked.value) {
+        if (interceptVolumeKeys()) {
             when (keyCode) {
                 KeyEvent.KEYCODE_VOLUME_UP,
                 KeyEvent.KEYCODE_VOLUME_DOWN -> return true
