@@ -80,6 +80,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.abhinavxt.novelforge.data.bookProgressFraction
 import com.abhinavxt.novelforge.data.bookChapterIndex
 import androidx.compose.foundation.layout.systemGestures
@@ -1189,39 +1192,17 @@ internal fun ReaderContent(
 
             // ── Status footer: only while the bars are hidden ───────
             if (comfort.statusFooter && isImmersive) {
-                val pct = (chapterFraction * 100).roundToInt()
-                val footerContext = LocalContext.current
-                var clock by remember { mutableStateOf<String?>(null) }
-                var battery by remember { mutableStateOf<Int?>(null) }
-                if (comfort.footerTimeBattery) {
-                    // Minute tick; cancelled when the footer leaves composition.
-                    LaunchedEffect(Unit) {
-                        while (true) {
-                            clock = android.text.format.DateFormat.getTimeFormat(footerContext).format(java.util.Date())
-                            val i = footerContext.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
-                            val level = i?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
-                            val scale = i?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1) ?: -1
-                            battery = if (level >= 0 && scale > 0) level * 100 / scale else null
-                            delay(60_000)
-                        }
-                    }
-                }
-                Text(
-                    text = statusFooterText(
-                        pct, dynamicMinutesLeft,
-                        clock.takeIf { comfort.footerTimeBattery }, battery.takeIf { comfort.footerTimeBattery }
-                    ),
+                StatusFooter(
+                    percent = (chapterFraction * 100).roundToInt(),
+                    minutesLeft = dynamicMinutesLeft,
+                    showTimeBattery = comfort.footerTimeBattery,
                     color = colors.secondaryText,
-                    fontSize = 11.sp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 4.dp)
-                        .background(colors.background.copy(alpha = 0.85f))
-                        .padding(horizontal = 6.dp)
+                    background = colors.background.copy(alpha = 0.85f),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
                 )
             }
 
-            // ── Reading ruler: translucent draggable band; only the band takes touches ──
+            // ── Reading ruler: draw-only band (touches pass through); only the right-edge handle moves it ──
             if (comfort.readingRuler) {
                 val rulerDensity = androidx.compose.ui.platform.LocalDensity.current
                 val bandPx = with(rulerDensity) { (settings.fontSize * settings.lineSpacing * 2f).sp.toPx() }
@@ -1229,22 +1210,50 @@ internal fun ReaderContent(
                     val areaPx = with(rulerDensity) { maxHeight.toPx() }
                     var position by remember { mutableStateOf(comfort.rulerPosition) }
                     val topPx = (position * areaPx).coerceAtMost((areaPx - bandPx).coerceAtLeast(0f))
+                    fun saveRuler() { comfort = comfort.copy(rulerPosition = position); comfortPrefs.save(comfort) }
+                    fun moveBand(dir: Int): Boolean {
+                        position = rulerPositionAfterDrag(position, dir * bandPx, areaPx, bandPx); saveRuler(); return true
+                    }
+                    val bandDp = with(rulerDensity) { bandPx.toDp() }
                     Box(
                         Modifier
                             .offset { androidx.compose.ui.unit.IntOffset(0, topPx.roundToInt()) }
                             .fillMaxWidth()
-                            .height(with(rulerDensity) { bandPx.toDp() })
+                            .height(bandDp)
                             .background(colors.text.copy(alpha = 0.10f))
+                            .clearAndSetSemantics { }
+                    )
+                    Box(
+                        Modifier
+                            .offset { androidx.compose.ui.unit.IntOffset(0, topPx.roundToInt()) }
+                            .align(Alignment.TopEnd)
+                            .width(48.dp)
+                            .height(maxOf(bandDp, 48.dp))
                             .pointerInput(areaPx, bandPx) {
                                 detectVerticalDragGestures(
-                                    onDragEnd = { comfort = comfort.copy(rulerPosition = position); comfortPrefs.save(comfort) }
+                                    onDragEnd = { saveRuler() },
+                                    onDragCancel = { saveRuler() }
                                 ) { change, dy ->
                                     change.consume()
                                     position = rulerPositionAfterDrag(position, dy, areaPx, bandPx)
                                 }
                             }
-                            .semantics { contentDescription = "Reading ruler" }
-                    )
+                            .semantics {
+                                contentDescription = "Reading ruler"
+                                customActions = listOf(
+                                    CustomAccessibilityAction("Move up") { moveBand(-1) },
+                                    CustomAccessibilityAction("Move down") { moveBand(1) }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .width(6.dp)
+                                .height(28.dp)
+                                .background(colors.text.copy(alpha = 0.45f), RoundedCornerShape(3.dp))
+                        )
+                    }
                 }
             }
 
@@ -1960,4 +1969,34 @@ private fun StitchChapterDivider(
 private fun minutesOfDay(): Int {
     val c = java.util.Calendar.getInstance()
     return c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE)
+}
+
+
+/** Own composable so the minute tick and battery reads recompose only the footer, not the whole reader. */
+@Composable
+private fun StatusFooter(
+    percent: Int, minutesLeft: Int?, showTimeBattery: Boolean,
+    color: Color, background: Color, modifier: Modifier
+) {
+    val ctx = LocalContext.current
+    var clock by remember { mutableStateOf<String?>(null) }
+    var battery by remember { mutableStateOf<Int?>(null) }
+    if (showTimeBattery) {
+        LaunchedEffect(Unit) {
+            while (true) {
+                clock = android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date())
+                val i = ctx.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                val level = i?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = i?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1) ?: -1
+                battery = if (level >= 0 && scale > 0) level * 100 / scale else null
+                delay(60_000L - System.currentTimeMillis() % 60_000L) // next minute boundary
+            }
+        }
+    }
+    Text(
+        text = statusFooterText(percent, minutesLeft, clock.takeIf { showTimeBattery }, battery.takeIf { showTimeBattery }),
+        color = color,
+        fontSize = 11.sp,
+        modifier = modifier.background(background).padding(horizontal = 6.dp)
+    )
 }

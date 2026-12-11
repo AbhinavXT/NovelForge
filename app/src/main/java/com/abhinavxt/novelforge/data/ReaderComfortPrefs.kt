@@ -107,7 +107,7 @@ fun statusFooterText(percent: Int, minutesLeft: Int?, time: String?, batteryPerc
         "$percent %",
         minutesLeft?.let { "$it min left" },
         time,
-        batteryPercent?.let { "\uD83D\uDD0B $it %" }
+        batteryPercent?.let { "$it%" }
     ).joinToString(" \u00B7 ")
 
 /** New ruler top (fraction of the area) after dragging [dragPx], kept fully inside the area. */

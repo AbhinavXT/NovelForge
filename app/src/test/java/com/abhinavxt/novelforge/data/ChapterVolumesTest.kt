@@ -14,7 +14,8 @@ class ChapterVolumesTest {
     }
 
     @Test fun parsesRomanNumeralsUpToTwenty() {
-        assertEquals(4, volumeOf("Book IV - The Siege"))
+        assertEquals(4, volumeOf("Vol IV - The Siege"))
+        assertEquals(4, volumeOf("Volume IV Chapter 3"))
         assertEquals(9, volumeOf("Volume ix: Ashes"))
         assertEquals(20, volumeOf("Vol. XX"))
         assertNull(volumeOf("Volume XXI"))
@@ -27,6 +28,11 @@ class ChapterVolumesTest {
         assertNull(volumeOf("Volumes of Sand"))
         assertNull(volumeOf("Book Two"))
         assertNull(volumeOf(""))
+        assertNull(volumeOf("Book I Am Back"))
+        assertNull(volumeOf("Book IV - The Siege"))
+        assertNull(volumeOf("Volume I Am Back"))
+        assertNull(volumeOf("Book 2024"))
+        assertNull(volumeOf("Volume 1234"))
     }
 
     @Test fun headersGoAtTheFirstChapterOfEachVolume() {
@@ -47,5 +53,9 @@ class ChapterVolumesTest {
 
     @Test fun untaggedLeadingChaptersGetNoHeader() {
         assertEquals(mapOf(1 to 1, 2 to 2), volumeHeaders(listOf("Prologue", "Book 1 Ch 1", "Book 2 Ch 2")))
+    }
+
+    @Test fun mixedOrderGetsNoHeaders() {
+        assertEquals(emptyMap<Int, Int>(), volumeHeaders(listOf("Vol 1 Ch 1", "Vol 2 Ch 50", "Vol 1 Ch 2", "Vol 2 Ch 51")))
     }
 }
