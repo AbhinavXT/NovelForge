@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui.viewmodel
 
+import com.abhinavxt.novelforge.data.recs.RecCandidate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -11,6 +12,18 @@ class MoreLikeResultTest {
         assertNull(ui.items)
         assertTrue(ui.failed)
         assertEquals(false, ui.loading)
+    }
+
+    @Test fun cachedNullStaysIdleAndCachedItemsShow() {
+        assertEquals(MoreLikeUi(), moreLikeCached(null))
+        assertEquals(emptyList<Any>(), moreLikeCached(emptyList()).items)
+    }
+
+    @Test fun failedRefreshKeepsPreviousItems() {
+        val prev = listOf(RecCandidate("x", "s", "X", "a", "NOVEL", null, "", emptyList(), emptyList()))
+        val ui = moreLikeResult(null, prev)
+        assertEquals(prev, ui.items)
+        assertTrue(ui.failed)
     }
 
     @Test fun emptyResultIsNothingFoundNotAFailure() {

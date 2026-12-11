@@ -162,6 +162,9 @@ fun LibraryScreen(
     val importState by viewModel.importState.collectAsState()
     val currentFilter by viewModel.currentFilter.collectAsState()
     val typeFilter by viewModel.typeFilter.collectAsState()
+    val tagFilter by viewModel.tagFilter.collectAsState()
+    val tagCounts by viewModel.tagCounts.collectAsState()
+    var showTagDialog by remember { mutableStateOf(false) }
     val currentSort by viewModel.currentSort.collectAsState()
     val novelsWithUpdates by viewModel.novelsWithUpdates.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
@@ -205,6 +208,9 @@ fun LibraryScreen(
     // ── Add-to-library entry points ──────────────────────────────
     // The FAB now offers two: an EPUB file, or any web page URL.
     var addMenuExpanded by remember { mutableStateOf(false) }
+    if (showTagDialog) {
+        TagPickerDialog(tagCounts, tagFilter, onPick = viewModel::setTagFilter, onDismiss = { showTagDialog = false })
+    }
     var showUrlDialog by remember { mutableStateOf(false) }
 
     val exportScope = rememberCoroutineScope()
@@ -954,6 +960,15 @@ fun LibraryScreen(
                                 selected = typeFilter == type,
                                 onClick = { viewModel.setTypeFilter(type) },
                                 label = { Text(type.displayName) }
+                            )
+                        }
+                        if (tagCounts.isNotEmpty() || tagFilter != null) {
+                            FilterChip(
+                                selected = tagFilter != null,
+                                onClick = { showTagDialog = true },
+                                label = {
+                                    Text(tagCounts.firstOrNull { it.key == tagFilter }?.name?.let { "Tag: $it" } ?: if (tagFilter != null) "Tag" else "Tags")
+                                }
                             )
                         }
                     }

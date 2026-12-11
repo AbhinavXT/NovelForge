@@ -40,7 +40,9 @@ object MangaEpubProbe {
         /** A zip entry name that is also one of the pages, or null. */
         val coverPath: String?,
         /** Chapters in reading order; paths are zip entry names. Never empty. */
-        val chapters: List<ComicChapterPlan>
+        val chapters: List<ComicChapterPlan>,
+        /** dc:subject entries. */
+        val subjects: List<String> = emptyList()
     ) {
         val readerMode: String? get() = if (rightToLeft) "PAGED_RTL" else null
     }
@@ -180,7 +182,8 @@ object MangaEpubProbe {
             language = firstText(opf, "language"),
             rightToLeft = rtl,
             coverPath = cover,
-            chapters = chapters
+            chapters = chapters,
+            subjects = descendants(opf, "subject").map { it.textContent.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotEmpty() }
         )
     }
 

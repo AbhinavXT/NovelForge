@@ -22,7 +22,9 @@ data class EpubBook(
     /** Bytes of every image a chapter's [ChapterFormatting] refers to, by path in the EPUB. */
     val images: Map<String, ByteArray> = emptyMap(),
     /** dc:language, a BCP 47 tag such as "en" or "de-DE"; null when the book doesn't say. */
-    val language: String? = null
+    val language: String? = null,
+    /** dc:subject entries, in order; the app stores them as the book's tags. */
+    val subjects: List<String> = emptyList()
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -193,7 +195,8 @@ class EpubParser(
             chapters = finished?.chapters ?: chapters,
             toc = finished?.toc.orEmpty(),
             images = finished?.images.orEmpty(),
-            language = com.abhinavxt.novelforge.data.model.BookLanguages.normalize(opfData.language)
+            language = com.abhinavxt.novelforge.data.model.BookLanguages.normalize(opfData.language),
+            subjects = opfData.subjects
         )
     }
 
@@ -540,7 +543,8 @@ class EpubParser(
         val manifest: List<ManifestItem> = emptyList(),
         /** The spine's `toc` attribute: the manifest id of the NCX. */
         val spineToc: String? = null,
-        val language: String? = null
+        val language: String? = null,
+        val subjects: List<String> = emptyList()
     )
 
     private data class ManifestItem(
@@ -564,6 +568,7 @@ class EpubParser(
         var author: String? = null
         var description: String? = null
         var language: String? = null
+        val subjects = mutableListOf<String>()
         // Three sources, in descending authority. <metadata> is parsed before
         // <manifest>, so the old single coverId variable let the filename guess
         // OVERWRITE an explicit declaration -- an EPUB with a real cover plus
@@ -610,6 +615,7 @@ class EpubParser(
                 tag == "creator" || tag.endsWith(":creator") -> "creator"
                 tag == "description" || tag.endsWith(":description") -> "description"
                 tag == "language" || tag.endsWith(":language") -> "language"
+                tag == "subject" || tag.endsWith(":subject") -> "subject"
                 else -> null
             }
 
@@ -620,6 +626,7 @@ class EpubParser(
                 "creator" -> author == null
                 "description" -> description == null
                 "language" -> language == null
+                "subject" -> true // repeatable
                 else -> false
             }
 
@@ -699,6 +706,7 @@ class EpubParser(
                                         "creator" -> author = value
                                         "description" -> description = value
                                         "language" -> language = value
+                                        "subject" -> subjects += value
                                     }
                                 }
                                 capturing = null
@@ -731,7 +739,8 @@ class EpubParser(
             spineItems = spineItems,
             manifest = manifestItems,
             spineToc = spineToc,
-            language = language
+            language = language,
+            subjects = subjects
         )
     }
 

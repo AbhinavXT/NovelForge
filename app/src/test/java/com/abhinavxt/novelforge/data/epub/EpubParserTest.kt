@@ -56,6 +56,13 @@ class EpubParserTest {
     }
 
     @Test
+    fun `reads every dc subject in order`() {
+        val body = listOf(chapter("c1", "<p>Long enough to count as a chapter of this little book.</p>"))
+        assertEquals(listOf("Fantasy", "Sci-Fi"), parse(TestEpub.build(body, subjects = listOf("Fantasy", "Sci-Fi"))).subjects)
+        assertEquals(emptyList<String>(), parse(TestEpub.build(body)).subjects)
+    }
+
+    @Test
     fun `blockquotes of bare text are separate paragraphs`() {
         val bytes = epub(listOf(chapter("c1",
             "<blockquote>He spoke at some length about the case.</blockquote><blockquote>“I assume this is the glass.”</blockquote>"

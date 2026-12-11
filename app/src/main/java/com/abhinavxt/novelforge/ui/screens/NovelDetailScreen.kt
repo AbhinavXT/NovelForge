@@ -71,6 +71,7 @@ fun NovelDetailScreen(
     onCodexClick: () -> Unit = {},
     onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
     onOpenNovel: (novelId: String, novelUrl: String) -> Unit = { _, _ -> },
+    onOpenTag: (tag: String, contentType: String) -> Unit = { _, _ -> },
     onOpenChapterAt: (chapterId: String, chapterUrl: String, page: Int) -> Unit = { id, url, _ -> onChapterClick(id, url) },
     viewModel: NovelDetailViewModel = viewModel(
         factory = NovelDetailViewModel.provideFactory(
@@ -673,6 +674,7 @@ fun NovelDetailScreen(
                         mergedSourcesLabel = mergedLabel,
                         onOpenSources = { showSources = true },
                         onOpenNovel = onOpenNovel,
+                        onOpenTag = onOpenTag,
                         onSetReadingPosition = { chapter ->
                             viewModel.startReadingFrom(chapter)
                         },

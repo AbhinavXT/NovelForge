@@ -11,7 +11,10 @@ import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.TTSManager
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
+import com.abhinavxt.novelforge.data.recs.MoreLikeCache
 import com.abhinavxt.novelforge.data.recs.RecBook
+import com.abhinavxt.novelforge.data.recs.excludeKnown
+import java.io.File
 import com.abhinavxt.novelforge.data.recs.RecCandidate
 import com.abhinavxt.novelforge.data.recs.RecPrefs
 import com.abhinavxt.novelforge.data.recs.appRecFetcher
@@ -52,9 +55,12 @@ sealed interface NovelDetailUiState {
 /** "More like this": [items] is null until asked for, empty when nothing was found. */
 data class MoreLikeUi(val loading: Boolean = false, val items: List<RecCandidate>? = null, val failed: Boolean = false)
 
-/** A failed load (null) goes back to the idle state with [MoreLikeUi.failed] so the button returns for a retry. */
-internal fun moreLikeResult(items: List<RecCandidate>?) =
-    if (items == null) MoreLikeUi(failed = true) else MoreLikeUi(items = items)
+/** A failed load (null) sets [MoreLikeUi.failed]; items shown before ([previous]) stay, otherwise the idle button returns for a retry. */
+internal fun moreLikeResult(items: List<RecCandidate>?, previous: List<RecCandidate>? = null) =
+    if (items == null) MoreLikeUi(items = previous, failed = true) else MoreLikeUi(items = items)
+
+/** Cached results show at once; null (nothing usable cached) keeps the idle button. */
+internal fun moreLikeCached(items: List<RecCandidate>?) = items?.let { MoreLikeUi(items = it) } ?: MoreLikeUi()
 
 class NovelDetailViewModel(
     private val novelId: String,
@@ -92,9 +98,31 @@ class NovelDetailViewModel(
     private val _moreLike = MutableStateFlow(MoreLikeUi())
     val moreLike: StateFlow<MoreLikeUi> = _moreLike.asStateFlow()
 
-    /** On demand only (it uses the network). Results are shown, never stored. */
+    private val moreLikeCache = MoreLikeCache(File(appContext.cacheDir, "morelike"))
+
+    init {
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                try {
+                    moreLikeCache.read(novelId)?.let {
+                        val prefs = RecPrefs(appContext)
+                        excludeKnown(it, loadRecInput(AppDatabase.getDatabase(appContext), prefs.adultSources, prefs.blockedGenres, prefs.allowedLanguages), novelId)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            // Do not overwrite a load the user already started.
+            if (cached != null && _moreLike.value == MoreLikeUi()) _moreLike.value = moreLikeCached(cached)
+        }
+    }
+
+    /** On demand (it uses the network). Success is cached per book for 7 days; failures are not. */
     fun loadMoreLike(novel: Novel) {
         if (_moreLike.value.loading) return
+        val previous = _moreLike.value.items
         _moreLike.value = MoreLikeUi(loading = true)
         viewModelScope.launch {
             val items = try {
@@ -108,7 +136,7 @@ class NovelDetailViewModel(
                         hasProgress = false, currentChapter = 0, totalChapters = novel.chapters.size, lastReadAt = input.now,
                         genres = novel.genres
                     )
-                    appRecFetcher(prefs.adultSources).moreLike(seed, input).map { it.candidate }
+                    appRecFetcher(prefs.adultSources).moreLike(seed, input).map { it.candidate }.also { moreLikeCache.write(novelId, it) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -116,7 +144,7 @@ class NovelDetailViewModel(
                 Logger.e("NovelDetailViewModel", "More like this failed: ${e.message}")
                 null
             }
-            _moreLike.value = moreLikeResult(items)
+            _moreLike.value = moreLikeResult(items, previous)
         }
     }
 

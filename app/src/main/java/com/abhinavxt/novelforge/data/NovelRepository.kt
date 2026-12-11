@@ -1231,7 +1231,8 @@ class NovelRepository(
             source = this.source,
             status = this.status,
             chapters = emptyList(),
-            contentType = this.contentType
+            contentType = this.contentType,
+            genres = Tags.parse(this.genres)
         )
     }
 

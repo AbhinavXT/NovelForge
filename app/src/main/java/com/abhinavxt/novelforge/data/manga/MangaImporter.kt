@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.data.manga
 
+import com.abhinavxt.novelforge.data.Tags
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -398,6 +399,7 @@ class MangaImporter(
                 sourceUri = sourceUri,
                 contentHash = contentHash,
                 language = epub?.language ?: comicInfo?.language,
+                genres = existing?.genres ?: Tags.join(epub?.subjects ?: comicInfo?.tags.orEmpty()),
                 textFingerprint = null,
                 contentType = ContentType.MANGA,
                 readerMode = epub?.readerMode ?: comicInfo?.readerMode

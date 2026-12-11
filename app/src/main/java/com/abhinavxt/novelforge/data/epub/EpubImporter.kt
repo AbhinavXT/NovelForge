@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.data.epub
 
+import com.abhinavxt.novelforge.data.Tags
 import android.content.Context
 import android.net.Uri
 import com.abhinavxt.novelforge.data.database.AppDatabase
@@ -465,6 +466,7 @@ class EpubImporter(
             sourceUri = sourceUri,
             contentHash = contentHash,
             language = epub.language,
+            genres = Tags.join(epub.subjects),
             // Computed from the text either way. For an archived import it
             // is the only trace of that text the database keeps, and what
             // the first restore checks the file against.
