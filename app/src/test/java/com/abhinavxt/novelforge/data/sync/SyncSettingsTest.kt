@@ -200,4 +200,51 @@ class SyncSettingsTest {
         assertEquals(0L, s.lastSyncTime)
         assertFalse(s.restorePending)
     }
+
+    @Test
+    fun e2eFields_roundTrip_keyOnlyInSecretStore_clearWipesThem() {
+        val secrets = FakeSecretStore()
+        val s = settings(secrets)
+        s.clear()
+        assertEquals(E2eState.OFF, s.e2eState)
+        assertNull(s.dataKey)
+        val dk = ByteArray(32) { (it + 1).toByte() }
+        s.dataKey = dk
+        s.keyId = "kid"
+        s.e2eState = E2eState.ON
+        val t = settings(secrets)
+        assertTrue(dk.contentEquals(t.dataKey))
+        assertEquals("kid", t.keyId)
+        assertEquals(E2eState.ON, t.e2eState)
+        val prefsDump = context.getSharedPreferences("sync", Context.MODE_PRIVATE).all.toString()
+        assertFalse(prefsDump.contains(android.util.Base64.encodeToString(dk, android.util.Base64.NO_WRAP)))
+        s.clear()
+        assertNull(s.dataKey)
+        assertNull(s.keyId)
+        assertEquals(E2eState.OFF, s.e2eState)
+        assertTrue(secrets.map.isEmpty())
+    }
+
+    @Test
+    fun resetSyncCaches_dropsEtagsSkipsAndUploadMarkers_only() {
+        val s = settings()
+        s.clear()
+        s.username = "u"
+        s.saveKnownEtags(mapOf("a" to "b"))
+        s.saveKnownSkips(mapOf("a" to "why"))
+        s.lastUploadHash = "h"
+        s.lastUploadTag = "t"
+        s.resetSyncCaches()
+        assertTrue(s.knownEtags().isEmpty())
+        assertTrue(s.knownSkips().isEmpty())
+        assertNull(s.lastUploadHash)
+        assertNull(s.lastUploadTag)
+        assertEquals("u", s.username)
+    }
+
+    @Test
+    fun unknownE2eStateReadsAsOff() {
+        context.getSharedPreferences("sync", Context.MODE_PRIVATE).edit().putString("e2e_state", "WAT").commit()
+        assertEquals(E2eState.OFF, settings().e2eState)
+    }
 }
