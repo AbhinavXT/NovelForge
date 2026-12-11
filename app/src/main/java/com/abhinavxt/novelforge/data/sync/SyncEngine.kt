@@ -93,7 +93,7 @@ class SyncEngine(
     private sealed class Layout {
         class Stop(val outcome: SyncOutcome) : Layout()
         object Plain : Layout()
-        class Encrypted(val enc: FolderEnc) : Layout()
+        class Encrypted(val enc: FolderEnc, val raw: ByteArray) : Layout()
     }
 
     /** The data key and its id for this run. Never logged. */
@@ -114,11 +114,18 @@ class SyncEngine(
 
         // b. Layout.
         // Decision table (design section 5): before any list, read or upload.
+        var syncJsonRaw: ByteArray? = null
         val crypt: Crypt? = when (val layout = ensureLayout()) {
             is Layout.Stop -> return layout.outcome
-            // Never upload plaintext to a folder that was switched back to plain behind our back.
-            Layout.Plain -> if (settings.e2eState == E2eState.ON) return SyncOutcome.EncryptionTurnedOffElsewhere else null
+            // Never upload plaintext to a folder that was switched back to plain behind our back,
+            // nor from a device whose enable/disable did not finish.
+            Layout.Plain -> when (settings.e2eState) {
+                E2eState.OFF -> null
+                E2eState.ON -> return SyncOutcome.EncryptionTurnedOffElsewhere
+                else -> return SyncOutcome.EncryptionChangeInterrupted
+            }
             is Layout.Encrypted -> {
+                syncJsonRaw = layout.raw
                 val dk = settings.dataKey
                 val kid = settings.keyId
                 if (dk == null || kid == null) return SyncOutcome.PassphraseNeeded()
@@ -227,7 +234,8 @@ class SyncEngine(
         }
 
         // Plaintext leftovers (old devices, the enable race) are never merged here; remove them from the server.
-        if (crypt != null) {
+        // Skipped when sync.json changed since this run began: a peer may have turned encryption off.
+        if (crypt != null && syncJsonUnchanged(syncJsonRaw)) {
             for (e in entries) {
                 if (e.isCollection || !e.name.contains(SUFFIX)) continue
                 try { dav.delete("$DEVICES/${e.name}") } catch (_: IOException) {} catch (_: WebDavException) {}
@@ -250,6 +258,10 @@ class SyncEngine(
         )
     }
 
+    private suspend fun syncJsonUnchanged(raw: ByteArray?): Boolean = raw != null && try {
+        (dav.get("$ROOT/sync.json", null, 1024L * 1024) as? DavGet.Body)?.bytes?.contentEquals(raw) == true
+    } catch (_: IOException) { false } catch (_: WebDavException) { false }
+
     private suspend fun ensureLayout(): Layout {
         val unreadable = Layout.Stop(SyncOutcome.Failed("The server's sync.json cannot be read"))
         when (val g = dav.get("$ROOT/sync.json", null, 1024L * 1024)) {
@@ -263,14 +275,20 @@ class SyncEngine(
                 // Format 2 without a readable enc object is not something this app wrote.
                 if (enc == null || !enc.isJsonObject) return Layout.Stop(SyncOutcome.ServerFormatTooNew(format))
                 return when (val p = FolderEnc.parse(enc.asJsonObject)) {
-                    is FolderEnc.Parsed.Ok -> Layout.Encrypted(p.enc)
+                    is FolderEnc.Parsed.Ok -> Layout.Encrypted(p.enc, g.bytes)
                     FolderEnc.Parsed.Newer -> Layout.Stop(SyncOutcome.ServerFormatTooNew(format))
                     FolderEnc.Parsed.Invalid -> unreadable
                 }
             }
-            else -> {
-                // A wiped server must not make an encrypted device publish a plain marker.
-                if (settings.e2eState == E2eState.ON) return Layout.Stop(SyncOutcome.EncryptionTurnedOffElsewhere)
+            // Unconditional GET: a 304 is a server fault, never "missing" (that would overwrite sync.json).
+            DavGet.NotModified -> return Layout.Stop(SyncOutcome.Failed("The server answered unexpectedly, try again"))
+            DavGet.Missing -> {
+                // A wiped server must not make a device in any encrypted state publish a plain marker.
+                when (settings.e2eState) {
+                    E2eState.OFF -> {}
+                    E2eState.ON -> return Layout.Stop(SyncOutcome.EncryptionTurnedOffElsewhere)
+                    else -> return Layout.Stop(SyncOutcome.EncryptionChangeInterrupted)
+                }
                 dav.mkcol(DEVICES)
                 val meta = JsonObject().apply {
                     addProperty("format", SyncFormat.CURRENT)
@@ -389,6 +407,7 @@ class SyncEngine(
         is SyncOutcome.ServerFormatTooNew -> "The server folder needs a newer NovelForge"
         is SyncOutcome.PassphraseNeeded -> "Enter the sync passphrase to keep syncing"
         SyncOutcome.EncryptionTurnedOffElsewhere -> "Encryption was turned off on another device"
+        SyncOutcome.EncryptionChangeInterrupted -> "An encryption change did not finish"
         SyncOutcome.Busy -> "Another sync is running"
         is SyncOutcome.Failed -> o.message
     }

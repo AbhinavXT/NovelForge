@@ -437,6 +437,8 @@ class SyncViewModel(
             )
             SyncOutcome.EncryptionTurnedOffElsewhere ->
                 SyncMessage("Encryption was turned off on another device. Sync is paused.", true)
+            SyncOutcome.EncryptionChangeInterrupted ->
+                SyncMessage("Turning encryption on or off did not finish. Open Sync settings to finish it.", true)
             SyncOutcome.Busy -> SyncMessage("Another sync is already running.", false)
             is SyncOutcome.Failed -> SyncMessage(o.message, true)
         }

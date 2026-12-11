@@ -55,8 +55,11 @@ class SyncEngineTest {
     private class Injector : Interceptor {
         var fail: ((Request) -> Boolean)? = null
         var failures = 0
+        /** Answers a request itself instead of the server. */
+        var answer: ((Request) -> Response?)? = null
         override fun intercept(chain: Interceptor.Chain): Response {
             val req = chain.request()
+            answer?.invoke(req)?.let { return it }
             if (fail?.invoke(req) == true) {
                 failures++
                 throw IOException("injected failure")
@@ -1444,5 +1447,54 @@ class SyncEngineTest {
         val o = a.ok()
         assertEquals(2, o.skippedDevices.count { it.contains("file damaged") })
         assertTrue(deletes().isEmpty())
+    }
+
+    @Test
+    fun enablingDevice_withPlainSyncJson_uploadsNothing() = runBlocking {
+        val a = Device("a")
+        a.ok() // plain folder with a plaintext file
+        a.settings.dataKey = e2eDk; a.settings.keyId = b64(e2eKeyId); a.settings.e2eState = E2eState.ENABLING
+        addNovel(a, "rr_1", "Royal Road")
+        fake.requestLog.clear()
+        assertEquals(SyncOutcome.EncryptionChangeInterrupted, a.sync())
+        assertTrue(puts().isEmpty()); assertTrue(deletes().isEmpty())
+    }
+
+    @Test
+    fun enablingDevice_withMissingSyncJson_writesNothing() = runBlocking {
+        val a = Device("a")
+        a.settings.dataKey = e2eDk; a.settings.keyId = b64(e2eKeyId); a.settings.e2eState = E2eState.ENABLING
+        assertEquals(SyncOutcome.EncryptionChangeInterrupted, a.sync())
+        assertTrue(puts().isEmpty())
+        assertTrue(fake.files.keys.none { it.endsWith("sync.json") })
+    }
+
+    @Test
+    fun leftoverCleanup_isSkipped_whenSyncJsonChangedDuringTheRun() = runBlocking {
+        val c = Device("c")
+        c.ok()
+        markEncrypted()
+        val a = Device("a")
+        giveKey(a)
+        a.injector.fail = { r ->
+            if (r.method == "MOVE") fake.seed("NovelForge/sync.json", """{"format":1,"created":2}""".toByteArray())
+            false
+        }
+        a.ok()
+        assertTrue(fake.files.keys.any { it.endsWith("/${c.settings.deviceId}.json.gz") })
+        assertTrue(deletes().none { it.contains(".json.gz") })
+    }
+
+    @Test
+    fun notModifiedOnSyncJson_isAnError_notAMissingFolder() = runBlocking {
+        markEncrypted()
+        val a = Device("a")
+        a.injector.answer = { r ->
+            if (r.method == "GET" && r.url.encodedPath.endsWith("sync.json"))
+                Response.Builder().request(r).protocol(okhttp3.Protocol.HTTP_1_1).code(304).message("nm").build() else null
+        }
+        fake.requestLog.clear()
+        assertTrue(a.sync() is SyncOutcome.Failed)
+        assertTrue(puts().isEmpty())
     }
 }

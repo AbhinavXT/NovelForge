@@ -184,6 +184,12 @@ sealed class SyncOutcome {
     /** The folder is plain but this device is in encrypted mode: stop, never upload plaintext silently. */
     object EncryptionTurnedOffElsewhere : SyncOutcome()
 
+    /**
+     * An enable or turn-off did not finish and the folder does not show it as done; nothing was
+     * uploaded. Resolved from Sync settings by running the flow again or dropping the key.
+     */
+    object EncryptionChangeInterrupted : SyncOutcome()
+
     /** Another sync is running in this process. */
     object Busy : SyncOutcome()
 
