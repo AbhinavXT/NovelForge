@@ -266,8 +266,10 @@ object PluginManager {
 
     /** Transport behind "Load through browser". */
     private val browserHttp: PluginHttp by lazy {
-        // SWAP-IN: construct WebViewPluginHttp(appContext) { host -> CloudflareInterceptor.markChallenged(host) } here.
-        PluginHttp { throw IOException("Browser unavailable") }
+        com.abhinavxt.novelforge.data.source.net.WebViewPluginHttp(
+            com.abhinavxt.novelforge.data.source.net.AndroidFetcher(appContext),
+            onChallenged = { host -> CloudflareInterceptor.markChallenged(host) }
+        )
     }
 
     private val realHttp: PluginHttp by lazy { OkHttpPluginHttp(imageClient) }
