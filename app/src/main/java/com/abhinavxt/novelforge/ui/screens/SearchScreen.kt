@@ -210,7 +210,7 @@ fun SearchScreen(
                         .horizontalScroll(rememberScrollState())
                 ) {
                     listOf(
-                        SearchTypeFilter.ALL to "All",
+                        SearchTypeFilter.ALL to "Novels & comics",
                         SearchTypeFilter.NOVELS to "Novels",
                         SearchTypeFilter.COMICS to "Manga & comics",
                     ).forEach { (type, label) ->
