@@ -99,6 +99,19 @@ fields `nsfw`, `api`, `sha256`; 3 manga sources; 4 chapter `date` and decimal
 additive: an older app ignores `date` and truncates `number`, exactly as before.
 Declaring api 4 would hide the plugin from users who have not updated yet.
 
+### Browser fetch (API 6)
+
+```js
+  browserFetch: true,
+```
+
+For a site that blocks the app's HTTP client but opens in a normal browser. It
+makes the per-source **Load through browser** setting start on (the user can
+still turn it off), so `fetch()` goes through the built-in browser. Additive:
+an older app ignores it, so **do not declare `api: 6` just to send it.**
+Setting keys starting with `__` are reserved by the app; such `preferences`
+entries are skipped.
+
 ### Settings
 
 A plugin can declare settings the user edits on the source's settings page:

@@ -461,4 +461,23 @@ class JsPluginTest {
         assertEquals(PLUGIN_API_DEFAULT, plugin.capabilities.api)
         assertEquals(1, logs.size)
     }
+
+    @Test
+    fun `browserFetch export is read and defaults to false`() {
+        val on = JsPlugin.load(withExports("browserFetch: true,"), "b.js", http)
+        assertTrue(on.capabilities.browserFetch)
+        assertEquals(false, JsPlugin.load(withExports(""), "b.js", http).capabilities.browserFetch)
+        assertEquals(false, JsPlugin.load(withExports("browserFetch: \"yes\","), "b.js", http).capabilities.browserFetch)
+    }
+
+    @Test
+    fun `preference keys starting with double underscore are rejected`() {
+        val logs = mutableListOf<String>()
+        val plugin = JsPlugin.load(
+            withExports("""preferences: [{ key: "__nf_browser", type: "switch" }, { key: "ok", type: "switch" }],"""),
+            "r.js", http, log = { logs += it },
+        )
+        assertEquals(listOf("ok"), plugin.capabilities.preferences.map { it.key })
+        assertTrue(logs.any { "reserved" in it })
+    }
 }
