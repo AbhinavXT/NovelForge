@@ -13,7 +13,12 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.abhinavxt.novelforge.MainActivity
@@ -34,6 +39,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.withContext
@@ -258,6 +264,19 @@ class ChapterDownloadWorker(
     companion object {
         private const val TAG = "ChapterDownloadWorker"
         const val WORK_NAME = "chapter_downloads"
+
+        /** Retry after the minimum backoff, not minutes: a stopped user-started download should resume promptly. */
+        const val RETRY_DELAY_SECONDS = 10L
+
+        fun request(wifiOnly: Boolean): OneTimeWorkRequest =
+            OneTimeWorkRequestBuilder<ChapterDownloadWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                        .build()
+                )
+                .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_DELAY_SECONDS, TimeUnit.SECONDS)
+                .build()
         private const val CHANNEL_ID = "chapter_downloads"
         private const val PROGRESS_ID = 7_100_000
         private const val RESULT_ID = 7_100_001

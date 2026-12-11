@@ -1,10 +1,7 @@
 package com.abhinavxt.novelforge.data
 
 import android.content.Context
-import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ChapterDao
@@ -504,13 +501,7 @@ class DownloadManager(
     }
 
     private fun schedule(policy: ExistingWorkPolicy) {
-        val request = OneTimeWorkRequestBuilder<ChapterDownloadWorker>()
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(if (_wifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED)
-                    .build()
-            )
-            .build()
+        val request = ChapterDownloadWorker.request(_wifiOnly.value)
         WorkManager.getInstance(context).enqueueUniqueWork(ChapterDownloadWorker.WORK_NAME, policy, request)
     }
 
