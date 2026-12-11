@@ -174,6 +174,18 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.36.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Recommendations: More like this shows the first matches within a few seconds and fills in the rest as sources answer, instead of waiting for every source; a slow source can no longer hold it up",
+            "Recommendations: The first Recommended rows on Home appear while the rest are still being collected",
+            "Fix: Downloads started right after installing an update no longer stall, and a stopped download resumes within seconds",
+            "Fix: Changing the encryption passphrase on a device that has not synced yet asks for the current passphrase instead of saying the key changed",
+            "Fix: Two devices turning encryption off at the same time no longer leaves one of them interrupted",
+            "Fix: A chapter download blocked by a site's browser check now says so, instead of reporting that the source returned no text"
+        )
+    ),
+    VersionEntry(
         version = "v2.35.0",
         date = "Dec 2026",
         changes = listOf(
