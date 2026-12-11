@@ -256,9 +256,13 @@ class SyncViewModel(
         pendingLocalRemovals = unansweredLocal(),
         connected = settings.isConfigured,
         e2e = settings.e2eState,
-        e2eNeed = if (settings.e2eState == E2eState.ENABLING || settings.e2eState == E2eState.DISABLING)
-            SyncOutcome.EncryptionChangeInterrupted else null,
+        e2eNeed = persistedNeed(),
     )
+
+    /** What a sync, possibly a background one, left for the person; an unfinished enable or turn-off counts too. */
+    private fun persistedNeed(): SyncOutcome? = settings.lastNeed
+        ?: if (settings.e2eState == E2eState.ENABLING || settings.e2eState == E2eState.DISABLING)
+            SyncOutcome.EncryptionChangeInterrupted else null
 
     /**
      * Fields that sync outcomes change, re-read from settings. Also called when the section is opened:
@@ -272,6 +276,8 @@ class SyncViewModel(
             skippedDevices = settings.lastSkippedDevices,
             pendingRemoteRemovals = unansweredRemote(),
             pendingLocalRemovals = unansweredLocal(),
+            e2e = settings.e2eState,
+            e2eNeed = persistedNeed(),
         )
     }
 

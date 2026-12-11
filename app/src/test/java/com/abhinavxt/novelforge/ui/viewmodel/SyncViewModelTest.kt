@@ -402,4 +402,20 @@ class SyncViewModelTest {
         v.enableEncryption(pw("correct horse battery"), pw("correct horse battery"))
         assertEquals(SyncOutcome.PassphraseNeeded(), v.state.value.e2eNeed)
     }
+
+    @Test
+    fun `a need left by a background sync shows on load and on refresh, and goes when cleared`() {
+        settings.lastNeed = SyncOutcome.PassphraseNeeded(keyChanged = true)
+        val v = vm()
+        assertEquals(SyncOutcome.PassphraseNeeded(keyChanged = true), v.state.value.e2eNeed)
+        v.keepPaused()
+        settings.lastNeed = SyncOutcome.EncryptionTurnedOffElsewhere
+        v.refreshStatus()
+        assertEquals(SyncOutcome.EncryptionTurnedOffElsewhere, v.state.value.e2eNeed)
+        settings.lastNeed = SyncOutcome.EncryptionChangeInterrupted
+        assertEquals(SyncOutcome.EncryptionChangeInterrupted, vm().state.value.e2eNeed)
+        settings.lastNeed = null
+        v.refreshStatus()
+        assertNull(v.state.value.e2eNeed)
+    }
 }
