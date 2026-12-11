@@ -225,26 +225,21 @@ class SyncSettingsTest {
     }
 
     @Test
-    fun storeKey_isOneRecord_andLegacySeparateFieldsStillReadAsUnverified() {
+    fun storeKey_isOneRecord_andOnlyThatRecordIsRead() {
         val secrets = FakeSecretStore()
         val s = settings(secrets)
         s.clear()
         val dk = ByteArray(32) { 5 }
         s.storeKey(dk, "kid")
         assertEquals(1, secrets.map.size)
-        assertTrue(s.keyVerified)
-        assertNull(context.getSharedPreferences("sync", Context.MODE_PRIVATE).getString("e2e_key_id", null))
+        assertEquals("kid", s.keyId)
         s.clearKey()
         assertTrue(secrets.map.isEmpty())
-        // Older layout: key in the secret store, id in the preferences.
+        // The older split fields are not read: no key.
         secrets.put("e2e_key", android.util.Base64.encodeToString(dk, android.util.Base64.NO_WRAP))
         context.getSharedPreferences("sync", Context.MODE_PRIVATE).edit().putString("e2e_key_id", "old").commit()
-        assertTrue(dk.contentEquals(s.dataKey))
-        assertEquals("old", s.keyId)
-        assertFalse(s.keyVerified)
-        s.storeKey(dk, "new")
-        assertEquals("new", s.keyId)
-        assertEquals(1, secrets.map.size)
+        assertNull(s.dataKey)
+        assertNull(s.keyId)
     }
 
     @Test

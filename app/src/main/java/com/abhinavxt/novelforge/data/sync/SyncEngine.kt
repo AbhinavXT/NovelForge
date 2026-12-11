@@ -149,11 +149,6 @@ class SyncEngine(
                 if (kid != android.util.Base64.encodeToString(layout.enc.keyId, android.util.Base64.NO_WRAP)) {
                     return SyncOutcome.PassphraseNeeded(keyChanged = true)
                 }
-                // A key from the older two-field storage may not belong to this id: prove it on our own file first.
-                if (!settings.keyVerified) {
-                    if (!ownKeyOpens(deviceId, dk, layout.enc.keyId)) return SyncOutcome.PassphraseNeeded(keyChanged = true)
-                    settings.storeKey(dk, kid)
-                }
                 // An enable that crashed after the sync.json PUT is finished.
                 if (settings.e2eState == E2eState.ENABLING) settings.e2eState = E2eState.ON
                 Crypt(dk, layout.enc.keyId)
@@ -285,7 +280,7 @@ class SyncEngine(
     } catch (_: IOException) { false } catch (_: WebDavException) { false }
 
     /** True when our own encrypted file on the server opens with [dk]; false when absent, foreign or damaged. */
-    private suspend fun ownKeyOpens(deviceId: String, dk: ByteArray, keyId: ByteArray): Boolean {
+    internal suspend fun ownKeyOpens(deviceId: String, dk: ByteArray, keyId: ByteArray): Boolean {
         val g = dav.get("$DEVICES/$deviceId$ENC_SUFFIX", null, SyncFileCodec.MAX_COMPRESSED_BYTES) as? DavGet.Body ?: return false
         return try {
             SyncCrypto.open(dk, keyId, deviceId, g.bytes) is SyncCrypto.OpenResult.Ok

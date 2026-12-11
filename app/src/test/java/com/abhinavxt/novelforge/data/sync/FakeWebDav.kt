@@ -25,6 +25,9 @@ class FakeWebDav(val rootPath: String = "dav") {
     val etags = HashMap<String, String>()
     val modified = HashMap<String, Long>()
 
+    /** ETag a GET reports instead of the real one (null: no header), as gzip or weak-ETag servers do. */
+    val getEtagOverride = HashMap<String, String?>()
+
     /** Server clock; also used for getlastmodified and the Date header. */
     var clock: () -> Long = System::currentTimeMillis
     var sendDateHeader = true
@@ -90,12 +93,12 @@ class FakeWebDav(val rootPath: String = "dav") {
             "PROPFIND" -> propfind(req, key)
             "GET" -> {
                 val data = files[key] ?: return reply(req, 404)
-                val etag = etags[key]!!
-                if (req.header("If-None-Match") == etag) {
+                val etag = if (key in getEtagOverride) getEtagOverride[key] else etags[key]!!
+                if (etag != null && req.header("If-None-Match") == etag) {
                     reply(req, 304, "", "ETag" to etag)
                 } else {
                     val b = Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                        .header("ETag", etag)
+                        .apply { if (etag != null) header("ETag", etag) }
                         .body(data.toResponseBody("application/octet-stream".toMediaType()))
                     if (sendDateHeader) b.header("Date", http(clock()))
                     b.build()

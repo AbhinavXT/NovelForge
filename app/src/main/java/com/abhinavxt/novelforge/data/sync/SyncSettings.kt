@@ -166,27 +166,20 @@ class SyncSettings(private val context: Context, private val secrets: SecretStor
 
     /** The data key, only ever stored through [secrets]. Null when absent or the Keystore key was lost. */
     val dataKey: ByteArray?
-        get() = (secrets.get(K_E2E_REC)?.substringAfter(':', "") ?: secrets.get(K_E2E_KEY))
+        get() = secrets.get(K_E2E_REC)?.substringAfter(':', "")
             ?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }?.takeIf { it.isNotEmpty() }
 
     /** Id (Base64) of the data key held; not secret. */
     val keyId: String?
-        get() = secrets.get(K_E2E_REC)?.substringBefore(':') ?: prefs.getString(K_E2E_KEY_ID, null)
-
-    /** False for a key read from the two older separate fields: the engine checks it against the folder before using it. */
-    val keyVerified: Boolean get() = secrets.get(K_E2E_REC) != null
+        get() = secrets.get(K_E2E_REC)?.substringBefore(':')
 
     /** Key and id as one record, so a crash can never leave them disagreeing. [keyIdB64] is Base64. */
     fun storeKey(dk: ByteArray, keyIdB64: String) {
         secrets.put(K_E2E_REC, keyIdB64 + ":" + Base64.encodeToString(dk, Base64.NO_WRAP))
-        prefs.edit().remove(K_E2E_KEY_ID).commit()
-        secrets.put(K_E2E_KEY, null)
     }
 
     fun clearKey() {
         secrets.put(K_E2E_REC, null)
-        secrets.put(K_E2E_KEY, null)
-        prefs.edit().remove(K_E2E_KEY_ID).commit()
     }
 
     /** What the last sync, possibly a background one, needs from the person; null when nothing. */
@@ -322,9 +315,7 @@ class SyncSettings(private val context: Context, private val secrets: SecretStor
         private const val K_SKIP_NOTES = "skip_notes"
         private const val K_UPLOAD_TAG = "last_upload_tag"
         private const val K_E2E_STATE = "e2e_state"
-        private const val K_E2E_KEY = "e2e_key"
         private const val K_E2E_REC = "e2e_keyrec"
         private const val K_LAST_NEED = "last_need"
-        private const val K_E2E_KEY_ID = "e2e_key_id"
     }
 }

@@ -23,7 +23,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import okhttp3.Interceptor
 import okhttp3.Request
+import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1805,22 +1807,86 @@ class SyncEngineTest {
     }
 
     @Test
-    fun e2e_legacyKey_thatDoesNotOpenOwnFile_isNeverSealedWith() = runBlocking {
+    fun e2e_legacySplitKey_isNoKey() = runBlocking {
         val (a, _) = enabled()
         val goodDk = a.settings.dataKey!!
         val kid = a.settings.keyId!!
-        // Older two-field layout where a crash left the new id with an old key.
         a.settings.clearKey()
-        a.secrets.put("e2e_key", b64(ByteArray(32) { 9 }))
-        a.ctx.getSharedPreferences("sync", android.content.Context.MODE_PRIVATE).edit().putString("e2e_key_id", kid).commit()
-        assertFalse(a.settings.keyVerified)
-        val before = encFiles().associateWith { fake.files.getValue(it).toList() }
-        fake.requestLog.clear()
-        assertEquals(SyncOutcome.PassphraseNeeded(true), a.sync())
-        assertTrue(puts().isEmpty()); assertEquals(before, encFiles().associateWith { fake.files.getValue(it).toList() })
-        // The right key in the old layout is proven and migrated to the single record.
         a.secrets.put("e2e_key", b64(goodDk))
-        a.ok()
-        assertTrue(a.settings.keyVerified)
+        a.ctx.getSharedPreferences("sync", android.content.Context.MODE_PRIVATE).edit().putString("e2e_key_id", kid).commit()
+        assertEquals(SyncOutcome.PassphraseNeeded(), a.sync())
+    }
+
+    @Test
+    fun e2e_changeAndReset_withKeyThatDoesNotOpenOwnFile_writeNothing() = runBlocking {
+        val (a, _) = enabled()
+        val kid = a.settings.keyId!!
+        a.settings.storeKey(ByteArray(32) { 9 }, kid)
+        val before = syncJson()
+        tick(); assertEquals(E2eResult.Stopped(SyncOutcome.PassphraseNeeded(true)), a.e2e.changePassphrase(pw("another long phrase")))
+        tick(); assertEquals(E2eResult.Stopped(SyncOutcome.PassphraseNeeded(true)), a.e2e.resetKey(pw("another long phrase")))
+        assertEquals(before, syncJson())
+    }
+
+    private val syncKey = "dav/NovelForge/sync.json"
+
+    private suspend fun changeWithEtag(override: String?) {
+        val (a, _) = enabled()
+        fake.getEtagOverride[syncKey] = override
+        fake.requestLog.clear()
+        tick(); assertTrue(a.e2e.changePassphrase(pw("another long phrase")) is E2eResult.Done)
+        assertTrue(fake.requestLog.contains("PUT $syncKey"))
+    }
+
+    @Test
+    fun e2e_weakEtag_changePassphraseStillWorks() = runBlocking { changeWithEtag("W/\"x\"") }
+
+    @Test
+    fun e2e_missingEtag_changePassphraseStillWorks() = runBlocking { changeWithEtag(null) }
+
+    @Test
+    fun e2e_rewrittenEtag_withUnchangedBytes_retriesOnce_andChangedBytesNeverOverwrite() = runBlocking {
+        val (a, b) = enabled()
+        fake.getEtagOverride[syncKey] = "\"e1-gzip\""
+        tick(); assertTrue(a.e2e.changePassphrase(pw("another long phrase")) is E2eResult.Done)
+        // Now the folder changes between our read and write: bytes differ, nothing is overwritten.
+        var raced = false
+        a.injector.answer = { r ->
+            if (!raced && r.method == "PUT" && r.url.encodedPath.endsWith("sync.json")) {
+                raced = true
+                fake.getEtagOverride.clear()
+                runBlocking { tick(); assertTrue(b.e2e.changePassphrase(pw("third long phrase")) is E2eResult.Done) }
+                fake.getEtagOverride[syncKey] = "\"zz-gzip\""
+            }
+            null
+        }
+        fake.getEtagOverride[syncKey] = "\"e1-gzip\""
+        tick(); val r = a.e2e.resetKey(pw("reset by a passphrase"))
+        assertEquals(E2eResult.Stopped(SyncOutcome.Failed("The server folder changed, try again")), r)
+        tick(); assertTrue(b.e2e.join(pw("third long phrase")) is E2eResult.Done)
+    }
+
+    @Test
+    fun e2e_turnOff_changedFolder_neverUploadsPlaintext_andFailedClaimRemovesIt() = runBlocking {
+        val (a, b) = enabled()
+        // Folder changed after our read (during the sync step): refused before any plaintext goes up.
+        var once = false
+        a.hook = {
+            if (!once) { once = true; tick(); assertTrue(b.e2e.changePassphrase(pw("another long phrase")) is E2eResult.Done) }
+        }
+        fake.getEtagOverride[syncKey] = "W/\"x\""
+        tick(); assertTrue(a.e2e.turnOff() is E2eResult.Stopped)
+        assertTrue(plainFiles().isEmpty())
+        a.hook = {}
+        // A refused claim after the upload removes our plaintext again.
+        fake.getEtagOverride.clear()
+        a.injector.answer = { r ->
+            if (r.method == "PUT" && r.url.encodedPath.endsWith("sync.json")) {
+                Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(412).message("no").body("".toResponseBody(null)).build()
+            } else null
+        }
+        tick(); assertTrue(a.e2e.turnOff() is E2eResult.Stopped)
+        assertTrue(plainFiles().isEmpty())
+        assertTrue(encFiles().isNotEmpty())
     }
 }
