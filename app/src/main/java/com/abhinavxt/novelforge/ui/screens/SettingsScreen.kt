@@ -803,6 +803,19 @@ fun SettingsScreen(
             HorizontalDivider()
             Spacer(modifier = Modifier.height(24.dp))
 
+            // ── Readwise Section ─────────────────────────────────
+            Text(
+                text = "Readwise",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            com.abhinavxt.novelforge.ui.components.ReadwiseSettingsSection()
+
+            Spacer(modifier = Modifier.height(24.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(24.dp))
+
             // ── TTS Section ─────────────────────────────────────
             Text(
                 text = "Text-to-Speech",
