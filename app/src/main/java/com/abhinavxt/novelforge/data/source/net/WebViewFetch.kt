@@ -8,12 +8,14 @@ import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.abhinavxt.novelforge.data.source.plugin.PluginHttp
 import com.abhinavxt.novelforge.data.source.plugin.PluginRequest
 import com.abhinavxt.novelforge.data.source.plugin.PluginResponse
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -62,8 +64,7 @@ class WebViewPluginHttp(
         if (isMainThread()) throw IOException("Browser fetch must not run on the main thread")
         if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Canceled")
         val url = request.url.toHttpUrlOrNull() ?: throw IOException("invalid URL: ${request.url}")
-        val defaultPort = if (url.scheme == "https") 443 else 80
-        val origin = "${url.scheme}://${url.host}" + if (url.port != defaultPort) ":${url.port}" else ""
+        val origin = originOf(url)
 
         var failure: IOException? = null
         var result = try {
@@ -93,11 +94,21 @@ class WebViewPluginHttp(
 
     companion object {
         const val MAX_BODY = 10 * 1024 * 1024
-        private val CHALLENGE_MARKERS = listOf("challenge-platform", "cf_chl_", "cf-browser-verification", "Just a moment...")
+        internal fun originOf(url: HttpUrl): String {
+            val defaultPort = if (url.scheme == "https") 443 else 80
+            return "${url.scheme}://${url.host}" + if (url.port != defaultPort) ":${url.port}" else ""
+        }
+
+        /** True when [a] and [b] are URLs on the same scheme, host and port. */
+        internal fun sameOrigin(a: String, b: String): Boolean {
+            val x = a.toHttpUrlOrNull() ?: return false
+            val y = b.toHttpUrlOrNull() ?: return false
+            return originOf(x) == originOf(y)
+        }
 
         /** A Cloudflare challenge page rather than the site's own answer. */
         fun isChallengeBody(status: Int, html: String): Boolean =
-            (status == 403 || status == 503) && CHALLENGE_MARKERS.any { it in html }
+            (status == 403 || status == 503) && CloudflareInterceptor.CHALLENGE_MARKERS.any { it in html }
 
         /** Quotes [s] as a JS string literal that is also safe inside an inline script. */
         internal fun jsString(s: String): String = buildString {
@@ -106,7 +117,7 @@ class WebViewPluginHttp(
                 c == '"' || c == '\\' -> append('\\').append(c)
                 c == '\n' -> append("\\n")
                 c == '\r' -> append("\\r")
-                c < ' ' || c == '<' || c == '>' || c == '&' || c == '\'' || c == ' ' || c == ' ' ->
+                c < ' ' || c == '<' || c == '>' || c == '&' || c == '\'' || c == '\u2028' || c == '\u2029' ->
                     append("\\u").append(c.code.toString(16).padStart(4, '0'))
                 else -> append(c)
             }
@@ -121,9 +132,15 @@ class WebViewPluginHttp(
             return "(function(){var w=window;w.__nf=w.__nf||{};" +
                 "fetch(${jsString(req.url)},{method:${jsString(req.method)},headers:$headers,body:$body,credentials:'include'})" +
                 ".then(function(r){var h={};r.headers.forEach(function(v,k){h[k]=v});" +
-                "return r.text().then(function(t){w.__nf[$key]=JSON.stringify({status:r.status,url:r.url,headers:h,text:t})})})" +
+                "return r.text().then(function(t){" +
+                "if(t.length>$MAX_BODY){w.__nf[$key]=JSON.stringify({error:\"Response too large\"});return}" +
+                "w.__nf[$key]=JSON.stringify({status:r.status,url:r.url,headers:h,text:t})})})" +
                 ".catch(function(e){w.__nf[$key]=JSON.stringify({error:String(e)})});return 1})()"
         }
+
+        /** Drops a parked result nobody will read (timeout, cancel). */
+        internal fun buildCleanupScript(id: String): String =
+            "(function(){if(window.__nf)delete window.__nf[${jsString(id)}]})()"
 
         /** Reads and clears the parked result; null while the request is still running. */
         internal fun buildPollScript(id: String): String =
@@ -133,46 +150,43 @@ class WebViewPluginHttp(
 }
 
 /**
- * The real browser: one hidden WebView per origin (at most [MAX_VIEWS], least recently
- * used goes first), destroyed after [IDLE_MS] unused, images off. Views live on the
- * main looper; callers block on their own thread.
+ * The real browser: one hidden WebView per origin, destroyed after [IDLE_MS] unused,
+ * images off. At most [MAX_VIEWS] views are alive at once (pooled and page-load ones
+ * together); a request that finds no free slot waits for one. Views live on the main
+ * looper; callers block on their own thread.
  */
 class AndroidFetcher(context: Context) : Fetcher {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val pool = LinkedHashMap<String, Entry>(4, 0.75f, true) // main thread only
+    private var navViews = 0 // main thread only
+    private val waiting = ArrayDeque<Waiter>() // main thread only
     private val ids = AtomicLong()
 
     private class Entry(val origin: String, val view: WebView) {
         var anchored = false
         var anchoring = false
+        var dead = false
+        var anchorUrl: String? = null
         var busy = 0
         val onAnchor = mutableListOf<(String?) -> Unit>()
+        val pending = mutableListOf<(IOException) -> Unit>()
         var idle: Runnable? = null
+        var anchorTimeout: Runnable? = null
     }
+
+    private class Waiter(val call: Call<WebFetchResult>, val origin: String?, val run: () -> Unit)
 
     override fun fetch(origin: String, req: PluginRequest): WebFetchResult {
         val id = "r${ids.incrementAndGet()}"
         val call = Call<WebFetchResult>()
-        main.post {
-            try {
-                startFetch(origin, id, req, call)
-            } catch (e: RuntimeException) {
-                call.fail(IOException("Browser unavailable", e))
-            }
-        }
+        main.post { submit(call, origin) { startFetch(origin, id, req, call) } }
         return call.await(ANCHOR_MS + REQUEST_MS + 5_000)
     }
 
     override fun navigate(url: String): WebFetchResult {
         val call = Call<WebFetchResult>()
-        main.post {
-            try {
-                startNavigate(url, call)
-            } catch (e: RuntimeException) {
-                call.fail(IOException("Browser unavailable", e))
-            }
-        }
+        main.post { submit(call, null) { startNavigate(url, call) } }
         return call.await(REQUEST_MS + 5_000)
     }
 
@@ -207,27 +221,76 @@ class AndroidFetcher(context: Context) : Fetcher {
 
     // ---- main thread from here ----
 
+    /** Runs [run] now if a view slot is free (or [origin]'s view exists), else when one frees up. */
+    private fun submit(call: Call<WebFetchResult>, origin: String?, run: () -> Unit) {
+        val w = Waiter(call, origin, run)
+        if (!tryStart(w)) waiting += w
+    }
+
+    private fun tryStart(w: Waiter): Boolean {
+        if (w.call.cancelled.get()) return true // gave up while waiting
+        if (!(w.origin != null && pool.containsKey(w.origin)) && !makeRoom()) return false
+        try {
+            w.run()
+        } catch (e: RuntimeException) {
+            w.call.fail(IOException("Browser unavailable", e))
+        }
+        return true
+    }
+
+    private fun drain() {
+        for (w in waiting.toList()) if (tryStart(w)) waiting.remove(w)
+    }
+
+    /** True when a new view may be created, evicting an idle pooled one if need be. */
+    private fun makeRoom(): Boolean {
+        if (pool.size + navViews < MAX_VIEWS) return true
+        val idle = pool.values.firstOrNull { it.busy == 0 } ?: return false
+        destroy(idle)
+        return true
+    }
+
     private fun startFetch(origin: String, id: String, req: PluginRequest, call: Call<WebFetchResult>) {
-        val e = acquire(origin) ?: throw IllegalStateException("no WebView")
+        val e = pool[origin] ?: newView()?.let { Entry(origin, it).also { n -> pool[origin] = n } }
+            ?: throw IllegalStateException("no WebView")
         e.busy++
         var settled = false
+        var watchdog: Runnable? = null
+        lateinit var fail: (IOException) -> Unit
         fun settle(r: WebFetchResult?, err: IOException?) {
             if (settled) return
             settled = true
-            e.busy--
-            touch(e)
+            watchdog?.let { main.removeCallbacks(it) }
+            e.pending.remove(fail)
+            if (!e.dead) {
+                e.busy--
+                touch(e)
+                if (r == null) e.view.evaluateJavascript(WebViewPluginHttp.buildCleanupScript(id), null)
+            }
             CookieManager.getInstance().flush()
             if (r != null) call.ok(r) else call.fail(err ?: IOException("no response"))
+            drain()
         }
+        fail = { settle(null, it) }
+        e.pending += fail
+        // Settles even if a JS callback never arrives, so the view is never left busy.
+        val wd = Runnable { settle(null, IOException("Browser request timed out")) }
+        watchdog = wd
+        main.postDelayed(wd, ANCHOR_MS + REQUEST_MS + 2_000)
         ensureAnchor(e) { err ->
             if (err != null) return@ensureAnchor settle(null, IOException(err))
             if (call.cancelled.get()) return@ensureAnchor settle(null, IOException("Canceled"))
+            // The anchor may have redirected to another origin; fetch() there would be cross-origin.
+            if (!WebViewPluginHttp.sameOrigin(e.anchorUrl ?: e.origin, req.url)) {
+                return@ensureAnchor settle(null, IOException("Cross-origin request in browser mode"))
+            }
             e.view.evaluateJavascript(WebViewPluginHttp.buildFetchScript(id, req), null)
             poll(e, id, call, System.currentTimeMillis() + REQUEST_MS) { r, err2 -> settle(r, err2) }
         }
     }
 
     private fun poll(e: Entry, id: String, call: Call<WebFetchResult>, deadline: Long, done: (WebFetchResult?, IOException?) -> Unit) {
+        if (e.dead) return
         if (call.cancelled.get()) return done(null, IOException("Canceled"))
         if (System.currentTimeMillis() > deadline) return done(null, IOException("Browser request timed out"))
         e.view.evaluateJavascript(WebViewPluginHttp.buildPollScript(id)) { raw ->
@@ -255,40 +318,54 @@ class AndroidFetcher(context: Context) : Fetcher {
         e.onAnchor += then
         if (e.anchoring) return
         e.anchoring = true
-        fun finish(err: String?) {
-            if (!e.anchoring) return
-            e.anchoring = false
-            e.anchored = err == null
-            if (err != null) e.view.stopLoading()
-            val waiting = e.onAnchor.toList()
-            e.onAnchor.clear()
-            waiting.forEach { it(err) }
-        }
+        val timeout = Runnable { finishAnchor(e, "Browser anchor timed out") }
+        e.anchorTimeout = timeout
         e.view.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView, url: String?) = finish(null)
+            override fun onPageFinished(view: WebView, url: String?) = finishAnchor(e, null)
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) finish(error.description?.toString() ?: "Browser unavailable")
+                if (request.isForMainFrame) finishAnchor(e, error.description?.toString() ?: "Browser unavailable")
+            }
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                e.pending.toList().forEach { it(IOException("Browser process crashed")) }
+                destroy(e)
+                return true
             }
         }
-        main.postDelayed({ finish("Browser anchor timed out") }, ANCHOR_MS)
+        main.postDelayed(timeout, ANCHOR_MS)
         e.view.loadUrl("${e.origin}/robots.txt")
+    }
+
+    private fun finishAnchor(e: Entry, err: String?) {
+        if (!e.anchoring) return
+        e.anchoring = false
+        e.anchorTimeout?.let { main.removeCallbacks(it) }
+        e.anchorTimeout = null
+        e.anchored = err == null
+        if (err == null) e.anchorUrl = e.view.url else e.view.stopLoading()
+        val callbacks = e.onAnchor.toList()
+        e.onAnchor.clear()
+        callbacks.forEach { it(err) }
     }
 
     /** A page load in a throwaway view (the pooled ones keep their anchor page). */
     private fun startNavigate(url: String, call: Call<WebFetchResult>) {
         val view = newView() ?: throw IllegalStateException("no WebView")
-        var status = 200
+        navViews++
+        var status = 200 // set per navigation; only we start one, so a page callback never resets it
         var settled = false
+        var watchdog: Runnable? = null
         fun settle(r: WebFetchResult?, err: IOException?) {
             if (settled) return
             settled = true
+            watchdog?.let { main.removeCallbacks(it) }
             CookieManager.getInstance().flush()
             view.stopLoading()
             view.destroy()
+            navViews--
             if (r != null) call.ok(r) else call.fail(err ?: IOException("no response"))
+            drain()
         }
         view.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(v: WebView, u: String?, favicon: Bitmap?) { status = 200 }
             override fun onPageFinished(v: WebView, u: String?) {
                 v.evaluateJavascript("document.documentElement.outerHTML") { raw ->
                     val html = decode(raw)
@@ -301,8 +378,14 @@ class AndroidFetcher(context: Context) : Fetcher {
             override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) settle(null, IOException(error.description?.toString() ?: "Browser unavailable"))
             }
+            override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                settle(null, IOException("Browser process crashed"))
+                return true
+            }
         }
-        main.postDelayed({ settle(null, IOException("Browser request timed out")) }, REQUEST_MS)
+        val wd = Runnable { settle(null, IOException("Browser request timed out")) }
+        watchdog = wd
+        main.postDelayed(wd, REQUEST_MS)
         view.loadUrl(url)
     }
 
@@ -317,15 +400,6 @@ class AndroidFetcher(context: Context) : Fetcher {
         return view
     }
 
-    private fun acquire(origin: String): Entry? {
-        pool[origin]?.let { return it }
-        if (pool.size >= MAX_VIEWS) {
-            pool.values.firstOrNull { it.busy == 0 }?.let { destroy(it) }
-        }
-        val view = newView() ?: return null
-        return Entry(origin, view).also { pool[origin] = it; touch(it) }
-    }
-
     private fun touch(e: Entry) {
         e.idle?.let { main.removeCallbacks(it) }
         val r = Runnable { if (e.busy == 0) destroy(e) else touch(e) }
@@ -334,10 +408,14 @@ class AndroidFetcher(context: Context) : Fetcher {
     }
 
     private fun destroy(e: Entry) {
+        if (e.dead) return
+        e.dead = true
         pool.remove(e.origin)
         e.idle?.let { main.removeCallbacks(it) }
+        e.anchorTimeout?.let { main.removeCallbacks(it) }
         e.view.stopLoading()
         e.view.destroy()
+        drain()
     }
 
     private fun decode(raw: String?): String? {

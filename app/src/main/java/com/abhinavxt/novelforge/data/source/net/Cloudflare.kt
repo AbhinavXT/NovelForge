@@ -209,7 +209,7 @@ class CloudflareInterceptor(
             return CHALLENGE_MARKERS.any { it in body }
         }
 
-        private val CHALLENGE_MARKERS = listOf("challenge-platform", "cf_chl_", "cf-browser-verification", "Just a moment...")
+        val CHALLENGE_MARKERS = listOf("challenge-platform", "cf_chl_", "cf-browser-verification", "Just a moment...")
 
         /**
          * [request] with the WebView's cookies for its URL and, when one of them is

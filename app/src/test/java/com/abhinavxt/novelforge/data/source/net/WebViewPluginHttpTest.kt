@@ -115,6 +115,28 @@ class WebViewPluginHttpTest {
         assertTrue("body:\"x\\u0027\\u003c/script\\u003e\"" in script)
     }
 
+    @Test fun jsStringEscapesLineSeparators() {
+        assertEquals("\"\\u2028\\u2029\"", WebViewPluginHttp.jsString("\u2028\u2029"))
+    }
+
+    @Test fun scriptChecksSizeBeforeStringify() {
+        val script = WebViewPluginHttp.buildFetchScript("r1", PluginRequest("https://a.test/", "GET", emptyMap(), null))
+        val check = script.indexOf("t.length>${WebViewPluginHttp.MAX_BODY}")
+        assertTrue(check in 0 until script.indexOf("text:t"))
+        assertTrue("Response too large" in script)
+    }
+
+    @Test fun cleanupScriptDeletesResult() {
+        assertEquals("(function(){if(window.__nf)delete window.__nf[\"r1\"]})()", WebViewPluginHttp.buildCleanupScript("r1"))
+    }
+
+    @Test fun sameOriginDecision() {
+        assertTrue(WebViewPluginHttp.sameOrigin("https://a.test/robots.txt", "https://a.test:443/x?y"))
+        assertFalse(WebViewPluginHttp.sameOrigin("https://www.a.test/robots.txt", "https://a.test/x"))
+        assertFalse(WebViewPluginHttp.sameOrigin("https://a.test/", "http://a.test/"))
+        assertFalse(WebViewPluginHttp.sameOrigin("not a url", "https://a.test/"))
+    }
+
     private companion object {
         fun ok(body: String) = WebFetchResult(200, "https://a.test/x", body)
     }
