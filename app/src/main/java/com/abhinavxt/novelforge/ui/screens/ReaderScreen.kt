@@ -284,6 +284,11 @@ fun ReaderScreen(
             ErrorScreen(
                 message = state.message,
                 onRetry = { viewModel.reloadChapter() },
+                onLoadThroughBrowser = if (isBrowserCheckMessage(state.message)) {
+                    com.abhinavxt.novelforge.ui.viewmodel.browserFetchOffer(
+                        com.abhinavxt.novelforge.data.source.SourceManager.getSourceFromNovelId(novelId),
+                    )?.let { js -> { js.enableBrowserFetch(); viewModel.reloadChapter() } }
+                } else null,
                 onOpenSite = if (onOpenWebView != null && isBrowserCheckMessage(state.message) &&
                     com.abhinavxt.novelforge.data.source.net.WebCookies.isHttps(chapterUrl)
                 ) { { openedSite = true; onOpenWebView(chapterUrl, "") } } else null
@@ -452,6 +457,7 @@ private fun LoadingScreen(label: String = "Loading chapter...") {
 private fun ErrorScreen(
     message: String,
     onRetry: () -> Unit,
+    onLoadThroughBrowser: (() -> Unit)? = null,
     onOpenSite: (() -> Unit)? = null
 ) {
     Box(
@@ -489,6 +495,10 @@ private fun ErrorScreen(
 
             if (onOpenSite != null) {
                 Button(onClick = onOpenSite) { Text("Open site") }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            if (onLoadThroughBrowser != null) {
+                Button(onClick = onLoadThroughBrowser) { Text("Load through browser") }
                 Spacer(modifier = Modifier.height(8.dp))
             }
             Button(onClick = onRetry) {

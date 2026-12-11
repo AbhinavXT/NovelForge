@@ -9,6 +9,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
@@ -78,6 +79,7 @@ fun WebViewScreen(
     var progress by remember { mutableFloatStateOf(0f) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
+    var crashed by remember { mutableStateOf(false) }
     var pendingExternal by remember { mutableStateOf<Uri?>(null) }
     val webViewHolder = remember { arrayOfNulls<WebView>(1) }
 
@@ -170,10 +172,11 @@ fun WebViewScreen(
             if (progress in 0.01f..0.99f) {
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
             }
-            if (startUrl == null) {
+            if (startUrl == null || crashed) {
                 Box(Modifier.fillMaxSize().padding(32.dp)) {
                     Text(
-                        "This site can't be opened here: only https addresses are supported.",
+                        if (crashed) "The page stopped working. Go back and open it again."
+                        else "This site can't be opened here: only https addresses are supported.",
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -217,6 +220,17 @@ fun WebViewScreen(
                                     val scheme = uri.scheme?.lowercase()
                                     if (scheme == "https" || scheme == "http") return false
                                     if (request.isForMainFrame) pendingExternal = uri
+                                    return true
+                                }
+
+                                // A dead renderer would otherwise kill the app: drop the view and show the error.
+                                override fun onRenderProcessGone(
+                                    view: WebView?,
+                                    detail: RenderProcessGoneDetail?,
+                                ): Boolean {
+                                    crashed = true
+                                    webViewHolder[0] = null
+                                    view?.destroy()
                                     return true
                                 }
 

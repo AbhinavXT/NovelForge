@@ -99,6 +99,8 @@ data class PluginCapabilities(
     val contentType: String = CONTENT_TYPE_NOVEL,
     /** Valid entries of the `preferences` export, in declaration order. */
     val preferences: List<PluginPreference> = emptyList(),
+    /** `browserFetch: true`: the site needs the built-in browser, so "Load through browser" defaults on. */
+    val browserFetch: Boolean = false,
 )
 
 class JsPlugin private constructor(
@@ -216,6 +218,7 @@ class JsPlugin private constructor(
                 api = api,
                 contentType = contentType,
                 preferences = preferences,
+                browserFetch = ScriptableObject.getProperty(exports, "browserFetch") == true,
             )
             // From here on prefs.get also falls back to the declared defaults.
             bridge.declared = preferences.associateBy { it.key }
@@ -259,6 +262,7 @@ class JsPlugin private constructor(
                 if (key == null) { log("preferences[$i] skipped: missing key"); continue }
                 val type = PluginPrefType.fromKey(s("type"))
                 if (type == null) { log("preferences[$i] '$key' skipped: missing or unknown type"); continue }
+                if (key.startsWith("__")) { log("preferences[$i] '$key' skipped: keys starting with __ are reserved"); continue }
                 if (key in seen) { log("preferences[$i] '$key' skipped: duplicate key"); continue }
                 val options = (m["options"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().mapNotNull { o ->
                     val v = o["value"] as? String ?: return@mapNotNull null

@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.abhinavxt.novelforge.util.Logger
@@ -118,6 +119,11 @@ internal object ChallengeWebView {
 
         view.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) = snapshot()
+            // Handled so a dead renderer doesn't kill the app; the caller falls back to the manual page.
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                finish(null)
+                return true
+            }
         }
         handler.postDelayed(object : Runnable {
             override fun run() {

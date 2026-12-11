@@ -360,9 +360,13 @@ fun BrowseScreen(
                                     Text("Open in WebView")
                                 }
                             }
-                            OutlinedButton(onClick = {
-                                if (searching) viewModel.retrySearch() else viewModel.reload()
-                            }) { Text("Retry") }
+                            val retry = { if (searching) viewModel.retrySearch() else viewModel.reload() }
+                            if (isBrowserCheckMessage(catalog.error)) {
+                                com.abhinavxt.novelforge.ui.viewmodel.browserFetchOffer(selectedSource)?.let { js ->
+                                    Button(onClick = { js.enableBrowserFetch(); retry() }) { Text("Load through browser") }
+                                }
+                            }
+                            OutlinedButton(onClick = { retry() }) { Text("Retry") }
                         }
                     }
                 }

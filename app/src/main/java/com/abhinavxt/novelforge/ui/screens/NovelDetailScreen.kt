@@ -702,6 +702,13 @@ fun NovelDetailScreen(
                                         openedSite = true
                                         onOpenWebView(siteUrl, "")
                                     }) { Text("Open site") }
+                                    com.abhinavxt.novelforge.ui.viewmodel.browserFetchOffer(
+                                        remember(novelId) { com.abhinavxt.novelforge.data.source.SourceManager.getSourceFromNovelId(novelId) },
+                                    )?.let { js ->
+                                        androidx.compose.material3.Button(onClick = { js.enableBrowserFetch(); viewModel.retryLoad() }) {
+                                            Text("Load through browser")
+                                        }
+                                    }
                                     androidx.compose.material3.OutlinedButton(onClick = { viewModel.retryLoad() }) { Text("Retry") }
                                 }
                             }

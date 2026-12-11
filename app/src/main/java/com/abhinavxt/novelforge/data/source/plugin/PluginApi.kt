@@ -16,8 +16,10 @@ package com.abhinavxt.novelforge.data.source.plugin
  * - 4: chapter `date` and decimal `number`. Both are additive; plugins must not declare api 4 just to send them.
  * - 5: `parseNovel` may return `genres` (string[]) and a plugin may export `relatedNovels(novelUrl)`. Both are additive and
  *      ignored by older apps; plugins must not declare api 5 just to send them.
+ * - 6: a plugin may export `browserFetch: true` (the site only works through the built-in browser, so "Load through
+ *      browser" starts on). Additive and ignored by older apps; plugins must not declare api 6 just to send it.
  */
-const val PLUGIN_API = 5
+const val PLUGIN_API = 6
 
 /** API level assumed for a plugin or index entry that declares none. */
 const val PLUGIN_API_DEFAULT = 1

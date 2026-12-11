@@ -234,7 +234,11 @@ fun AnnasArchiveScreen(
         VerificationSheet(
             url = v.url,
             onPassed = viewModel::onVerified,
-            onCancel = viewModel::onVerificationCancelled
+            onCancel = viewModel::onVerificationCancelled,
+            onCrashed = {
+                viewModel.onVerificationCancelled()
+                scope.launch { snackbar.showSnackbar("The check closed unexpectedly. Try again.") }
+            }
         )
     }
 
@@ -528,7 +532,8 @@ private fun BookDialog(
 private fun VerificationSheet(
     url: String,
     onPassed: (String) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onCrashed: () -> Unit
 ) {
     Dialog(
         onDismissRequest = onCancel,
@@ -561,7 +566,7 @@ private fun VerificationSheet(
                     factory = { ctx ->
                         android.webkit.WebView(ctx).also { view ->
                             stop = ChallengeWebView.watch(view, reportManualCheck = false) { html ->
-                                if (html != null) onPassed(html)
+                                if (html != null) onPassed(html) else onCrashed() // null only when the renderer died
                             }
                             view.loadUrl(url)
                         }

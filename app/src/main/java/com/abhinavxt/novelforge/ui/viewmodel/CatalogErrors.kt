@@ -19,6 +19,10 @@ fun isBrowserCheckError(e: Throwable): Boolean = isBrowserCheckMessage(friendlyC
 fun isBrowserCheckError(e: Throwable, url: String): Boolean =
     isBrowserCheckError(e) || CloudflareInterceptor.wasChallengedRecentlyUrl(url)
 
+/** The plugin source to offer "Load through browser" for after a browser check: only plugins with the setting off. */
+fun browserFetchOffer(source: com.abhinavxt.novelforge.data.source.Source?): com.abhinavxt.novelforge.data.source.plugin.JsPluginSource? =
+    (source as? com.abhinavxt.novelforge.data.source.plugin.JsPluginSource)?.takeIf { !it.browserFetchEnabled() }
+
 /** The message for a failed catalog list or search of the source at [baseUrl]; a challenged host gets the browser-check one. */
 fun catalogErrorMessage(e: Throwable, baseUrl: String): String =
     if (isBrowserCheckError(e, baseUrl)) BROWSER_CHECK_MESSAGE else friendlyCatalogError(e)

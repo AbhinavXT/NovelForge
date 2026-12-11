@@ -50,6 +50,8 @@ class JsPluginSource(
     private val http: PluginHttp,
     /** Where this source's settings live (see [sharedPreferencesStore]); null means no settings. */
     private val prefStore: PluginPrefStore? = null,
+    /** The built-in browser transport, asked for only when "Load through browser" is on. */
+    private val browserHttp: () -> PluginHttp = { PluginHttp { throw java.io.IOException("Browser unavailable") } },
 ) : BrowseSource, PageSource, com.abhinavxt.novelforge.data.source.NovelIdCodec {
 
     override val id: String = plugin.sourceId
@@ -74,7 +76,8 @@ class JsPluginSource(
         loaded ?: JsPlugin.load(
             script = readVerifiedScript(),
             fileName = scriptFile.name,
-            http = http,
+            // Read per call, so toggling the setting needs no reload.
+            http = { req -> (if (browserFetchEnabled()) browserHttp() else http).execute(req) },
             log = { Logger.d(TAG, "[${plugin.id}] $it") },
             prefs = prefStore,
         ).also { loaded = it }
@@ -110,8 +113,21 @@ class JsPluginSource(
     /** The declared settings with their current values; null without a store or if the script doesn't load. */
     fun preferences(): PluginPreferences? {
         val store = prefStore ?: return null
-        return runtimeOrNull()?.let { PluginPreferences(it.capabilities.preferences, store) }
+        return runtimeOrNull()?.let { rt ->
+            val browser = PluginPreference(
+                BROWSER_PREF_KEY, PluginPrefType.SWITCH, "Load through browser",
+                "Fetch this site's pages with the built-in browser. Slower; use when the site blocks the app but opens in the browser.",
+                rt.capabilities.browserFetch,
+            )
+            PluginPreferences(rt.capabilities.preferences + browser, store)
+        }
     }
+
+    /** Whether this source's requests go through the built-in browser. */
+    fun browserFetchEnabled(): Boolean = browserFetchOn(prefStore, loaded?.capabilities?.browserFetch == true)
+
+    /** Turns "Load through browser" on; takes effect on the next request. */
+    fun enableBrowserFetch() { prefStore?.put(BROWSER_PREF_KEY, true) }
 
     /** Compiles the script now. Failures are left for the first real call to report. */
     fun warmUp() {

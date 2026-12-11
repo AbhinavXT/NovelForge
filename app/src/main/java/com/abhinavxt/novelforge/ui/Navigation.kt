@@ -94,8 +94,9 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
             novelUrl: String,
             targetParagraph: Int = -1
         ): String {
-            val encodedChapterUrl = URLEncoder.encode(chapterUrl, "UTF-8")
-            val encodedNovelUrl = URLEncoder.encode(novelUrl, "UTF-8")
+            // Empty segments crash navigate (uninstalled source plugin); see Detail.NO_URL.
+            val encodedChapterUrl = if (chapterUrl.isEmpty()) Detail.NO_URL else URLEncoder.encode(chapterUrl, "UTF-8")
+            val encodedNovelUrl = if (novelUrl.isEmpty()) Detail.NO_URL else URLEncoder.encode(novelUrl, "UTF-8")
             return "reader/$novelId/$chapterId/$encodedChapterUrl/$encodedNovelUrl" +
                     if (targetParagraph >= 0) "?targetParagraph=$targetParagraph" else ""
         }
@@ -909,13 +910,11 @@ fun NavigationHost(
                 ) { backStackEntry ->
                     val novelId = backStackEntry.arguments?.getString("novelId")!!
                     val chapterId = backStackEntry.arguments?.getString("chapterId")!!
-                    val chapterUrl = URLDecoder.decode(
-                        backStackEntry.arguments?.getString("chapterUrl")!!,
-                        "UTF-8"
+                    val chapterUrl = Screen.Detail.decodeUrl(
+                        backStackEntry.arguments?.getString("chapterUrl")!!
                     )
-                    val novelUrl = URLDecoder.decode(
-                        backStackEntry.arguments?.getString("novelUrl")!!,
-                        "UTF-8"
+                    val novelUrl = Screen.Detail.decodeUrl(
+                        backStackEntry.arguments?.getString("novelUrl")!!
                     )
                     val targetParagraph = backStackEntry.arguments?.getInt("targetParagraph") ?: -1
 

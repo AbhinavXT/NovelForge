@@ -53,6 +53,7 @@ import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.data.source.health.SourceHealthStore
 import com.abhinavxt.novelforge.data.source.net.WebCookies
+import com.abhinavxt.novelforge.ui.viewmodel.browserFetchOffer
 import com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckMessage
 import com.abhinavxt.novelforge.ui.components.OfflineBanner
 import com.abhinavxt.novelforge.ui.components.SourcePickerSheet
@@ -290,6 +291,9 @@ fun SearchScreen(
                         is PopularStatus.Error -> ErrorWithRetry(
                             message = status.message,
                             onRetry = { viewModel.retryPopular() },
+                            onLoadThroughBrowser = browserFetchOffer(selectedSource)
+                                ?.takeIf { isBrowserCheckMessage(status.message) }
+                                ?.let { js -> { js.enableBrowserFetch(); viewModel.retryPopular() } },
                             onOpenWebView = WebCookies.siteUrlFor(selectedSource)
                                 ?.takeIf { isBrowserCheckMessage(status.message) }
                                 ?.let { site -> { onOpenWebView(site, selectedSource.name) } }
@@ -377,6 +381,9 @@ fun SearchScreen(
                 is SearchUiState.Error -> ErrorWithRetry(
                     message = state.message,
                     onRetry = { viewModel.searchNow() },
+                    onLoadThroughBrowser = browserFetchOffer(selectedSource)
+                        ?.takeIf { isBrowserCheckMessage(state.message) }
+                        ?.let { js -> { js.enableBrowserFetch(); viewModel.searchNow() } },
                     onOpenWebView = WebCookies.siteUrlFor(selectedSource)
                         ?.takeIf { isBrowserCheckMessage(state.message) }
                         ?.let { site -> { onOpenWebView(site, selectedSource.name) } }
@@ -387,7 +394,12 @@ fun SearchScreen(
 }
 
 @Composable
-private fun ErrorWithRetry(message: String, onRetry: () -> Unit, onOpenWebView: (() -> Unit)? = null) {
+private fun ErrorWithRetry(
+    message: String,
+    onRetry: () -> Unit,
+    onLoadThroughBrowser: (() -> Unit)? = null,
+    onOpenWebView: (() -> Unit)? = null,
+) {
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -412,6 +424,9 @@ private fun ErrorWithRetry(message: String, onRetry: () -> Unit, onOpenWebView: 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (onOpenWebView != null) {
                     androidx.compose.material3.Button(onClick = onOpenWebView) { Text("Open in WebView") }
+                }
+                if (onLoadThroughBrowser != null) {
+                    androidx.compose.material3.Button(onClick = onLoadThroughBrowser) { Text("Load through browser") }
                 }
                 OutlinedButton(onClick = onRetry) { Text("Retry") }
             }

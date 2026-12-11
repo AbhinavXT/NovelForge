@@ -62,6 +62,13 @@ class MemoryPluginPrefStore : PluginPrefStore {
     override fun clear() = map.clear()
 }
 
+/** App-owned per-source switch "Load through browser", stored next to the plugin's own keys. Plugins cannot declare `__` keys. */
+const val BROWSER_PREF_KEY = "__nf_browser"
+
+/** The stored "Load through browser" choice, or [default] (the plugin's `browserFetch`) when the user never chose. */
+fun browserFetchOn(store: PluginPrefStore?, default: Boolean): Boolean =
+    (store?.get(BROWSER_PREF_KEY) as? Boolean) ?: default
+
 /** Name of the SharedPreferences file that holds a source's settings. */
 fun pluginPrefsFileName(sourceId: String): String = "plugin_prefs_$sourceId"
 
