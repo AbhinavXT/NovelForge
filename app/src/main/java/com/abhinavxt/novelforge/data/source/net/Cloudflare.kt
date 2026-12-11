@@ -189,6 +189,9 @@ class CloudflareInterceptor(
         /** Forget failed solves, e.g. after the user passed a check by hand in the browser screen. */
         fun forgetFailures() { failedAt.clear(); challengedAt.clear() }
 
+        /** Records that [host] answered with a browser check (for the browser transport, which has no OkHttp response). */
+        fun markChallenged(host: String) { challengedAt[host] = System.currentTimeMillis() }
+
         /** Whether the last response a request to [host] got was a challenge page, within [withinMs]. */
         fun wasChallengedRecently(host: String?, withinMs: Long = 60_000L): Boolean =
             host != null && challengedAt[host]?.let { System.currentTimeMillis() - it < withinMs } == true

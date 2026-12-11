@@ -136,4 +136,61 @@ class JsPluginSourceTest {
         val many = scriptSource("parseNovel: function () { return null; }, relatedNovels: function () { var a = []; for (var i = 0; i < 80; i++) a.push({ name: 'R' + i, url: 'https://x.test/r' + i }); return a; }")
         assertEquals(50, runBlocking { many.related("https://x.test/n") }!!.size)
     }
+
+    private fun routed(store: PluginPrefStore, script: String = this.script, onBrowser: () -> Unit, onOkHttp: () -> Unit): JsPluginSource {
+        val file = File.createTempFile("plugin", ".js").apply { writeText(script); deleteOnExit() }
+        val installed = InstalledPlugin("t", "T", "1", "https://x.test", "en", null, null)
+        return JsPluginSource(
+            installed, file, { onOkHttp(); PluginResponse(200, it.url, "", emptyMap()) }, store,
+            { PluginHttp { onBrowser(); PluginResponse(200, it.url, "", emptyMap()) } },
+        )
+    }
+
+    private val fetchScript = script.replace(
+        "popularNovels: function () { return [{ name: \"N\", url: \"https://\" + prefs.get(\"domain\") + \"/n\" }]; }",
+        "popularNovels: function () { fetch(\"https://x.test/\"); return []; }",
+    )
+
+    @Test
+    fun `browser routing is off by default and follows the setting on every call`() {
+        val store = MemoryPluginPrefStore()
+        var browser = 0; var direct = 0
+        val source = routed(store, fetchScript, { browser++ }, { direct++ })
+        assertEquals(false, source.browserFetchEnabled())
+        runBlocking { source.getPopular(1) }
+        assertEquals(0 to 1, browser to direct)
+
+        source.enableBrowserFetch()
+        assertEquals("true", store.get(BROWSER_PREF_KEY).toString())
+        runBlocking { source.getPopular(1) }
+        assertEquals(1 to 1, browser to direct)
+
+        store.put(BROWSER_PREF_KEY, false)
+        runBlocking { source.getPopular(1) }
+        assertEquals(1 to 2, browser to direct)
+    }
+
+    @Test
+    fun `browserFetch export turns routing on by default and the user can override it`() {
+        val store = MemoryPluginPrefStore()
+        var browser = 0; var direct = 0
+        val source = routed(store, fetchScript.replace("id: \"t\",", "id: \"t\", browserFetch: true,"), { browser++ }, { direct++ })
+        source.preferences() // loads the script
+        assertTrue(source.browserFetchEnabled())
+        runBlocking { source.getPopular(1) }
+        assertEquals(1 to 0, browser to direct)
+        store.put(BROWSER_PREF_KEY, false)
+        runBlocking { source.getPopular(1) }
+        assertEquals(1 to 1, browser to direct)
+    }
+
+    @Test
+    fun `browser setting is exposed as a switch and persists through the settings model`() {
+        val store = MemoryPluginPrefStore()
+        val prefs = source(store).preferences()!!
+        assertEquals(false, prefs.getBoolean(BROWSER_PREF_KEY))
+        assertTrue(prefs.set(BROWSER_PREF_KEY, true))
+        assertEquals(true, browserFetchOn(store, false))
+        assertTrue(prefs.isCustomised(BROWSER_PREF_KEY))
+    }
 }

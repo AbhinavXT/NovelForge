@@ -264,6 +264,12 @@ object PluginManager {
     /** Shared transport for every plugin's fetch(). */
     val http: PluginHttp = PluginHttp { (httpForTests ?: realHttp).execute(it) }
 
+    /** Transport behind "Load through browser". */
+    private val browserHttp: PluginHttp by lazy {
+        // SWAP-IN: construct WebViewPluginHttp(appContext) { host -> CloudflareInterceptor.markChallenged(host) } here.
+        PluginHttp { throw IOException("Browser unavailable") }
+    }
+
     private val realHttp: PluginHttp by lazy { OkHttpPluginHttp(imageClient) }
 
     /** The client behind fetch(), also used for manga page images: same retries, timeouts and Cloudflare handling. */
@@ -959,7 +965,7 @@ object PluginManager {
     }
 
     private fun register(plugin: InstalledPlugin): JsPluginSource =
-        JsPluginSource(plugin, scriptFile(plugin), http, prefStore = sharedPreferencesStore(appContext, plugin.sourceId))
+        JsPluginSource(plugin, scriptFile(plugin), http, prefStore = sharedPreferencesStore(appContext, plugin.sourceId), browserHttp = { browserHttp })
             .also { SourceManager.registerSource(it) }
 
     /**
