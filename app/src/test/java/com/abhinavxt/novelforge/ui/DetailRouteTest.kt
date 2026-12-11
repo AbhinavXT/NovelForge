@@ -17,3 +17,11 @@ class DetailRouteTest {
         assertEquals(url, Screen.Detail.decodeUrl(route.substringAfter("detail/n1/")))
     }
 }
+
+class ReaderRouteTest {
+    @Test fun `empty novel url gets a placeholder segment and decodes back to empty`() {
+        val route = Screen.Reader.createRoute("n1", "c1", "https://e.com/c", "")
+        assertFalse(route.contains("//"))
+        assertEquals("", Screen.Detail.decodeUrl(route.split('/').last()))
+    }
+}
