@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -409,6 +410,7 @@ fun PagedReaderContent(
                                 val ttsWord = if (spoken) ttsManager!!.currentWordRange.collectAsState().value else null
                                 val sentenceColor = colors.text.copy(alpha = 0.15f)
                                 val wordColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                val backgrounds = RangeBackgrounds(drawn = index == dropCapIndex)
                                 val annotated = buildAnnotatedString {
                                     append(paragraph)
                                     addBookFormatting(format, noteColor, onFootnoteClick)
@@ -416,12 +418,12 @@ fun PagedReaderContent(
                                     if (index == dropCapIndex) with(DropCap) { add(paragraph, dropCapColor) }
                                     if (spoken) {
                                         sentenceRange(paragraph, ttsSentence)?.let {
-                                            addStyle(SpanStyle(background = sentenceColor), it.first, it.last + 1)
+                                            with(backgrounds) { add(it.first, it.last + 1, sentenceColor) }
                                         }
                                         ttsWord?.let { w ->
                                             val ws = w.first.coerceIn(0, paragraph.length)
                                             val we = (w.last + 1).coerceIn(ws, paragraph.length)
-                                            if (ws < we) addStyle(SpanStyle(background = wordColor), ws, we)
+                                            with(backgrounds) { add(ws, we, wordColor) }
                                         }
                                     }
                                     if (searchQuery.length >= MatchHighlight.MIN_QUERY_LENGTH) {
@@ -435,11 +437,13 @@ fun PagedReaderContent(
                                         }
                                     }
                                 }
+                                var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
                                 Text(
                                     text = annotated,
                                     color = colors.text,
                                     style = textStyle.forBlock(format?.block),
-                                    modifier = Modifier.padding(
+                                    onTextLayout = { textLayout = it },
+                                    modifier = Modifier.rangeBackgrounds(textLayout, backgrounds.pending).padding(
                                         start = if (format?.block == BlockStyle.QUOTE) QUOTE_INDENT_DP.dp else 0.dp,
                                         bottom = settings.paragraphSpacing.dp
                                     )

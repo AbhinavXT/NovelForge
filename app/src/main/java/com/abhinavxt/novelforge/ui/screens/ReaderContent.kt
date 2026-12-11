@@ -102,6 +102,7 @@ import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
@@ -128,6 +129,8 @@ import com.abhinavxt.novelforge.ui.components.ReaderFormatting
 import com.abhinavxt.novelforge.ui.components.IMAGE_SPACING
 import com.abhinavxt.novelforge.ui.components.BionicReading
 import com.abhinavxt.novelforge.ui.components.DropCap
+import com.abhinavxt.novelforge.ui.components.RangeBackgrounds
+import com.abhinavxt.novelforge.ui.components.rangeBackgrounds
 import com.abhinavxt.novelforge.ui.components.addBookFormatting
 import com.abhinavxt.novelforge.ui.components.TextReplacementDialog
 import com.abhinavxt.novelforge.ui.components.TextReplacementsSheet
@@ -1477,6 +1480,7 @@ private fun BookmarkableParagraph(
                     val bionicRanges = remember(paragraph, bionic) {
                         if (bionic) BionicReading.ranges(paragraph) else emptyList()
                     }
+                    val backgrounds = RangeBackgrounds(drawn = dropCap)
                     val annotatedText = buildAnnotatedString {
                         append(paragraph)
                         addBookFormatting(format, noteColor, onNoteClick)
@@ -1490,10 +1494,7 @@ private fun BookmarkableParagraph(
                             else shown.rangeToDisplay(start, end)
                         sentenceRange(stored, ttsSentence)?.let { r ->
                             onScreen(r.first, r.last + 1)?.let { d ->
-                                addStyle(
-                                    SpanStyle(background = colors.text.copy(alpha = 0.15f)),
-                                    d.first, d.last + 1
-                                )
+                                with(backgrounds) { add(d.first, d.last + 1, colors.text.copy(alpha = 0.15f)) }
                             }
                         }
                         // The word being spoken, on top of its sentence (style only).
@@ -1501,17 +1502,14 @@ private fun BookmarkableParagraph(
                             val ws = w.first.coerceIn(0, stored.length)
                             val we = (w.last + 1).coerceIn(ws, stored.length)
                             onScreen(ws, we)?.let { d ->
-                                addStyle(SpanStyle(background = wordColor), d.first, d.last + 1)
+                                with(backgrounds) { add(d.first, d.last + 1, wordColor) }
                             }
                         }
                         highlights.forEach { hl ->
                             val s = hl.startOffset.coerceIn(0, stored.length)
                             val e = hl.endOffset.coerceIn(s, stored.length)
                             onScreen(s, e)?.let { d ->
-                                addStyle(
-                                    SpanStyle(background = getHighlightColor(hl.color)),
-                                    d.first, d.last + 1
-                                )
+                                with(backgrounds) { add(d.first, d.last + 1, getHighlightColor(hl.color)) }
                             }
                         }
                         with(MatchHighlight) {
@@ -1524,11 +1522,13 @@ private fun BookmarkableParagraph(
                         }
                     }
                     val block = format?.block
+                    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
                     Text(
                         text = annotatedText,
                         color = colors.text,
                         style = settings.textStyle().forBlock(block),
-                        modifier = Modifier.padding(
+                        onTextLayout = { textLayout = it },
+                        modifier = Modifier.rangeBackgrounds(textLayout, backgrounds.pending).padding(
                             start = if (block == BlockStyle.QUOTE) QUOTE_INDENT_DP.dp else 0.dp,
                             bottom = settings.paragraphSpacing.dp
                         )
