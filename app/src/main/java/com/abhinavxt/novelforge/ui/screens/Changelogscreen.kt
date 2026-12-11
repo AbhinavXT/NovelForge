@@ -174,6 +174,14 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.30.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Raw novels: Japanese, Chinese and Korean sources show their language in the source list, and a raw book's page says so",
+            "Raw novels: Adding a raw book turns on translation for it, so chapters open in your language. Tap Change on the notice, or the chip, to turn it off. Outside your library the chip offers Add & translate; with no translator set up it offers Set up translation"
+        )
+    ),
+    VersionEntry(
         version = "v2.29.0",
         date = "Dec 2026",
         changes = listOf(
