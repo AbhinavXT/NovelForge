@@ -162,6 +162,10 @@ class DownloadQueue(
 
     suspend fun requeueInterrupted() = queueDao.requeueInterrupted()
 
+    internal fun failureReason(e: Exception, url: String): String =
+        if (com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckError(e, url)) com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE
+        else e.message ?: e.javaClass.simpleName
+
     /** Fetches one row's chapter with [fetch], saves it and drops the row, or records the failure. */
     suspend fun attempt(row: DownloadQueueEntity, fetch: suspend (DownloadQueueEntity) -> String?): Outcome {
         queueDao.markDownloading(row.chapterId)
@@ -170,7 +174,7 @@ class DownloadQueue(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return recordFailure(row, e.message ?: e.javaClass.simpleName)
+            return recordFailure(row, failureReason(e, row.chapterUrl))
         } ?: return recordFailure(row, "The source returned no text")
         chapterDao.markChapterDownloaded(row.chapterId, content, System.currentTimeMillis())
         queueDao.delete(row.chapterId)
