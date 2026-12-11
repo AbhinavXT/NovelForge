@@ -58,8 +58,8 @@ class RecommendationWorker(
             val dao = db.recommendationDao()
             val empty = profiles.keys.filter { dao.observe(it).first().isEmpty() }.toSet()
             var lastPartial = 0L
-            suspend fun write(ranked: Map<String, List<Rec>>, types: Collection<String>, at: Long) {
-                ranked.filterKeys { it in types }.filterValues { it.isNotEmpty() }.forEach { (type, recs) ->
+            suspend fun write(ranked: Map<String, List<Rec>>, types: Collection<String>, at: Long, minRows: Int = 1) {
+                ranked.filterKeys { it in types }.filterValues { it.size >= minRows && it.isNotEmpty() }.forEach { (type, recs) ->
                     if (!writeAllowed(prefs)) return
                     dao.replaceForType(type, recs.mapIndexed { i, r ->
                         RecommendationEntity(
@@ -74,9 +74,24 @@ class RecommendationWorker(
             fun rank(c: List<RecCandidate>) = Recommender.rank(
                 RecInput(input.books, input.members, input.dismissedKeys, c, input.sources, input.adultSources, input.now, input.impressions, input.blockedGenres, input.allowedLanguages)
             )
+            val partialBusy = Mutex()
             val candidates = fetcher.collect(input, profiles, if (empty.isEmpty()) null else { c ->
                 val t = System.currentTimeMillis()
-                if (t - lastPartial >= PARTIAL_EVERY_MS) { lastPartial = t; write(rank(c), empty, t) }
+                // Skipped while another partial is being written; a failed partial write is only logged.
+                if (t - lastPartial >= PARTIAL_EVERY_MS && partialBusy.tryLock()) {
+                    try {
+                        lastPartial = t
+                        // Partials are not enriched yet: with blocked genres, books whose genres are unknown stay out.
+                        val shown = if (input.blockedGenres.isEmpty()) c else c.filter { it.genres.isNotEmpty() }
+                        write(rank(shown), empty, t, MIN_PARTIAL_ROWS)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Logger.e(TAG, "Partial write failed: ${e.message}")
+                    } finally {
+                        partialBusy.unlock()
+                    }
+                }
             })
             val ranked = rank(candidates)
             val now = System.currentTimeMillis()
@@ -108,5 +123,6 @@ class RecommendationWorker(
         private const val TAG = "RecommendationWorker"
         private const val MAX_RETRIES = 2
         private const val PARTIAL_EVERY_MS = 5_000L
+        private const val MIN_PARTIAL_ROWS = 6
     }
 }
