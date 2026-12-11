@@ -174,6 +174,13 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.36.2",
+        date = "Dec 2026",
+        changes = listOf(
+            "Fix: Read-aloud highlighting lines up with the words on a paragraph that starts with a large first letter (drop cap), including with bionic reading"
+        )
+    ),
+    VersionEntry(
         version = "v2.36.1",
         date = "Dec 2026",
         changes = listOf(
