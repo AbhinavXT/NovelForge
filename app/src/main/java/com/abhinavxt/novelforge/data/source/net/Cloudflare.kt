@@ -17,6 +17,7 @@ import android.os.Looper
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebSettings
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.abhinavxt.novelforge.util.Logger
@@ -137,6 +138,7 @@ class CloudflareInterceptor(
         val done = CountDownLatch(1)
         val main = Handler(Looper.getMainLooper())
         var view: WebView? = null
+        val rendererGone = java.util.concurrent.atomic.AtomicBoolean()
 
         val poll = object : Runnable {
             override fun run() {
@@ -152,7 +154,17 @@ class CloudflareInterceptor(
                     settings.domStorageEnabled = true
                     settings.blockNetworkImage = true
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                    webViewClient = WebViewClient()
+                    webViewClient = object : WebViewClient() {
+                        // Without this the system kills the whole app when the renderer dies.
+                        override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                            rendererGone.set(true)
+                            main.removeCallbacks(poll)
+                            v.destroy()
+                            view = null
+                            done.countDown()
+                            return true
+                        }
+                    }
                     loadUrl(url, mapOf("Referer" to url))
                 }
                 main.postDelayed(poll, POLL_MS)
@@ -174,7 +186,7 @@ class CloudflareInterceptor(
             view?.stopLoading()
             view?.destroy()
         }
-        return solved
+        return solved && !rendererGone.get()
     }
 
     internal companion object {
