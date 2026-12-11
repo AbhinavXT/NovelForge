@@ -210,7 +210,15 @@ class NovelRepository(
         fetch: suspend (memberId: String) -> Novel? = { id ->
             fetchNovelDetails(id, SourceManager.constructNovelUrl(id))
         },
-    ): com.abhinavxt.novelforge.data.merge.RefreshOutcome = mergeRepository.refreshEntry(novelId, fetch)
+    ): com.abhinavxt.novelforge.data.merge.RefreshOutcome {
+        val genresById = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+        val outcome = mergeRepository.refreshEntry(novelId) { id -> fetch(id)?.also { genresById[id] = it.genres } }
+        // Union in member order (primary first); setGenres never wipes when nothing came back.
+        val union = mergeDao.getMembers(novelId).flatMap { genresById[it.memberId].orEmpty() }
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        recommendationDao.setGenres(novelId, union)
+        return outcome
+    }
 
     /**
      * True when [novel] is a merged entry, whose rows already exist and whose list is the merged one: nothing may be

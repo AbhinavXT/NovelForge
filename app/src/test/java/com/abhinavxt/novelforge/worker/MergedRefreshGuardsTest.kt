@@ -120,6 +120,16 @@ class MergedRefreshGuardsTest {
     }
 
     @Test
+    fun refreshSetsGenresAsUnionAndNeverWipes() = runBlocking {
+        repo.refreshMergedEntry(E) { id ->
+            novel(id, 1..5).copy(genres = if (id == E) listOf("Fantasy", "Action") else listOf("Action", "Isekai"))
+        }
+        assertEquals("Fantasy\nAction\nIsekai", db.recommendationDao().getGenres(E))
+        repo.refreshMergedEntry(E, fetcher(1..5, 1..5))
+        assertEquals("Fantasy\nAction\nIsekai", db.recommendationDao().getGenres(E))
+    }
+
+    @Test
     fun refreshKeepsMergedListAndAddsOnlyNewSlots() = runBlocking {
         val out = repo.refreshMergedEntry(E, fetcher(1..5, 1..6))
         assertEquals(1, out.newSlots)
