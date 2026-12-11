@@ -461,6 +461,7 @@ class SyncViewModel(
             } finally {
                 pass?.fill('\u0000')
             }
+            val prevNeed = _state.value.e2eNeed
             refreshStatus()
             _state.update { st ->
                 val base = st.copy(busy = false, e2e = settings.e2eState)
@@ -471,7 +472,7 @@ class SyncViewModel(
                         e2eDoneTick = st.e2eDoneTick + 1,
                     )
                     is E2eResult.Stopped -> base.copy(
-                        e2eNeed = r.outcome.takeIf { it.needsPerson() } ?: st.e2eNeed,
+                        e2eNeed = r.outcome.takeIf { it.needsPerson() } ?: prevNeed,
                         message = describeOutcome(r.outcome),
                         e2eDoneTick = st.e2eDoneTick + 1,
                     )
@@ -493,15 +494,20 @@ class SyncViewModel(
     }
 
     fun disconnect() {
-        settings.enabled = false
-        settings.clear()
-        _state.value = load().copy(
-            message = SyncMessage(
-                "Sync is off and the saved login is removed from this device. Nothing was deleted on the server or on your other devices.",
-                false,
-            ),
-        )
-        runner.onSettingsChanged()
+        scope.launch {
+            // clear() touches the Keystore and commits preferences: not on the main thread.
+            withContext(Dispatchers.IO) {
+                settings.enabled = false
+                settings.clear()
+            }
+            _state.value = load().copy(
+                message = SyncMessage(
+                    "Sync is off and the saved login is removed from this device. Nothing was deleted on the server or on your other devices.",
+                    false,
+                ),
+            )
+            runner.onSettingsChanged()
+        }
     }
 
     private fun runSync(

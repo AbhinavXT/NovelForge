@@ -76,6 +76,13 @@ class SyncViewModelTest {
     private val runner = FakeRunner()
     private val prober = FakeProber()
 
+    /** disconnect() clears on Dispatchers.IO; wait for the state it publishes afterwards. */
+    private fun disconnectAndWait(v: SyncViewModel) {
+        v.disconnect()
+        val end = System.currentTimeMillis() + 5_000
+        while (v.state.value.connected && System.currentTimeMillis() < end) Thread.sleep(5)
+    }
+
     private fun vm(cleartext: Boolean = false) = SyncViewModel(
         settings, runner, prober, cleartext, CoroutineScope(Dispatchers.Unconfined)
     )
@@ -152,7 +159,7 @@ class SyncViewModelTest {
         val v = vm()
         v.fill()
         v.save()
-        v.disconnect()
+        disconnectAndWait(v)
         assertEquals("", settings.serverUrl)
         assertNull(settings.password)
         assertFalse(settings.enabled)
@@ -268,7 +275,7 @@ class SyncViewModelTest {
         val v = vm()
         v.fill()
         v.save()
-        v.disconnect()
+        disconnectAndWait(v)
         assertEquals(0, v.state.value.pendingRemoteRemovals)
         assertEquals(0, settings.pendingRemoteRemovals)
     }
