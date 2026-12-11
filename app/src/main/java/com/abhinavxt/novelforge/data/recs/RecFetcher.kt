@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -70,6 +71,8 @@ class RecFetcher(
     private val answered = HashSet<String>()
     private val failed = HashSet<String>()
     private val candidates = LinkedHashMap<String, RecCandidate>()
+    private val emitLock = Mutex()
+    private var onProgress: (suspend (List<RecCandidate>) -> Unit)? = null
 
     val requests: Int get() = synchronized(state) { used }
 
@@ -111,7 +114,7 @@ class RecFetcher(
         }
     }
 
-    private fun add(source: Source, type: String, list: List<NovelPreview>, hit: RecHit, genres: List<String> = emptyList()) {
+    private suspend fun add(source: Source, type: String, list: List<NovelPreview>, hit: RecHit, genres: List<String> = emptyList()) {
         synchronized(candidates) {
             for (p in list) {
                 val old = candidates[p.id]
@@ -119,6 +122,8 @@ class RecFetcher(
                     ?: RecCandidate(p.id, source.id, p.title, p.author, type, p.coverUrl, p.description, genres, listOf(hit))
             }
         }
+        // Each source's answer is passed on as it arrives; the snapshot is taken under the lock so emissions never go backwards.
+        if (list.isNotEmpty()) onProgress?.let { cb -> emitLock.withLock { cb(synchronized(candidates) { candidates.values.toList() }) } }
     }
 
     private suspend fun <T> par(items: List<T>, f: suspend (T) -> Unit) =
@@ -139,7 +144,8 @@ class RecFetcher(
     }
 
     /** Related, author, tag browse, popular/latest, enrichment, per content type; partial results survive the run limit. */
-    suspend fun collect(input: RecInput, profiles: Map<String, RecProfile>): List<RecCandidate> {
+    suspend fun collect(input: RecInput, profiles: Map<String, RecProfile>, progress: (suspend (List<RecCandidate>) -> Unit)? = null): List<RecCandidate> {
+        onProgress = progress
         withTimeoutOrNull(remainingMs()) {
             var left = profiles.size
             for ((type, p) in profiles) {
@@ -156,29 +162,32 @@ class RecFetcher(
      * Up to [limit] suggestions for one book: the same related/author/tag gathering as a full run, seeded on [seed] alone,
      * ranked against the whole library in [input] (owned books, blocked genres and languages apply). Nothing is stored.
      */
-    suspend fun moreLike(seed: RecBook, input: RecInput, limit: Int = MORE_LIKE): List<Rec> {
+    suspend fun moreLike(seed: RecBook, input: RecInput, limit: Int = MORE_LIKE, onPartial: (List<Rec>) -> Unit = {}): List<Rec> {
         // A positive weight whatever the library says about it (dropped, hidden, unread).
         val s = seed.copy(readingStatus = "COMPLETED", hidden = false, hasProgress = true, lastReadAt = input.now)
         val profiles = Recommender.profiles(input.copy(books = listOf(s)))
-        val found = collect(input.copy(books = listOf(s)), profiles).filter { it.id != seed.id }
         // Other-source copies of the seed itself, even when the seed is not in the library.
         val skip = input.dismissedKeys + Recommender.dismissalKey(seed.contentType, seed.title)
-        return Recommender.rank(input.copy(candidates = found, dismissedKeys = skip), profiles)[seed.contentType].orEmpty().take(limit)
+        fun ranked(found: List<RecCandidate>) =
+            Recommender.rank(input.copy(candidates = found.filter { it.id != seed.id }, dismissedKeys = skip), profiles)[seed.contentType].orEmpty().take(limit)
+        return ranked(collect(input.copy(books = listOf(s)), profiles) { onPartial(ranked(it)) })
     }
 
     private suspend fun runType(type: String, p: RecProfile, input: RecInput) {
         val byId = sources.filter { typeOf(it) == type && usable(it) }.associateBy { it.id }
 
-        par(p.seeds) { seed ->
+        // The four gathering phases are independent: they share the gate (and so the concurrency cap) instead of queueing behind each other.
+        coroutineScope {
+        launch { par(p.seeds) { seed ->
             val src = byId[seed.book.sourceIds.firstOrNull()] ?: return@par
             val url = urlFor(seed.book.id).takeIf { it.isNotBlank() } ?: return@par
             val list = call(src, emptyList()) { related(it, url).orEmpty() }
             add(src, type, list, RecHit("RELATED", seed.book.title, seed.book.id))
-        }
+        } }
 
         // Author search only goes to the sources that served that author's own books.
         val authors = p.authorScore.filterValues { it > 0 }.entries.sortedByDescending { it.value }.take(AUTHORS).map { it.key }
-        par(authors.flatMap { key ->
+        launch { par(authors.flatMap { key ->
             val own = input.books.filter { it.contentType == type && normalizeTitle(it.author) == key }
             own.flatMap { it.sourceIds }.distinct().mapNotNull { byId[it] }.map { it to own.first().author }
         }) { (src, author) ->
@@ -186,24 +195,25 @@ class RecFetcher(
             val list = call(src, emptyList()) { it.search(author) }
                 .filter { it.author.isBlank() || normalizeTitle(it.author) == key }
             add(src, type, list, RecHit("AUTHOR", author))
-        }
+        } }
 
         val top = p.sourceScore.entries.sortedByDescending { it.value }
             .mapNotNull { byId[it.key] as? BrowseSource }.filter { it.canBrowse }.take(TOP_SOURCES)
         val tags = p.tagScore.filterValues { it > 0 }.entries.sortedByDescending { it.value }.take(TAGS).map { it.key }
-        par(top.flatMap { s ->
+        launch { par(top.flatMap { s ->
             tags.mapNotNull { t ->
                 s.filters.tags.firstOrNull { Recommender.genreKey(it.label) == t || Recommender.genreKey(it.value) == t }?.let { s to it }
             }
         }) { (s, opt) ->
             add(s, type, call(s, emptyList()) { s.browse(1, null, null, opt.value) }, RecHit("TAG", opt.label), listOf(opt.label))
-        }
+        } }
 
-        par(top) { s ->
+        launch { par(top) { s ->
             add(s, type, call(s, emptyList()) { s.getPopular(1) }, RecHit("POPULAR", s.name))
             s.filters.orderBys.firstOrNull { LATEST.containsMatchIn(it.label) }?.let { o ->
                 add(s, type, call(s, emptyList()) { s.browse(1, null, o.value, null) }, RecHit("LATEST", s.name))
             }
+        } }
         }
 
         val bare = synchronized(candidates) {
@@ -239,15 +249,23 @@ class RecFetcher(
     }
 }
 
+private const val INTERACTIVE_TIMEOUT_MS = 8_000L
+private const val INTERACTIVE_BUDGET_MS = 30_000L
+private const val INTERACTIVE_CONCURRENCY = 8
+
 /** A fetcher over the installed sources with the app's health and adult-source filters. */
-fun appRecFetcher(adultSources: Boolean): RecFetcher {
+fun appRecFetcher(adultSources: Boolean, interactive: Boolean = false): RecFetcher {
     val nsfw = PluginManager.installed.value.filter { it.nsfw }.map { it.sourceId }.toSet()
     return RecFetcher(
         sources = SourceManager.getAllSources(),
         adultSources = adultSources,
         isNsfw = { it in nsfw },
         isUnhealthy = { SourceHealthStore.get(it).status.let { s -> s == HealthStatus.DOWN || s == HealthStatus.CLOUDFLARE } },
-        urlFor = SourceManager::constructNovelUrl
+        urlFor = SourceManager::constructNovelUrl,
+        // Someone is waiting on screen: a slow source is dropped sooner and more requests run at once.
+        timeoutMs = if (interactive) INTERACTIVE_TIMEOUT_MS else RecFetcher.CALL_TIMEOUT_MS,
+        runBudgetMs = if (interactive) INTERACTIVE_BUDGET_MS else RecFetcher.RUN_BUDGET_MS,
+        concurrency = if (interactive) INTERACTIVE_CONCURRENCY else RecFetcher.CONCURRENCY
     )
 }
 

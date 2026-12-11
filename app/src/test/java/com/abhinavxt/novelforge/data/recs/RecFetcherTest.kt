@@ -172,4 +172,30 @@ class RecFetcherTest {
         assertTrue(out.isNotEmpty())
         assertTrue(out.none { it.candidate.id == "copy" })
     }
+
+    @Test fun `fast source is reported before a slow one times out, and the slow one does not block`() = runBlocking {
+        val slow = Fake("s1", onCall = { delay(60_000); emptyList() })
+        val fast = Fake("s2")
+        val books = listOf(book("a", "s1"), book("b", "s2", "Bob"))
+        val f = RecFetcher(listOf(slow, fast), false, { false }, { false }, { "https://x/$it" }, related = { s, _ -> s.getPopular(1) }, timeoutMs = 2_000)
+        val i = input(books, listOf(slow, fast))
+        val t0 = System.currentTimeMillis()
+        val firstAt = AtomicInteger(-1)
+        val sizes = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        f.collect(i, Recommender.profiles(i)) { c ->
+            firstAt.compareAndSet(-1, (System.currentTimeMillis() - t0).toInt()); sizes += c.size
+        }
+        assertTrue("first result came before the slow source timed out", firstAt.get() in 0 until 1_500)
+        assertTrue(sizes.isNotEmpty() && sizes == sizes.sorted())
+        assertTrue(f.stats(0).failed >= 1)
+    }
+
+    @Test fun `more like reports partial ranked results`() = runBlocking {
+        val s1 = Fake("s1", onCall = { (1..3).map { NovelPreview("n$it", "New $it", "", null, "", "s1") } })
+        val f = RecFetcher(listOf(s1), false, { false }, { false }, { "https://x/$it" }, related = { s, _ -> s.getPopular(1) })
+        val partials = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        val out = f.moreLike(book("seed", "s1"), input(emptyList(), listOf(s1)), onPartial = { partials += it.size })
+        assertTrue(partials.isNotEmpty())
+        assertEquals(out.size, partials.last())
+    }
 }
