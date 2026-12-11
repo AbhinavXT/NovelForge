@@ -120,7 +120,7 @@ The reader is where you'll spend most of your time. The screen has three layers:
 
 **Warm light** - Quick Settings -> More: an amber filter over the text, Off, On or Scheduled (default 21:00 to 07:00, across midnight), strength 10 to 80 %. It does not tint the bars or dialogs and is off in e-ink mode. Comics keep their own Warm filter.
 
-**Progress line** - Quick Settings -> More: a thin line at the bottom of the text showing your place in the chapter or in the book, with ticks at the chapter's contents entries (or at each chapter when the book has 60 or fewer). **Status footer** adds "45 % - 6 min left" while the bars are hidden. The bottom bar has a slider to jump within the chapter. These comfort options are app-wide and are not included in backups.
+**Progress line** - Quick Settings -> More: a thin line at the bottom of the text showing your place in the chapter or in the book, with ticks at the chapter's contents entries (or at each chapter when the book has 60 or fewer). **Status footer** adds "45 % - 6 min left" while the bars are hidden, and **Show time and battery** appends the clock (your 12/24 h format) and battery level to it. The bottom bar has a slider to jump within the chapter. **Reading ruler** adds a translucent band about two lines tall over the text (scroll and paged); the band never blocks taps, swipes or selection; drag the grip at its right edge (or use TalkBack's Move up / Move down actions) and its position is remembered. These comfort options are app-wide and are not included in backups.
 
 **Quick Settings** - a bottom sheet reachable from the palette icon in the bottom bar. This is where you change reading mode, font, theme, font size, line spacing, margins, page-turn animation, tap zones, and a few toggles. See [Settings reference](#settings-reference) for the full list.
 
@@ -592,6 +592,8 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 **Selecting chapters.** Long-press a chapter to start selecting; long-press another to select the range between. The bar offers **Download**, **Delete download** (with Undo), **Bookmark**, **Mark read up to here**, **Mark unread from here** and **Start reading here**.
 
 **Filters.** Unread, Downloaded and Bookmarked narrow the list. They are remembered per series.
+
+**Chapter titles.** The Display chip in the chapter list chooses Title and number (the default), Number only (rows read "Chapter N") or Title only. It applies to every book and comic; a chapter with no title always shows its number. **Group by volume** (same dialog) adds a header before each volume named at the start of chapter titles ("Volume 2", "Vol. 2", "Book II"); it needs at least two volumes and follows the list order.
 
 **Sorting.** The sort options in the chapter list switch between source order (the default), chapter number and, when the source gives upload dates, upload date (chapters without a date first), with a newest-first or oldest-first toggle. It is remembered per book and changes only how the list is shown: reading order, Next chapter, downloads and your position are not affected.
 

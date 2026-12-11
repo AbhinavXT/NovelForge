@@ -322,6 +322,22 @@ class NovelDetailViewModel(
         chapterSortPrefs.setSortMode(novelId, mode)
     }
 
+    private val _titleMode = MutableStateFlow(chapterSortPrefs.titleMode())
+    val chapterTitleMode: StateFlow<com.abhinavxt.novelforge.data.ChapterTitleMode> = _titleMode.asStateFlow()
+
+    fun setChapterTitleMode(mode: com.abhinavxt.novelforge.data.ChapterTitleMode) {
+        _titleMode.value = mode
+        chapterSortPrefs.setTitleMode(mode)
+    }
+
+    private val _groupByVolume = MutableStateFlow(chapterSortPrefs.groupByVolume())
+    val groupByVolume: StateFlow<Boolean> = _groupByVolume.asStateFlow()
+
+    fun setGroupByVolume(on: Boolean) {
+        _groupByVolume.value = on
+        chapterSortPrefs.setGroupByVolume(on)
+    }
+
     private val _filters = MutableStateFlow(chapterSortPrefs.filters(novelId))
 
     /** This series' chapter filters (Unread, Downloaded, Bookmarked), remembered per series. */

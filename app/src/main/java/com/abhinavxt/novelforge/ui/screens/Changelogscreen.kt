@@ -174,6 +174,16 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.32.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Chapter list: A Display button chooses title and number, number only, or title only",
+            "Chapter list: Group by volume adds a header before each volume, for sources whose chapter titles start with Volume, Vol. or Book",
+            "Reader: Show time and battery adds the clock and battery level to the status footer",
+            "Reader: An optional reading ruler, a see-through band you move with the grip on its right edge (TalkBack: Move up and Move down); taps, swipes and selection pass through it"
+        )
+    ),
+    VersionEntry(
         version = "v2.31.0",
         date = "Dec 2026",
         changes = listOf(

@@ -299,6 +299,8 @@ fun NovelDetailScreen(
     val chaptersDescending by viewModel.chaptersDescending.collectAsState()
     val chapterSortMode by viewModel.chapterSortMode.collectAsState()
     val groupPrefs by viewModel.groupPrefs.collectAsState()
+    val chapterTitleMode by viewModel.chapterTitleMode.collectAsState()
+    val groupByVolume by viewModel.groupByVolume.collectAsState()
     val currentPageIndex by viewModel.currentPageIndex.collectAsState()
     // Progress changes in the reader; pick it up when returning to this page.
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -810,6 +812,10 @@ fun NovelDetailScreen(
                         onChapterSortModeChange = viewModel::setChapterSortMode,
                         groupPrefs = groupPrefs,
                         onGroupPrefsChange = viewModel::setGroupPrefs,
+                        chapterTitleMode = chapterTitleMode,
+                        onChapterTitleModeChange = viewModel::setChapterTitleMode,
+                        groupByVolume = groupByVolume,
+                        onGroupByVolumeChange = viewModel::setGroupByVolume,
                         onToggleChapterOrder = viewModel::toggleChapterOrder,
                         estimatedTimeToFinish = estimatedTimeToFinish,
                         m4bBuildState = m4bBuildState,

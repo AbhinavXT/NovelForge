@@ -17,7 +17,11 @@ data class ReaderComfort(
     val nightLightStartMinutes: Int = 21 * 60,
     val nightLightEndMinutes: Int = 7 * 60,
     val progressLine: ProgressLineMode = ProgressLineMode.OFF,
-    val statusFooter: Boolean = false
+    val statusFooter: Boolean = false,
+    val footerTimeBattery: Boolean = false,
+    val readingRuler: Boolean = false,
+    /** Ruler top edge as a fraction of the text area height. */
+    val rulerPosition: Float = 0.4f
 )
 
 class ReaderComfortPrefs(private val prefs: SharedPreferences) {
@@ -34,7 +38,10 @@ class ReaderComfortPrefs(private val prefs: SharedPreferences) {
             nightLightStartMinutes = prefs.getInt("night_start", d.nightLightStartMinutes).coerceIn(0, 1439),
             nightLightEndMinutes = prefs.getInt("night_end", d.nightLightEndMinutes).coerceIn(0, 1439),
             progressLine = enumOr(prefs.getString("progress_line", null), d.progressLine),
-            statusFooter = prefs.getBoolean("status_footer", d.statusFooter)
+            statusFooter = prefs.getBoolean("status_footer", d.statusFooter),
+            footerTimeBattery = prefs.getBoolean("footer_time_battery", d.footerTimeBattery),
+            readingRuler = prefs.getBoolean("reading_ruler", d.readingRuler),
+            rulerPosition = prefs.getFloat("ruler_position", d.rulerPosition).coerceIn(0f, 1f)
         )
     }
 
@@ -48,6 +55,9 @@ class ReaderComfortPrefs(private val prefs: SharedPreferences) {
             .putInt("night_end", value.nightLightEndMinutes)
             .putString("progress_line", value.progressLine.name)
             .putBoolean("status_footer", value.statusFooter)
+            .putBoolean("footer_time_battery", value.footerTimeBattery)
+            .putBoolean("reading_ruler", value.readingRuler)
+            .putFloat("ruler_position", value.rulerPosition.coerceIn(0f, 1f))
             .apply()
     }
 
@@ -89,4 +99,19 @@ fun bookChapterIndex(order: List<String>, chapterId: String, number: Int): Int =
 fun tickPositions(entryOffsets: List<Int>, total: Int, max: Int): List<Float> {
     if (total <= 0 || total > max) return emptyList()
     return entryOffsets.filter { it in 1 until total }.distinct().sorted().map { it.toFloat() / total }
+}
+
+/** Status footer text: "45 % \u00B7 6 min left", plus optional clock and battery parts. */
+fun statusFooterText(percent: Int, minutesLeft: Int?, time: String?, batteryPercent: Int?): String =
+    listOfNotNull(
+        "$percent %",
+        minutesLeft?.let { "$it min left" },
+        time,
+        batteryPercent?.let { "$it%" }
+    ).joinToString(" \u00B7 ")
+
+/** New ruler top (fraction of the area) after dragging [dragPx], kept fully inside the area. */
+fun rulerPositionAfterDrag(position: Float, dragPx: Float, areaPx: Float, bandPx: Float): Float {
+    if (areaPx <= bandPx) return 0f
+    return (position + dragPx / areaPx).coerceIn(0f, (areaPx - bandPx) / areaPx)
 }

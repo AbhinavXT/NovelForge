@@ -90,6 +90,7 @@ internal fun ChapterListItem(
     exportState: com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState,
     isLocalNovel: Boolean,
     isComic: Boolean = false,
+    titleMode: com.abhinavxt.novelforge.data.ChapterTitleMode = com.abhinavxt.novelforge.data.ChapterTitleMode.TITLE_AND_NUMBER,
     isRead: Boolean = false,
     canDeleteDownload: Boolean = false,
     onDeleteDownload: () -> Unit = {},
@@ -135,25 +136,30 @@ internal fun ChapterListItem(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Chapter number badge
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = MaterialTheme.shapes.small
-            ) {
-                Text(
-                    text = chapter.displayNumber(),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
+            val cleanTitle = remember(chapter.title) { chapter.title.replace(Regex("\\s+"), " ").trim() }
+            // A blank title falls back to the number, so Title only keeps the badge then rather than an empty row.
+            val showBadge = titleMode == com.abhinavxt.novelforge.data.ChapterTitleMode.TITLE_AND_NUMBER ||
+                (titleMode == com.abhinavxt.novelforge.data.ChapterTitleMode.TITLE_ONLY && cleanTitle.isEmpty())
+            if (showBadge) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.small
+                ) {
+                    Text(
+                        text = chapter.displayNumber(),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
             }
-
-            Spacer(modifier = Modifier.width(12.dp))
 
             // Chapter title, with the upload date under it when the source gave one
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     // A line break inside a title would end the single line early, ellipsized at half width.
-                    text = remember(chapter.title) { chapter.title.replace(Regex("\\s+"), " ").trim() },
+                    text = if (titleMode == com.abhinavxt.novelforge.data.ChapterTitleMode.NUMBER_ONLY || cleanTitle.isEmpty())
+                        "Chapter ${chapter.displayNumber()}" else cleanTitle,
                     style = MaterialTheme.typography.bodyMedium,
                     // Read chapters recede, so the unread ones stand out.
                     color = if (isRead) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
@@ -581,4 +587,42 @@ internal fun ChapterSelectionBar(
         }
         HorizontalDivider()
     }
+}
+
+/** Chapter list display options, global across books. */
+@Composable
+internal fun ChapterDisplayDialog(
+    titleMode: com.abhinavxt.novelforge.data.ChapterTitleMode,
+    onTitleModeChange: (com.abhinavxt.novelforge.data.ChapterTitleMode) -> Unit,
+    groupByVolume: Boolean,
+    onGroupByVolumeChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Display") },
+        text = {
+            Column {
+                Text("Chapter titles", style = MaterialTheme.typography.labelLarge)
+                listOf(
+                    com.abhinavxt.novelforge.data.ChapterTitleMode.TITLE_AND_NUMBER to "Title and number",
+                    com.abhinavxt.novelforge.data.ChapterTitleMode.NUMBER_ONLY to "Number only",
+                    com.abhinavxt.novelforge.data.ChapterTitleMode.TITLE_ONLY to "Title only"
+                ).forEach { (mode, label) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { onTitleModeChange(mode) }),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.RadioButton(selected = titleMode == mode, onClick = { onTitleModeChange(mode) })
+                        Text(label)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Group by volume", modifier = Modifier.weight(1f))
+                    androidx.compose.material3.Switch(checked = groupByVolume, onCheckedChange = onGroupByVolumeChange)
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Done") } }
+    )
 }

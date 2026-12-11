@@ -5,6 +5,9 @@ import com.abhinavxt.novelforge.data.model.Chapter
 /** How a book's chapter list is ordered on the detail page. */
 enum class ChapterSortMode { SOURCE, NUMBER, DATE }
 
+/** What a chapter row shows: the number badge plus the title, the number only, or the title only. */
+enum class ChapterTitleMode { TITLE_AND_NUMBER, NUMBER_ONLY, TITLE_ONLY }
+
 /** The number a chapter row shows: the source's declared number ("1.5", whole values without ".0") or the ordinal. */
 fun Chapter.displayNumber(): String = formatChapterNumber(chapterNumber) ?: number.toString()
 
