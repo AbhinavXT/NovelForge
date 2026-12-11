@@ -10,6 +10,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,7 +35,9 @@ fun ReadwiseSettingsSection() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { readwiseStore(context) }
-    var saved by remember { mutableStateOf(store.has(READWISE_TOKEN)) }
+    // has() true but get() null means the Keystore key was lost: show it as missing so it can be re-entered.
+    var saved by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { saved = withContext(Dispatchers.IO) { store.get(READWISE_TOKEN) != null } }
     var input by remember { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
 
@@ -59,7 +62,12 @@ fun ReadwiseSettingsSection() {
             OutlinedButton(
                 enabled = input.isNotBlank(),
                 onClick = {
-                    store.put(READWISE_TOKEN, input); input = ""; saved = true; status = "Token saved"
+                    val token = input
+                    input = ""
+                    scope.launch {
+                        withContext(Dispatchers.IO) { store.put(READWISE_TOKEN, token) }
+                        saved = true; status = "Token saved"
+                    }
                 }
             ) { Text("Save") }
             OutlinedButton(
@@ -75,7 +83,9 @@ fun ReadwiseSettingsSection() {
                     }
                 }
             ) { Text("Check token") }
-            if (saved) TextButton(onClick = { store.put(READWISE_TOKEN, null); saved = false; status = "Token removed" }) {
+            if (saved) TextButton(onClick = {
+                scope.launch { withContext(Dispatchers.IO) { store.put(READWISE_TOKEN, null) }; saved = false; status = "Token removed" }
+            }) {
                 Text("Remove")
             }
         }

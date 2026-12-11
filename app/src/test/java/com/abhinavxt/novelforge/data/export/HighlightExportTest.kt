@@ -43,6 +43,28 @@ class HighlightExportTest {
         assertTrue(md.contains("> two\n\n#highlight/pink"))
     }
 
+    @Test fun escapesMarkdownLookalikeLines() {
+        val md = HighlightMarkdown.format("B", "A", "s", "d",
+            listOf(hl(1, 0, 0, "---\n***\n===\n- item\n* star\n+ plus\n1. one\n[[link]]\nplain")))
+        for (l in listOf("> \\---", "> \\***", "> \\===", "> \\- item", "> \\* star", "> \\+ plus", "> 1\\. one", "> \\[[link]]", "> plain"))
+            assertTrue(l, md.lines().contains(l))
+    }
+
+    @Test fun fileNameDotsAndSurrogates() {
+        assertEquals("hidden.md", HighlightMarkdown.fileName("..hidden"))
+        val name = HighlightMarkdown.fileName("a".repeat(99) + "\uD83D\uDE00")
+        assertEquals("a".repeat(99) + ".md", name)
+    }
+
+    @Test fun failurePartwayReportsHowManyWereSent() = runBlocking {
+        val r = rw(Fake(mutableListOf(200, 500))).send("t", (1..250).map(::item))
+        assertEquals("Sent 100 of 250, then: Readwise returned an error (500).", (r as ReadwiseResult.Failed).message)
+    }
+
+    @Test fun forbiddenGivesTokenMessage() = runBlocking {
+        assertTrue((rw(Fake(mutableListOf(403))).send("t", listOf(item(1))) as ReadwiseResult.Failed).message.contains("token"))
+    }
+
     @Test fun fileNameStripsIllegalChars() {
         assertEquals("a b.md", HighlightMarkdown.fileName("a/b:"))
         assertEquals("Highlights.md", HighlightMarkdown.fileName("///"))

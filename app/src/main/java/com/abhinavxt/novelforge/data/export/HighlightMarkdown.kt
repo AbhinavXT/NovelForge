@@ -46,13 +46,22 @@ object HighlightMarkdown {
     /** A safe file name (with extension) for a book's note. */
     fun fileName(title: String): String =
         title.replace(Regex("""[\\/:*?"<>|\u0000-\u001f]"""), " ").replace(Regex("\\s+"), " ").trim()
-            .take(100).ifBlank { "Highlights" } + ".md"
+            .trimStart('.', ' ').take(100).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
+            .trim().ifBlank { "Highlights" } + ".md"
 
     private fun oneLine(s: String) = s.replace(Regex("\\s+"), " ").trim()
 
     /** A leading `>` or `#` would turn note or quote text into a nested quote or heading. */
-    private fun escapeLead(line: String): String =
-        if (line.trimStart().let { it.startsWith(">") || it.startsWith("#") }) "\\" + line.trimStart() else line
+    private fun escapeLead(line: String): String {
+        val t = line.trimStart()
+        val num = Regex("""^(\d+)([.)])""").find(t)
+        return when {
+            num != null -> t.replaceFirst(num.value, num.groupValues[1] + "\\" + num.groupValues[2])
+            t.startsWith("[[") || t.startsWith("#") || t.startsWith(">") || t.startsWith("-") ||
+                t.startsWith("*") || t.startsWith("+") || (t.isNotEmpty() && t.all { it == '=' }) -> "\\" + t
+            else -> line
+        }
+    }
 
     private fun yaml(s: String): String =
         "\"" + oneLine(s).replace("\\", "\\\\").replace("\"", "\\\"") + "\""

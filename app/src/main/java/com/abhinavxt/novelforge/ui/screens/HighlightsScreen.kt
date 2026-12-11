@@ -86,6 +86,7 @@ fun HighlightsScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var menu by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
 
     // One book -> one file picked by the user; all books -> a folder, one file per book.
     val singleFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
@@ -98,11 +99,21 @@ fun HighlightsScreen(
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         val items = all.orEmpty()
         if (tree != null) scope.launch {
-            val books = withContext(Dispatchers.IO) {
-                runCatching { items.groupBy { it.highlight.novelId }.values.count { writeMarkdownToFolder(context, tree, it); true } }
+            val groups = items.groupBy { it.highlight.novelId }.values.toList()
+            val failed = withContext(Dispatchers.IO) {
+                val used = mutableSetOf<String>()
+                groups.mapNotNull { g ->
+                    val first = g.first()
+                    var name = HighlightMarkdown.fileName(first.novelTitle)
+                    if (!used.add(name.lowercase())) name = HighlightMarkdown.fileName("${first.novelTitle} - ${first.novelAuthor}")
+                    var n = 2
+                    while (!used.add(name.lowercase())) name = HighlightMarkdown.fileName("${first.novelTitle} $n").also { n++ }
+                    runCatching { writeMarkdownToFolder(context, tree, name, g) }.exceptionOrNull()?.let { first.novelTitle }
+                }
             }
             snackbar.showSnackbar(
-                books.fold({ "Exported $it books" }, { "Could not write to that folder" })
+                if (failed.isEmpty()) "Exported ${groups.size} books"
+                else "Exported ${groups.size - failed.size} of ${groups.size}; failed: ${failed.joinToString()}"
             )
         }
     }
@@ -133,18 +144,25 @@ fun HighlightsScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text(if (book == null) "Send all to Readwise" else "Send this book to Readwise") },
+                                text = {
+                                    Text(
+                                        if (sending) "Sending\u2026"
+                                        else if (book == null) "Send all to Readwise" else "Send this book to Readwise"
+                                    )
+                                },
+                                enabled = !sending,
                                 onClick = {
                                     menu = false
+                                    sending = true
                                     val items = all?.filter { book == null || it.highlight.novelId == book }.orEmpty()
                                     scope.launch {
                                         val token = withContext(Dispatchers.IO) { readwiseStore(context).get(READWISE_TOKEN) }.orEmpty()
-                                        snackbar.showSnackbar(
-                                            when (val r = ReadwiseClient(SourceHttp.client).send(token, items)) {
-                                                is ReadwiseResult.Ok -> "Sent ${r.sent} highlights to Readwise"
-                                                is ReadwiseResult.Failed -> r.message
-                                            }
-                                        )
+                                        val msg = when (val r = ReadwiseClient(SourceHttp.client).send(token, items)) {
+                                            is ReadwiseResult.Ok -> "Sent ${r.sent} highlights to Readwise"
+                                            is ReadwiseResult.Failed -> r.message
+                                        }
+                                        sending = false
+                                        snackbar.showSnackbar(msg)
                                     }
                                 }
                             )
@@ -271,10 +289,22 @@ private fun writeMarkdown(context: Context, uri: Uri, items: List<HighlightWithB
     context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(markdownFor(items).toByteArray()) }
 }
 
-private fun writeMarkdownToFolder(context: Context, tree: Uri, items: List<HighlightWithBook>) {
-    val dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-    val file = DocumentsContract.createDocument(
-        context.contentResolver, dir, "text/markdown", HighlightMarkdown.fileName(items.first().novelTitle)
-    ) ?: error("create failed")
+/** Overwrites a file of the same name in the folder, so re-exporting does not pile up "Title (1).md". */
+private fun writeMarkdownToFolder(context: Context, tree: Uri, name: String, items: List<HighlightWithBook>) {
+    val resolver = context.contentResolver
+    val dirId = DocumentsContract.getTreeDocumentId(tree)
+    val dir = DocumentsContract.buildDocumentUriUsingTree(tree, dirId)
+    val existing = resolver.query(
+        DocumentsContract.buildChildDocumentsUriUsingTree(tree, dirId),
+        arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+        null, null, null
+    )?.use { c ->
+        var found: Uri? = null
+        while (found == null && c.moveToNext()) {
+            if (c.getString(1) == name) found = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
+        }
+        found
+    }
+    val file = existing ?: DocumentsContract.createDocument(resolver, dir, "text/markdown", name) ?: error("create failed")
     writeMarkdown(context, file, items)
 }

@@ -30,12 +30,16 @@ class ReadwiseClient(
     }
 
     suspend fun send(token: String, items: List<HighlightWithBook>): ReadwiseResult {
+        var sent = 0
         for (batch in items.chunked(BATCH)) {
             val r = call(token, batch.size) {
                 Request.Builder().url("$baseUrl/api/v2/highlights/").header("Authorization", "Token $token")
                     .post(payload(batch).toRequestBody("application/json".toMediaType())).build()
             }
-            if (r is ReadwiseResult.Failed) return r
+            if (r is ReadwiseResult.Failed) {
+                return if (sent == 0) r else ReadwiseResult.Failed("Sent $sent of ${items.size}, then: ${r.message}")
+            }
+            sent += batch.size
         }
         return ReadwiseResult.Ok(items.size)
     }
