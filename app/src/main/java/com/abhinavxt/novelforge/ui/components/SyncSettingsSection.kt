@@ -225,7 +225,8 @@ fun SyncSettingsSection(viewModel: SyncViewModel) {
         }
 
         if (s.connected) {
-            TextButton(onClick = { confirmDisconnect = true }) {
+            // An encryption flow must finish first, or its key writes could land after the clear.
+            TextButton(onClick = { confirmDisconnect = true }, enabled = !s.busy) {
                 Text("Disconnect", color = MaterialTheme.colorScheme.error)
             }
         }
@@ -243,7 +244,7 @@ fun SyncSettingsSection(viewModel: SyncViewModel) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = { confirmDisconnect = false; viewModel.disconnect() }) { Text("Disconnect") }
+                TextButton(onClick = { confirmDisconnect = false; viewModel.disconnect() }, enabled = !s.busy) { Text("Disconnect") }
             },
             dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") } }
         )
