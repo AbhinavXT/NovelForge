@@ -37,6 +37,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.abhinavxt.novelforge.data.sync.E2eState
+import com.abhinavxt.novelforge.data.sync.SyncCrypto
 import com.abhinavxt.novelforge.data.sync.SyncOutcome
 import com.abhinavxt.novelforge.ui.viewmodel.SyncUiState
 import com.abhinavxt.novelforge.ui.viewmodel.SyncViewModel
@@ -237,6 +238,7 @@ fun SyncSettingsSection(viewModel: SyncViewModel) {
             text = {
                 Text(
                     "This removes the server address and password from this device and turns sync off. " +
+                        "The encryption key is also removed from this device, so the passphrase is needed to reconnect. " +
                         "Nothing is deleted on the server or on your other devices."
                 )
             },
@@ -318,7 +320,7 @@ private fun E2eSection(s: SyncUiState, vm: SyncViewModel) {
 
     when (dialog) {
         E2eDialog.Enable -> PassphraseDialog(
-            s, "Encrypt your sync folder",
+            vm, s, "Encrypt your sync folder",
             "Your library, notes and reading data will be encrypted on this phone before upload. The server, and " +
                 "anyone who can see it, only stores unreadable data. Every device must enter this passphrase once.\n\n" +
                 "If you forget the passphrase, the synced data cannot be recovered by anyone, including us. " +
@@ -328,19 +330,19 @@ private fun E2eSection(s: SyncUiState, vm: SyncViewModel) {
             "Encrypt", "Encrypting...", repeat = true, needAck = true, onCancel = close,
         ) { p, c -> vm.enableEncryption(p, c!!) }
         E2eDialog.Unlock -> PassphraseDialog(
-            s, "Enter the passphrase", "The passphrase you chose when encryption was turned on.",
+            vm, s, "Enter the passphrase", "The passphrase you chose when encryption was turned on.",
             "Unlock", "Unlocking...", repeat = false, needAck = false, onCancel = close,
         ) { p, _ -> vm.joinEncryption(p) }
         E2eDialog.Change -> PassphraseDialog(
-            s, "Change passphrase",
+            vm, s, "Change passphrase",
             "Your other devices keep working; they do not need to enter anything. Forgetting the new passphrase " +
                 "makes the synced data unrecoverable.",
             "Change", "Changing...", repeat = true, needAck = false, onCancel = close,
         ) { p, c -> vm.changePassphrase(p, c!!) }
         E2eDialog.Reset -> PassphraseDialog(
-            s, "Reset key",
-            "Makes a new encryption key and removes the other devices' old files. Every other device must enter " +
-                "the passphrase below again before it syncs. Use this if you think the key leaked.",
+            vm, s, "Reset key",
+            "Makes a new encryption key and removes the other devices' old files. Enter a new passphrase " +
+                "below; every other device must enter it before it syncs. Use this if you think the key leaked.",
             "Reset key", "Resetting...", repeat = true, needAck = false, onCancel = close,
         ) { p, c -> vm.resetKey(p, c!!) }
         E2eDialog.ConfirmOff -> AlertDialog(
@@ -375,6 +377,7 @@ private fun NeedCard(text: String, actions: @Composable () -> Unit) {
 /** The passphrase lives in these fields only until the button is tapped; the arrays go to [onConfirm] and are wiped there. */
 @Composable
 private fun PassphraseDialog(
+    viewModel: SyncViewModel,
     s: SyncUiState,
     title: String,
     body: String,
@@ -398,7 +401,7 @@ private fun PassphraseDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(body, style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(
-                    value = pass, onValueChange = { pass = it },
+                    value = pass, onValueChange = { pass = it; viewModel.clearE2eError() },
                     label = { Text("Passphrase") }, singleLine = true, enabled = !s.busy,
                     visualTransformation = transform, keyboardOptions = opts,
                     isError = s.e2eError != null && !repeat,
@@ -414,7 +417,7 @@ private fun PassphraseDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (repeat) OutlinedTextField(
-                    value = again, onValueChange = { again = it },
+                    value = again, onValueChange = { again = it; viewModel.clearE2eError() },
                     label = { Text("Repeat passphrase") }, singleLine = true, enabled = !s.busy,
                     visualTransformation = transform, keyboardOptions = opts,
                     modifier = Modifier.fillMaxWidth()
@@ -432,7 +435,8 @@ private fun PassphraseDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = !s.busy && ack && pass.isNotEmpty(),
+                enabled = !s.busy && ack && pass.isNotEmpty() &&
+                    (!repeat || (pass == again && SyncCrypto.isValidPassphrase(pass.toCharArray()))),
                 onClick = {
                     val p = pass.toCharArray()
                     val c = if (repeat) again.toCharArray() else null
