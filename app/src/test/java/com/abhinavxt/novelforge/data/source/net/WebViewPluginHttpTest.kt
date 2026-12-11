@@ -77,6 +77,11 @@ class WebViewPluginHttpTest {
         assertTrue(challenged.isEmpty())
     }
 
+    @Test fun unavailableGetIsRetriedAsPage() {
+        val f = Fake(fetchResult = { WebFetchResult(503, "https://a.test/x", "<html>Service Unavailable</html>") })
+        assertEquals("navigated", http(f).execute(get()).body)
+    }
+
     @Test fun forbiddenPostIsReturnedNotRetried() {
         val f = Fake(fetchResult = { WebFetchResult(403, "https://a.test/x", "no") })
         assertEquals(403, http(f).execute(PluginRequest("https://a.test/x", "POST", emptyMap(), "b")).status)
