@@ -30,6 +30,15 @@ class ChapterSortPrefsTest {
     }
 
     @Test
+    fun titleModeIsGlobalAndDefaultsToTitleAndNumber() {
+        assertEquals(ChapterTitleMode.TITLE_AND_NUMBER, ChapterSortPrefs(context).titleMode())
+        ChapterSortPrefs(context).setTitleMode(ChapterTitleMode.NUMBER_ONLY)
+        assertEquals(ChapterTitleMode.NUMBER_ONLY, ChapterSortPrefs(context).titleMode())
+        ChapterSortPrefs(context).setTitleMode(ChapterTitleMode.TITLE_AND_NUMBER)
+        assertEquals(ChapterTitleMode.TITLE_AND_NUMBER, ChapterSortPrefs(context).titleMode())
+    }
+
+    @Test
     fun defaultsToAscending() {
         assertFalse(ChapterSortPrefs(context).isDescending("book"))
     }

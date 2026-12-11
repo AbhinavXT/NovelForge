@@ -68,6 +68,14 @@ class ChapterSortPrefs(private val prefs: SharedPreferences) {
         }.apply()
     }
 
+    /** Global (not per book): what a chapter row shows as its title. */
+    fun titleMode(): ChapterTitleMode =
+        ChapterTitleMode.entries.firstOrNull { it.name == prefs.getString("title_mode", null) } ?: ChapterTitleMode.TITLE_AND_NUMBER
+
+    fun setTitleMode(mode: ChapterTitleMode) {
+        prefs.edit().apply { if (mode == ChapterTitleMode.TITLE_AND_NUMBER) remove("title_mode") else putString("title_mode", mode.name) }.apply()
+    }
+
     private fun key(novelId: String) = "desc_$novelId"
 
     companion object {

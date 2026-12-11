@@ -145,6 +145,8 @@ internal fun NovelDetailContent(
     onChapterSortModeChange: (com.abhinavxt.novelforge.data.ChapterSortMode) -> Unit = {},
     groupPrefs: com.abhinavxt.novelforge.data.GroupPrefs = com.abhinavxt.novelforge.data.GroupPrefs(),
     onGroupPrefsChange: (com.abhinavxt.novelforge.data.GroupPrefs) -> Unit = {},
+    chapterTitleMode: com.abhinavxt.novelforge.data.ChapterTitleMode = com.abhinavxt.novelforge.data.ChapterTitleMode.TITLE_AND_NUMBER,
+    onChapterTitleModeChange: (com.abhinavxt.novelforge.data.ChapterTitleMode) -> Unit = {},
     onToggleChapterOrder: () -> Unit = {},
     estimatedTimeToFinish: String? = null,
     m4bBuildState: M4BAudiobookBuilder.BuildState = M4BAudiobookBuilder.BuildState.Idle,
@@ -219,6 +221,14 @@ internal fun NovelDetailContent(
     // ── Scanlator groups (parsed from "[Group]" at the end of chapter titles) ──
     val groups = remember(novel.chapters) { com.abhinavxt.novelforge.data.chapterGroups(novel.chapters) }
     var showGroupsDialog by remember { mutableStateOf(false) }
+    var showDisplayDialog by remember { mutableStateOf(false) }
+    if (showDisplayDialog) {
+        ChapterDisplayDialog(
+            titleMode = chapterTitleMode,
+            onTitleModeChange = onChapterTitleModeChange,
+            onDismiss = { showDisplayDialog = false }
+        )
+    }
     if (showGroupsDialog) {
         GroupsDialog(
             groups = groups,
@@ -713,6 +723,12 @@ internal fun NovelDetailContent(
                                     modifier = Modifier.heightIn(min = 28.dp)
                                 )
                             }
+                            FilterChip(
+                                selected = chapterTitleMode != com.abhinavxt.novelforge.data.ChapterTitleMode.TITLE_AND_NUMBER,
+                                onClick = { showDisplayDialog = true },
+                                label = { Text("Display", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.heightIn(min = 28.dp)
+                            )
                             IconButton(onClick = onToggleChapterOrder, modifier = Modifier.size(28.dp)) {
                                 Icon(
                                     imageVector = if (chaptersDescending) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
@@ -802,6 +818,7 @@ internal fun NovelDetailContent(
                             exportState = exportState,
                             isLocalNovel = isLocalNovel,
                             isComic = isComic,
+                            titleMode = chapterTitleMode,
                             isRead = com.abhinavxt.novelforge.ui.viewmodel.isChapterRead(chapter.number, currentChapterNumber, hasProgress),
                             canDeleteDownload = com.abhinavxt.novelforge.data.manga.isRemoteComic(novel.id, novel.contentType),
                             onDeleteDownload = { onDeleteChapterDownload(chapter) },
