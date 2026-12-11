@@ -226,7 +226,9 @@ class SearchViewModel(
                 // Only update if source hasn't changed during the request
                 if (_selectedSource.value.id == requestSource.id) {
                     _popularNovels.value = novels
-                    _popularStatus.value = PopularStatus.Loaded
+                    _popularStatus.value = if (emptyCatalogIsBlocked(novels, requestSource.baseUrl)) {
+                        PopularStatus.Error(BROWSER_CHECK_MESSAGE)
+                    } else PopularStatus.Loaded
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -235,7 +237,7 @@ class SearchViewModel(
                 ensureActive()
                 if (_selectedSource.value.id == requestSource.id) {
                     _popularNovels.value = emptyList()
-                    _popularStatus.value = PopularStatus.Error(friendlyCatalogError(e))
+                    _popularStatus.value = PopularStatus.Error(catalogErrorMessage(e, requestSource.baseUrl))
                 }
             }
         }
@@ -289,7 +291,9 @@ class SearchViewModel(
 
             // Only update if neither the source nor the search has changed during the request
             if (_selectedSource.value.id == requestSource.id && searchGeneration.isCurrent(gen)) {
-                _uiState.value = if (results.isEmpty()) {
+                _uiState.value = if (emptyCatalogIsBlocked(results, requestSource.baseUrl)) {
+                    SearchUiState.Error(BROWSER_CHECK_MESSAGE)
+                } else if (results.isEmpty()) {
                     SearchUiState.Success(emptyList())
                 } else {
                     SearchUiState.Success(results)
@@ -300,7 +304,7 @@ class SearchViewModel(
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             if (_selectedSource.value.id == requestSource.id && searchGeneration.isCurrent(gen)) {
-                _uiState.value = SearchUiState.Error(friendlyCatalogError(e))
+                _uiState.value = SearchUiState.Error(catalogErrorMessage(e, requestSource.baseUrl))
             }
         }
     }
@@ -362,9 +366,11 @@ class SearchViewModel(
         val source = SourceManager.getSource(sourceId) ?: return
         val gen = searchGeneration.current()
         val query = globalQuery
+        // A row that needed a browser check solves it in the foreground on retry instead of probing again.
+        val blocked = globalResults.any { it.sourceId == sourceId && it.status == SourceSearchStatus.NeedsBrowserCheck }
         replaceGlobal(SourceSearchResult(source.id, source.name, SourceSearchStatus.Searching))
         globalRetryJobs += viewModelScope.launch {
-            val result = globalSearcher.searchOne(source, query)
+            val result = globalSearcher.searchOne(source, query, probe = !blocked)
             if (_allSourcesMode.value && searchGeneration.isCurrent(gen)) replaceGlobal(result)
         }
     }

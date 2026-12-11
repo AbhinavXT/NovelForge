@@ -14,12 +14,14 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.abhinavxt.novelforge.util.Logger
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -55,13 +57,28 @@ object WebViewSupport {
 /**
  * Gets requests past Cloudflare's JavaScript challenge (see the top of this file).
  * Challenges that need a person (a CAPTCHA) time out after [solveTimeoutMs] and
- * the challenge response is returned as is. Requests tagged with a
- * [BrowserCheck.Probe] are never solved here: the probe is marked and the
- * challenge returned at once.
+ * the challenge response is returned as is. A host whose solve failed is not tried
+ * again for [FAILURE_COOLDOWN_MS] (or until [forgetFailures]), so a blocked site costs
+ * one wait, not one per request. Requests tagged with a [BrowserCheck.Probe] are never
+ * solved here: the probe is marked and the challenge returned at once.
+ *
+ * [solver] gets the host and URL and returns whether clearance was obtained; null means
+ * the hidden-WebView solver. It exists so tests can run without a WebView.
  */
-class CloudflareInterceptor(private val solveTimeoutMs: Long = 30_000L) : Interceptor {
+class CloudflareInterceptor(
+    private val solveTimeoutMs: Long = 20_000L,
+    private val solver: ((host: String, url: String) -> Boolean)? = null,
+) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
+        val host = chain.request().url.host
+        val response = handle(chain)
+        // Remember a challenge handed back to the caller, so screens can tell a block from "no result".
+        if (isChallenge(response)) challengedAt[host] = System.currentTimeMillis() else challengedAt.remove(host)
+        return response
+    }
+
+    private fun handle(chain: Interceptor.Chain): Response {
         val original = chain.request()
         val sentClearance = clearanceFor(original.url)
         val response = chain.proceed(withWebViewIdentity(original))
@@ -72,28 +89,50 @@ class CloudflareInterceptor(private val solveTimeoutMs: Long = 30_000L) : Interc
             probe.hit = true
             return response
         }
-        val context = WebViewSupport.context ?: return response
-        // The solver needs the main thread; waiting on it from there would deadlock.
-        if (Looper.myLooper() == Looper.getMainLooper()) return response
+        val host = original.url.host
+        val solve: (String, String) -> Boolean = solver ?: run {
+            val context = WebViewSupport.context ?: return response
+            // The solver needs the main thread; waiting on it from there would deadlock.
+            if (Looper.myLooper() == Looper.getMainLooper()) return response
+            ({ _, url -> webViewSolve(context, original, url, chain) })
+        }
+        if (failedRecently(host)) return response
         response.close()
 
-        val lock = locks.getOrPut(original.url.host) { ReentrantLock() }
+        val lock = locks.getOrPut(host) { ReentrantLock() }
         // Wait for another request's solve in slices, so a cancelled call stops waiting.
         while (!lock.tryLock(POLL_MS, TimeUnit.MILLISECONDS)) {
             if (chain.call().isCanceled()) throw IOException("Canceled")
         }
         try {
-            // Another request may have solved it while this one waited.
-            if (clearanceFor(original.url) == sentClearance) solve(context, original, chain)
+            // Another request may have solved (or failed) it while this one waited.
+            if (clearanceFor(original.url) == sentClearance && !failedRecently(host)) {
+                val started = System.currentTimeMillis()
+                val cleared = solve(host, original.url.toString())
+                val retried = chain.proceed(withWebViewIdentity(original))
+                val outcome = when {
+                    !cleared -> "timeout"
+                    isChallenge(retried) -> "cleared-but-challenged-again"
+                    else -> "cleared"
+                }
+                // A timed-out solve whose retry got through (cookie set late, or no challenge) is not a failure.
+                if (outcome == "cleared" || (outcome == "timeout" && !isChallenge(retried))) failedAt.remove(host)
+                else failedAt[host] = System.currentTimeMillis()
+                // Log.i directly: Logger is debug-only and this is for diagnosing release builds. No paths or cookies.
+                runCatching { Log.i(TAG, "solve host=$host outcome=$outcome ms=${System.currentTimeMillis() - started}") }
+                return retried
+            }
         } finally {
             lock.unlock()
         }
         return chain.proceed(withWebViewIdentity(original))
     }
 
+    private fun failedRecently(host: String): Boolean =
+        failedAt[host]?.let { System.currentTimeMillis() - it < FAILURE_COOLDOWN_MS } == true
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun solve(context: Context, request: Request, chain: Interceptor.Chain) {
-        val url = request.url.toString()
+    private fun webViewSolve(context: Context, request: Request, url: String, chain: Interceptor.Chain): Boolean {
         val before = clearanceFor(request.url)
         val done = CountDownLatch(1)
         val main = Handler(Looper.getMainLooper())
@@ -135,14 +174,28 @@ class CloudflareInterceptor(private val solveTimeoutMs: Long = 30_000L) : Interc
             view?.stopLoading()
             view?.destroy()
         }
-        if (!solved) Logger.w(TAG, "challenge not solved within ${solveTimeoutMs / 1000}s: ${request.url.host}")
+        return solved
     }
 
     internal companion object {
         private const val TAG = "Cloudflare"
         private const val POLL_MS = 500L
         private const val CLEARANCE = "cf_clearance"
+        private const val FAILURE_COOLDOWN_MS = 5 * 60_000L
         private val locks = ConcurrentHashMap<String, ReentrantLock>()
+        private val failedAt = ConcurrentHashMap<String, Long>()
+        private val challengedAt = ConcurrentHashMap<String, Long>()
+
+        /** Forget failed solves, e.g. after the user passed a check by hand in the browser screen. */
+        fun forgetFailures() { failedAt.clear(); challengedAt.clear() }
+
+        /** Whether the last response a request to [host] got was a challenge page, within [withinMs]. */
+        fun wasChallengedRecently(host: String?, withinMs: Long = 60_000L): Boolean =
+            host != null && challengedAt[host]?.let { System.currentTimeMillis() - it < withinMs } == true
+
+        /** [wasChallengedRecently] for the host of [url]. */
+        fun wasChallengedRecentlyUrl(url: String): Boolean =
+            wasChallengedRecently(url.toHttpUrlOrNull()?.host)
 
         /** A Cloudflare challenge page rather than the site's own answer (an error page or real content). */
         fun isChallenge(response: Response): Boolean {

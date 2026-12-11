@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui.viewmodel
 
+import com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor
 import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -11,6 +12,20 @@ const val BROWSER_CHECK_MESSAGE =
     "The site is asking for a browser check (Cloudflare). Open the site to pass the check."
 
 fun isBrowserCheckMessage(message: String?): Boolean = message == BROWSER_CHECK_MESSAGE
+
+fun isBrowserCheckError(e: Throwable): Boolean = isBrowserCheckMessage(friendlyCatalogError(e))
+
+/** Plugins often surface a challenge page as "HTTP 403" or a TypeError, so also ask whether [url]'s host was just challenged. */
+fun isBrowserCheckError(e: Throwable, url: String): Boolean =
+    isBrowserCheckError(e) || CloudflareInterceptor.wasChallengedRecentlyUrl(url)
+
+/** The message for a failed catalog list or search of the source at [baseUrl]; a challenged host gets the browser-check one. */
+fun catalogErrorMessage(e: Throwable, baseUrl: String): String =
+    if (isBrowserCheckError(e, baseUrl)) BROWSER_CHECK_MESSAGE else friendlyCatalogError(e)
+
+/** An empty list from a host that was just challenged is the challenge page parsed as nothing, not an empty catalog. */
+fun emptyCatalogIsBlocked(items: List<*>, baseUrl: String): Boolean =
+    items.isEmpty() && CloudflareInterceptor.wasChallengedRecentlyUrl(baseUrl)
 
 private val URL_RE =Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 private val HTTP_STATUS_RE = Regex("""\bHTTP[ /]?(\d{3})\b""", RegexOption.IGNORE_CASE)

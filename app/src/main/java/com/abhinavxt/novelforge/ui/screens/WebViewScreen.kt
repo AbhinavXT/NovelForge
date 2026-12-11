@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor
 import com.abhinavxt.novelforge.data.source.net.WebCookies
 import kotlinx.coroutines.launch
 
@@ -93,6 +94,7 @@ fun WebViewScreen(
     DisposableEffect(Unit) {
         onDispose {
             runCatching { CookieManager.getInstance().flush() }
+            CloudflareInterceptor.forgetFailures()
             webViewHolder[0]?.let {
                 it.stopLoading()
                 it.destroy()

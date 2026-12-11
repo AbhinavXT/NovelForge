@@ -16,6 +16,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -218,6 +220,15 @@ class GlobalSearcherTest {
     }
 
     @Test
+    fun searchOneWithoutProbeLetsTheSourceSolveInTheForeground() = runBlocking {
+        var probeSeen: Boolean? = null
+        val source = FakeSource("cf") { probeSeen = BrowserCheck.current() != null; listOf(novel("cf")) }
+        val r = searcher().searchOne(source, "q", probe = false)
+        assertEquals(false, probeSeen)
+        assertTrue(r.status is SourceSearchStatus.Found)
+    }
+
+    @Test
     fun displayStatePutsPinnedFirstAndKeepsArrivalOrder() {
         val results = listOf(
             SourceSearchResult("pending", "Pending", SourceSearchStatus.Searching),
@@ -245,6 +256,25 @@ class GlobalSearcherTest {
         while (System.currentTimeMillis() < end) {
             try { Thread.sleep(10) } catch (_: InterruptedException) { /* like a socket read: ignore */ }
         }
+    }
+
+    @Test
+    fun aRetryThatIsStillChallengedStaysNeedsBrowserCheck() = runBlocking {
+        com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor.forgetFailures()
+        val client = okhttp3.OkHttpClient.Builder()
+            .addInterceptor(com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor(solver = { _, _ -> false }))
+            .addInterceptor(okhttp3.Interceptor { chain ->
+                okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(403).message("").header("Server", "cloudflare")
+                    .body("<title>Just a moment...</title> challenge-platform".toResponseBody("text/html".toMediaType())).build()
+            }).build()
+        // Like a plugin: the challenge page is a normal response and the search comes back empty.
+        val searcher = GlobalSearcher(2, 1_000, Dispatchers.Default) { source, _ ->
+            client.newCall(okhttp3.Request.Builder().url(source.baseUrl).build()).execute().close()
+            emptyList()
+        }
+        val result = searcher.searchOne(FakeSource("retry") { emptyList() }, "q", probe = false)
+        assertEquals(SourceSearchStatus.NeedsBrowserCheck, result.status)
     }
 }
 
@@ -291,4 +321,5 @@ class GlobalSearchSupportTest {
         assertEquals(setOf("new:a", "new:b"), shown.toSet())
         assertEquals(2, shown.size)
     }
+
 }

@@ -25,12 +25,14 @@ import com.abhinavxt.novelforge.NovelReaderApplication
 import com.abhinavxt.novelforge.data.epub.DocumentFormat
 import com.abhinavxt.novelforge.ui.components.ArchiveProblemContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +45,7 @@ import com.abhinavxt.novelforge.data.TTSManager
 import com.abhinavxt.novelforge.data.ThemePreferences
 import com.abhinavxt.novelforge.ui.viewmodel.ReaderUiState
 import com.abhinavxt.novelforge.ui.viewmodel.ReaderViewModel
+import com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckMessage
 import com.abhinavxt.novelforge.ui.components.ModelDownloadDialog
 import com.abhinavxt.novelforge.data.ChapterPrefetcher
 import kotlinx.coroutines.launch
@@ -64,6 +67,7 @@ fun ReaderScreen(
     targetParagraph: Int = -1,
     onBackClick: () -> Unit,
     onOpenCodex: ((name: String) -> Unit)? = null,
+    onOpenWebView: ((url: String, title: String) -> Unit)? = null,
     viewModel: ReaderViewModel = viewModel(
         factory = ReaderViewModel.provideFactory(
             novelId, chapterId, chapterUrl, novelUrl = novelUrl, repository,
@@ -94,6 +98,21 @@ fun ReaderScreen(
         .collectAsState()
     val replacementRules = remember(allReplacementRules, novelId) {
         textReplacements?.rulesFor(novelId, allReplacementRules).orEmpty()
+    }
+
+    // Back from Open site after a browser check: retry the failed chapter once.
+    var openedSite by rememberSaveable { mutableStateOf(false) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && openedSite) {
+                openedSite = false
+                com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor.forgetFailures()
+                viewModel.reloadChapter()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Translation: why a chapter came up untranslated, and the book's translation sheet.
@@ -264,7 +283,10 @@ fun ReaderScreen(
         is ReaderUiState.Error -> {
             ErrorScreen(
                 message = state.message,
-                onRetry = { viewModel.reloadChapter() }
+                onRetry = { viewModel.reloadChapter() },
+                onOpenSite = if (onOpenWebView != null && isBrowserCheckMessage(state.message) &&
+                    com.abhinavxt.novelforge.data.source.net.WebCookies.isHttps(chapterUrl)
+                ) { { openedSite = true; onOpenWebView(chapterUrl, "") } } else null
             )
         }
 
@@ -429,7 +451,8 @@ private fun LoadingScreen(label: String = "Loading chapter...") {
 @Composable
 private fun ErrorScreen(
     message: String,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onOpenSite: (() -> Unit)? = null
 ) {
     Box(
         modifier = Modifier
@@ -464,6 +487,10 @@ private fun ErrorScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
+            if (onOpenSite != null) {
+                Button(onClick = onOpenSite) { Text("Open site") }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
             Button(onClick = onRetry) {
                 Icon(
                     imageVector = Icons.Default.Refresh,
