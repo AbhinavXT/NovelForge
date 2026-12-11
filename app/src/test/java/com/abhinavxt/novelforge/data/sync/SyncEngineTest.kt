@@ -1889,4 +1889,132 @@ class SyncEngineTest {
         assertTrue(plainFiles().isEmpty())
         assertTrue(encFiles().isNotEmpty())
     }
+
+    @Test
+    fun e2e_changePassphrase_withOwnFileMissing_syncsFirst_notKeyChanged() = runBlocking {
+        val (a, _) = enabled()
+        fake.files.keys.filter { it.endsWith("/${a.settings.deviceId}.nfe") }.forEach { fake.files.remove(it) }
+        tick(); assertTrue(a.e2e.changePassphrase(pw("another long phrase")) is E2eResult.Done)
+        assertTrue(encFiles().any { it.endsWith("/${a.settings.deviceId}.nfe") })
+        tick(); assertTrue(Device("c").e2e.join(pw("another long phrase")) is E2eResult.Done)
+    }
+
+    @Test
+    fun e2e_turnOff_lostRaceToPlainFolder_isDone_keepsPlaintext() = runBlocking {
+        val (a, b) = enabled()
+        var once = false
+        a.injector.answer = { r ->
+            if (!once && r.method == "PUT" && r.url.encodedPath.endsWith("sync.json")) {
+                once = true
+                runBlocking { tick(); assertTrue(b.e2e.turnOff() is E2eResult.Done) }
+            }
+            null
+        }
+        tick(); val r = a.e2e.turnOff(); assertTrue(r.toString(), r is E2eResult.Done)
+        assertEquals(E2eState.OFF, a.settings.e2eState)
+        assertNull(a.settings.dataKey)
+        assertTrue(encFiles().isEmpty())
+        assertTrue(plainFiles().toString(), plainFiles().any { it.endsWith("/${a.settings.deviceId}.json.gz") })
+    }
+
+    // ---- own file missing: the key must be proven by the folder before anything is wrapped ----------
+
+    private fun dropOwnNfe(a: Device) =
+        fake.files.keys.filter { it.endsWith("/${a.settings.deviceId}.nfe") }.forEach { fake.files.remove(it) }
+
+    private suspend fun assertNothingWrapped(a: Device, expected: E2eResult) {
+        val before = syncJson()
+        fake.requestLog.clear()
+        tick(); assertEquals(expected, a.e2e.changePassphrase(pw("another long phrase")))
+        assertTrue(puts().toString(), puts().isEmpty()); assertTrue(deletes().isEmpty())
+        assertEquals(before, syncJson())
+    }
+
+    @Test
+    fun e2e_changePassphrase_corruptKeyWithMatchingKeyId_ownFileMissing_wrapsNothing() = runBlocking {
+        val (a, _) = enabled()
+        dropOwnNfe(a)
+        a.settings.storeKey(ByteArray(32) { 9 }, a.settings.keyId!!)
+        assertNothingWrapped(a, E2eResult.Stopped(SyncOutcome.PassphraseNeeded(false)))
+    }
+
+    @Test
+    fun e2e_changePassphrase_ownFileMissing_noPeers_wrapsNothing() = runBlocking {
+        val a = Device("a"); addNovel(a, "rr_1", "Royal Road"); a.ok()
+        tick(); assertTrue(a.e2e.enable(pw()) is E2eResult.Done)
+        dropOwnNfe(a)
+        assertNothingWrapped(a, E2eResult.Stopped(SyncOutcome.PassphraseNeeded(false)))
+    }
+
+    @Test
+    fun e2e_changePassphrase_ownFileMissing_peerOfAnotherKey_wrapsNothing() = runBlocking {
+        val (a, _) = enabled()
+        dropOwnNfe(a)
+        fake.seed("NovelForge/devices/zz.nfe", SyncCrypto.seal(ByteArray(32) { 3 }, otherKeyId(), "zz", ByteArray(8)))
+        assertNothingWrapped(a, E2eResult.Stopped(SyncOutcome.PassphraseNeeded(false)))
+    }
+
+    @Test
+    fun e2e_changePassphrase_syncFirstFails_stopsWithoutWrapping() = runBlocking {
+        val (a, _) = enabled()
+        dropOwnNfe(a)
+        val before = syncJson()
+        a.injector.fail = { it.method == "PUT" && it.url.encodedPath.contains("/devices/") }
+        tick(); assertTrue(a.e2e.changePassphrase(pw("another long phrase")) is E2eResult.Stopped)
+        a.injector.fail = null
+        assertEquals(before, syncJson())
+    }
+
+    // ---- turn-off lost the race, then the folder is re-read once more -----------------------------
+
+    private suspend fun lostRaceThenReread(third: (Request) -> Response?) {
+        val (a, b) = enabled()
+        var putSeen = false
+        var gets = 0
+        a.injector.answer = { r ->
+            val isMeta = r.url.encodedPath.endsWith("sync.json")
+            if (!putSeen && r.method == "PUT" && isMeta) {
+                putSeen = true
+                runBlocking { tick(); assertTrue(b.e2e.turnOff() is E2eResult.Done) }
+                null
+            } else if (putSeen && r.method == "GET" && isMeta && ++gets == 3) third(r) else null
+        }
+        tick(); assertEquals(E2eResult.Stopped(SyncOutcome.EncryptionChangeInterrupted), a.e2e.turnOff())
+        assertTrue(plainFiles().none { it.endsWith("/${a.settings.deviceId}.json.gz") })
+        assertEquals(E2eState.DISABLING, a.settings.e2eState)
+        assertTrue(encFiles().isEmpty()) // only b's turn-off removed them; finishOff did not run here
+    }
+
+    private fun code(r: Request, c: Int) =
+        Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(c).message("x").body("".toResponseBody(null)).build()
+
+    @Test
+    fun e2e_turnOff_lostRace_rereadServerError_deletesPlaintext() = runBlocking { lostRaceThenReread { r -> code(r, 500) } }
+
+    @Test
+    fun e2e_turnOff_lostRace_reread304_deletesPlaintext() = runBlocking { lostRaceThenReread { r -> code(r, 304) } }
+
+    @Test
+    fun e2e_turnOff_lostRace_rereadMissing_deletesPlaintext() = runBlocking { lostRaceThenReread { r -> code(r, 404) } }
+
+    @Test
+    fun e2e_turnOff_lostRace_thenReenabled_deletesPlaintext_keepsEncryptedFiles() = runBlocking {
+        val (a, b) = enabled()
+        var putSeen = false
+        var gets = 0
+        a.injector.answer = { r ->
+            val isMeta = r.url.encodedPath.endsWith("sync.json")
+            if (!putSeen && r.method == "PUT" && isMeta) {
+                putSeen = true
+                runBlocking { tick(); assertTrue(b.e2e.turnOff() is E2eResult.Done) }
+            } else if (putSeen && r.method == "GET" && isMeta && ++gets == 3) {
+                runBlocking { tick(); assertTrue(b.e2e.enable(pw()) is E2eResult.Done) }
+            }
+            null
+        }
+        tick(); assertEquals(E2eResult.Stopped(SyncOutcome.EncryptionChangeInterrupted), a.e2e.turnOff())
+        assertTrue(plainFiles().isEmpty())
+        assertTrue(encFiles().isNotEmpty())
+        assertTrue(syncJson().contains("\"format\":2"))
+    }
 }

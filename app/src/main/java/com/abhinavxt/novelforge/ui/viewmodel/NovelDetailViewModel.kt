@@ -12,6 +12,7 @@ import com.abhinavxt.novelforge.data.TTSManager
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.recs.MoreLikeCache
+import com.abhinavxt.novelforge.data.recs.MoreLikeLoader
 import com.abhinavxt.novelforge.data.recs.RecBook
 import com.abhinavxt.novelforge.data.recs.excludeKnown
 import java.io.File
@@ -143,11 +144,15 @@ class NovelDetailViewModel(
     fun loadMoreLike(novel: Novel) {
         if (_moreLike.value.loading) return
         val previous = _moreLike.value.items
-        _moreLike.value = MoreLikeUi(loading = true)
+        _moreLike.value = MoreLikeUi(loading = true, items = previous)
         viewModelScope.launch {
             val items = try {
-                withContext(Dispatchers.IO) {
-                    val prefs = RecPrefs(appContext)
+                // A tap always refetches (the cache was shown on open); a load already running with the same settings is joined.
+                val prefs = RecPrefs(appContext)
+                val variant = "${prefs.adultSources}|${prefs.allowedLanguages.sorted()}|${prefs.blockedGenres.sorted()}"
+                MoreLikeLoader(moreLikeCache).load(novelId, variant, onPartial = { p ->
+                    _moreLike.value = MoreLikeUi(loading = true, items = p)
+                }) { onPartial ->
                     SourceHealthStore.load(appContext)
                     val input = loadRecInput(AppDatabase.getDatabase(appContext), prefs.adultSources, prefs.blockedGenres, prefs.allowedLanguages)
                     val seed = input.books.firstOrNull { it.id == novelId } ?: RecBook(
@@ -156,7 +161,8 @@ class NovelDetailViewModel(
                         hasProgress = false, currentChapter = 0, totalChapters = novel.chapters.size, lastReadAt = input.now,
                         genres = novel.genres
                     )
-                    appRecFetcher(prefs.adultSources).moreLike(seed, input).map { it.candidate }.also { moreLikeCache.write(novelId, it) }
+                    appRecFetcher(prefs.adultSources, interactive = true)
+                        .moreLike(seed, input, onPartial = { p -> onPartial(p.map { it.candidate }) }).map { it.candidate }
                 }
             } catch (e: CancellationException) {
                 throw e

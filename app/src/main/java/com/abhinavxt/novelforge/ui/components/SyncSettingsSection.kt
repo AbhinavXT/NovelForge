@@ -284,7 +284,7 @@ private fun E2eSection(s: SyncUiState, vm: SyncViewModel) {
         when (s.e2eNeed) {
             is SyncOutcome.PassphraseNeeded -> NeedCard(
                 if (s.e2eNeed.keyChanged) "The encryption key was changed on another device. Enter the current passphrase."
-                else "This sync folder is encrypted. Enter its passphrase to keep syncing on this device.",
+                else "This sync folder is encrypted. Enter your current passphrase to confirm and keep syncing on this device.",
             ) { Button(onClick = { dialog = E2eDialog.Unlock }, enabled = !s.busy) { Text("Unlock") } }
             SyncOutcome.EncryptionTurnedOffElsewhere -> NeedCard("Encryption was turned off on another device.") {
                 Button(onClick = vm::dropEncryption, enabled = !s.busy) { Text("Sync without encryption") }

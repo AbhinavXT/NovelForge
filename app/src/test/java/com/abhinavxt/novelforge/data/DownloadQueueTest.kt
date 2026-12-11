@@ -80,6 +80,18 @@ class DownloadQueueTest {
     }
 
     @Test
+    fun aBrowserCheckFailureIsRecordedWithTheFriendlyMessage() = runBlocking {
+        seedNovel(1)
+        queue.enqueue("n", "Book", (1..1).map { Chapter("c$it", it, "Chapter $it", "https://bc.test/c$it") })
+        com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor.markChallenged("bc.test")
+        queue.attempt(queue.next()!!) { throw java.io.IOException("Unexpected token") }
+        assertEquals(
+            com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE.take(200),
+            db.downloadQueueDao().observeAll().first().first().error
+        )
+    }
+
+    @Test
     fun aChapterIsRetriedTwiceThenMarkedFailedAndSkipped() = runBlocking {
         seedNovel(2)
         queue.enqueue("n", "Book", chapters(2))

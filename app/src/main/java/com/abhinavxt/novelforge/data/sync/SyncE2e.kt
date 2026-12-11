@@ -128,6 +128,18 @@ class SyncE2e(
     /** Re-wraps the same data key under a new passphrase; device files are untouched. */
     suspend fun changePassphrase(newPass: CharArray): E2eResult = flow(newPass) {
         if (!SyncCrypto.isValidPassphrase(newPass)) return@flow E2eResult.WeakPassphrase
+        // After a join/enable whose sync failed our file is absent. Syncing would seal it with whatever key we hold,
+        // so first require proof from the folder (a peer file that opens with the key), then sync, then verify.
+        if (dav.get("$DEVICES/${settings.deviceId}$ENC_SUFFIX", null, SyncFileCodec.MAX_COMPRESSED_BYTES) == DavGet.Missing) {
+            val f = readFolder()
+            val held = settings.dataKey
+            if (f is Folder.Enc && held != null && settings.keyId == b64(f.enc.keyId)) {
+                val proven = try { peerFileOpens(held, f.enc.keyId) } finally { held.fill(0) }
+                if (!proven) return@flow E2eResult.Stopped(SyncOutcome.PassphraseNeeded(keyChanged = false))
+                val first = engine.syncLocked()
+                if (first !is SyncOutcome.Success) return@flow E2eResult.Stopped(first)
+            } else held?.fill(0)
+        }
         val own = ownKeyedFolder(verify = true) ?: return@flow lastStop
         val (enc, created, dk) = own
         try {
@@ -197,8 +209,20 @@ class SyncE2e(
             try {
                 writeMeta(created, null, own.seen)
             } catch (e: WebDavException) {
-                deleteQuietly("$id$PLAIN_SUFFIX")
-                throw e
+                // Another device turned encryption off first: the folder is plain, so our copy belongs there.
+                val plainNow = try { readFolder() is Folder.Plain } catch (_: IOException) { false } catch (_: WebDavException) { false }
+                if (!plainNow) {
+                    deleteQuietly("$id$PLAIN_SUFFIX")
+                    throw e
+                }
+                // The winner's sync may have removed our copy as stray; put it back.
+                engine.upload(id, PLAIN_SUFFIX, plain)
+                // Re-enabled meanwhile? Then our plaintext has no place there and finishOff must not run.
+                val stillPlain = try { readFolder() is Folder.Plain } catch (_: IOException) { false } catch (_: WebDavException) { false }
+                if (!stillPlain) {
+                    deleteQuietly("$id$PLAIN_SUFFIX")
+                    return@flow E2eResult.Stopped(SyncOutcome.EncryptionChangeInterrupted)
+                }
             }
         } finally { dk.fill(0) }
         finishOff()
@@ -248,6 +272,24 @@ class SyncE2e(
             lastStop = E2eResult.Stopped(SyncOutcome.PassphraseNeeded(keyChanged = true)); return null
         }
         return Own(e.enc, e.created, dk, e.seen)
+    }
+
+    /** True when some peer file opens with [dk] and no peer file belongs to another key. Absent peers prove nothing. */
+    private suspend fun peerFileOpens(dk: ByteArray, keyId: ByteArray): Boolean {
+        val ownName = "${settings.deviceId}$ENC_SUFFIX"
+        var proven = false
+        for (e in dav.list(DEVICES)) {
+            if (e.isCollection || !e.name.endsWith(ENC_SUFFIX) || e.name == ownName || e.name.contains(".tmp-")) continue
+            val g = dav.get("$DEVICES/${e.name}", null, SyncFileCodec.MAX_COMPRESSED_BYTES) as? DavGet.Body ?: continue
+            try {
+                when (SyncCrypto.open(dk, keyId, e.name.removeSuffix(ENC_SUFFIX), g.bytes)) {
+                    is SyncCrypto.OpenResult.Ok -> proven = true
+                    SyncCrypto.OpenResult.KeyMismatch -> return false
+                    SyncCrypto.OpenResult.NewerVersion -> {}
+                }
+            } catch (_: SyncFileCorruptException) {}
+        }
+        return proven
     }
 
     private fun failed(msg: String) = E2eResult.Stopped(SyncOutcome.Failed(msg))

@@ -1047,7 +1047,7 @@ private fun MoreLikeThis(viewModel: NovelDetailViewModel, novel: Novel, onOpen: 
     val items = state.items
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         when {
-            state.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+            state.loading && items.isNullOrEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(12.dp))
                 Text("Finding similar books...", style = MaterialTheme.typography.bodyMedium)

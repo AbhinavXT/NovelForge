@@ -63,6 +63,13 @@ class WebViewPluginHttpTest {
         assertEquals(listOf("a.test"), challenged)
     }
 
+    @Test fun challengePageServedAs200OnNavigateIsReported() {
+        val page = WebFetchResult(200, "https://a.test/x", "<html>Just a moment...</html>")
+        val f = Fake(fetchResult = { throw IOException("TypeError") }, navResult = { page })
+        assertEquals(page.body, http(f).execute(get()).body)
+        assertEquals(listOf("a.test"), challenged)
+    }
+
     @Test fun challengeOnPostIsReturnedNotRetried() {
         val f = Fake(fetchResult = { challenge })
         val r = http(f).execute(PluginRequest("https://a.test/x", "POST", emptyMap(), "b"))

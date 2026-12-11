@@ -90,6 +90,8 @@ class WebViewPluginHttp(
         }
         val r = result ?: throw failure ?: IOException("no response")
         // shortcut: counts chars not UTF-8 bytes, so a multibyte body may pass a little over 10 MB.
+        // A challenge page served as 200 (or via navigate) is still a challenge, not the site's answer.
+        if (!challenged && CloudflareInterceptor.CHALLENGE_MARKERS.any { it in r.body }) onChallenged(url.host)
         if (r.body.length > MAX_BODY) throw IOException("Response too large")
         return PluginResponse(r.status, r.url, r.body, r.headers)
     }

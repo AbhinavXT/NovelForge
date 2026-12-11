@@ -1,10 +1,7 @@
 package com.abhinavxt.novelforge.data
 
 import android.content.Context
-import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ChapterDao
@@ -165,6 +162,10 @@ class DownloadQueue(
 
     suspend fun requeueInterrupted() = queueDao.requeueInterrupted()
 
+    internal fun failureReason(e: Exception, url: String): String =
+        if (com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckError(e, url)) com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE
+        else e.message ?: e.javaClass.simpleName
+
     /** Fetches one row's chapter with [fetch], saves it and drops the row, or records the failure. */
     suspend fun attempt(row: DownloadQueueEntity, fetch: suspend (DownloadQueueEntity) -> String?): Outcome {
         queueDao.markDownloading(row.chapterId)
@@ -173,7 +174,7 @@ class DownloadQueue(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return recordFailure(row, e.message ?: e.javaClass.simpleName)
+            return recordFailure(row, failureReason(e, row.chapterUrl))
         } ?: return recordFailure(row, "The source returned no text")
         chapterDao.markChapterDownloaded(row.chapterId, content, System.currentTimeMillis())
         queueDao.delete(row.chapterId)
@@ -504,13 +505,7 @@ class DownloadManager(
     }
 
     private fun schedule(policy: ExistingWorkPolicy) {
-        val request = OneTimeWorkRequestBuilder<ChapterDownloadWorker>()
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(if (_wifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED)
-                    .build()
-            )
-            .build()
+        val request = ChapterDownloadWorker.request(_wifiOnly.value)
         WorkManager.getInstance(context).enqueueUniqueWork(ChapterDownloadWorker.WORK_NAME, policy, request)
     }
 
