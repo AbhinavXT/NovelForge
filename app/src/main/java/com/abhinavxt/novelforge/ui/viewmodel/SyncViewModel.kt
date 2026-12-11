@@ -5,7 +5,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.abhinavxt.novelforge.BuildConfig
+import com.abhinavxt.novelforge.NovelReaderApplication
+import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.sync.E2eResult
+import com.abhinavxt.novelforge.data.sync.E2eState
+import com.abhinavxt.novelforge.data.sync.HybridClock
 import com.abhinavxt.novelforge.data.sync.KeystoreSecretStore
+import com.abhinavxt.novelforge.data.LibraryRemover
+import com.abhinavxt.novelforge.data.sync.RoomSyncStore
+import com.abhinavxt.novelforge.data.sync.SyncCrypto
+import com.abhinavxt.novelforge.data.sync.SyncE2e
+import com.abhinavxt.novelforge.data.sync.WebDavClient
 import com.abhinavxt.novelforge.data.sync.ServerUrlResult
 import com.abhinavxt.novelforge.data.sync.SyncEngine
 import com.abhinavxt.novelforge.data.sync.SyncHttp
@@ -47,6 +57,14 @@ interface SyncRunner {
         keepLocalBooks: Boolean = false,
     ): SyncOutcome
     fun onSettingsChanged()
+
+    /** The encryption flows. They wipe the arrays they are given. The defaults do nothing, for runners that do not encrypt. */
+    suspend fun enableEncryption(pass: CharArray): E2eResult = E2eResult.Stopped(SyncOutcome.NotConfigured)
+    suspend fun joinEncryption(pass: CharArray): E2eResult = E2eResult.Stopped(SyncOutcome.NotConfigured)
+    suspend fun changePassphrase(pass: CharArray): E2eResult = E2eResult.Stopped(SyncOutcome.NotConfigured)
+    suspend fun resetKey(pass: CharArray): E2eResult = E2eResult.Stopped(SyncOutcome.NotConfigured)
+    suspend fun turnOffEncryption(): E2eResult = E2eResult.Stopped(SyncOutcome.NotConfigured)
+    suspend fun dropKey(): E2eResult = E2eResult.Stopped(SyncOutcome.NotConfigured)
 }
 
 class DefaultSyncRunner(private val context: Context) : SyncRunner {
@@ -60,6 +78,31 @@ class DefaultSyncRunner(private val context: Context) : SyncRunner {
 
     override fun onSettingsChanged() =
         com.abhinavxt.novelforge.worker.SyncScheduler.onSettingsChanged(context)
+
+    private suspend fun e2e(call: suspend (SyncE2e) -> E2eResult): E2eResult = withContext(Dispatchers.IO) {
+        val e = buildE2e() ?: return@withContext E2eResult.Stopped(SyncOutcome.NotConfigured)
+        call(e)
+    }
+
+    // Same wiring as SyncEngine.create, plus the client the flows need.
+    private fun buildE2e(): SyncE2e? {
+        val app = context.applicationContext
+        val settings = SyncSettings(app, KeystoreSecretStore(app))
+        if (!settings.isConfigured) return null
+        val base = settings.baseUrl() ?: return null
+        val repository = (app as NovelReaderApplication).repository
+        val store = RoomSyncStore(AppDatabase.getDatabase(app), LibraryRemover(repository, app))
+        val dav = WebDavClient(base, SyncHttp.build(settings))
+        val clock = HybridClock(System::currentTimeMillis) { dav.serverDateOffsetMs ?: 0L }
+        return SyncE2e(SyncEngine(store, dav, clock, settings), dav, settings)
+    }
+
+    override suspend fun enableEncryption(pass: CharArray) = e2e { it.enable(pass) }
+    override suspend fun joinEncryption(pass: CharArray) = e2e { it.join(pass) }
+    override suspend fun changePassphrase(pass: CharArray) = e2e { it.changePassphrase(pass) }
+    override suspend fun resetKey(pass: CharArray) = e2e { it.resetKey(pass) }
+    override suspend fun turnOffEncryption() = e2e { it.turnOff() }
+    override suspend fun dropKey() = e2e { it.dropKey() }
 }
 
 sealed class ProbeResult {
@@ -170,6 +213,14 @@ data class SyncUiState(
     val pendingLocalRemovals: Int = 0,
     /** True once settings are saved on this device (a server, a user and a password exist). */
     val connected: Boolean = false,
+    /** End-to-end encryption state of this device. */
+    val e2e: E2eState = E2eState.OFF,
+    /** What encryption needs from the person: PassphraseNeeded, EncryptionTurnedOffElsewhere, EncryptionChangeInterrupted, or null. */
+    val e2eNeed: SyncOutcome? = null,
+    /** Shown inside the passphrase dialogs (weak, mismatch, wrong passphrase). */
+    val e2eError: String? = null,
+    /** Bumped when an encryption action finished without an error, so the open dialog can close. */
+    val e2eDoneTick: Int = 0,
 )
 
 class SyncViewModel(
@@ -204,7 +255,14 @@ class SyncViewModel(
         pendingRemoteRemovals = unansweredRemote(),
         pendingLocalRemovals = unansweredLocal(),
         connected = settings.isConfigured,
+        e2e = settings.e2eState,
+        e2eNeed = persistedNeed(),
     )
+
+    /** What a sync, possibly a background one, left for the person; an unfinished enable or turn-off counts too. */
+    private fun persistedNeed(): SyncOutcome? = settings.lastNeed
+        ?: if (settings.e2eState == E2eState.ENABLING || settings.e2eState == E2eState.DISABLING)
+            SyncOutcome.EncryptionChangeInterrupted else null
 
     /**
      * Fields that sync outcomes change, re-read from settings. Also called when the section is opened:
@@ -218,6 +276,8 @@ class SyncViewModel(
             skippedDevices = settings.lastSkippedDevices,
             pendingRemoteRemovals = unansweredRemote(),
             pendingLocalRemovals = unansweredLocal(),
+            e2e = settings.e2eState,
+            e2eNeed = persistedNeed(),
         )
     }
 
@@ -352,16 +412,102 @@ class SyncViewModel(
         runSync(allowLocalDeletions = true)
     }
 
+    fun enableEncryption(pass: CharArray, confirm: CharArray) =
+        runE2e(pass, confirm, "Encryption is on. Your synced data is now encrypted.") { runner.enableEncryption(pass) }
+
+    /** Enter the passphrase of a folder another device encrypted. */
+    fun joinEncryption(pass: CharArray) =
+        runE2e(pass, null, "Unlocked. Syncing is encrypted on this device.") { runner.joinEncryption(pass) }
+
+    fun changePassphrase(pass: CharArray, confirm: CharArray) =
+        runE2e(pass, confirm, "Passphrase changed. Your other devices keep working.") { runner.changePassphrase(pass) }
+
+    fun resetKey(pass: CharArray, confirm: CharArray) =
+        runE2e(pass, confirm, "Key reset. Your other devices must enter the new passphrase.") { runner.resetKey(pass) }
+
+    fun turnOffEncryption() =
+        runE2e(null, null, "Encryption is off. Your synced data is stored unencrypted again.") { runner.turnOffEncryption() }
+
+    /** "Sync without encryption" / cancel: leave encryption on this device without touching the server. */
+    fun dropEncryption() =
+        runE2e(null, null, "This device syncs without encryption.") { runner.dropKey() }
+
+    /** "Keep paused": hide the card; the next sync shows it again. */
+    fun keepPaused() = _state.update { it.copy(e2eNeed = null) }
+
+    fun clearE2eError() = _state.update { it.copy(e2eError = null) }
+
+    private fun runE2e(pass: CharArray?, confirm: CharArray?, doneText: String, call: suspend () -> E2eResult) {
+        if (_state.value.busy) { pass?.fill('\u0000'); confirm?.fill('\u0000'); return }
+        if (confirm != null && !confirm.contentEquals(pass)) {
+            pass?.fill('\u0000'); confirm.fill('\u0000')
+            _state.update { it.copy(e2eError = "The passphrases do not match.") }
+            return
+        }
+        confirm?.fill('\u0000')
+        if (pass != null && confirm != null && !SyncCrypto.isValidPassphrase(pass)) {
+            pass.fill('\u0000')
+            _state.update { it.copy(e2eError = WEAK) }
+            return
+        }
+        _state.update { it.copy(busy = true, message = null, e2eError = null) }
+        scope.launch {
+            val r = try {
+                call()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                E2eResult.Stopped(SyncOutcome.Failed("Encryption change failed"))
+            } finally {
+                pass?.fill('\u0000')
+            }
+            val prevNeed = _state.value.e2eNeed
+            refreshStatus()
+            _state.update { st ->
+                val base = st.copy(busy = false, e2e = settings.e2eState)
+                when (r) {
+                    is E2eResult.Done -> base.copy(
+                        e2eNeed = null,
+                        message = r.sync?.takeIf { it !is SyncOutcome.Success }?.let(::describeOutcome) ?: SyncMessage(doneText, false),
+                        e2eDoneTick = st.e2eDoneTick + 1,
+                    )
+                    is E2eResult.Stopped -> base.copy(
+                        e2eNeed = r.outcome.takeIf { it.needsPerson() } ?: prevNeed,
+                        message = describeOutcome(r.outcome),
+                        e2eDoneTick = st.e2eDoneTick + 1,
+                    )
+                    E2eResult.WeakPassphrase -> base.copy(e2eError = WEAK)
+                    E2eResult.WrongPassphrase -> base.copy(e2eError = "Wrong passphrase")
+                    E2eResult.AlreadyEncrypted -> base.copy(
+                        e2eNeed = SyncOutcome.PassphraseNeeded(),
+                        message = SyncMessage("Another device already encrypted this sync folder. Enter its passphrase.", true),
+                        e2eDoneTick = st.e2eDoneTick + 1,
+                    )
+                    E2eResult.NotEncrypted -> base.copy(
+                        e2eNeed = null,
+                        message = SyncMessage("This sync folder is not encrypted.", true),
+                        e2eDoneTick = st.e2eDoneTick + 1,
+                    )
+                }
+            }
+        }
+    }
+
     fun disconnect() {
-        settings.enabled = false
-        settings.clear()
-        _state.value = load().copy(
-            message = SyncMessage(
-                "Sync is off and the saved login is removed from this device. Nothing was deleted on the server or on your other devices.",
-                false,
-            ),
-        )
-        runner.onSettingsChanged()
+        scope.launch {
+            // clear() touches the Keystore and commits preferences: not on the main thread.
+            withContext(Dispatchers.IO) {
+                settings.enabled = false
+                settings.clear()
+            }
+            _state.value = load().copy(
+                message = SyncMessage(
+                    "Sync is off and the saved login is removed from this device. Nothing was deleted on the server or on your other devices.",
+                    false,
+                ),
+            )
+            runner.onSettingsChanged()
+        }
     }
 
     private fun runSync(
@@ -388,6 +534,8 @@ class SyncViewModel(
                         outcome.count else it.pendingRemoteRemovals,
                     pendingLocalRemovals = if (outcome is SyncOutcome.GuardTripped && !outcome.fromRemote && it.pendingLocalRemovals == 0)
                         outcome.count else it.pendingLocalRemovals,
+                    e2e = settings.e2eState,
+                    e2eNeed = if (outcome.needsPerson()) outcome else if (outcome is SyncOutcome.Success) null else it.e2eNeed,
                     skewWarning = (outcome as? SyncOutcome.Success)?.skewWarning ?: it.skewWarning,
                     skippedDevices = (outcome as? SyncOutcome.Success)?.skippedDevices ?: it.skippedDevices,
                 )
@@ -404,6 +552,11 @@ class SyncViewModel(
     }
 
     companion object {
+        private const val WEAK = "Use at least 12 characters. 4 or more random words work well."
+
+        private fun SyncOutcome.needsPerson() = this is SyncOutcome.PassphraseNeeded ||
+            this === SyncOutcome.EncryptionTurnedOffElsewhere || this === SyncOutcome.EncryptionChangeInterrupted
+
         fun describeProbe(r: ProbeResult, pinned: Boolean): String = when (r) {
             ProbeResult.Ok -> "Connected. The server accepted the login."
             ProbeResult.BadLogin -> "The server rejected the username or password."
@@ -430,6 +583,15 @@ class SyncViewModel(
             is SyncOutcome.GuardTripped -> SyncMessage("Sync is paused. Nothing was changed.", true)
             is SyncOutcome.ServerFormatTooNew ->
                 SyncMessage("This server folder was written by a newer NovelForge. Update NovelForge to sync.", true)
+            is SyncOutcome.PassphraseNeeded -> SyncMessage(
+                if (o.keyChanged) "The encryption key was changed on another device. Enter the current passphrase."
+                else "This sync folder is encrypted. Enter its passphrase to keep syncing on this device.",
+                true,
+            )
+            SyncOutcome.EncryptionTurnedOffElsewhere ->
+                SyncMessage("Encryption was turned off on another device. Sync is paused.", true)
+            SyncOutcome.EncryptionChangeInterrupted ->
+                SyncMessage("Turning encryption on or off did not finish. Open Sync settings to finish it.", true)
             SyncOutcome.Busy -> SyncMessage("Another sync is already running.", false)
             is SyncOutcome.Failed -> SyncMessage(o.message, true)
         }

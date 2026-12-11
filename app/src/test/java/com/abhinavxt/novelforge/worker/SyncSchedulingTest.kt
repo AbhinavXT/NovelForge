@@ -15,6 +15,8 @@ class SyncSchedulingTest {
         listOf(
             success, SyncOutcome.Busy, SyncOutcome.NotConfigured, SyncOutcome.GuardTripped(9),
             SyncOutcome.AuthFailed, SyncOutcome.ServerFormatTooNew(2), SyncOutcome.ServerError(404),
+            SyncOutcome.PassphraseNeeded(), SyncOutcome.EncryptionTurnedOffElsewhere,
+            SyncOutcome.EncryptionChangeInterrupted,
         ).forEach { assertEquals(it.toString(), SyncWorkVerdict.Done, verdictFor(it, 0)) }
     }
 

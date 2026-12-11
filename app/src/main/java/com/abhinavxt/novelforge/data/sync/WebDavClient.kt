@@ -106,9 +106,17 @@ class WebDavClient(
         }
     }
 
-    suspend fun put(path: String, bytes: ByteArray, type: String) = withContext(Dispatchers.IO) {
+    /**
+     * [ifMatch] makes the write conditional on the file still having that ETag; [ifAbsent] on it not existing.
+     * A failed condition is a [WebDavException] with status 412.
+     */
+    suspend fun put(
+        path: String, bytes: ByteArray, type: String, ifMatch: String? = null, ifAbsent: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
         val body: RequestBody = bytes.toRequestBody(type.toMediaTypeOrNull())
-        exec(Request.Builder().url(urlFor(path)).put(body).build()).use { ensure(it, "PUT") }
+        val b = Request.Builder().url(urlFor(path)).put(body)
+        if (ifMatch != null) b.header("If-Match", ifMatch) else if (ifAbsent) b.header("If-None-Match", "*")
+        exec(b.build()).use { ensure(it, "PUT") }
     }
 
     suspend fun move(from: String, to: String) = withContext(Dispatchers.IO) {

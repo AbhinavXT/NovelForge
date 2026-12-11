@@ -3,6 +3,7 @@ package com.abhinavxt.novelforge.data.sync
 import com.abhinavxt.novelforge.BuildConfig
 import android.content.Context
 import android.os.Build
+import android.util.Base64
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
@@ -38,6 +39,15 @@ fun validateServerUrl(url: String, allowLocalCleartext: Boolean): ServerUrlResul
     }
     val s = parsed.toString()
     return ServerUrlResult.Valid(if (s.endsWith("/")) s else "$s/")
+}
+
+/** OFF = plain sync; ENABLING/DISABLING = a flow was interrupted and resumes; ON = encrypted. */
+enum class E2eState {
+    OFF, ENABLING, ON, DISABLING;
+
+    companion object {
+        fun fromName(n: String?) = entries.firstOrNull { it.name == n } ?: OFF
+    }
 }
 
 class SyncSettings(private val context: Context, private val secrets: SecretStore) {
@@ -149,6 +159,53 @@ class SyncSettings(private val context: Context, private val secrets: SecretStor
         get() = prefs.getInt(K_DEVICES, 0)
         set(v) = prefs.edit().putInt(K_DEVICES, v).apply()
 
+    /** End-to-end encryption state of this device; see [E2eState]. */
+    var e2eState: E2eState
+        get() = E2eState.fromName(prefs.getString(K_E2E_STATE, null))
+        set(v) = prefs.edit().apply { if (v == E2eState.OFF) remove(K_E2E_STATE) else putString(K_E2E_STATE, v.name) }.apply()
+
+    /** The data key, only ever stored through [secrets]. Null when absent or the Keystore key was lost. */
+    val dataKey: ByteArray?
+        get() = secrets.get(K_E2E_REC)?.substringAfter(':', "")
+            ?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }?.takeIf { it.isNotEmpty() }
+
+    /** Id (Base64) of the data key held; not secret. */
+    val keyId: String?
+        get() = secrets.get(K_E2E_REC)?.substringBefore(':')
+
+    /** Key and id as one record, so a crash can never leave them disagreeing. [keyIdB64] is Base64. */
+    fun storeKey(dk: ByteArray, keyIdB64: String) {
+        secrets.put(K_E2E_REC, keyIdB64 + ":" + Base64.encodeToString(dk, Base64.NO_WRAP))
+    }
+
+    fun clearKey() {
+        secrets.put(K_E2E_REC, null)
+    }
+
+    /** What the last sync, possibly a background one, needs from the person; null when nothing. */
+    var lastNeed: SyncOutcome?
+        get() = when (prefs.getString(K_LAST_NEED, null)) {
+            "pass" -> SyncOutcome.PassphraseNeeded()
+            "pass_changed" -> SyncOutcome.PassphraseNeeded(keyChanged = true)
+            "off" -> SyncOutcome.EncryptionTurnedOffElsewhere
+            "interrupted" -> SyncOutcome.EncryptionChangeInterrupted
+            else -> null
+        }
+        set(v) {
+            val k = when {
+                v is SyncOutcome.PassphraseNeeded -> if (v.keyChanged) "pass_changed" else "pass"
+                v === SyncOutcome.EncryptionTurnedOffElsewhere -> "off"
+                v === SyncOutcome.EncryptionChangeInterrupted -> "interrupted"
+                else -> null
+            }
+            prefs.edit().apply { if (k == null) remove(K_LAST_NEED) else putString(K_LAST_NEED, k) }.apply()
+        }
+
+    /** A key or mode change: forget what was read and uploaded so the next sync reads everything and re-uploads. */
+    fun resetSyncCaches() {
+        prefs.edit().remove(K_ETAGS).remove(K_SKIP_NOTES).remove(K_UPLOAD_HASH).remove(K_UPLOAD_TAG).apply()
+    }
+
     /** Stable random id, kept outside backups so a cloned install never shares it. */
     val deviceId: String
         @Synchronized get() {
@@ -210,6 +267,7 @@ class SyncSettings(private val context: Context, private val secrets: SecretStor
      */
     fun clear() {
         secrets.put(K_PASSWORD, null)
+        clearKey()
         val lastTime = prefs.getLong(K_LAST_TIME, 0L)
         val token = prefs.getLong(K_RESTORE_TOKEN, 0L)
         prefs.edit().apply {
@@ -256,5 +314,8 @@ class SyncSettings(private val context: Context, private val secrets: SecretStor
         private const val K_PENDING_LOCAL = "pending_local_removals"
         private const val K_SKIP_NOTES = "skip_notes"
         private const val K_UPLOAD_TAG = "last_upload_tag"
+        private const val K_E2E_STATE = "e2e_state"
+        private const val K_E2E_REC = "e2e_keyrec"
+        private const val K_LAST_NEED = "last_need"
     }
 }

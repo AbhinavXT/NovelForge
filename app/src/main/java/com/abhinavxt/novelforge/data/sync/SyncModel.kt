@@ -25,6 +25,9 @@ object SyncKind {
 
 object SyncFormat {
     const val CURRENT = 1
+
+    /** Highest sync.json format this app reads (2 = encrypted folder). Device files stay at [CURRENT]. */
+    const val FOLDER_MAX = 2
 }
 
 /**
@@ -171,6 +174,21 @@ sealed class SyncOutcome {
 
     /** The server folder was written by a newer NovelForge (sync.json format); nothing was changed. */
     data class ServerFormatTooNew(val format: Int) : SyncOutcome()
+
+    /**
+     * The folder is encrypted and this device has no matching key ([keyChanged]: it holds an older one,
+     * the key was reset elsewhere). Nothing was uploaded.
+     */
+    data class PassphraseNeeded(val keyChanged: Boolean = false) : SyncOutcome()
+
+    /** The folder is plain but this device is in encrypted mode: stop, never upload plaintext silently. */
+    object EncryptionTurnedOffElsewhere : SyncOutcome()
+
+    /**
+     * An enable or turn-off did not finish and the folder does not show it as done; nothing was
+     * uploaded. Resolved from Sync settings by running the flow again or dropping the key.
+     */
+    object EncryptionChangeInterrupted : SyncOutcome()
 
     /** Another sync is running in this process. */
     object Busy : SyncOutcome()

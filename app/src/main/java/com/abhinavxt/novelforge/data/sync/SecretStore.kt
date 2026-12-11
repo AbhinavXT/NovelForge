@@ -34,7 +34,7 @@ class KeystoreSecretStore(
     @Synchronized
     override fun put(name: String, value: String?) {
         if (value == null) {
-            prefs.edit().remove(PREFIX + name).apply()
+            prefs.edit().remove(PREFIX + name).commit()
             return
         }
         val cipher = Cipher.getInstance(TRANSFORM)
@@ -42,7 +42,8 @@ class KeystoreSecretStore(
         val ct = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         val packed = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
             Base64.encodeToString(ct, Base64.NO_WRAP)
-        prefs.edit().putString(PREFIX + name, packed).apply()
+        // commit(): a record such as key plus id must be on disk before the caller goes on.
+        prefs.edit().putString(PREFIX + name, packed).commit()
     }
 
     override fun has(name: String): Boolean = prefs.contains(PREFIX + name)
