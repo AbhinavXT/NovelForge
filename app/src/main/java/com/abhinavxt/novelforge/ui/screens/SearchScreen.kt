@@ -50,6 +50,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.model.NovelPreview
+import com.abhinavxt.novelforge.data.source.SearchTypeFilter
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.data.source.health.SourceHealthStore
 import com.abhinavxt.novelforge.data.source.net.WebCookies
@@ -200,6 +201,25 @@ fun SearchScreen(
                         onClick = { viewModel.setPinnedOnly(true) },
                         label = { Text("Pinned only") }
                     )
+                }
+                val searchType by viewModel.searchType.collectAsState()
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    listOf(
+                        SearchTypeFilter.ALL to "Novels & comics",
+                        SearchTypeFilter.NOVELS to "Novels",
+                        SearchTypeFilter.COMICS to "Manga & comics",
+                    ).forEach { (type, label) ->
+                        FilterChip(
+                            selected = searchType == type,
+                            onClick = { viewModel.setSearchType(type) },
+                            label = { Text(label) },
+                        )
+                    }
                 }
                 if (pinnedOnly && pinnedIds.isEmpty()) {
                     Text(

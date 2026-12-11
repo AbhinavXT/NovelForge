@@ -51,6 +51,20 @@ fun <T> globalSearchSources(
     pinnedOnly: Boolean,
 ): List<T> = all.filter { id(it) !in excluded && (!pinnedOnly || id(it) in pinned) }
 
+/** What a global search looks for. */
+enum class SearchTypeFilter { ALL, NOVELS, COMICS }
+
+/** A source's content type, or null when unknown (a plugin that failed to load). Built-in sources are novels. */
+fun sourceIsComic(source: Source): Boolean? = when (source) {
+    is JsPluginSource -> source.declaredContentType?.let { it == "manga" }
+    else -> false
+}
+
+/** Sources the filter queries; a source of unknown type is only in ALL. Skipped sources are never searched. */
+fun <T> filterSourcesByType(all: List<T>, filter: SearchTypeFilter, isComic: (T) -> Boolean?): List<T> =
+    if (filter == SearchTypeFilter.ALL) all
+    else all.filter { isComic(it) == (filter == SearchTypeFilter.COMICS) }
+
 /** Drops preset values the source no longer offers (to null) and flags the preset as changed. */
 fun resolvePreset(preset: BrowsePreset, filters: BrowseFilters): ResolvedPreset {
     fun check(value: String?, options: List<FilterOption>): String? =
@@ -124,7 +138,12 @@ class SourcePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_PINNED_ONLY, false)
         set(value) { prefs.edit().putBoolean(KEY_PINNED_ONLY, value).apply() }
 
+    var searchType: SearchTypeFilter
+        get() = SearchTypeFilter.entries.firstOrNull { it.name == prefs.getString(KEY_SEARCH_TYPE, null) } ?: SearchTypeFilter.ALL
+        set(value) { prefs.edit().putString(KEY_SEARCH_TYPE, value.name).apply() }
+
     private companion object {
+        const val KEY_SEARCH_TYPE = "search_type_filter"
         const val KEY_PRESETS = "browse_presets"
         const val KEY_EXCLUDED = "search_excluded_ids"
         const val KEY_PINNED_ONLY = "search_pinned_only"

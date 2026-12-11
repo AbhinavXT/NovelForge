@@ -151,6 +151,9 @@ class JsPluginSource(
 
     override val canBrowse: Boolean get() = capabilities()?.canBrowse == true
 
+    /** The declared `contentType`, or null while the plugin can't be loaded. */
+    val declaredContentType: String? get() = capabilities()?.contentType
+
     /** True for a plugin that declares `contentType: "manga"`. */
     val isManga: Boolean get() = capabilities()?.contentType == CONTENT_TYPE_MANGA
 

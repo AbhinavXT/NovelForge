@@ -174,6 +174,13 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.37.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Search: Choose what to search in Search all sources: Novels & comics, Novels only, or Manga & comics only (manga, manhwa, manhua and webtoons). Sources of the other kind are skipped, so a narrower search is faster, and your choice is remembered"
+        )
+    ),
+    VersionEntry(
         version = "v2.36.2",
         date = "Dec 2026",
         changes = listOf(
