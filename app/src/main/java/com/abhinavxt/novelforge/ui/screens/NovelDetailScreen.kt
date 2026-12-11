@@ -245,6 +245,7 @@ fun NovelDetailScreen(
     }
     // "The story so far", for a library book once an AI engine is set up.
     var showStory by remember { mutableStateOf(false) }
+    val translateOn by remember(novelId) { app?.translations?.observeTranslateOn(novelId) ?: kotlinx.coroutines.flow.flowOf(false) }.collectAsState(false)
     val aiConfig by (app?.translationSettings?.config ?: remember { kotlinx.coroutines.flow.MutableStateFlow(com.abhinavxt.novelforge.data.translation.TranslationConfig()) }).collectAsState()
     // Raw book: the chip offers translation; with no engine ready it opens the setup instead.
     var showSetup by remember { mutableStateOf(false) }
@@ -706,7 +707,7 @@ fun NovelDetailScreen(
                             when {
                                 !com.abhinavxt.novelforge.data.translation.AiCompletions.canTranslate(aiConfig) ->
                                     "Set up translation" to { showSetup = true }
-                                state.isInLibrary -> "Raw · $name" to { showTranslation = true }
+                                state.isInLibrary -> (if (translateOn) "Raw · $name · Translating" else "Raw · $name") to { showTranslation = true }
                                 else -> "Raw · $name · Add & translate" to { viewModel.toggleLibrary() }
                             }
                         },
