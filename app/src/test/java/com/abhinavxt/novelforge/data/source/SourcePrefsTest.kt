@@ -18,6 +18,8 @@ class SourcePrefsTest {
     @Test fun isRaw_comparesBaseLanguages() {
         assertTrue(isRaw("ja", "en"))
         assertTrue(isRaw("zh-CN", "en-US"))
+        assertTrue(isRaw("zh_CN", "en"))
+        assertFalse(isRaw("en_US", "en-GB"))
         assertFalse(isRaw("en", "en-GB"))
         assertFalse(isRaw("", "en"))
         assertFalse(isRaw("multi", "en"))

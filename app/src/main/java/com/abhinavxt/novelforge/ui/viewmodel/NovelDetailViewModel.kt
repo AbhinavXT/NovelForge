@@ -90,6 +90,7 @@ class NovelDetailViewModel(
 
     /** A raw book was just added: switch its translation on when an engine is ready. */
     private suspend fun autoTranslateIfRaw() {
+        if ((_uiState.value as? NovelDetailUiState.Success)?.novel?.contentType == "MANGA") return
         val config = app.translationSettings.config.value
         if (!com.abhinavxt.novelforge.data.source.shouldAutoTranslate(sourceLang, config)) return
         app.translations.setTranslateOn(novelId, true)
@@ -746,8 +747,7 @@ class NovelDetailViewModel(
                 // Same path as the Library screen: rows, covers and remote comic page files.
                 com.abhinavxt.novelforge.data.LibraryRemover(repository, appContext).remove(novelId)
             } else {
-                repository.addToLibrary(currentState.novel)
-                autoTranslateIfRaw()
+                if (repository.addToLibrary(currentState.novel)) autoTranslateIfRaw()
             }
 
             _uiState.update { if (it is NovelDetailUiState.Success) it.copy(isInLibrary = !currentState.isInLibrary) else it }

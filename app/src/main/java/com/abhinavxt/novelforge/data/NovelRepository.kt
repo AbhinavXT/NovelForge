@@ -230,9 +230,10 @@ class NovelRepository(
         return novelDao.isNovelInLibraryFlow(novelId)
     }
 
-    suspend fun addToLibrary(novel: Novel) {
+    /** Returns true when [novel] was written (a merged entry is left alone: false). */
+    suspend fun addToLibrary(novel: Novel): Boolean {
         // A merged entry is already in the library with its rows; nothing is written from a Novel in hand.
-        if (isMergedEntryGuard(novel)) return
+        if (isMergedEntryGuard(novel)) return false
         database.withTransaction {
             // REPLACE would reset what a domain Novel cannot carry. MANGA wins:
             // a comic never downgrades, and a source may upgrade a row to MANGA.
@@ -267,6 +268,7 @@ class NovelRepository(
             }
             upsertChapterListing(chapterEntities)
         }
+        return true
     }
 
     /**

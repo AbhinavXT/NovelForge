@@ -313,9 +313,12 @@ fun NovelDetailScreen(
     val translateHint by viewModel.translateHint.collectAsState()
     LaunchedEffect(translateHint) {
         val hint = translateHint ?: return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(hint, actionLabel = "Change")
         viewModel.consumeTranslateHint()
-        if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) showTranslation = true
+        // Own scope: consuming changes the effect's key, which would cancel a snackbar shown from here.
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(hint, actionLabel = "Change")
+            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) showTranslation = true
+        }
     }
 
     // ── Merged sources (several sources behind one book) ──
@@ -698,7 +701,7 @@ fun NovelDetailScreen(
                         rawChip = if (app == null || state.isLocalNovel || state.novel.contentType == "MANGA" ||
                             !com.abhinavxt.novelforge.data.source.isRaw(viewModel.sourceLang, aiConfig.targetLanguage)) null
                         else {
-                            val name = java.util.Locale.forLanguageTag(viewModel.sourceLang)
+                            val name = java.util.Locale.forLanguageTag(viewModel.sourceLang.replace('_', '-'))
                                 .getDisplayLanguage(java.util.Locale.ENGLISH).ifEmpty { viewModel.sourceLang }
                             when {
                                 !com.abhinavxt.novelforge.data.translation.AiCompletions.canTranslate(aiConfig) ->
