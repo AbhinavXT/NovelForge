@@ -58,27 +58,42 @@ class SyncEngine(
         if (!settings.isConfigured) return SyncOutcome.NotConfigured
         if (trigger == SyncTrigger.Manual) mutex.lock() else if (!mutex.tryLock()) return SyncOutcome.Busy
         try {
-            // Each answer is stored first, so it also holds for the background runs that follow.
-            if (allowRemoteDeletions) settings.remoteAnswer = SyncSettings.ANSWER_ALLOW
-            if (keepLocalBooks) settings.remoteAnswer = SyncSettings.ANSWER_KEEP
-            if (allowLocalDeletions) settings.allowLocalRemovals = true
-            val outcome = try {
-                run()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: WebDavException) {
-                if (e.status == 401 || e.status == 403) SyncOutcome.AuthFailed else SyncOutcome.ServerError(e.status)
-            } catch (e: IOException) {
-                // Never e.message: it can carry the server address.
-                SyncOutcome.ServerUnreachable("Could not reach the server (${e.javaClass.simpleName})")
-            } catch (e: Exception) {
-                SyncOutcome.Failed("Sync failed (${e.javaClass.simpleName})")
-            }
-            settings.lastResult = describe(outcome)
-            return outcome
+            return syncLocked(allowRemoteDeletions, allowLocalDeletions, keepLocalBooks)
         } finally {
             mutex.unlock()
         }
+    }
+
+    /** Runs [block] holding the sync mutex (the encryption flows in [SyncE2e]). */
+    internal suspend fun <T> exclusive(block: suspend () -> T): T {
+        mutex.lock()
+        try { return block() } finally { mutex.unlock() }
+    }
+
+    /** One sync; the caller holds the mutex. */
+    internal suspend fun syncLocked(
+        allowRemoteDeletions: Boolean = false,
+        allowLocalDeletions: Boolean = false,
+        keepLocalBooks: Boolean = false,
+    ): SyncOutcome {
+        // Each answer is stored first, so it also holds for the background runs that follow.
+        if (allowRemoteDeletions) settings.remoteAnswer = SyncSettings.ANSWER_ALLOW
+        if (keepLocalBooks) settings.remoteAnswer = SyncSettings.ANSWER_KEEP
+        if (allowLocalDeletions) settings.allowLocalRemovals = true
+        val outcome = try {
+            run()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: WebDavException) {
+            if (e.status == 401 || e.status == 403) SyncOutcome.AuthFailed else SyncOutcome.ServerError(e.status)
+        } catch (e: IOException) {
+            // Never e.message: it can carry the server address.
+            SyncOutcome.ServerUnreachable("Could not reach the server (${e.javaClass.simpleName})")
+        } catch (e: Exception) {
+            SyncOutcome.Failed("Sync failed (${e.javaClass.simpleName})")
+        }
+        settings.lastResult = describe(outcome)
+        return outcome
     }
 
     private class Downloaded(
@@ -370,7 +385,7 @@ class SyncEngine(
         else -> null
     }
 
-    private suspend fun upload(deviceId: String, suffix: String, bytes: ByteArray) {
+    internal suspend fun upload(deviceId: String, suffix: String, bytes: ByteArray) {
         val finalPath = "$DEVICES/$deviceId$suffix"
         val tmp = "$finalPath$TMP${UUID.randomUUID().toString().replace("-", "").take(12)}"
         putWithParents(tmp, bytes)
