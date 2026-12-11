@@ -128,6 +128,11 @@ class SyncE2e(
     /** Re-wraps the same data key under a new passphrase; device files are untouched. */
     suspend fun changePassphrase(newPass: CharArray): E2eResult = flow(newPass) {
         if (!SyncCrypto.isValidPassphrase(newPass)) return@flow E2eResult.WeakPassphrase
+        // After a join/enable whose sync failed our file is absent: sync first (as resetKey does) so the key can be verified.
+        if (dav.get("$DEVICES/${settings.deviceId}$ENC_SUFFIX", null, SyncFileCodec.MAX_COMPRESSED_BYTES) == DavGet.Missing) {
+            val first = engine.syncLocked()
+            if (first !is SyncOutcome.Success) return@flow E2eResult.Stopped(first)
+        }
         val own = ownKeyedFolder(verify = true) ?: return@flow lastStop
         val (enc, created, dk) = own
         try {

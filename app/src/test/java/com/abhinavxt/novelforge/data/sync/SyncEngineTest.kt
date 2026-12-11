@@ -1889,4 +1889,13 @@ class SyncEngineTest {
         assertTrue(plainFiles().isEmpty())
         assertTrue(encFiles().isNotEmpty())
     }
+
+    @Test
+    fun e2e_changePassphrase_withOwnFileMissing_syncsFirst_notKeyChanged() = runBlocking {
+        val (a, _) = enabled()
+        fake.files.keys.filter { it.endsWith("/${a.settings.deviceId}.nfe") }.forEach { fake.files.remove(it) }
+        tick(); assertTrue(a.e2e.changePassphrase(pw("another long phrase")) is E2eResult.Done)
+        assertTrue(encFiles().any { it.endsWith("/${a.settings.deviceId}.nfe") })
+        tick(); assertTrue(Device("c").e2e.join(pw("another long phrase")) is E2eResult.Done)
+    }
 }
