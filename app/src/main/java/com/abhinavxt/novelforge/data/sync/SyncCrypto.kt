@@ -45,9 +45,12 @@ class FolderEnc(
         const val ITER_MAX = 10_000_000
 
         fun parse(o: JsonObject): Parsed = try {
-            val v = o.get("v").asInt
+            // BigDecimal so huge values can't wrap through asInt (4294967297 would read as 1).
+            val vBig = o.get("v").asBigDecimal
             val kdf = o.get("kdf").asString
-            if (v != VERSION || kdf != KDF) Parsed.Newer else {
+            if (vBig < java.math.BigDecimal.ONE || vBig > java.math.BigDecimal(Int.MAX_VALUE) || vBig.stripTrailingZeros().scale() > 0) Parsed.Invalid
+            else if (vBig != java.math.BigDecimal(VERSION) || kdf != KDF) Parsed.Newer else {
+                val v = VERSION
                 val iter = o.get("iter").asInt
                 val salt = unb64(o.get("salt").asString)
                 val keyId = unb64(o.get("keyId").asString)
@@ -88,7 +91,10 @@ object SyncCrypto {
         object NewerVersion : OpenResult()
     }
 
-    fun isValidPassphrase(pass: CharArray): Boolean = pass.size >= MIN_PASSPHRASE_CHARS
+    fun isValidPassphrase(pass: CharArray): Boolean = 
+        Normalizer.normalize(String(pass), Normalizer.Form.NFC).trim().let {
+            it.codePointCount(0, it.length) >= MIN_PASSPHRASE_CHARS
+        }
 
     fun newDataKey(): ByteArray = random(KEY_LEN)
     fun newKeyId(): ByteArray = random(KEY_ID_LEN)

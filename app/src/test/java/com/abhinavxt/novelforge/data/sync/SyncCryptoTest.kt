@@ -162,4 +162,33 @@ class SyncCryptoTest {
         assertTrue(!SyncCrypto.isValidPassphrase("12345678901".toCharArray()))
         assertTrue(SyncCrypto.isValidPassphrase("123456789012".toCharArray()))
     }
+
+    @Test
+    fun passphraseCountsCodePointsAfterTrim() {
+        assertTrue(!SyncCrypto.isValidPassphrase("            ".toCharArray()))
+        assertTrue(!SyncCrypto.isValidPassphrase("  12345678901  ".toCharArray()))
+        val emoji = "\uD83D\uDE00"
+        assertTrue(SyncCrypto.isValidPassphrase((emoji.repeat(11) + "a").toCharArray()))
+        assertTrue(!SyncCrypto.isValidPassphrase(emoji.repeat(11).toCharArray()))
+    }
+
+    @Test
+    fun parse_versionZeroAndHugeAreInvalid() {
+        for (v in listOf("0", "-1", "4294967297", "1.5", "99999999999999999999")) {
+            val r = parse(enc().toJson().also { it.add("v", com.google.gson.JsonParser.parseString(v)) })
+            assertTrue("v=$v", r is FolderEnc.Parsed.Invalid)
+        }
+    }
+
+    @Test
+    fun unwrap_flippedBitInWrapFails() {
+        val dk = SyncCrypto.newDataKey()
+        val keyId = SyncCrypto.newKeyId()
+        val kek = SyncCrypto.deriveKek("twelve chars+".toCharArray(), SyncCrypto.newSalt(), iter)
+        val wrap = SyncCrypto.wrap(kek, dk, keyId)
+        for (i in listOf(0, 12, wrap.size - 1)) {
+            val bad = wrap.copyOf().also { it[i] = (it[i].toInt() xor 1).toByte() }
+            assertNull("byte $i", SyncCrypto.unwrap(kek, bad, keyId))
+        }
+    }
 }
