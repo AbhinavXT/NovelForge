@@ -89,8 +89,10 @@ fun HighlightsScreen(
     var sending by remember { mutableStateOf(false) }
 
     // One book -> one file picked by the user; all books -> a folder, one file per book.
+    // With one book in the library there are no filter chips, so that book is the target.
+    val target = book ?: all?.map { it.highlight.novelId }?.distinct()?.singleOrNull()
     val singleFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
-        val items = all?.filter { it.highlight.novelId == book }.orEmpty()
+        val items = all?.filter { it.highlight.novelId == target }.orEmpty()
         if (uri != null) scope.launch {
             val ok = withContext(Dispatchers.IO) { runCatching { writeMarkdown(context, uri, items) }.isSuccess }
             snackbar.showSnackbar(if (ok) "Exported ${items.size} highlights" else "Could not write the file")
@@ -140,11 +142,17 @@ fun HighlightsScreen(
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(
-                                text = { Text(if (book == null) "Export all books to Markdown" else "Export this book to Markdown") },
+                                text = {
+                                    val title = all?.firstOrNull { it.highlight.novelId == target }?.novelTitle
+                                    Text(
+                                        if (title == null) "Export all books to Markdown" else "Export $title to Markdown",
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 onClick = {
                                     menu = false
-                                    val first = all?.firstOrNull { it.highlight.novelId == book }
-                                    if (book == null) folder.launch(null)
+                                    val first = all?.firstOrNull { it.highlight.novelId == target }
+                                    if (target == null) folder.launch(null)
                                     else singleFile.launch(HighlightMarkdown.fileName(first?.novelTitle.orEmpty()))
                                 }
                             )
