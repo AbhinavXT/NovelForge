@@ -947,7 +947,10 @@ fun NavigationHost(
                             statsTracker = readingStatsTracker,
                             chapterPrefetcher = chapterPrefetcher,
                             onBackClick = { navController.popBackStack() },
-                            onOpenCodex = { name -> navController.navigate(Screen.Codex.createRoute(novelId, name)) }
+                            onOpenCodex = { name -> navController.navigate(Screen.Codex.createRoute(novelId, name)) },
+                            onOpenWebView = { url, title ->
+                                navController.navigate(Screen.WebView.createRoute(url, title))
+                            }
                         )
                     }
                 }

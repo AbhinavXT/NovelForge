@@ -62,4 +62,9 @@ class CatalogErrorsTest {
         assertEquals("The source took too long to respond.",
             friendlyCatalogError(Exception("NetworkError: fetch timed out")))
     }
+
+    @Test fun `browser check errors are told apart from other failures`() {
+        assertTrue(isBrowserCheckError(java.io.IOException("HTTP 403 Just a moment...")))
+        assertFalse(isBrowserCheckError(java.io.IOException("HTTP 500")))
+    }
 }

@@ -301,9 +301,14 @@ fun NovelDetailScreen(
     val currentPageIndex by viewModel.currentPageIndex.collectAsState()
     // Progress changes in the reader; pick it up when returning to this page.
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var openedSite by remember { mutableStateOf(false) }
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) viewModel.loadReadingProgress()
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.loadReadingProgress()
+                // Back from Open site after a browser check: retry the failed load once.
+                if (openedSite) { openedSite = false; viewModel.retryLoad() }
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -679,6 +684,20 @@ fun NovelDetailScreen(
                                 text = state.message,
                                 color = MaterialTheme.colorScheme.outline
                             )
+                            if (com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckMessage(state.message)) {
+                                val siteUrl = remember(novelId) {
+                                    com.abhinavxt.novelforge.data.source.SourceManager.constructNovelUrl(novelId)
+                                        .takeIf { com.abhinavxt.novelforge.data.source.net.WebCookies.isHttps(it) }
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                                    if (siteUrl != null) androidx.compose.material3.Button(onClick = {
+                                        openedSite = true
+                                        onOpenWebView(siteUrl, "")
+                                    }) { Text("Open site") }
+                                    androidx.compose.material3.OutlinedButton(onClick = { viewModel.retryLoad() }) { Text("Retry") }
+                                }
+                            }
                         }
                     }
                 }

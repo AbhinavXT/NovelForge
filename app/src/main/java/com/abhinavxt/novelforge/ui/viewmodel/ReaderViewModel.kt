@@ -650,10 +650,10 @@ class ReaderViewModel(
             } catch (e: java.net.UnknownHostException) {
                 handleLoadError("No internet connection. Please check your network.")
             } catch (e: java.io.IOException) {
-                handleLoadError("Network error: ${e.message ?: "Connection failed"}")
+                handleLoadError(if (isBrowserCheckError(e)) BROWSER_CHECK_MESSAGE else "Network error: ${e.message ?: "Connection failed"}")
             } catch (e: Exception) {
                 e.printStackTrace()
-                handleLoadError("Error: ${e.message ?: "Something went wrong"}")
+                handleLoadError(if (isBrowserCheckError(e)) BROWSER_CHECK_MESSAGE else "Error: ${e.message ?: "Something went wrong"}")
             }
         }
     }
@@ -678,7 +678,7 @@ class ReaderViewModel(
         } else {
             autoRetryEnabled = false
             autoRetryCount = 0
-            _uiState.value = ReaderUiState.Error("$message Tap to retry.")
+            _uiState.value = ReaderUiState.Error(if (isBrowserCheckMessage(message)) message else "$message Tap to retry.")
         }
     }
 

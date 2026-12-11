@@ -458,6 +458,8 @@ class NovelDetailViewModel(
         }
     }
 
+    fun retryLoad() = loadNovel()
+
     private fun loadNovel() {
         viewModelScope.launch {
             _uiState.value = NovelDetailUiState.Loading
@@ -469,7 +471,7 @@ class NovelDetailViewModel(
                     loadOnlineNovel()
                 }
             } catch (e: Exception) {
-                _uiState.value = NovelDetailUiState.Error(e.message ?: "Unknown error")
+                _uiState.value = NovelDetailUiState.Error(if (isBrowserCheckError(e)) BROWSER_CHECK_MESSAGE else e.message ?: "Unknown error")
             }
         }
     }
@@ -518,12 +520,14 @@ class NovelDetailViewModel(
         }
         // Offline or with the source down, a library book still opens from
         // its saved chapter list, so its downloaded chapters stay readable.
+        var blocked = false
         val fetched = try {
             repository.fetchNovelDetails(novelId, novelUrl)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Logger.w("NovelDetailVM", "Fetching novel details failed: ${e.message}")
+            blocked = isBrowserCheckError(e)
             null
         }
         val novel = fetched
@@ -532,7 +536,7 @@ class NovelDetailViewModel(
         if (novel != null) {
             showOnlineNovel(novel, isInLibrary)
         } else {
-            _uiState.value = NovelDetailUiState.Error("Failed to load novel")
+            _uiState.value = NovelDetailUiState.Error(if (blocked) BROWSER_CHECK_MESSAGE else "Failed to load novel")
         }
     }
 

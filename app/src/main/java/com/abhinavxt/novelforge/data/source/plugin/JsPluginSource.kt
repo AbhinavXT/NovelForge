@@ -231,12 +231,14 @@ class JsPluginSource(
             }
             .distinctBy { it.id }
 
-    private inline fun <T> guarded(what: String, fallback: T, block: () -> T): T = try {
+    private inline fun <T> guarded(what: String, fallback: T, rethrowBrowserCheck: Boolean = false, block: () -> T): T = try {
         block()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Logger.e(TAG, "[${plugin.id}] $what failed: ${e.message}")
+        // Detail and chapter screens need to tell a Cloudflare block from "no result" to offer Open site.
+        if (rethrowBrowserCheck && com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckError(e)) throw e
         fallback
     }
 
@@ -274,7 +276,7 @@ class JsPluginSource(
         }
     }
 
-    override suspend fun getNovelDetails(novelUrl: String): Novel? = guarded("parseNovel", null) {
+    override suspend fun getNovelDetails(novelUrl: String): Novel? = guarded("parseNovel", null, rethrowBrowserCheck = true) {
         val result = call("parseNovel", novelUrl) as? Map<*, *> ?: return@guarded null
         // Derive the id from the URL the app asked for, so it round-trips
         // exactly with what search()/getPopular() produced.
@@ -339,7 +341,7 @@ class JsPluginSource(
             .mapNotNull { (k, v) -> if (k != null && v != null) k.toString() to (if (v is Double && v % 1.0 == 0.0) v.toLong().toString() else v.toString()) else null }
             .toMap()
 
-    override suspend fun getChapterContent(chapterUrl: String): String? = guarded("parseChapter", null) {
+    override suspend fun getChapterContent(chapterUrl: String): String? = guarded("parseChapter", null, rethrowBrowserCheck = true) {
         val html = call("parseChapter", chapterUrl) as? String ?: return@guarded null
         runInterruptible(Dispatchers.Default) {
             // `stripCredits: false` keeps "Translator: … Editor: …" lines and author notes.

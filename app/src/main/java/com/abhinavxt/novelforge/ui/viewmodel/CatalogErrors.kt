@@ -12,6 +12,8 @@ const val BROWSER_CHECK_MESSAGE =
 
 fun isBrowserCheckMessage(message: String?): Boolean = message == BROWSER_CHECK_MESSAGE
 
+fun isBrowserCheckError(e: Throwable): Boolean = isBrowserCheckMessage(friendlyCatalogError(e))
+
 private val URL_RE =Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 private val HTTP_STATUS_RE = Regex("""\bHTTP[ /]?(\d{3})\b""", RegexOption.IGNORE_CASE)
 private const val MAX_DETAIL = 120
