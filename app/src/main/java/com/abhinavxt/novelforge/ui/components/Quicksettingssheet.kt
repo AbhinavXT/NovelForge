@@ -1239,4 +1239,10 @@ private fun ComfortSettings(comfort: ReaderComfort, onChange: (ReaderComfort) ->
         checked = comfort.statusFooter,
         onCheckedChange = { onChange(comfort.copy(statusFooter = it)) }
     )
+    SettingToggle(
+        label = "Show time and battery",
+        description = "Adds the clock and battery level to the status footer",
+        checked = comfort.footerTimeBattery,
+        onCheckedChange = { onChange(comfort.copy(footerTimeBattery = it)) }
+    )
 }

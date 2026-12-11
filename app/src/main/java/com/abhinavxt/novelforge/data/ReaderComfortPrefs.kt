@@ -17,7 +17,8 @@ data class ReaderComfort(
     val nightLightStartMinutes: Int = 21 * 60,
     val nightLightEndMinutes: Int = 7 * 60,
     val progressLine: ProgressLineMode = ProgressLineMode.OFF,
-    val statusFooter: Boolean = false
+    val statusFooter: Boolean = false,
+    val footerTimeBattery: Boolean = false
 )
 
 class ReaderComfortPrefs(private val prefs: SharedPreferences) {
@@ -34,7 +35,8 @@ class ReaderComfortPrefs(private val prefs: SharedPreferences) {
             nightLightStartMinutes = prefs.getInt("night_start", d.nightLightStartMinutes).coerceIn(0, 1439),
             nightLightEndMinutes = prefs.getInt("night_end", d.nightLightEndMinutes).coerceIn(0, 1439),
             progressLine = enumOr(prefs.getString("progress_line", null), d.progressLine),
-            statusFooter = prefs.getBoolean("status_footer", d.statusFooter)
+            statusFooter = prefs.getBoolean("status_footer", d.statusFooter),
+            footerTimeBattery = prefs.getBoolean("footer_time_battery", d.footerTimeBattery)
         )
     }
 
@@ -48,6 +50,7 @@ class ReaderComfortPrefs(private val prefs: SharedPreferences) {
             .putInt("night_end", value.nightLightEndMinutes)
             .putString("progress_line", value.progressLine.name)
             .putBoolean("status_footer", value.statusFooter)
+            .putBoolean("footer_time_battery", value.footerTimeBattery)
             .apply()
     }
 
@@ -90,3 +93,12 @@ fun tickPositions(entryOffsets: List<Int>, total: Int, max: Int): List<Float> {
     if (total <= 0 || total > max) return emptyList()
     return entryOffsets.filter { it in 1 until total }.distinct().sorted().map { it.toFloat() / total }
 }
+
+/** Status footer text: "45 % \u00B7 6 min left", plus optional clock and battery parts. */
+fun statusFooterText(percent: Int, minutesLeft: Int?, time: String?, batteryPercent: Int?): String =
+    listOfNotNull(
+        "$percent %",
+        minutesLeft?.let { "$it min left" },
+        time,
+        batteryPercent?.let { "\uD83D\uDD0B $it %" }
+    ).joinToString(" \u00B7 ")

@@ -74,6 +74,7 @@ import com.abhinavxt.novelforge.data.NightLightMode
 import kotlin.math.roundToInt
 import com.abhinavxt.novelforge.data.ProgressLineMode
 import com.abhinavxt.novelforge.data.ReaderComfortPrefs
+import com.abhinavxt.novelforge.data.statusFooterText
 import com.abhinavxt.novelforge.data.bookProgressFraction
 import com.abhinavxt.novelforge.data.bookChapterIndex
 import androidx.compose.foundation.layout.systemGestures
@@ -1184,8 +1185,27 @@ internal fun ReaderContent(
             // ── Status footer: only while the bars are hidden ───────
             if (comfort.statusFooter && isImmersive) {
                 val pct = (chapterFraction * 100).roundToInt()
+                val footerContext = LocalContext.current
+                var clock by remember { mutableStateOf<String?>(null) }
+                var battery by remember { mutableStateOf<Int?>(null) }
+                if (comfort.footerTimeBattery) {
+                    // Minute tick; cancelled when the footer leaves composition.
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            clock = android.text.format.DateFormat.getTimeFormat(footerContext).format(java.util.Date())
+                            val i = footerContext.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                            val level = i?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                            val scale = i?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1) ?: -1
+                            battery = if (level >= 0 && scale > 0) level * 100 / scale else null
+                            delay(60_000)
+                        }
+                    }
+                }
                 Text(
-                    text = if (dynamicMinutesLeft != null) "$pct % \u00B7 $dynamicMinutesLeft min left" else "$pct %",
+                    text = statusFooterText(
+                        pct, dynamicMinutesLeft,
+                        clock.takeIf { comfort.footerTimeBattery }, battery.takeIf { comfort.footerTimeBattery }
+                    ),
                     color = colors.secondaryText,
                     fontSize = 11.sp,
                     modifier = Modifier
