@@ -75,21 +75,25 @@ class GlobalSearcher(
         }
     }
 
-    /** One source, with the same timeout and challenge handling; for a per-source retry. */
-    suspend fun searchOne(source: Source, query: String): SourceSearchResult {
+    /**
+     * One source, with the same timeout and challenge handling; for a per-source retry. With
+     * [probe] false (a row that already needed a browser check) the request may run the one
+     * foreground Cloudflare solve, so it gets the solve's time on top of the timeout.
+     */
+    suspend fun searchOne(source: Source, query: String, probe: Boolean = true): SourceSearchResult {
         val work = CoroutineScope(workContext + SupervisorJob())
         try {
-            return SourceSearchResult(source.id, source.name, searchOne(work, source, query))
+            return SourceSearchResult(source.id, source.name, searchOne(work, source, query, probe))
         } finally {
             work.cancel()
         }
     }
 
-    private suspend fun searchOne(work: CoroutineScope, source: Source, query: String): SourceSearchStatus {
+    private suspend fun searchOne(work: CoroutineScope, source: Source, query: String, probed: Boolean = true): SourceSearchStatus {
         val probe = BrowserCheck.Probe()
-        val job = work.async { withContext(BrowserCheck.element(probe)) { search(source, query) } }
+        val job = work.async { if (probed) withContext(BrowserCheck.element(probe)) { search(source, query) } else search(source, query) }
         return try {
-            val novels = withTimeoutOrNull(timeoutMs) { job.await() }
+            val novels = withTimeoutOrNull(if (probed) timeoutMs else timeoutMs + SOLVE_BUDGET_MS) { job.await() }
             when {
                 novels == null -> {
                     job.cancel()
@@ -113,6 +117,7 @@ class GlobalSearcher(
         const val DEFAULT_MAX_CONCURRENT = 24
         const val LOW_RAM_MAX_CONCURRENT = 8
         const val DEFAULT_TIMEOUT_MS = 10_000L
+        const val SOLVE_BUDGET_MS = 35_000L
     }
 }
 

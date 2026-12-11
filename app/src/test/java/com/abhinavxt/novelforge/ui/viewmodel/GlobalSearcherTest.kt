@@ -218,6 +218,15 @@ class GlobalSearcherTest {
     }
 
     @Test
+    fun searchOneWithoutProbeLetsTheSourceSolveInTheForeground() = runBlocking {
+        var probeSeen: Boolean? = null
+        val source = FakeSource("cf") { probeSeen = BrowserCheck.current() != null; listOf(novel("cf")) }
+        val r = searcher().searchOne(source, "q", probe = false)
+        assertEquals(false, probeSeen)
+        assertTrue(r.status is SourceSearchStatus.Found)
+    }
+
+    @Test
     fun displayStatePutsPinnedFirstAndKeepsArrivalOrder() {
         val results = listOf(
             SourceSearchResult("pending", "Pending", SourceSearchStatus.Searching),

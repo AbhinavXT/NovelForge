@@ -362,9 +362,11 @@ class SearchViewModel(
         val source = SourceManager.getSource(sourceId) ?: return
         val gen = searchGeneration.current()
         val query = globalQuery
+        // A row that needed a browser check solves it in the foreground on retry instead of probing again.
+        val blocked = globalResults.any { it.sourceId == sourceId && it.status == SourceSearchStatus.NeedsBrowserCheck }
         replaceGlobal(SourceSearchResult(source.id, source.name, SourceSearchStatus.Searching))
         globalRetryJobs += viewModelScope.launch {
-            val result = globalSearcher.searchOne(source, query)
+            val result = globalSearcher.searchOne(source, query, probe = !blocked)
             if (_allSourcesMode.value && searchGeneration.isCurrent(gen)) replaceGlobal(result)
         }
     }
