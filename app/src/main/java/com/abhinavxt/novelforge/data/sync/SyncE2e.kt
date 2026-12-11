@@ -40,15 +40,30 @@ class SyncE2e(
     private sealed class Folder {
         class Stop(val outcome: SyncOutcome) : Folder()
         object Missing : Folder()
-        class Plain(val created: Long) : Folder()
-        class Enc(val enc: FolderEnc, val created: Long) : Folder()
+        class Plain(val created: Long, val etag: String?) : Folder()
+        class Enc(val enc: FolderEnc, val created: Long, val etag: String?) : Folder()
     }
+
+    /** The folder's enc, our data key (caller wipes it) and the sync.json ETag read with them. */
+    private data class Own(val enc: FolderEnc, val created: Long, val dk: ByteArray, val etag: String?)
 
     suspend fun enable(pass: CharArray): E2eResult = flow(pass) {
         if (!SyncCrypto.isValidPassphrase(pass)) return@flow E2eResult.WeakPassphrase
         when (settings.e2eState) {
             E2eState.ON, E2eState.DISABLING -> return@flow failed("Encryption is already on")
-            E2eState.ENABLING -> clearKey() // a half-finished enable: start over with a new key
+            E2eState.ENABLING -> {
+                // A half-finished enable: if the folder already holds our key, finish it; else start over.
+                when (val f = readFolder()) {
+                    is Folder.Stop -> return@flow E2eResult.Stopped(f.outcome)
+                    is Folder.Enc -> if (settings.keyId == b64(f.enc.keyId) && settings.dataKey != null) {
+                        settings.e2eState = E2eState.ON
+                        val o = engine.syncLocked()
+                        return@flow if (o is SyncOutcome.Success) E2eResult.Done(o) else E2eResult.Stopped(o)
+                    }
+                    else -> {}
+                }
+                clearKey()
+            }
             E2eState.OFF -> {}
         }
         // The merged state of every readable device must be in our file before it is encrypted.
@@ -63,17 +78,23 @@ class SyncE2e(
         val (dk, enc) = newEnc(pass)
         try {
             settings.e2eState = E2eState.ENABLING
-            settings.keyId = b64(enc.keyId)
-            settings.dataKey = dk
+            settings.storeKey(dk, b64(enc.keyId))
             settings.resetSyncCaches()
         } finally { dk.fill(0) }
         // Another device may have won the race while we derived the key.
-        when (readFolder()) {
-            is Folder.Plain -> {}
+        val etag = when (val f = readFolder()) {
+            is Folder.Plain -> f.etag
             is Folder.Enc -> { clearKey(); return@flow E2eResult.AlreadyEncrypted }
             else -> { clearKey(); return@flow failed("The server folder changed, try again") }
         }
-        writeMeta(created, enc)
+        try {
+            writeMeta(created, enc, etag)
+        } catch (e: WebDavException) {
+            if (e.status != 412) throw e
+            // Lost the race between the read and the write: nothing of ours is on the server.
+            clearKey()
+            return@flow if (readFolder() is Folder.Enc) E2eResult.AlreadyEncrypted else failed("The server folder changed, try again")
+        }
         val o = engine.syncLocked()
         if (o is SyncOutcome.Success) settings.e2eState = E2eState.ON
         // Not Success: state stays ENABLING over an encrypted folder with our key; the next sync treats it as ON.
@@ -81,7 +102,8 @@ class SyncE2e(
     }
 
     suspend fun join(pass: CharArray): E2eResult = flow(pass) {
-        if (settings.e2eState == E2eState.DISABLING) return@flow failed("Finish turning encryption off first")
+        // Also from DISABLING: a turn-off that the folder outran (re-keyed elsewhere) can only end by joining.
+        val wasDisabling = settings.e2eState == E2eState.DISABLING
         val f = readFolder()
         val enc = when (f) {
             is Folder.Enc -> f.enc
@@ -90,23 +112,26 @@ class SyncE2e(
         }
         val dk = unlock(pass, enc) ?: return@flow E2eResult.WrongPassphrase
         try {
-            settings.keyId = b64(enc.keyId)
-            settings.dataKey = dk
+            settings.storeKey(dk, b64(enc.keyId))
             settings.e2eState = E2eState.ON
             settings.resetSyncCaches()
+            settings.lastNeed = null
         } finally { dk.fill(0) }
+        // The plaintext copy an interrupted turn-off published has no business next to encrypted files.
+        if (wasDisabling) deleteQuietly("${settings.deviceId}$PLAIN_SUFFIX")
         E2eResult.Done(engine.syncLocked())
     }
 
     /** Re-wraps the same data key under a new passphrase; device files are untouched. */
     suspend fun changePassphrase(newPass: CharArray): E2eResult = flow(newPass) {
         if (!SyncCrypto.isValidPassphrase(newPass)) return@flow E2eResult.WeakPassphrase
-        val (enc, created, dk) = ownKeyedFolder() ?: return@flow lastStop
+        val own = ownKeyedFolder() ?: return@flow lastStop
+        val (enc, created, dk) = own
         try {
             val salt = SyncCrypto.newSalt()
             val kek = kekOf(newPass, salt, iter)
             val wrap = try { SyncCrypto.wrap(kek, dk, enc.keyId) } finally { kek.fill(0) }
-            writeMeta(created, FolderEnc(FolderEnc.VERSION, FolderEnc.KDF, iter, salt, enc.keyId, wrap))
+            writeMeta(created, FolderEnc(FolderEnc.VERSION, FolderEnc.KDF, iter, salt, enc.keyId, wrap), own.etag)
         } finally { dk.fill(0) }
         E2eResult.Done()
     }
@@ -117,20 +142,20 @@ class SyncE2e(
         // Our file first holds everything the other devices had.
         val first = engine.syncLocked()
         if (first !is SyncOutcome.Success) return@flow E2eResult.Stopped(first)
-        val (_, created, oldDk) = ownKeyedFolder() ?: return@flow lastStop
-        oldDk.fill(0)
+        val own = ownKeyedFolder() ?: return@flow lastStop
+        own.dk.fill(0)
+        val created = own.created
         val (dk, enc) = newEnc(pass)
         try {
             // sync.json first: a crash before the local store leaves this device asking for the passphrase.
-            writeMeta(created, enc)
-            settings.keyId = b64(enc.keyId)
-            settings.dataKey = dk
+            writeMeta(created, enc, own.etag)
+            settings.storeKey(dk, b64(enc.keyId))
             settings.e2eState = E2eState.ON
             settings.resetSyncCaches()
         } finally { dk.fill(0) }
-        val own = "${settings.deviceId}$ENC_SUFFIX"
+        val ownName = "${settings.deviceId}$ENC_SUFFIX"
         for (e in dav.list(DEVICES)) {
-            if (!e.isCollection && e.name.endsWith(ENC_SUFFIX) && e.name != own) deleteQuietly(e.name)
+            if (!e.isCollection && e.name.endsWith(ENC_SUFFIX) && e.name != ownName) deleteQuietly(e.name)
         }
         val o = engine.syncLocked()
         if (o is SyncOutcome.Success) E2eResult.Done(o) else E2eResult.Stopped(o)
@@ -151,7 +176,8 @@ class SyncE2e(
             )
             is Folder.Enc -> {}
         }
-        val (enc, created, dk) = ownKeyedFolder() ?: return@flow lastStop
+        val own = ownKeyedFolder() ?: return@flow lastStop
+        val (enc, created, dk) = own
         try {
             val o = engine.syncLocked()
             if (o !is SyncOutcome.Success) return@flow E2eResult.Stopped(o)
@@ -163,7 +189,7 @@ class SyncE2e(
                 ?: return@flow failed("This device's file could not be read")
             settings.e2eState = E2eState.DISABLING
             engine.upload(id, PLAIN_SUFFIX, plain)
-            writeMeta(created, null)
+            writeMeta(created, null, own.etag)
         } finally { dk.fill(0) }
         finishOff()
         E2eResult.Done()
@@ -177,7 +203,13 @@ class SyncE2e(
         when (val f = readFolder()) {
             is Folder.Stop -> E2eResult.Stopped(f.outcome)
             is Folder.Enc -> failed("The folder is encrypted")
-            else -> { clearKey(); E2eResult.Done() }
+            else -> {
+                // An interrupted turn-off may have left our encrypted file behind: it is of no use to anyone now.
+                if (f is Folder.Plain && settings.e2eState == E2eState.DISABLING) {
+                    dav.delete("$DEVICES/${settings.deviceId}$ENC_SUFFIX")
+                }
+                clearKey(); E2eResult.Done()
+            }
         }
     }
 
@@ -186,7 +218,7 @@ class SyncE2e(
     private var lastStop: E2eResult = E2eResult.Done()
 
     /** The folder's enc, its created time and our data key, when we hold the key it is wrapped for. Else sets [lastStop]. */
-    private suspend fun ownKeyedFolder(): Triple<FolderEnc, Long, ByteArray>? {
+    private suspend fun ownKeyedFolder(): Own? {
         val f = readFolder()
         val e = when (f) {
             is Folder.Enc -> f
@@ -200,33 +232,42 @@ class SyncE2e(
             dk.fill(0)
             lastStop = E2eResult.Stopped(SyncOutcome.PassphraseNeeded(keyChanged = true)); return null
         }
-        return Triple(e.enc, e.created, dk)
+        return Own(e.enc, e.created, dk, e.etag)
     }
 
     private fun failed(msg: String) = E2eResult.Stopped(SyncOutcome.Failed(msg))
 
     /** Common frame: mutex, error mapping like the engine, passphrase wiped at the end. */
     private suspend fun flow(pass: CharArray?, block: suspend () -> E2eResult): E2eResult {
-        if (!settings.isConfigured) return E2eResult.Stopped(SyncOutcome.NotConfigured)
-        return try {
-            engine.exclusive { block() }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: WebDavException) {
-            E2eResult.Stopped(if (e.status == 401 || e.status == 403) SyncOutcome.AuthFailed else SyncOutcome.ServerError(e.status))
-        } catch (e: IOException) {
-            E2eResult.Stopped(SyncOutcome.ServerUnreachable("Could not reach the server (${e.javaClass.simpleName})"))
-        } catch (e: Exception) {
-            failed("Encryption change failed (${e.javaClass.simpleName})")
+        try {
+            if (!settings.isConfigured) return E2eResult.Stopped(SyncOutcome.NotConfigured)
+            return try {
+                engine.exclusive { block() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: WebDavException) {
+                E2eResult.Stopped(
+                    when (e.status) {
+                        401, 403 -> SyncOutcome.AuthFailed
+                        // sync.json changed under us (conditional write refused): nothing was overwritten.
+                        412 -> SyncOutcome.Failed("The server folder changed, try again")
+                        else -> SyncOutcome.ServerError(e.status)
+                    },
+                )
+            } catch (e: IOException) {
+                E2eResult.Stopped(SyncOutcome.ServerUnreachable("Could not reach the server (${e.javaClass.simpleName})"))
+            } catch (e: Exception) {
+                failed("Encryption change failed (${e.javaClass.simpleName})")
+            }
         } finally {
             pass?.fill('\u0000')
         }
     }
 
     private fun clearKey() {
-        settings.dataKey = null
-        settings.keyId = null
+        settings.clearKey()
         settings.e2eState = E2eState.OFF
+        settings.lastNeed = null
         settings.resetSyncCaches()
     }
 
@@ -274,10 +315,10 @@ class SyncE2e(
                 val created = runCatching { meta!!.get("created").asLong }.getOrDefault(now())
                 if (format > SyncFormat.FOLDER_MAX) return Folder.Stop(SyncOutcome.ServerFormatTooNew(format))
                 val enc = meta!!.get("enc")
-                if (format < 2 && (enc == null || enc.isJsonNull)) return Folder.Plain(created)
+                if (format < 2 && (enc == null || enc.isJsonNull)) return Folder.Plain(created, g.etag)
                 if (enc == null || !enc.isJsonObject) return Folder.Stop(SyncOutcome.ServerFormatTooNew(format))
                 when (val p = FolderEnc.parse(enc.asJsonObject)) {
-                    is FolderEnc.Parsed.Ok -> Folder.Enc(p.enc, created)
+                    is FolderEnc.Parsed.Ok -> Folder.Enc(p.enc, created, g.etag)
                     FolderEnc.Parsed.Newer -> Folder.Stop(SyncOutcome.ServerFormatTooNew(format))
                     FolderEnc.Parsed.Invalid -> stopBad
                 }
@@ -285,13 +326,14 @@ class SyncE2e(
         }
     }
 
-    private suspend fun writeMeta(created: Long, enc: FolderEnc?) {
+    /** Conditional on [etag] (the sync.json we read); a server that sent none gets an unconditional write. */
+    private suspend fun writeMeta(created: Long, enc: FolderEnc?, etag: String?) {
         val meta = JsonObject().apply {
             addProperty("format", if (enc != null) 2 else SyncFormat.CURRENT)
             addProperty("created", created)
             add("enc", enc?.toJson() ?: JsonNull.INSTANCE)
         }
-        dav.put("$ROOT/sync.json", meta.toString().toByteArray(Charsets.UTF_8), "application/json")
+        dav.put("$ROOT/sync.json", meta.toString().toByteArray(Charsets.UTF_8), "application/json", ifMatch = etag)
     }
 
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)

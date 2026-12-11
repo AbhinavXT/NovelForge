@@ -93,6 +93,8 @@ class SyncEngine(
             SyncOutcome.Failed("Sync failed (${e.javaClass.simpleName})")
         }
         settings.lastResult = describe(outcome)
+        // Kept for the settings screen, which a background run cannot talk to.
+        settings.lastNeed = outcome
         return outcome
     }
 
@@ -146,6 +148,11 @@ class SyncEngine(
                 if (dk == null || kid == null) return SyncOutcome.PassphraseNeeded()
                 if (kid != android.util.Base64.encodeToString(layout.enc.keyId, android.util.Base64.NO_WRAP)) {
                     return SyncOutcome.PassphraseNeeded(keyChanged = true)
+                }
+                // A key from the older two-field storage may not belong to this id: prove it on our own file first.
+                if (!settings.keyVerified) {
+                    if (!ownKeyOpens(deviceId, dk, layout.enc.keyId)) return SyncOutcome.PassphraseNeeded(keyChanged = true)
+                    settings.storeKey(dk, kid)
                 }
                 // An enable that crashed after the sync.json PUT is finished.
                 if (settings.e2eState == E2eState.ENABLING) settings.e2eState = E2eState.ON
@@ -277,7 +284,15 @@ class SyncEngine(
         (dav.get("$ROOT/sync.json", null, 1024L * 1024) as? DavGet.Body)?.bytes?.contentEquals(raw) == true
     } catch (_: IOException) { false } catch (_: WebDavException) { false }
 
-    private suspend fun ensureLayout(): Layout {
+    /** True when our own encrypted file on the server opens with [dk]; false when absent, foreign or damaged. */
+    private suspend fun ownKeyOpens(deviceId: String, dk: ByteArray, keyId: ByteArray): Boolean {
+        val g = dav.get("$DEVICES/$deviceId$ENC_SUFFIX", null, SyncFileCodec.MAX_COMPRESSED_BYTES) as? DavGet.Body ?: return false
+        return try {
+            SyncCrypto.open(dk, keyId, deviceId, g.bytes) is SyncCrypto.OpenResult.Ok
+        } catch (_: SyncFileCorruptException) { false }
+    }
+
+    private suspend fun ensureLayout(retry: Boolean = true): Layout {
         val unreadable = Layout.Stop(SyncOutcome.Failed("The server's sync.json cannot be read"))
         when (val g = dav.get("$ROOT/sync.json", null, 1024L * 1024)) {
             DavGet.TooLarge -> return unreadable
@@ -310,7 +325,13 @@ class SyncEngine(
                     addProperty("created", now())
                     add("enc", com.google.gson.JsonNull.INSTANCE)
                 }
-                dav.put("$ROOT/sync.json", meta.toString().toByteArray(Charsets.UTF_8), "application/json")
+                try {
+                    dav.put("$ROOT/sync.json", meta.toString().toByteArray(Charsets.UTF_8), "application/json", ifAbsent = true)
+                } catch (e: WebDavException) {
+                    // Another device created it first: read what it wrote instead of overwriting it.
+                    if (e.status == 412 && retry) return ensureLayout(retry = false)
+                    throw e
+                }
                 return Layout.Plain
             }
         }

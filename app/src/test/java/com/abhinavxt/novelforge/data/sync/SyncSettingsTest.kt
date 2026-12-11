@@ -209,8 +209,7 @@ class SyncSettingsTest {
         assertEquals(E2eState.OFF, s.e2eState)
         assertNull(s.dataKey)
         val dk = ByteArray(32) { (it + 1).toByte() }
-        s.dataKey = dk
-        s.keyId = "kid"
+        s.storeKey(dk, "kid")
         s.e2eState = E2eState.ON
         val t = settings(secrets)
         assertTrue(dk.contentEquals(t.dataKey))
@@ -223,6 +222,29 @@ class SyncSettingsTest {
         assertNull(s.keyId)
         assertEquals(E2eState.OFF, s.e2eState)
         assertTrue(secrets.map.isEmpty())
+    }
+
+    @Test
+    fun storeKey_isOneRecord_andLegacySeparateFieldsStillReadAsUnverified() {
+        val secrets = FakeSecretStore()
+        val s = settings(secrets)
+        s.clear()
+        val dk = ByteArray(32) { 5 }
+        s.storeKey(dk, "kid")
+        assertEquals(1, secrets.map.size)
+        assertTrue(s.keyVerified)
+        assertNull(context.getSharedPreferences("sync", Context.MODE_PRIVATE).getString("e2e_key_id", null))
+        s.clearKey()
+        assertTrue(secrets.map.isEmpty())
+        // Older layout: key in the secret store, id in the preferences.
+        secrets.put("e2e_key", android.util.Base64.encodeToString(dk, android.util.Base64.NO_WRAP))
+        context.getSharedPreferences("sync", Context.MODE_PRIVATE).edit().putString("e2e_key_id", "old").commit()
+        assertTrue(dk.contentEquals(s.dataKey))
+        assertEquals("old", s.keyId)
+        assertFalse(s.keyVerified)
+        s.storeKey(dk, "new")
+        assertEquals("new", s.keyId)
+        assertEquals(1, secrets.map.size)
     }
 
     @Test

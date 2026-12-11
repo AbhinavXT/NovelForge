@@ -99,6 +99,7 @@ class SyncEngineTest {
         val ctx: Context
         val flaky: FlakyStore
         val store: RoomSyncStore
+        val secrets = FakeSecretStore()
         val settings: SyncSettings
         val injector = Injector()
         var hook: suspend () -> Unit = {}
@@ -115,7 +116,7 @@ class SyncEngineTest {
                 }
             store = RoomSyncStore(db, remover)
             flaky = FlakyStore(store)
-            settings = SyncSettings(ctx, FakeSecretStore())
+            settings = SyncSettings(ctx, secrets)
             settings.serverUrl = fake.base.toString()
             settings.username = "u"
             settings.password = "p"
@@ -1332,8 +1333,7 @@ class SyncEngineTest {
     }
 
     private fun giveKey(d: Device, keyId: ByteArray = e2eKeyId) {
-        d.settings.dataKey = e2eDk
-        d.settings.keyId = b64(keyId)
+        d.settings.storeKey(e2eDk, b64(keyId))
         d.settings.e2eState = E2eState.ON
     }
 
@@ -1456,7 +1456,7 @@ class SyncEngineTest {
     fun enablingDevice_withPlainSyncJson_uploadsNothing() = runBlocking {
         val a = Device("a")
         a.ok() // plain folder with a plaintext file
-        a.settings.dataKey = e2eDk; a.settings.keyId = b64(e2eKeyId); a.settings.e2eState = E2eState.ENABLING
+        a.settings.storeKey(e2eDk, b64(e2eKeyId)); a.settings.e2eState = E2eState.ENABLING
         addNovel(a, "rr_1", "Royal Road")
         fake.requestLog.clear()
         assertEquals(SyncOutcome.EncryptionChangeInterrupted, a.sync())
@@ -1466,7 +1466,7 @@ class SyncEngineTest {
     @Test
     fun enablingDevice_withMissingSyncJson_writesNothing() = runBlocking {
         val a = Device("a")
-        a.settings.dataKey = e2eDk; a.settings.keyId = b64(e2eKeyId); a.settings.e2eState = E2eState.ENABLING
+        a.settings.storeKey(e2eDk, b64(e2eKeyId)); a.settings.e2eState = E2eState.ENABLING
         assertEquals(SyncOutcome.EncryptionChangeInterrupted, a.sync())
         assertTrue(puts().isEmpty())
         assertTrue(fake.files.keys.none { it.endsWith("sync.json") })
@@ -1694,5 +1694,133 @@ class SyncEngineTest {
         fake.requestLog.clear()
         assertTrue((c.e2e.join(pw()) as E2eResult.Stopped).outcome is SyncOutcome.ServerFormatTooNew)
         assertTrue(puts().isEmpty()); assertTrue(deletes().isEmpty()); assertNull(c.settings.dataKey)
+    }
+
+    // ---- QA review fixes --------------------------------------------------------------------------
+
+    private fun otherKeyId() = ByteArray(16) { 7 }
+
+    @Test
+    fun e2e_disablingDevice_whoseFolderWasRekeyedElsewhere_canJoinAndThenTurnOff() = runBlocking {
+        val (a, b) = enabled()
+        a.injector.fail = { it.method == "PUT" && it.url.encodedPath.endsWith("sync.json") }
+        tick(); assertTrue(a.e2e.turnOff() is E2eResult.Stopped)
+        a.injector.fail = null
+        assertEquals(E2eState.DISABLING, a.settings.e2eState)
+        addNovel(b, "rr_2", "Royal Road")
+        tick(); assertTrue(b.e2e.resetKey(pw("brand new passphrase")) is E2eResult.Done)
+        // The dead end: nothing but join gets this device out.
+        tick(); assertEquals(E2eResult.Stopped(SyncOutcome.PassphraseNeeded(true)), a.e2e.turnOff())
+        assertTrue(a.e2e.dropKey() is E2eResult.Stopped)
+        tick(); assertEquals(E2eResult.WrongPassphrase, a.e2e.join(pw()))
+        tick(); assertTrue(a.e2e.join(pw("brand new passphrase")) is E2eResult.Done)
+        assertEquals(E2eState.ON, a.settings.e2eState)
+        assertTrue(plainFiles().isEmpty()) // its half-published plaintext copy is gone
+        assertEquals(listOf("rr_1", "rr_2"), a.novelIds())
+        tick(); assertTrue(a.e2e.turnOff() is E2eResult.Done)
+        assertEquals(E2eState.OFF, a.settings.e2eState)
+    }
+
+    @Test
+    fun e2e_concurrentEnable_oneWins_otherJoins_nothingBecomesUndecryptable() = runBlocking {
+        val a = Device("a"); val b = Device("b")
+        addNovel(a, "rr_1", "Royal Road"); addNovel(b, "rr_2", "Royal Road")
+        a.ok(); b.ok(); a.ok()
+        var raced = false
+        a.injector.answer = { r ->
+            if (!raced && r.method == "PUT" && r.url.encodedPath.endsWith("sync.json")) {
+                raced = true
+                runBlocking { tick(); assertTrue(b.e2e.enable(pw("the winners passphrase")) is E2eResult.Done) }
+            }
+            null
+        }
+        tick(); assertEquals(E2eResult.AlreadyEncrypted, a.e2e.enable(pw()))
+        a.injector.answer = null
+        assertEquals(E2eState.OFF, a.settings.e2eState); assertNull(a.settings.dataKey)
+        assertTrue(syncJson().contains("\"format\":2"))
+        tick(); assertTrue(a.e2e.join(pw("the winners passphrase")) is E2eResult.Done)
+        b.ok(); a.ok()
+        assertEquals(listOf("rr_1", "rr_2"), a.novelIds()); assertEquals(listOf("rr_1", "rr_2"), b.novelIds())
+        assertTrue(plainFiles().isEmpty()); assertEquals(2, encFiles().size); noPlaintextTitles()
+    }
+
+    @Test
+    fun e2e_conditionalWrite_staleEtagOnResetOrTurnOff_overwritesNothing() = runBlocking {
+        val (a, b) = enabled()
+        var raced = false
+        a.injector.answer = { r ->
+            if (!raced && r.method == "PUT" && r.url.encodedPath.endsWith("sync.json")) {
+                raced = true
+                runBlocking { tick(); assertTrue(b.e2e.changePassphrase(pw("another long phrase")) is E2eResult.Done) }
+            }
+            null
+        }
+        val before = syncJson()
+        tick(); val r = a.e2e.resetKey(pw("reset by a passphrase"))
+        assertEquals(E2eResult.Stopped(SyncOutcome.Failed("The server folder changed, try again")), r)
+        assertTrue(syncJson() != before) // b's change is what the server holds
+        assertEquals(E2eState.ON, a.settings.e2eState)
+        tick(); assertTrue(b.e2e.join(pw("another long phrase")) is E2eResult.Done)
+        a.injector.answer = null
+        a.ok(); b.ok()
+        assertEquals(listOf("rr_1"), b.novelIds())
+    }
+
+    @Test
+    fun e2e_enableAgainFromEnabling_withMatchingFolderKey_finishesInsteadOfDiscarding() = runBlocking {
+        val a = Device("a")
+        addNovel(a, "rr_1", "Royal Road")
+        a.ok()
+        a.injector.fail = { it.method == "PUT" && ".nfe" in it.url.encodedPath }
+        tick(); assertTrue(a.e2e.enable(pw()) is E2eResult.Stopped)
+        a.injector.fail = null
+        a.settings.e2eState = E2eState.ENABLING // as if the process died before the sync finished the enable
+        val keyId = a.settings.keyId
+        tick(); assertTrue(a.e2e.enable(pw()) is E2eResult.Done)
+        assertEquals(E2eState.ON, a.settings.e2eState); assertEquals(keyId, a.settings.keyId)
+        assertEquals(1, encFiles().size); assertTrue(plainFiles().isEmpty())
+    }
+
+    @Test
+    fun e2e_passphraseIsWipedOnEveryPath() = runBlocking {
+        val a = Device("a")
+        a.settings.password = "" // not configured
+        val p = pw()
+        assertEquals(E2eResult.Stopped(SyncOutcome.NotConfigured), a.e2e.enable(p))
+        assertTrue(p.all { it == '\u0000' })
+    }
+
+    @Test
+    fun e2e_dropKeyFromDisabling_onAPlainFolder_removesOwnEncryptedFile() = runBlocking {
+        val (a, _) = enabled()
+        a.injector.fail = { it.method == "PUT" && it.url.encodedPath.endsWith("sync.json") }
+        tick(); assertTrue(a.e2e.turnOff() is E2eResult.Stopped)
+        a.injector.fail = null
+        // Someone else finished the turn-off: sync.json is plain again.
+        fake.seed("NovelForge/sync.json", "{\"format\":1,\"created\":1,\"enc\":null}".toByteArray())
+        assertTrue(encFiles().any { it.contains(a.settings.deviceId) })
+        tick(); assertTrue(a.e2e.dropKey() is E2eResult.Done)
+        assertTrue(encFiles().none { it.contains(a.settings.deviceId) })
+        assertEquals(E2eState.OFF, a.settings.e2eState)
+    }
+
+    @Test
+    fun e2e_legacyKey_thatDoesNotOpenOwnFile_isNeverSealedWith() = runBlocking {
+        val (a, _) = enabled()
+        val goodDk = a.settings.dataKey!!
+        val kid = a.settings.keyId!!
+        // Older two-field layout where a crash left the new id with an old key.
+        a.settings.clearKey()
+        a.secrets.put("e2e_key", b64(ByteArray(32) { 9 }))
+        a.ctx.getSharedPreferences("sync", android.content.Context.MODE_PRIVATE).edit().putString("e2e_key_id", kid).commit()
+        assertFalse(a.settings.keyVerified)
+        val before = encFiles().associateWith { fake.files.getValue(it).toList() }
+        fake.requestLog.clear()
+        assertEquals(SyncOutcome.PassphraseNeeded(true), a.sync())
+        assertTrue(puts().isEmpty()); assertEquals(before, encFiles().associateWith { fake.files.getValue(it).toList() })
+        // The right key in the old layout is proven and migrated to the single record.
+        a.secrets.put("e2e_key", b64(goodDk))
+        a.ok()
+        assertTrue(a.settings.keyVerified)
     }
 }

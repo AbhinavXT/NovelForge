@@ -165,14 +165,48 @@ class SyncSettings(private val context: Context, private val secrets: SecretStor
         set(v) = prefs.edit().apply { if (v == E2eState.OFF) remove(K_E2E_STATE) else putString(K_E2E_STATE, v.name) }.apply()
 
     /** The data key, only ever stored through [secrets]. Null when absent or the Keystore key was lost. */
-    var dataKey: ByteArray?
-        get() = secrets.get(K_E2E_KEY)?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
-        set(v) = secrets.put(K_E2E_KEY, v?.let { Base64.encodeToString(it, Base64.NO_WRAP) })
+    val dataKey: ByteArray?
+        get() = (secrets.get(K_E2E_REC)?.substringAfter(':', "") ?: secrets.get(K_E2E_KEY))
+            ?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }?.takeIf { it.isNotEmpty() }
 
     /** Id (Base64) of the data key held; not secret. */
-    var keyId: String?
-        get() = prefs.getString(K_E2E_KEY_ID, null)
-        set(v) = prefs.edit().apply { if (v == null) remove(K_E2E_KEY_ID) else putString(K_E2E_KEY_ID, v) }.apply()
+    val keyId: String?
+        get() = secrets.get(K_E2E_REC)?.substringBefore(':') ?: prefs.getString(K_E2E_KEY_ID, null)
+
+    /** False for a key read from the two older separate fields: the engine checks it against the folder before using it. */
+    val keyVerified: Boolean get() = secrets.get(K_E2E_REC) != null
+
+    /** Key and id as one record, so a crash can never leave them disagreeing. [keyIdB64] is Base64. */
+    fun storeKey(dk: ByteArray, keyIdB64: String) {
+        secrets.put(K_E2E_REC, keyIdB64 + ":" + Base64.encodeToString(dk, Base64.NO_WRAP))
+        prefs.edit().remove(K_E2E_KEY_ID).commit()
+        secrets.put(K_E2E_KEY, null)
+    }
+
+    fun clearKey() {
+        secrets.put(K_E2E_REC, null)
+        secrets.put(K_E2E_KEY, null)
+        prefs.edit().remove(K_E2E_KEY_ID).commit()
+    }
+
+    /** What the last sync, possibly a background one, needs from the person; null when nothing. */
+    var lastNeed: SyncOutcome?
+        get() = when (prefs.getString(K_LAST_NEED, null)) {
+            "pass" -> SyncOutcome.PassphraseNeeded()
+            "pass_changed" -> SyncOutcome.PassphraseNeeded(keyChanged = true)
+            "off" -> SyncOutcome.EncryptionTurnedOffElsewhere
+            "interrupted" -> SyncOutcome.EncryptionChangeInterrupted
+            else -> null
+        }
+        set(v) {
+            val k = when {
+                v is SyncOutcome.PassphraseNeeded -> if (v.keyChanged) "pass_changed" else "pass"
+                v === SyncOutcome.EncryptionTurnedOffElsewhere -> "off"
+                v === SyncOutcome.EncryptionChangeInterrupted -> "interrupted"
+                else -> null
+            }
+            prefs.edit().apply { if (k == null) remove(K_LAST_NEED) else putString(K_LAST_NEED, k) }.apply()
+        }
 
     /** A key or mode change: forget what was read and uploaded so the next sync reads everything and re-uploads. */
     fun resetSyncCaches() {
@@ -240,7 +274,7 @@ class SyncSettings(private val context: Context, private val secrets: SecretStor
      */
     fun clear() {
         secrets.put(K_PASSWORD, null)
-        secrets.put(K_E2E_KEY, null)
+        clearKey()
         val lastTime = prefs.getLong(K_LAST_TIME, 0L)
         val token = prefs.getLong(K_RESTORE_TOKEN, 0L)
         prefs.edit().apply {
@@ -289,6 +323,8 @@ class SyncSettings(private val context: Context, private val secrets: SecretStor
         private const val K_UPLOAD_TAG = "last_upload_tag"
         private const val K_E2E_STATE = "e2e_state"
         private const val K_E2E_KEY = "e2e_key"
+        private const val K_E2E_REC = "e2e_keyrec"
+        private const val K_LAST_NEED = "last_need"
         private const val K_E2E_KEY_ID = "e2e_key_id"
     }
 }

@@ -105,6 +105,8 @@ class FakeWebDav(val rootPath: String = "dav") {
                 if (parent(key) !in collections) return reply(req, 409)
                 if (key in collections) return reply(req, 405)
                 val existed = key in files
+                req.header("If-Match")?.let { if (etags[key] != it) return reply(req, 412) }
+                if (req.header("If-None-Match") == "*" && existed) return reply(req, 412)
                 val buf = Buffer().also { req.body?.writeTo(it) }
                 write(key, buf.readByteArray())
                 reply(req, if (existed) 204 else 201)
