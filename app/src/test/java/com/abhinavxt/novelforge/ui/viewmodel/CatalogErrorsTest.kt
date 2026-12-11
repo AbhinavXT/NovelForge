@@ -3,6 +3,8 @@ package com.abhinavxt.novelforge.ui.viewmodel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -66,5 +68,33 @@ class CatalogErrorsTest {
     @Test fun `browser check errors are told apart from other failures`() {
         assertTrue(isBrowserCheckError(java.io.IOException("HTTP 403 Just a moment...")))
         assertFalse(isBrowserCheckError(java.io.IOException("HTTP 500")))
+    }
+
+    private fun challenge(host: String) {
+        val page = "<title>Just a moment...</title><script src=\"/cdn-cgi/challenge-platform/x.js\"></script>"
+        okhttp3.OkHttpClient.Builder()
+            .addInterceptor(com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor(solver = { _, _ -> false }))
+            .addInterceptor(okhttp3.Interceptor { chain ->
+                okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(403).message("").header("Server", "cloudflare")
+                    .body(page.toResponseBody("text/html".toMediaType())).build()
+            }).build()
+            .newCall(okhttp3.Request.Builder().url("https://$host/x").build()).execute().close()
+    }
+
+    @Test fun `empty list from challenged host is a browser check, from other host is empty`() {
+        com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor.forgetFailures()
+        challenge("blocked.catalog.test")
+        assertTrue(emptyCatalogIsBlocked(emptyList<String>(), "https://blocked.catalog.test"))
+        assertFalse(emptyCatalogIsBlocked(listOf("a"), "https://blocked.catalog.test"))
+        assertFalse(emptyCatalogIsBlocked(emptyList<String>(), "https://fine.catalog.test"))
+    }
+
+    @Test fun `403 from challenged host is a browser check, from other host is plain http error`() {
+        com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor.forgetFailures()
+        challenge("blocked2.catalog.test")
+        val e = IOException("HTTP 403")
+        assertEquals(BROWSER_CHECK_MESSAGE, catalogErrorMessage(e, "https://blocked2.catalog.test"))
+        assertEquals("The site returned an error (403).", catalogErrorMessage(e, "https://fine.catalog.test"))
     }
 }

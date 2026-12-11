@@ -175,13 +175,17 @@ class BrowseViewModel(
             try {
                 val results = source.search(q).distinctBy { it.id }
                 ensureActive()
-                _searchResults.value = CatalogState(items = results, endReached = true)
+                _searchResults.value = if (emptyCatalogIsBlocked(results, source.baseUrl)) {
+                    CatalogState(error = BROWSER_CHECK_MESSAGE)
+                } else {
+                    CatalogState(items = results, endReached = true)
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Logger.e("BrowseVM", "[${source.id}] search failed: ${e.message}")
                 ensureActive()
-                _searchResults.value = CatalogState(error = friendlyCatalogError(e))
+                _searchResults.value = CatalogState(error = catalogErrorMessage(e, source.baseUrl))
             }
         }
     }
@@ -246,6 +250,10 @@ class BrowseViewModel(
             try {
                 val newItems = fetchPage(source, nextPage)
                 ensureActive() // a cancelled load must not overwrite state after reload()
+                if (nextPage == 1 && emptyCatalogIsBlocked(newItems, source.baseUrl)) {
+                    _catalog.value = CatalogState(error = BROWSER_CHECK_MESSAGE)
+                    return@launch
+                }
                 page = nextPage
                 val existing = _catalog.value.items
                 val existingIds = existing.mapTo(HashSet()) { it.id }
@@ -263,7 +271,7 @@ class BrowseViewModel(
             } catch (e: Exception) {
                 Logger.e("BrowseVM", "[${source.id}] page $nextPage failed: ${e.message}")
                 ensureActive()
-                val friendly = friendlyCatalogError(e)
+                val friendly = catalogErrorMessage(e, source.baseUrl)
                 val existing = _catalog.value.items
                 _catalog.value = CatalogState(
                     items = existing,

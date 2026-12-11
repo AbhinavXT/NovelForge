@@ -19,6 +19,14 @@ fun isBrowserCheckError(e: Throwable): Boolean = isBrowserCheckMessage(friendlyC
 fun isBrowserCheckError(e: Throwable, url: String): Boolean =
     isBrowserCheckError(e) || CloudflareInterceptor.wasChallengedRecentlyUrl(url)
 
+/** The message for a failed catalog list or search of the source at [baseUrl]; a challenged host gets the browser-check one. */
+fun catalogErrorMessage(e: Throwable, baseUrl: String): String =
+    if (isBrowserCheckError(e, baseUrl)) BROWSER_CHECK_MESSAGE else friendlyCatalogError(e)
+
+/** An empty list from a host that was just challenged is the challenge page parsed as nothing, not an empty catalog. */
+fun emptyCatalogIsBlocked(items: List<*>, baseUrl: String): Boolean =
+    items.isEmpty() && CloudflareInterceptor.wasChallengedRecentlyUrl(baseUrl)
+
 private val URL_RE =Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 private val HTTP_STATUS_RE = Regex("""\bHTTP[ /]?(\d{3})\b""", RegexOption.IGNORE_CASE)
 private const val MAX_DETAIL = 120

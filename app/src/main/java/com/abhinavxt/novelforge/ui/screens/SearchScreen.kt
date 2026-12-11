@@ -289,7 +289,10 @@ fun SearchScreen(
                     } else when (val status = popularStatus) {
                         is PopularStatus.Error -> ErrorWithRetry(
                             message = status.message,
-                            onRetry = { viewModel.retryPopular() }
+                            onRetry = { viewModel.retryPopular() },
+                            onOpenWebView = WebCookies.siteUrlFor(selectedSource)
+                                ?.takeIf { isBrowserCheckMessage(status.message) }
+                                ?.let { site -> { onOpenWebView(site, selectedSource.name) } }
                         )
                         PopularStatus.Loaded -> Box(
                             modifier = Modifier.fillMaxSize(),
