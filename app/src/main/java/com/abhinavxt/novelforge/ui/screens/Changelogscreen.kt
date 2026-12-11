@@ -174,6 +174,19 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.33.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Sources: A new Load through browser setting per source (in source settings, and as a button next to Open site when a site refuses) loads that source through Android's built-in browser engine, for sites that refuse the app's normal connection but open fine in a browser, such as Scribble Hub",
+            "Sources: If a page is refused by the background request, it is loaded as a normal page instead",
+            "Plugins: Plugin API 6 lets a plugin export browserFetch to use Load through browser by default (developers: docs/PLUGINS.md)",
+            "Fix: The app no longer crashes when a site's hidden browser check crashes",
+            "Fix: The in-app browser and the Anna's Archive check recover from a browser crash",
+            "Fix: Opening a library book whose source plugin was removed no longer crashes",
+            "Known issue: A download started right after installing an update can stall; Pause then Resume in Downloads restarts it"
+        )
+    ),
+    VersionEntry(
         version = "v2.32.0",
         date = "Dec 2026",
         changes = listOf(
