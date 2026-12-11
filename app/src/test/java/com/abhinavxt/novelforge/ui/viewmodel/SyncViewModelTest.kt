@@ -3,6 +3,8 @@ package com.abhinavxt.novelforge.ui.viewmodel
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.abhinavxt.novelforge.data.sync.E2eResult
+import com.abhinavxt.novelforge.data.sync.E2eState
 import com.abhinavxt.novelforge.data.sync.FakeSecretStore
 import com.abhinavxt.novelforge.data.sync.SyncOutcome
 import com.abhinavxt.novelforge.data.sync.SyncSettings
@@ -40,6 +42,14 @@ private class FakeRunner : SyncRunner {
     }
 
     override fun onSettingsChanged() { settingsChanged++ }
+
+    var e2eNext: E2eResult = E2eResult.Done()
+    val e2eCalls = mutableListOf<String>()
+    var lastPass: CharArray? = null
+    override suspend fun enableEncryption(pass: CharArray): E2eResult { e2eCalls += "enable"; lastPass = pass; return e2eNext }
+    override suspend fun joinEncryption(pass: CharArray): E2eResult { e2eCalls += "join"; lastPass = pass; return e2eNext }
+    override suspend fun turnOffEncryption(): E2eResult { e2eCalls += "off"; return e2eNext }
+    override suspend fun dropKey(): E2eResult { e2eCalls += "drop"; return e2eNext }
 }
 
 private class FakeProber : ConnectionProber {
@@ -326,5 +336,70 @@ class SyncViewModelTest {
         v.declineCertificate()
         assertNull(v.state.value.certificatePrompt)
         assertNull(v.state.value.pinnedFingerprint)
+    }
+
+    private fun pw(s: String) = s.toCharArray()
+
+    @Test
+    fun `enable rejects a mismatch and a short passphrase without calling the flow`() {
+        val v = vm()
+        v.enableEncryption(pw("correct horse battery"), pw("different horse battery"))
+        assertEquals("The passphrases do not match.", v.state.value.e2eError)
+        v.enableEncryption(pw("short"), pw("short"))
+        assertTrue(v.state.value.e2eError!!.contains("12"))
+        assertTrue(runner.e2eCalls.isEmpty())
+    }
+
+    @Test
+    fun `enable success bumps the done tick`() {
+        val v = vm()
+        val before = v.state.value.e2eDoneTick
+        v.enableEncryption(pw("correct horse battery"), pw("correct horse battery"))
+        assertEquals(listOf("enable"), runner.e2eCalls)
+        assertEquals(before + 1, v.state.value.e2eDoneTick)
+        assertNull(v.state.value.e2eError)
+        assertFalse(v.state.value.busy)
+    }
+
+    @Test
+    fun `join with a wrong passphrase shows the error and wipes the array`() {
+        val v = vm()
+        runner.e2eNext = E2eResult.WrongPassphrase
+        v.joinEncryption(pw("not the one"))
+        assertEquals("Wrong passphrase", v.state.value.e2eError)
+        assertTrue(runner.lastPass!!.all { it == '\u0000' })
+    }
+
+    @Test
+    fun `a stopped flow sets the need and a sync outcome sets it too`() {
+        val v = vm()
+        runner.e2eNext = E2eResult.Stopped(SyncOutcome.PassphraseNeeded(keyChanged = true))
+        v.joinEncryption(pw("whatever passphrase"))
+        assertEquals(SyncOutcome.PassphraseNeeded(keyChanged = true), v.state.value.e2eNeed)
+        runner.next = SyncOutcome.EncryptionTurnedOffElsewhere
+        v.syncNow()
+        assertEquals(SyncOutcome.EncryptionTurnedOffElsewhere, v.state.value.e2eNeed)
+        v.keepPaused()
+        assertNull(v.state.value.e2eNeed)
+    }
+
+    @Test
+    fun `an interrupted enable on load offers to finish and dropping clears it`() {
+        settings.e2eState = E2eState.ENABLING
+        val v = vm()
+        assertEquals(SyncOutcome.EncryptionChangeInterrupted, v.state.value.e2eNeed)
+        settings.e2eState = E2eState.OFF
+        v.dropEncryption()
+        assertEquals(listOf("drop"), runner.e2eCalls)
+        assertNull(v.state.value.e2eNeed)
+        assertEquals(E2eState.OFF, v.state.value.e2e)
+    }
+
+    @Test
+    fun `already encrypted folder asks for the passphrase instead`() {
+        val v = vm()
+        runner.e2eNext = E2eResult.AlreadyEncrypted
+        v.enableEncryption(pw("correct horse battery"), pw("correct horse battery"))
+        assertEquals(SyncOutcome.PassphraseNeeded(), v.state.value.e2eNeed)
     }
 }
