@@ -50,7 +50,7 @@ interface Fetcher {
  * sites that refuse the app's HTTP client but serve the browser. Nothing is
  * spoofed: headers the browser forbids are dropped by it, not forged.
  *
- * A GET whose fetch() fails or comes back as a Cloudflare challenge is retried as
+ * A GET whose fetch() fails or is refused (403/503, e.g. a Cloudflare challenge or block) is retried as
  * a page load; other methods are not (a page load can't carry a body). A
  * challenge also reports its host to [onChallenged].
  */
@@ -77,7 +77,9 @@ class WebViewPluginHttp(
         }
         val challenged = result != null && isChallengeBody(result.status, result.body)
         if (challenged) onChallenged(url.host)
-        if ((result == null || challenged) && request.method == "GET") {
+        // A site's firewall can refuse fetch() yet serve the same URL as a page load (as the browser does).
+        val refused = result != null && (result.status == 403 || result.status == 503)
+        if ((result == null || challenged || refused) && request.method == "GET") {
             try {
                 result = fetcher.navigate(request.url)
             } catch (e: InterruptedIOException) {

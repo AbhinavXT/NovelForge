@@ -71,6 +71,18 @@ class WebViewPluginHttpTest {
         assertTrue(f.navigated.isEmpty())
     }
 
+    @Test fun forbiddenGetIsRetriedAsPageButNotReportedAsChallenge() {
+        val f = Fake(fetchResult = { WebFetchResult(403, "https://a.test/x", "<html>Sorry, you have been blocked</html>") })
+        assertEquals("navigated", http(f).execute(get()).body)
+        assertTrue(challenged.isEmpty())
+    }
+
+    @Test fun forbiddenPostIsReturnedNotRetried() {
+        val f = Fake(fetchResult = { WebFetchResult(403, "https://a.test/x", "no") })
+        assertEquals(403, http(f).execute(PluginRequest("https://a.test/x", "POST", emptyMap(), "b")).status)
+        assertTrue(f.navigated.isEmpty())
+    }
+
     @Test fun plainForbiddenIsNotAChallenge() {
         assertFalse(WebViewPluginHttp.isChallengeBody(403, "<html>Forbidden</html>"))
         assertFalse(WebViewPluginHttp.isChallengeBody(200, "Just a moment..."))
