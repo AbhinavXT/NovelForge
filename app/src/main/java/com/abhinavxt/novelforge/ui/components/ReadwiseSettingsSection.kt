@@ -78,7 +78,8 @@ fun ReadwiseSettingsSection() {
                         val token = input.ifBlank { withContext(Dispatchers.IO) { store.get(READWISE_TOKEN) }.orEmpty() }
                         status = when (val r = ReadwiseClient(SourceHttp.client).checkToken(token)) {
                             is ReadwiseResult.Ok -> "Token is valid"
-                            is ReadwiseResult.Failed -> r.message
+                            // The client's "Check it in Settings" hint is for the Highlights screen; we are in Settings.
+                            is ReadwiseResult.Failed -> r.message.replace("rejected the token. Check it in Settings.", "rejected this token.")
                         }
                     }
                 }
