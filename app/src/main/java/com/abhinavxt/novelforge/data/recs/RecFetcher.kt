@@ -19,13 +19,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /** Counts of the last run, stored as JSON in [RecPrefs.lastRun]. [skipped] = sources that asked for a browser check. */
@@ -71,7 +74,6 @@ class RecFetcher(
     private val answered = HashSet<String>()
     private val failed = HashSet<String>()
     private val candidates = LinkedHashMap<String, RecCandidate>()
-    private val emitLock = Mutex()
     private var onProgress: (suspend (List<RecCandidate>) -> Unit)? = null
 
     val requests: Int get() = synchronized(state) { used }
@@ -93,12 +95,13 @@ class RecFetcher(
     private fun remainingMs() = (runBudgetMs - (now() - started)).coerceAtLeast(1)
 
     /** One timed request ([GlobalSearcher] semantics: a timeout frees the slot, a Cloudflare hit blocks the source). */
-    private suspend fun <T> call(source: Source, empty: T, block: suspend (Source) -> T): T {
+    private suspend fun <T> call(source: Source, empty: T, reserved: Boolean = false, block: suspend (Source) -> T): T {
         if (!usable(source)) return empty
         val lock = synchronized(locks) { locks.getOrPut(source.id) { Mutex() } }
         return lock.withLock {
             gate.withPermit {
-                if (!take(source.id)) return@withPermit empty
+                // A reserved call already holds its ticket (see runType); it only stops if the source got blocked meanwhile.
+                if (reserved) { if (synchronized(state) { source.id in blocked }) return@withPermit empty } else if (!take(source.id)) return@withPermit empty
                 val out = AtomicReference<T?>(null)
                 val r = GlobalSearcher(1, timeoutMs, Dispatchers.IO) { s, _ -> out.set(block(s)); emptyList() }
                     .searchOne(source, "")
@@ -114,16 +117,26 @@ class RecFetcher(
         }
     }
 
-    private suspend fun add(source: Source, type: String, list: List<NovelPreview>, hit: RecHit, genres: List<String> = emptyList()) {
-        synchronized(candidates) {
-            for (p in list) {
-                val old = candidates[p.id]
-                candidates[p.id] = old?.copy(hits = old.hits + hit, genres = (old.genres + genres).distinct())
-                    ?: RecCandidate(p.id, source.id, p.title, p.author, type, p.coverUrl, p.description, genres, listOf(hit))
-            }
+    /** One source answer, kept in its own slot until merged, so the merge order does not depend on which call finished first. */
+    private class Piece(val source: Source, val type: String, val list: List<NovelPreview>, val hit: RecHit, val genres: List<String> = emptyList())
+
+    private fun merge(into: MutableMap<String, RecCandidate>, piece: Piece) {
+        for (p in piece.list) {
+            val old = into[p.id]
+            into[p.id] = old?.copy(hits = old.hits + piece.hit, genres = (old.genres + piece.genres).distinct())
+                ?: RecCandidate(p.id, piece.source.id, p.title, p.author, piece.type, p.coverUrl, p.description, piece.genres, listOf(piece.hit))
         }
-        // Each source's answer is passed on as it arrives; the snapshot is taken under the lock so emissions never go backwards.
-        if (list.isNotEmpty()) onProgress?.let { cb -> emitLock.withLock { cb(synchronized(candidates) { candidates.values.toList() }) } }
+    }
+
+    private fun mergeSlots(into: MutableMap<String, RecCandidate>, slots: List<AtomicReferenceArray<List<Piece>>>) {
+        for (phase in slots) for (i in 0 until phase.length()) phase.get(i)?.forEach { merge(into, it) }
+    }
+
+    /** Candidates so far: committed types plus this type's finished slots, merged in the fixed phase order. A failing callback never stops the run. */
+    private suspend fun emit(slots: List<AtomicReferenceArray<List<Piece>>>) {
+        val cb = onProgress ?: return
+        val snap = LinkedHashMap(synchronized(candidates) { LinkedHashMap(candidates) }).also { mergeSlots(it, slots) }.values.toList()
+        try { cb(snap) } catch (e: CancellationException) { throw e } catch (e: Exception) { }
     }
 
     private suspend fun <T> par(items: List<T>, f: suspend (T) -> Unit) =
@@ -170,59 +183,97 @@ class RecFetcher(
         val skip = input.dismissedKeys + Recommender.dismissalKey(seed.contentType, seed.title)
         fun ranked(found: List<RecCandidate>) =
             Recommender.rank(input.copy(candidates = found.filter { it.id != seed.id }, dismissedKeys = skip), profiles)[seed.contentType].orEmpty().take(limit)
-        return ranked(collect(input.copy(books = listOf(s)), profiles) { onPartial(ranked(it)) })
+        // Re-ranking per answer is wasted work: at most one partial per PARTIAL_EVERY_MS; the caller gets the final list as the return value.
+        val last = AtomicLong(0)
+        return ranked(collect(input.copy(books = listOf(s)), profiles) {
+            val t = now()
+            val prev = last.get()
+            if (t - prev >= PARTIAL_EVERY_MS && last.compareAndSet(prev, t)) onPartial(ranked(it))
+        })
     }
 
     private suspend fun runType(type: String, p: RecProfile, input: RecInput) {
         val byId = sources.filter { typeOf(it) == type && usable(it) }.associateBy { it.id }
 
-        // The four gathering phases are independent: they share the gate (and so the concurrency cap) instead of queueing behind each other.
-        coroutineScope {
-        launch { par(p.seeds) { seed ->
-            val src = byId[seed.book.sourceIds.firstOrNull()] ?: return@par
-            val url = urlFor(seed.book.id).takeIf { it.isNotBlank() } ?: return@par
-            val list = call(src, emptyList()) { related(it, url).orEmpty() }
-            add(src, type, list, RecHit("RELATED", seed.book.title, seed.book.id))
-        } }
+        // Call tickets (total and per-source budget) are taken here, in the order the sequential run used (related, author,
+        // tag, popular), so which calls run never depends on timing. The calls then run concurrently into fixed slots.
+        fun ticket(s: Source) = usable(s) && take(s.id)
+        val related = p.seeds.mapNotNull { seed ->
+            val src = byId[seed.book.sourceIds.firstOrNull()] ?: return@mapNotNull null
+            val url = urlFor(seed.book.id).takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            if (!ticket(src)) return@mapNotNull null
+            suspend { listOf(Piece(src, type, call(src, emptyList(), true) { related(it, url).orEmpty() }, RecHit("RELATED", seed.book.title, seed.book.id))) }
+        }
 
         // Author search only goes to the sources that served that author's own books.
         val authors = p.authorScore.filterValues { it > 0 }.entries.sortedByDescending { it.value }.take(AUTHORS).map { it.key }
-        launch { par(authors.flatMap { key ->
+        val author = authors.flatMap { key ->
             val own = input.books.filter { it.contentType == type && normalizeTitle(it.author) == key }
             own.flatMap { it.sourceIds }.distinct().mapNotNull { byId[it] }.map { it to own.first().author }
-        }) { (src, author) ->
-            val key = normalizeTitle(author)
-            val list = call(src, emptyList()) { it.search(author) }
-                .filter { it.author.isBlank() || normalizeTitle(it.author) == key }
-            add(src, type, list, RecHit("AUTHOR", author))
-        } }
+        }.mapNotNull { (src, author) ->
+            if (!ticket(src)) return@mapNotNull null
+            suspend {
+                val key = normalizeTitle(author)
+                val list = call(src, emptyList(), true) { it.search(author) }
+                    .filter { it.author.isBlank() || normalizeTitle(it.author) == key }
+                listOf(Piece(src, type, list, RecHit("AUTHOR", author)))
+            }
+        }
 
         val top = p.sourceScore.entries.sortedByDescending { it.value }
             .mapNotNull { byId[it.key] as? BrowseSource }.filter { it.canBrowse }.take(TOP_SOURCES)
         val tags = p.tagScore.filterValues { it > 0 }.entries.sortedByDescending { it.value }.take(TAGS).map { it.key }
-        launch { par(top.flatMap { s ->
+        val tag = top.flatMap { s ->
             tags.mapNotNull { t ->
                 s.filters.tags.firstOrNull { Recommender.genreKey(it.label) == t || Recommender.genreKey(it.value) == t }?.let { s to it }
             }
-        }) { (s, opt) ->
-            add(s, type, call(s, emptyList()) { s.browse(1, null, null, opt.value) }, RecHit("TAG", opt.label), listOf(opt.label))
-        } }
+        }.mapNotNull { (s, opt) ->
+            if (!ticket(s)) return@mapNotNull null
+            suspend { listOf(Piece(s, type, call(s, emptyList(), true) { s.browse(1, null, null, opt.value) }, RecHit("TAG", opt.label), listOf(opt.label))) }
+        }
 
-        launch { par(top) { s ->
-            add(s, type, call(s, emptyList()) { s.getPopular(1) }, RecHit("POPULAR", s.name))
-            s.filters.orderBys.firstOrNull { LATEST.containsMatchIn(it.label) }?.let { o ->
-                add(s, type, call(s, emptyList()) { s.browse(1, null, o.value, null) }, RecHit("LATEST", s.name))
+        val popular = top.mapNotNull { s ->
+            val first = ticket(s)
+            val latest = s.filters.orderBys.firstOrNull { LATEST.containsMatchIn(it.label) }
+            val second = latest != null && ticket(s)
+            if (!first && !second) return@mapNotNull null
+            suspend {
+                val out = mutableListOf<Piece>()
+                if (first) out.add(Piece(s, type, call(s, emptyList(), true) { s.getPopular(1) }, RecHit("POPULAR", s.name)))
+                if (second) out.add(Piece(s, type, call(s, emptyList(), true) { s.browse(1, null, latest!!.value, null) }, RecHit("LATEST", s.name)))
+                out
             }
-        } }
+        }
+
+        val phases = listOf(related, author, tag, popular)
+        val slots = phases.map { AtomicReferenceArray<List<Piece>>(it.size) }
+        try {
+            coroutineScope {
+                phases.forEachIndexed { pi, units ->
+                    units.forEachIndexed { ui, unit ->
+                        launch {
+                            val r = unit()
+                            slots[pi].set(ui, r)
+                            if (r.any { it.list.isNotEmpty() }) emit(slots)
+                        }
+                    }
+                }
+            }
+        } finally {
+            // Also on the run limit: finished answers survive.
+            synchronized(candidates) { mergeSlots(candidates, slots) }
         }
 
         val bare = synchronized(candidates) {
             candidates.values.filter { it.contentType == type && it.genres.isEmpty() }
         }.sortedByDescending { it.hits.size }.take(ENRICH_MAX)
-        par(bare) { c ->
-            val src = byId[c.sourceId] ?: return@par
-            val url = urlFor(c.id).takeIf { it.isNotBlank() } ?: return@par
-            val n = call<Novel?>(src, null) { it.getNovelDetails(url) } ?: return@par
+        val enrich = bare.mapNotNull { c ->
+            val src = byId[c.sourceId] ?: return@mapNotNull null
+            val url = urlFor(c.id).takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            if (ticket(src)) Triple(c, src, url) else null
+        }
+        par(enrich) { (c, src, url) ->
+            val n = call<Novel?>(src, null, true) { it.getNovelDetails(url) } ?: return@par
             synchronized(candidates) {
                 candidates[c.id]?.let {
                     candidates[c.id] = it.copy(
@@ -241,6 +292,7 @@ class RecFetcher(
         const val RUN_BUDGET_MS = 4 * 60_000L
         const val BACKFILL_MAX = 12
         const val MORE_LIKE = 10
+        const val PARTIAL_EVERY_MS = 300L
         private const val AUTHORS = 4
         private const val TOP_SOURCES = 4
         private const val TAGS = 3

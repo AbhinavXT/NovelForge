@@ -173,21 +173,50 @@ class RecFetcherTest {
         assertTrue(out.none { it.candidate.id == "copy" })
     }
 
-    @Test fun `fast source is reported before a slow one times out, and the slow one does not block`() = runBlocking {
-        val slow = Fake("s1", onCall = { delay(60_000); emptyList() })
+    @Test fun `fast source is reported while the slow one is pending, then the slow one times out without blocking`() = runBlocking {
+        // Virtual time does not apply: call() runs on Dispatchers.IO. Ordering is asserted with flags instead of wall-clock bounds.
+        val slowDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        val slow = Fake("s1", onCall = { delay(60_000); slowDone.set(true); listOf(NovelPreview("slow-n", "Slow", "", null, "", "s1")) })
         val fast = Fake("s2")
-        val books = listOf(book("a", "s1"), book("b", "s2", "Bob"))
-        val f = RecFetcher(listOf(slow, fast), false, { false }, { false }, { "https://x/$it" }, related = { s, _ -> s.getPopular(1) }, timeoutMs = 2_000)
-        val i = input(books, listOf(slow, fast))
-        val t0 = System.currentTimeMillis()
-        val firstAt = AtomicInteger(-1)
-        val sizes = java.util.Collections.synchronizedList(mutableListOf<Int>())
-        f.collect(i, Recommender.profiles(i)) { c ->
-            firstAt.compareAndSet(-1, (System.currentTimeMillis() - t0).toInt()); sizes += c.size
-        }
-        assertTrue("first result came before the slow source timed out", firstAt.get() in 0 until 1_500)
-        assertTrue(sizes.isNotEmpty() && sizes == sizes.sorted())
+        val f = RecFetcher(listOf(slow, fast), false, { false }, { false }, { "https://x/$it" }, related = { s, _ -> s.getPopular(1) }, timeoutMs = 300)
+        val i = input(listOf(book("a", "s1"), book("b", "s2", "Bob")), listOf(slow, fast))
+        val pendingAtFirst = java.util.Collections.synchronizedList(mutableListOf<Boolean>())
+        val emissions = java.util.Collections.synchronizedList(mutableListOf<Set<String>>())
+        val out = f.collect(i, Recommender.profiles(i)) { c -> pendingAtFirst += !slowDone.get(); emissions += c.map { it.id }.toSet() }
+        assertTrue(emissions.isNotEmpty() && pendingAtFirst.all { it })
+        assertTrue("s2-n" in emissions.first() && "slow-n" !in emissions.first())
+        val all = out.map { it.id }.toSet()
+        assertTrue("slow source timed out, its answer is dropped", "slow-n" !in all && "s2-n" in all)
+        assertTrue(emissions.all { all.containsAll(it) })
+        assertEquals(all, emissions.maxByOrNull { it.size })
         assertTrue(f.stats(0).failed >= 1)
+    }
+
+    @Test fun `a failing progress callback does not stop the run`() = runBlocking {
+        val s1 = Fake("s1"); val s2 = Fake("s2")
+        val f = RecFetcher(listOf(s1, s2), false, { false }, { false }, { "https://x/$it" }, related = { s, _ -> s.getPopular(1) })
+        val i = input(listOf(book("a", "s1"), book("b", "s2", "Bob")), listOf(s1, s2))
+        val out = f.collect(i, Recommender.profiles(i)) { throw IllegalStateException("db") }
+        assertTrue(out.any { it.id == "s1-n" } && out.any { it.id == "s2-n" })
+    }
+
+    /** Both sources return the same id with different titles, so first-seen metadata and insertion order matter. */
+    private fun equivalence(concurrency: Int, slowFirst: Boolean): List<RecCandidate> = runBlocking {
+        fun src(id: String, wait: Long) = Fake(id, onCall = {
+            delay(wait)
+            listOf(NovelPreview("dup", "Title $id", "", null, "", id), NovelPreview("$id-x", "X $id", "", null, "", id))
+        })
+        val s1 = src("s1", if (slowFirst) 40 else 1); val s2 = src("s2", if (slowFirst) 1 else 40)
+        val books = (1..4).map { book("a$it", "s1") } + (1..4).map { book("b$it", "s2", "Bob") }
+        val i = input(books, listOf(s1, s2))
+        RecFetcher(listOf(s1, s2), false, { false }, { false }, { "https://x/$it" }, related = { s, _ -> s.getPopular(1) },
+            maxCalls = 9, maxPerSource = 5, concurrency = concurrency).collect(i, Recommender.profiles(i))
+    }
+
+    @Test fun `concurrent run gives the same candidates as a sequential one when the budget binds`() {
+        val sequential = equivalence(1, slowFirst = false)
+        assertEquals(sequential, equivalence(8, slowFirst = true))
+        assertEquals(sequential, equivalence(8, slowFirst = false))
     }
 
     @Test fun `more like reports partial ranked results`() = runBlocking {
@@ -195,7 +224,6 @@ class RecFetcherTest {
         val f = RecFetcher(listOf(s1), false, { false }, { false }, { "https://x/$it" }, related = { s, _ -> s.getPopular(1) })
         val partials = java.util.Collections.synchronizedList(mutableListOf<Int>())
         val out = f.moreLike(book("seed", "s1"), input(emptyList(), listOf(s1)), onPartial = { partials += it.size })
-        assertTrue(partials.isNotEmpty())
-        assertEquals(out.size, partials.last())
+        assertTrue(partials.isNotEmpty() && partials.all { it <= out.size })
     }
 }
