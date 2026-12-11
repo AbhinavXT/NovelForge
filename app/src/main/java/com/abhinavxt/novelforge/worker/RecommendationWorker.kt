@@ -6,6 +6,8 @@ import androidx.work.WorkerParameters
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.RecommendationEntity
 import com.abhinavxt.novelforge.data.recs.appRecFetcher
+import com.abhinavxt.novelforge.data.recs.Rec
+import com.abhinavxt.novelforge.data.recs.RecCandidate
 import com.abhinavxt.novelforge.data.recs.RecInput
 import com.abhinavxt.novelforge.data.recs.RecPrefs
 import com.abhinavxt.novelforge.data.recs.Recommender
@@ -15,6 +17,7 @@ import com.abhinavxt.novelforge.util.Logger
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 
@@ -50,25 +53,38 @@ class RecommendationWorker(
             }
 
             val profiles = Recommender.profiles(input)
-            val candidates = fetcher.collect(input, profiles)
-            val ranked = Recommender.rank(
-                RecInput(input.books, input.members, input.dismissedKeys, candidates, input.sources, input.adultSources, input.now, input.impressions, input.blockedGenres, input.allowedLanguages)
+            // A type with nothing shown yet gets rows while the run is still collecting (at most every PARTIAL_EVERY_MS),
+            // so the first run does not stay empty until the slowest source has answered. Types with rows keep them until the end.
+            val dao = db.recommendationDao()
+            val empty = profiles.keys.filter { dao.observe(it).first().isEmpty() }.toSet()
+            var lastPartial = 0L
+            suspend fun write(ranked: Map<String, List<Rec>>, types: Collection<String>, at: Long) {
+                ranked.filterKeys { it in types }.filterValues { it.isNotEmpty() }.forEach { (type, recs) ->
+                    if (!writeAllowed(prefs)) return
+                    dao.replaceForType(type, recs.mapIndexed { i, r ->
+                        RecommendationEntity(
+                            id = r.candidate.id, contentType = type, sourceId = r.candidate.sourceId, title = r.candidate.title,
+                            author = r.candidate.author, coverUrl = r.candidate.coverUrl, description = r.candidate.description,
+                            genres = r.candidate.genres.joinToString("\n").ifEmpty { null }, score = r.score, rank = i,
+                            reasonKind = r.reasonKind, reasonLabel = r.reasonLabel, reasonNovelId = r.reasonNovelId, createdAt = at
+                        )
+                    })
+                }
+            }
+            fun rank(c: List<RecCandidate>) = Recommender.rank(
+                RecInput(input.books, input.members, input.dismissedKeys, c, input.sources, input.adultSources, input.now, input.impressions, input.blockedGenres, input.allowedLanguages)
             )
+            val candidates = fetcher.collect(input, profiles, if (empty.isEmpty()) null else { c ->
+                val t = System.currentTimeMillis()
+                if (t - lastPartial >= PARTIAL_EVERY_MS) { lastPartial = t; write(rank(c), empty, t) }
+            })
+            val ranked = rank(candidates)
             val now = System.currentTimeMillis()
             // Turned off (or cancelled) while collecting: writing now would resurrect rows after the clear.
             if (!writeAllowed(prefs)) return@withContext Result.success()
             // An empty result never wipes the previous rows.
-            ranked.filterValues { it.isNotEmpty() }.forEach { (type, recs) ->
-                if (!writeAllowed(prefs)) return@withContext Result.success()
-                db.recommendationDao().replaceForType(type, recs.mapIndexed { i, r ->
-                    RecommendationEntity(
-                        id = r.candidate.id, contentType = type, sourceId = r.candidate.sourceId, title = r.candidate.title,
-                        author = r.candidate.author, coverUrl = r.candidate.coverUrl, description = r.candidate.description,
-                        genres = r.candidate.genres.joinToString("\n").ifEmpty { null }, score = r.score, rank = i,
-                        reasonKind = r.reasonKind, reasonLabel = r.reasonLabel, reasonNovelId = r.reasonNovelId, createdAt = now
-                    )
-                })
-            }
+            write(ranked, ranked.keys, now)
+            if (!writeAllowed(prefs)) return@withContext Result.success()
             val stats = fetcher.stats(ranked.values.sumOf { it.size }, now)
             prefs.lastRun = Gson().toJson(stats)
             Logger.d(TAG, "Recommendations: $stats")
@@ -91,5 +107,6 @@ class RecommendationWorker(
         internal val runLock = Mutex()
         private const val TAG = "RecommendationWorker"
         private const val MAX_RETRIES = 2
+        private const val PARTIAL_EVERY_MS = 5_000L
     }
 }
