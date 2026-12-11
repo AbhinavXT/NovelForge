@@ -1,6 +1,10 @@
 package com.abhinavxt.novelforge.data.source
 
+import com.abhinavxt.novelforge.data.translation.AiProvider
+import com.abhinavxt.novelforge.data.translation.TranslationConfig
+import com.abhinavxt.novelforge.data.translation.TranslationEngine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -10,6 +14,25 @@ class SourcePrefsTest {
         orderBys = listOf(FilterOption("Latest", "latest")),
         tags = listOf(FilterOption("Magic", "magic")),
     )
+
+    @Test fun isRaw_comparesBaseLanguages() {
+        assertTrue(isRaw("ja", "en"))
+        assertTrue(isRaw("zh-CN", "en-US"))
+        assertFalse(isRaw("en", "en-GB"))
+        assertFalse(isRaw("", "en"))
+        assertFalse(isRaw("multi", "en"))
+        assertFalse(isRaw("all", "en"))
+    }
+
+    @Test fun autoTranslate_needsRawBookAndReadyEngine() {
+        val onDevice = TranslationConfig(engine = TranslationEngine.ON_DEVICE)
+        assertTrue(shouldAutoTranslate("ja", onDevice))
+        assertFalse(shouldAutoTranslate("en", onDevice))
+        // AI engine with no key: not ready
+        assertFalse(shouldAutoTranslate("ja", TranslationConfig()))
+        val ai = TranslationConfig(provider = AiProvider.CLAUDE, apiKey = "k")
+        assertTrue(shouldAutoTranslate("ko", ai))
+    }
 
     @Test fun globalScope_excludedNeverRun() {
         val r = globalSearchSources(listOf("a", "b", "c"), { it }, setOf("a"), setOf("b"), false)

@@ -77,6 +77,25 @@ class NovelDetailViewModel(
     // Declared before `init`: the init block starts collecting from it.
     private val downloadManager = (appContext as NovelReaderApplication).downloadManager
 
+    private val app = appContext as NovelReaderApplication
+
+    /** Language of this book's source ("en" when unknown); raw when it differs from the translation target. */
+    val sourceLang: String = SourceManager.getSourceFromNovelId(novelId)
+        ?.let { com.abhinavxt.novelforge.data.source.sourceLanguage(it) } ?: "en"
+
+    private val _translateHint = MutableStateFlow<String?>(null)
+    /** "Translating into English" after a raw book was added with translation switched on. */
+    val translateHint: StateFlow<String?> = _translateHint.asStateFlow()
+    fun consumeTranslateHint() { _translateHint.value = null }
+
+    /** A raw book was just added: switch its translation on when an engine is ready. */
+    private suspend fun autoTranslateIfRaw() {
+        val config = app.translationSettings.config.value
+        if (!com.abhinavxt.novelforge.data.source.shouldAutoTranslate(sourceLang, config)) return
+        app.translations.setTranslateOn(novelId, true)
+        _translateHint.value = "Translating into ${config.targetLanguageName}"
+    }
+
     /** Live, so the badge clears when the reader restores the book. */
     val isArchived: StateFlow<Boolean> = repository.getArchivedNovelIds()
         .map { novelId in it }
@@ -551,6 +570,7 @@ class NovelDetailViewModel(
         if (state.isLocalNovel) return
         if (repository.prepareForDownload(state.novel)) {
             _uiState.update { if (it is NovelDetailUiState.Success) it.copy(isInLibrary = true) else it }
+            autoTranslateIfRaw()
         }
     }
 
@@ -727,6 +747,7 @@ class NovelDetailViewModel(
                 com.abhinavxt.novelforge.data.LibraryRemover(repository, appContext).remove(novelId)
             } else {
                 repository.addToLibrary(currentState.novel)
+                autoTranslateIfRaw()
             }
 
             _uiState.update { if (it is NovelDetailUiState.Success) it.copy(isInLibrary = !currentState.isInLibrary) else it }

@@ -2,6 +2,8 @@ package com.abhinavxt.novelforge.data.source
 
 import android.content.Context
 import com.abhinavxt.novelforge.data.source.plugin.JsPluginSource
+import com.abhinavxt.novelforge.data.translation.AiCompletions
+import com.abhinavxt.novelforge.data.translation.TranslationConfig
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 
@@ -24,6 +26,17 @@ data class ResolvedPreset(
 /** Language of a source: a plugin's declared language, "en" for everything else. */
 fun sourceLanguage(source: Source): String =
     ((source as? JsPluginSource)?.plugin?.lang ?: "").trim().lowercase().ifEmpty { "en" }
+
+/** A book is raw when its source language differs from the translation target (base codes; empty/"multi"/"all" never). */
+fun isRaw(sourceLang: String, targetLang: String): Boolean {
+    fun base(t: String) = t.trim().lowercase().substringBefore('-').substringBefore('_')
+    val s = base(sourceLang)
+    return s.isNotEmpty() && s != "multi" && s != "all" && s != base(targetLang)
+}
+
+/** Adding a raw book turns translation on only when an engine can actually run. */
+fun shouldAutoTranslate(sourceLang: String, config: TranslationConfig): Boolean =
+    isRaw(sourceLang, config.targetLanguage) && AiCompletions.canTranslate(config)
 
 /** Distinct languages of [sources], English first, then alphabetical. */
 fun availableLanguages(sources: List<Source>): List<String> =

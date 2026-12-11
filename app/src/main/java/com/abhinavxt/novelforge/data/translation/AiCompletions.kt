@@ -11,6 +11,10 @@ object AiCompletions {
     /** An engine, model and key (or address, for the reader's own server) are all set. */
     fun isConfigured(config: TranslationConfig): Boolean = problem(config) == null
 
+    /** Translation can run now: the on-device engine always, the AI engine once configured. */
+    fun canTranslate(config: TranslationConfig): Boolean =
+        config.engine == TranslationEngine.ON_DEVICE || isConfigured(config)
+
     /** Throws the message the reader should see if [config] can't make AI calls yet. */
     fun check(config: TranslationConfig) {
         problem(config)?.let { throw UserFacingException(it) }
