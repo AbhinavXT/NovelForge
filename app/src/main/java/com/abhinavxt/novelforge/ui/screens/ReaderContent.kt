@@ -80,6 +80,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -795,15 +797,6 @@ internal fun ReaderContent(
             ) {
                 ReaderBottomBar(
                     settings = settings,
-                    chapterProgress = if (progressParagraphs > 1) chapterFraction else null,
-                    onSeekChapter = { f ->
-                        val target = (f * (progressParagraphs - 1)).roundToInt().coerceIn(0, progressParagraphs - 1)
-                        if (pagedMode) {
-                            pagedFindRequest = ((pagedFindRequest?.first ?: 0) + 1) to target
-                        } else {
-                            findScope.launch { listState.scrollToItem(activeSegment.startIndex + target) }
-                        }
-                    },
                     canGoPrevious = canGoPrevious,
                     canGoNext = canGoNext,
                     onPreviousClick = onPreviousChapter,
@@ -1177,9 +1170,10 @@ internal fun ReaderContent(
 
             // ── Progress line (2dp, bottom of the text area) ────────
             if (comfort.progressLine != ProgressLineMode.OFF) {
-                val lineColor = colors.text
+                val lineColor = MaterialTheme.colorScheme.primary
                 androidx.compose.foundation.Canvas(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)
+                        .semantics { contentDescription = "Reading progress"; progressBarRangeInfo = ProgressBarRangeInfo(lineFraction, 0f..1f) }
                 ) {
                     drawRect(lineColor.copy(alpha = 0.12f))
                     drawRect(lineColor.copy(alpha = 0.55f), size = androidx.compose.ui.geometry.Size(size.width * lineFraction, size.height))
