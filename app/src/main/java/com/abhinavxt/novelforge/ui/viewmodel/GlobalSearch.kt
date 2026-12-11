@@ -3,6 +3,7 @@ package com.abhinavxt.novelforge.ui.viewmodel
 import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.net.BrowserCheck
+import com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -91,25 +92,27 @@ class GlobalSearcher(
 
     private suspend fun searchOne(work: CoroutineScope, source: Source, query: String, probed: Boolean = true): SourceSearchStatus {
         val probe = BrowserCheck.Probe()
+        // A retry that runs the solve and is still challenged leaves no probe hit, but the host record shows it.
+        val challenged = { probe.hit || (!probed && CloudflareInterceptor.wasChallengedRecentlyUrl(source.baseUrl)) }
         val job = work.async { if (probed) withContext(BrowserCheck.element(probe)) { search(source, query) } else search(source, query) }
         return try {
             val novels = withTimeoutOrNull(if (probed) timeoutMs else timeoutMs + SOLVE_BUDGET_MS) { job.await() }
             when {
                 novels == null -> {
                     job.cancel()
-                    if (probe.hit) SourceSearchStatus.NeedsBrowserCheck else SourceSearchStatus.TimedOut
+                    if (challenged()) SourceSearchStatus.NeedsBrowserCheck else SourceSearchStatus.TimedOut
                 }
                 novels.isNotEmpty() -> SourceSearchStatus.Found(novels)
-                probe.hit -> SourceSearchStatus.NeedsBrowserCheck
+                challenged() -> SourceSearchStatus.NeedsBrowserCheck
                 else -> SourceSearchStatus.Empty
             }
         } catch (e: CancellationException) {
             job.cancel()
             // Ours: the search was cancelled. Otherwise the source threw one of its own.
             currentCoroutineContext().ensureActive()
-            if (probe.hit) SourceSearchStatus.NeedsBrowserCheck else SourceSearchStatus.Failed(friendlyCatalogError(e))
+            if (challenged()) SourceSearchStatus.NeedsBrowserCheck else SourceSearchStatus.Failed(friendlyCatalogError(e))
         } catch (e: Exception) {
-            if (probe.hit) SourceSearchStatus.NeedsBrowserCheck else SourceSearchStatus.Failed(friendlyCatalogError(e))
+            if (challenged()) SourceSearchStatus.NeedsBrowserCheck else SourceSearchStatus.Failed(friendlyCatalogError(e))
         }
     }
 
@@ -117,7 +120,7 @@ class GlobalSearcher(
         const val DEFAULT_MAX_CONCURRENT = 24
         const val LOW_RAM_MAX_CONCURRENT = 8
         const val DEFAULT_TIMEOUT_MS = 10_000L
-        const val SOLVE_BUDGET_MS = 35_000L
+        const val SOLVE_BUDGET_MS = 25_000L
     }
 }
 

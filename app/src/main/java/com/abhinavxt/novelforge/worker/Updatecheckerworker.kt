@@ -351,7 +351,8 @@ class UpdateCheckerWorker(
                         runCatching {
                             app.repository.recordUpdateError(
                                 novel.id, novel.title,
-                                e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                                if (com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckError(e)) com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE
+                                else e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                             )
                         }
                     }

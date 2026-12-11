@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -301,13 +302,17 @@ fun NovelDetailScreen(
     val currentPageIndex by viewModel.currentPageIndex.collectAsState()
     // Progress changes in the reader; pick it up when returning to this page.
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    var openedSite by remember { mutableStateOf(false) }
+    var openedSite by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 viewModel.loadReadingProgress()
                 // Back from Open site after a browser check: retry the failed load once.
-                if (openedSite) { openedSite = false; viewModel.retryLoad() }
+                if (openedSite) {
+                    openedSite = false
+                    com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor.forgetFailures()
+                    viewModel.retryLoad()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

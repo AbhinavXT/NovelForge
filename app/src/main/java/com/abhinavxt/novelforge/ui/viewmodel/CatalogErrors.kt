@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui.viewmodel
 
+import com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor
 import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -13,6 +14,10 @@ const val BROWSER_CHECK_MESSAGE =
 fun isBrowserCheckMessage(message: String?): Boolean = message == BROWSER_CHECK_MESSAGE
 
 fun isBrowserCheckError(e: Throwable): Boolean = isBrowserCheckMessage(friendlyCatalogError(e))
+
+/** Plugins often surface a challenge page as "HTTP 403" or a TypeError, so also ask whether [url]'s host was just challenged. */
+fun isBrowserCheckError(e: Throwable, url: String): Boolean =
+    isBrowserCheckError(e) || CloudflareInterceptor.wasChallengedRecentlyUrl(url)
 
 private val URL_RE =Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 private val HTTP_STATUS_RE = Regex("""\bHTTP[ /]?(\d{3})\b""", RegexOption.IGNORE_CASE)

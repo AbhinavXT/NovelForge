@@ -471,7 +471,7 @@ class NovelDetailViewModel(
                     loadOnlineNovel()
                 }
             } catch (e: Exception) {
-                _uiState.value = NovelDetailUiState.Error(if (isBrowserCheckError(e)) BROWSER_CHECK_MESSAGE else e.message ?: "Unknown error")
+                _uiState.value = NovelDetailUiState.Error(if (isBrowserCheckError(e, novelUrl)) BROWSER_CHECK_MESSAGE else e.message ?: "Unknown error")
             }
         }
     }
@@ -527,8 +527,11 @@ class NovelDetailViewModel(
             throw e
         } catch (e: Exception) {
             Logger.w("NovelDetailVM", "Fetching novel details failed: ${e.message}")
-            blocked = isBrowserCheckError(e)
+            blocked = isBrowserCheckError(e, novelUrl)
             null
+        }.let { n ->
+            // A plugin may parse the challenge page itself into a "novel".
+            if (n != null && n.title.trim().startsWith("Just a moment", ignoreCase = true)) { blocked = true; null } else n
         }
         val novel = fetched
             ?: if (isInLibrary) repository.getSavedNovelWithChapters(novelId)?.takeIf { it.chapters.isNotEmpty() } else null

@@ -41,6 +41,33 @@ class CloudflareInterceptorTest {
         assertFalse(CloudflareInterceptor.isChallenge(response(200, page, "Server" to "cloudflare")))
     }
 
+    private val challengePage = "<title>Just a moment...</title><script src=\"/cdn-cgi/challenge-platform/x.js\"></script>"
+
+    private fun challengeClient(challenge: () -> Boolean) = OkHttpClient.Builder()
+        .addInterceptor(CloudflareInterceptor(solver = { _, _ -> false }))
+        .addInterceptor(Interceptor { chain ->
+            val blocked = challenge()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(if (blocked) 403 else 200).message("").header("Server", "cloudflare")
+                .body((if (blocked) challengePage else "ok").toResponseBody("text/html".toMediaType())).build()
+        }).build()
+
+    @Test
+    fun remembersAHostThatWasChallengedUntilItAnswersNormally() {
+        CloudflareInterceptor.forgetFailures()
+        var blocked = true
+        val c = challengeClient { blocked }
+        assertFalse(CloudflareInterceptor.wasChallengedRecently("memo.test"))
+        c.newCall(Request.Builder().url("https://memo.test/x").build()).execute().close()
+        assertTrue(CloudflareInterceptor.wasChallengedRecently("memo.test"))
+        assertTrue(CloudflareInterceptor.wasChallengedRecentlyUrl("https://memo.test/novel/1"))
+        assertFalse(CloudflareInterceptor.wasChallengedRecently("memo.test", withinMs = -1))
+        assertFalse(CloudflareInterceptor.wasChallengedRecently("other.test"))
+        blocked = false
+        c.newCall(Request.Builder().url("https://memo.test/x").build()).execute().close()
+        assertFalse(CloudflareInterceptor.wasChallengedRecently("memo.test"))
+    }
+
     @Test
     fun theRequestsOwnCookiesWin() {
         assertEquals(

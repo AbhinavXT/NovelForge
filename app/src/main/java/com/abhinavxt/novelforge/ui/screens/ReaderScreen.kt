@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,12 +101,13 @@ fun ReaderScreen(
     }
 
     // Back from Open site after a browser check: retry the failed chapter once.
-    var openedSite by remember { mutableStateOf(false) }
+    var openedSite by rememberSaveable { mutableStateOf(false) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && openedSite) {
                 openedSite = false
+                com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor.forgetFailures()
                 viewModel.reloadChapter()
             }
         }

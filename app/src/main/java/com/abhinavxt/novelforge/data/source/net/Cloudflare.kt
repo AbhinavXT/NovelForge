@@ -21,6 +21,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.abhinavxt.novelforge.util.Logger
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -70,6 +71,14 @@ class CloudflareInterceptor(
 ) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
+        val host = chain.request().url.host
+        val response = handle(chain)
+        // Remember a challenge handed back to the caller, so screens can tell a block from "no result".
+        if (isChallenge(response)) challengedAt[host] = System.currentTimeMillis() else challengedAt.remove(host)
+        return response
+    }
+
+    private fun handle(chain: Interceptor.Chain): Response {
         val original = chain.request()
         val sentClearance = clearanceFor(original.url)
         val response = chain.proceed(withWebViewIdentity(original))
@@ -106,7 +115,9 @@ class CloudflareInterceptor(
                     isChallenge(retried) -> "cleared-but-challenged-again"
                     else -> "cleared"
                 }
-                if (outcome == "cleared") failedAt.remove(host) else failedAt[host] = System.currentTimeMillis()
+                // A timed-out solve whose retry got through (cookie set late, or no challenge) is not a failure.
+                if (outcome == "cleared" || (outcome == "timeout" && !isChallenge(retried))) failedAt.remove(host)
+                else failedAt[host] = System.currentTimeMillis()
                 // Log.i directly: Logger is debug-only and this is for diagnosing release builds. No paths or cookies.
                 runCatching { Log.i(TAG, "solve host=$host outcome=$outcome ms=${System.currentTimeMillis() - started}") }
                 return retried
@@ -173,9 +184,18 @@ class CloudflareInterceptor(
         private const val FAILURE_COOLDOWN_MS = 5 * 60_000L
         private val locks = ConcurrentHashMap<String, ReentrantLock>()
         private val failedAt = ConcurrentHashMap<String, Long>()
+        private val challengedAt = ConcurrentHashMap<String, Long>()
 
         /** Forget failed solves, e.g. after the user passed a check by hand in the browser screen. */
-        fun forgetFailures() = failedAt.clear()
+        fun forgetFailures() { failedAt.clear(); challengedAt.clear() }
+
+        /** Whether the last response a request to [host] got was a challenge page, within [withinMs]. */
+        fun wasChallengedRecently(host: String?, withinMs: Long = 60_000L): Boolean =
+            host != null && challengedAt[host]?.let { System.currentTimeMillis() - it < withinMs } == true
+
+        /** [wasChallengedRecently] for the host of [url]. */
+        fun wasChallengedRecentlyUrl(url: String): Boolean =
+            wasChallengedRecently(url.toHttpUrlOrNull()?.host)
 
         /** A Cloudflare challenge page rather than the site's own answer (an error page or real content). */
         fun isChallenge(response: Response): Boolean {

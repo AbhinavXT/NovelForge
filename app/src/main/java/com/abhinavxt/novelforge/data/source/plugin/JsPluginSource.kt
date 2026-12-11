@@ -238,7 +238,8 @@ class JsPluginSource(
     } catch (e: Exception) {
         Logger.e(TAG, "[${plugin.id}] $what failed: ${e.message}")
         // Detail and chapter screens need to tell a Cloudflare block from "no result" to offer Open site.
-        if (rethrowBrowserCheck && com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckError(e)) throw e
+        if (rethrowBrowserCheck && (com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckError(e) ||
+                com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor.wasChallengedRecentlyUrl(baseUrl))) throw e
         fallback
     }
 
