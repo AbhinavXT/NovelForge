@@ -174,6 +174,15 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.31.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Sources: A Cloudflare check that can't be cleared in the background no longer stacks long waits; the site rests for 5 minutes, or until you pass the check yourself",
+            "Sources: Browse, a source's search, a book's page and the reader offer to open the site when a Cloudflare check blocks them; a book's page and the reader retry by themselves when you come back",
+            "Search all sources: Retry on a source that needs a browser check now runs the check"
+        )
+    ),
+    VersionEntry(
         version = "v2.30.0",
         date = "Dec 2026",
         changes = listOf(
