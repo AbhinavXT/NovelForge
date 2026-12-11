@@ -18,7 +18,10 @@ data class ReaderComfort(
     val nightLightEndMinutes: Int = 7 * 60,
     val progressLine: ProgressLineMode = ProgressLineMode.OFF,
     val statusFooter: Boolean = false,
-    val footerTimeBattery: Boolean = false
+    val footerTimeBattery: Boolean = false,
+    val readingRuler: Boolean = false,
+    /** Ruler top edge as a fraction of the text area height. */
+    val rulerPosition: Float = 0.4f
 )
 
 class ReaderComfortPrefs(private val prefs: SharedPreferences) {
@@ -36,7 +39,9 @@ class ReaderComfortPrefs(private val prefs: SharedPreferences) {
             nightLightEndMinutes = prefs.getInt("night_end", d.nightLightEndMinutes).coerceIn(0, 1439),
             progressLine = enumOr(prefs.getString("progress_line", null), d.progressLine),
             statusFooter = prefs.getBoolean("status_footer", d.statusFooter),
-            footerTimeBattery = prefs.getBoolean("footer_time_battery", d.footerTimeBattery)
+            footerTimeBattery = prefs.getBoolean("footer_time_battery", d.footerTimeBattery),
+            readingRuler = prefs.getBoolean("reading_ruler", d.readingRuler),
+            rulerPosition = prefs.getFloat("ruler_position", d.rulerPosition).coerceIn(0f, 1f)
         )
     }
 
@@ -51,6 +56,8 @@ class ReaderComfortPrefs(private val prefs: SharedPreferences) {
             .putString("progress_line", value.progressLine.name)
             .putBoolean("status_footer", value.statusFooter)
             .putBoolean("footer_time_battery", value.footerTimeBattery)
+            .putBoolean("reading_ruler", value.readingRuler)
+            .putFloat("ruler_position", value.rulerPosition.coerceIn(0f, 1f))
             .apply()
     }
 
@@ -102,3 +109,9 @@ fun statusFooterText(percent: Int, minutesLeft: Int?, time: String?, batteryPerc
         time,
         batteryPercent?.let { "\uD83D\uDD0B $it %" }
     ).joinToString(" \u00B7 ")
+
+/** New ruler top (fraction of the area) after dragging [dragPx], kept fully inside the area. */
+fun rulerPositionAfterDrag(position: Float, dragPx: Float, areaPx: Float, bandPx: Float): Float {
+    if (areaPx <= bandPx) return 0f
+    return (position + dragPx / areaPx).coerceIn(0f, (areaPx - bandPx) / areaPx)
+}

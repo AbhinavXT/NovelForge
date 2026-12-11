@@ -75,6 +75,11 @@ import kotlin.math.roundToInt
 import com.abhinavxt.novelforge.data.ProgressLineMode
 import com.abhinavxt.novelforge.data.ReaderComfortPrefs
 import com.abhinavxt.novelforge.data.statusFooterText
+import com.abhinavxt.novelforge.data.rulerPositionAfterDrag
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.abhinavxt.novelforge.data.bookProgressFraction
 import com.abhinavxt.novelforge.data.bookChapterIndex
 import androidx.compose.foundation.layout.systemGestures
@@ -1214,6 +1219,33 @@ internal fun ReaderContent(
                         .background(colors.background.copy(alpha = 0.85f))
                         .padding(horizontal = 6.dp)
                 )
+            }
+
+            // ── Reading ruler: translucent draggable band; only the band takes touches ──
+            if (comfort.readingRuler) {
+                val rulerDensity = androidx.compose.ui.platform.LocalDensity.current
+                val bandPx = with(rulerDensity) { (settings.fontSize * settings.lineSpacing * 2f).sp.toPx() }
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val areaPx = with(rulerDensity) { maxHeight.toPx() }
+                    var position by remember { mutableStateOf(comfort.rulerPosition) }
+                    val topPx = (position * areaPx).coerceAtMost((areaPx - bandPx).coerceAtLeast(0f))
+                    Box(
+                        Modifier
+                            .offset { androidx.compose.ui.unit.IntOffset(0, topPx.roundToInt()) }
+                            .fillMaxWidth()
+                            .height(with(rulerDensity) { bandPx.toDp() })
+                            .background(colors.text.copy(alpha = 0.10f))
+                            .pointerInput(areaPx, bandPx) {
+                                detectVerticalDragGestures(
+                                    onDragEnd = { comfort = comfort.copy(rulerPosition = position); comfortPrefs.save(comfort) }
+                                ) { change, dy ->
+                                    change.consume()
+                                    position = rulerPositionAfterDrag(position, dy, areaPx, bandPx)
+                                }
+                            }
+                            .semantics { contentDescription = "Reading ruler" }
+                    )
+                }
             }
 
             // ── Edge gesture feedback pill (no animation: e-ink safe) ──

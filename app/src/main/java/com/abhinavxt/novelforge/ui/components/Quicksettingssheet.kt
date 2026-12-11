@@ -1245,4 +1245,10 @@ private fun ComfortSettings(comfort: ReaderComfort, onChange: (ReaderComfort) ->
         checked = comfort.footerTimeBattery,
         onCheckedChange = { onChange(comfort.copy(footerTimeBattery = it)) }
     )
+    SettingToggle(
+        label = "Reading ruler",
+        description = "A band over the text to keep your place; drag it up or down",
+        checked = comfort.readingRuler,
+        onCheckedChange = { onChange(comfort.copy(readingRuler = it)) }
+    )
 }
