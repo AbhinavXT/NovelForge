@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.ui.screens
 
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.abhinavxt.novelforge.data.source.SourceManager
@@ -1041,6 +1042,14 @@ private fun GroupsDialog(
 }
 
 
+/** The refresh button; while a load runs it is a spinner, so a tap visibly does something and cannot repeat. */
+@Composable
+private fun MoreLikeRefresh(loading: Boolean, onClick: () -> Unit) {
+    if (loading) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Loading similar books" }, strokeWidth = 2.dp)
+    } else IconButton(onClick = onClick) { Icon(Icons.Default.Refresh, contentDescription = "Refresh suggestions") }
+}
+
 @Composable
 private fun MoreLikeThis(viewModel: NovelDetailViewModel, novel: Novel, onOpen: (String, String) -> Unit) {
     val state by viewModel.moreLike.collectAsState()
@@ -1058,12 +1067,12 @@ private fun MoreLikeThis(viewModel: NovelDetailViewModel, novel: Novel, onOpen: 
             }
             items.isEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Nothing found", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
-                IconButton(onClick = { viewModel.loadMoreLike(novel) }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh suggestions") }
+                MoreLikeRefresh(state.loading) { viewModel.loadMoreLike(novel) }
             }
             else -> {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("More like this", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = { viewModel.loadMoreLike(novel) }) { Icon(Icons.Default.Refresh, contentDescription = "Refresh suggestions") }
+                    MoreLikeRefresh(state.loading) { viewModel.loadMoreLike(novel) }
                 }
                 if (state.failed) Text("Could not refresh suggestions. Try again.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

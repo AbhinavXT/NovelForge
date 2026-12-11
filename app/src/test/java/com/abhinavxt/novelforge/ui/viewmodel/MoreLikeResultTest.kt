@@ -7,6 +7,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MoreLikeResultTest {
+    @Test fun loadingEndsOnSuccessAndOnFailure() {
+        assertTrue(MoreLikeUi(loading = true).loading)
+        assertTrue(!moreLikeResult(emptyList()).loading)
+        assertTrue(!moreLikeResult(null, emptyList()).loading)
+    }
+
     @Test fun failureResetsToIdleSoTheButtonReturns() {
         val ui = moreLikeResult(null)
         assertNull(ui.items)
