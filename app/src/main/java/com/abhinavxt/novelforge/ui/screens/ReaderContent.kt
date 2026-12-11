@@ -843,6 +843,8 @@ internal fun ReaderContent(
         // ── Common wrapper Box ──────────────────────────────────
         // Both reading modes sit inside this Box so the TTS controls
         // and immersive mode overlay can float on top of either mode.
+        // Bottom strip reserved for the status footer so it never overlaps text.
+        val footerBand = if (comfort.statusFooter && isImmersive) 24.dp else 0.dp
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -875,6 +877,7 @@ internal fun ReaderContent(
                     canGoPrevious = canGoPrevious,
                     canGoNext = canGoNext,
                     modifier = Modifier
+                        .padding(bottom = footerBand)
                         .fillMaxSize()
                         .then(
                             if (colors.isPaper) paperBackgroundModifier()
@@ -896,6 +899,7 @@ internal fun ReaderContent(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
+                        .padding(bottom = footerBand)
                         .fillMaxSize()
                         .then(
                             if (colors.isPaper) paperBackgroundModifier()
@@ -1168,6 +1172,11 @@ internal fun ReaderContent(
                 }
             }
 
+            // Opaque band under the footer and progress line, in the reader background colour.
+            if (footerBand > 0.dp) {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(footerBand).background(colors.background))
+            }
+
             // ── Progress line (2dp, bottom of the text area) ────────
             if (comfort.progressLine != ProgressLineMode.OFF) {
                 val lineColor = MaterialTheme.colorScheme.primary
@@ -1191,8 +1200,8 @@ internal fun ReaderContent(
                     minutesLeft = dynamicMinutesLeft,
                     showTimeBattery = comfort.footerTimeBattery,
                     color = colors.secondaryText,
-                    background = colors.background.copy(alpha = 0.85f),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
+                    background = Color.Transparent,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
                 )
             }
 
