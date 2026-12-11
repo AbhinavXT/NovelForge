@@ -351,6 +351,10 @@ Highlights are tied to the paragraph + offset within it. If a source updates a c
 
 Highlights are included in backup/restore. To take them elsewhere, Library → long-press a novel → ⋮ → **Options** → **Export highlights & notes** shares a Markdown file with your highlights, their notes and your bookmark notes, in reading order under each chapter. They're also cross-referenced by [the codex](#the-codex) - open a character and see every line you've marked about them.
 
+**Export to Obsidian / Markdown.** On the Highlights screen, ⋮ → **Export … to Markdown**. With a book chosen in the filter chips it saves one `.md` file where you pick; with **All books** it asks for a folder and writes one file per book. Each note has front matter (title, author, source, exported date), a heading per chapter, every highlight as a `>` quote, your note under it, and a tag such as `#highlight/yellow`.
+
+**Send to Readwise.** Paste your own access token in Settings → **Readwise** (stored encrypted on the device, left out of backups; **Check token** verifies it). On the Highlights screen, ⋮ → **Send … to Readwise** uploads the chosen book's highlights, or all of them, to your Readwise account in batches. Nothing is sent unless you tap it, and only to readwise.io.
+
 **All highlights.** The quote icon at the top of the Library opens every highlight in your library, newest first, with chips to narrow it to one book. Tap one to open the reader at it. On the home screen, **From Your Highlights** shows one past highlight a day, a different one each day.
 
 **Quote cards.** The share icon on a highlight in that list turns it into a picture: the line, the book and its author, in one of three looks (Paper, Night, or Accent, which takes the highlight's own colour). **Share** hands a 1080-pixel-wide PNG to any app. Long highlights get smaller type, and past about 600 characters the line is cut at a word with an ellipsis.
