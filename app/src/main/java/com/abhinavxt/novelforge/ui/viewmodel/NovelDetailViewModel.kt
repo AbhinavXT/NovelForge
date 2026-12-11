@@ -28,9 +28,7 @@ import com.abhinavxt.novelforge.data.tts.AudioExporter
 import com.abhinavxt.novelforge.data.tts.M4BAudiobookBuilder
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -149,11 +147,12 @@ class NovelDetailViewModel(
         _moreLike.value = MoreLikeUi(loading = true, items = previous)
         viewModelScope.launch {
             val items = try {
-                // force: a tap always refreshes (a fresh cache entry was already shown on open); a load already running is joined.
-                MoreLikeLoader(CoroutineScope(SupervisorJob() + Dispatchers.IO), moreLikeCache).load(novelId, force = true, onPartial = { p ->
-                    if (p.isNotEmpty()) _moreLike.value = MoreLikeUi(loading = true, items = p)
+                // A tap always refetches (the cache was shown on open); a load already running with the same settings is joined.
+                val prefs = RecPrefs(appContext)
+                val variant = "${prefs.adultSources}|${prefs.allowedLanguages.sorted()}|${prefs.blockedGenres.sorted()}"
+                MoreLikeLoader(moreLikeCache).load(novelId, variant, onPartial = { p ->
+                    _moreLike.value = MoreLikeUi(loading = true, items = p)
                 }) { onPartial ->
-                    val prefs = RecPrefs(appContext)
                     SourceHealthStore.load(appContext)
                     val input = loadRecInput(AppDatabase.getDatabase(appContext), prefs.adultSources, prefs.blockedGenres, prefs.allowedLanguages)
                     val seed = input.books.firstOrNull { it.id == novelId } ?: RecBook(
