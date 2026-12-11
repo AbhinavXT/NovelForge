@@ -174,6 +174,15 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.35.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Sync: Optional end-to-end encryption for WebDAV sync. Turn it on in Settings, Sync with a passphrase of at least 12 characters; your server then only stores encrypted files, and other devices join with the same passphrase",
+            "Sync: Change the passphrase, reset the key, or turn encryption off again at any time. Old unencrypted copies are removed from the server when encryption is turned on",
+            "Sync: A forgotten passphrase cannot be recovered. The data on your devices is kept; reset the key or turn encryption off to start again"
+        )
+    ),
+    VersionEntry(
         version = "v2.34.0",
         date = "Dec 2026",
         changes = listOf(
