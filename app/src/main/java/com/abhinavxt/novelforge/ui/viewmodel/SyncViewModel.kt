@@ -585,7 +585,7 @@ class SyncViewModel(
                 SyncMessage("This server folder was written by a newer NovelForge. Update NovelForge to sync.", true)
             is SyncOutcome.PassphraseNeeded -> SyncMessage(
                 if (o.keyChanged) "The encryption key was changed on another device. Enter the current passphrase."
-                else "This sync folder is encrypted. Enter its passphrase to keep syncing on this device.",
+                else "This sync folder is encrypted. Enter your current passphrase to confirm and keep syncing on this device.",
                 true,
             )
             SyncOutcome.EncryptionTurnedOffElsewhere ->
