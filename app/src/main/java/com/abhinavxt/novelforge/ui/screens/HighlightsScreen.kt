@@ -104,16 +104,21 @@ fun HighlightsScreen(
                 val used = mutableSetOf<String>()
                 groups.mapNotNull { g ->
                     val first = g.first()
-                    var name = HighlightMarkdown.fileName(first.novelTitle)
-                    if (!used.add(name.lowercase())) name = HighlightMarkdown.fileName("${first.novelTitle} - ${first.novelAuthor}")
+                    // Suffix after truncation: appending to the title could be cut off and repeat the name forever.
+                    val base = HighlightMarkdown.fileName(first.novelTitle).removeSuffix(".md")
+                    var name = "$base.md"
                     var n = 2
-                    while (!used.add(name.lowercase())) name = HighlightMarkdown.fileName("${first.novelTitle} $n").also { n++ }
+                    while (!used.add(name.lowercase())) name = "$base (${n++}).md"
                     runCatching { writeMarkdownToFolder(context, tree, name, g) }.exceptionOrNull()?.let { first.novelTitle }
                 }
             }
+            val where = DocumentsContract.getTreeDocumentId(tree).substringAfterLast(':').substringAfterLast('/').ifBlank { "the folder" }
             snackbar.showSnackbar(
-                if (failed.isEmpty()) "Exported ${groups.size} books"
-                else "Exported ${groups.size - failed.size} of ${groups.size}; failed: ${failed.joinToString()}"
+                when {
+                    failed.isEmpty() -> "Exported ${groups.size} ${if (groups.size == 1) "book" else "books"} to $where"
+                    failed.size == groups.size -> "Could not write to $where"
+                    else -> "Exported ${groups.size - failed.size} of ${groups.size} books to $where; failed: ${failed.joinToString()}"
+                }
             )
         }
     }
