@@ -174,6 +174,15 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.36.1",
+        date = "Dec 2026",
+        changes = listOf(
+            "Reader: One progress line instead of two. The big green bar in the bottom bar is gone; the thin progress line (Quick Settings, More) now uses the accent colour",
+            "Recommendations: The More like this refresh button turns into a spinner while it loads",
+            "Tags: Books from merged sources now refresh their tags on update checks. Update your plugins to get tags from 26 more sources, including Asura Scans, Flame Comics, Wattpad and Wuxiaworld"
+        )
+    ),
+    VersionEntry(
         version = "v2.36.0",
         date = "Dec 2026",
         changes = listOf(
