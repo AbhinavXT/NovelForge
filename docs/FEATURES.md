@@ -861,6 +861,8 @@ Read raw Chinese, Japanese, Korean, French, Spanish or other novels in English (
 
 ### Turning it on
 
+A book from a source in another language shows a **Raw · Japanese** chip on its page (and a language code in the source picker). Adding it to the library turns translation on for you when an engine is ready, with a "Translating into English" message and a **Change** button; before that the chip reads **Add & translate**, or **Set up translation** if no engine is ready yet.
+
 On a library book, tap the translate icon on its page, or Quick Settings → Translation in the reader, and switch on **Translate this book**. From then on each chapter is translated the first time you open it and kept, so it's only translated (and paid for) once. A chapter you were reading online is saved as downloaded once translated. **Translate N downloaded chapters** does the rest of what's downloaded in one go, while the app stays open.
 
 Translated text replaces the chapter's text, and the chapter's title is translated with it, so search, TTS, audiobooks, highlights, EPUB export and the codex all work on the translation. Paragraphs stay paragraph for paragraph, so bookmarks and your place stay put. An EPUB's italics and footnotes aren't shown on translated chapters. **Restore original text** puts every translated chapter and title back and switches translation off.

@@ -437,7 +437,10 @@ class AudiobookPlayer(
         val id = s.bookId ?: return
         val uri = book?.tracks?.getOrNull(trackIndex)?.uri ?: return
         val position = pos ?: current?.takeIf { prepared }?.let(::position) ?: s.positionMs
-        scope.launch(saveDispatcher) { repo.savePosition(id, uri, position, s.speed) }
+        val tracks = book?.tracks?.size ?: 0
+        // Same as finishBook: a book ended (or paused in its last 30 s) restarts from the top and leaves Continue.
+        val done = pos == null && AudiobookMath.isFinished(trackIndex, tracks, position, s.durationMs)
+        scope.launch(saveDispatcher) { if (done) repo.savePosition(id, null, 0, s.speed) else repo.savePosition(id, uri, position, s.speed) }
     }
 
     /** A book removed from the library mid-play stops cleanly instead of playing on without a row. */

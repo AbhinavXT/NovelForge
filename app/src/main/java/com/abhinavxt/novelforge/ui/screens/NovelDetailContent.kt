@@ -49,6 +49,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -160,6 +161,8 @@ internal fun NovelDetailContent(
     onOpenSources: () -> Unit = {},
     onOpenNovel: (novelId: String, novelUrl: String) -> Unit = { _, _ -> },
     onOpenTag: (tag: String, contentType: String) -> Unit = { _, _ -> },
+    /** Raw-language book: the chip's label and action. Null for books already in the reader's language. */
+    rawChip: Pair<String, () -> Unit>? = null,
     modifier: Modifier = Modifier
 ) {
     // Audio export, voices and M4B all read chapter text; a comic has none.
@@ -312,6 +315,14 @@ internal fun NovelDetailContent(
 
         item {
             NovelDescription(description = novel.description)
+        }
+
+        if (rawChip != null) item {
+            AssistChip(
+                onClick = rawChip.second,
+                label = { Text(rawChip.first) },
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
         }
 
         item {

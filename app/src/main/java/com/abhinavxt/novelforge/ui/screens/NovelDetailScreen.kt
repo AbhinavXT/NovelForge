@@ -245,7 +245,20 @@ fun NovelDetailScreen(
     }
     // "The story so far", for a library book once an AI engine is set up.
     var showStory by remember { mutableStateOf(false) }
+    val translateOn by remember(novelId) { app?.translations?.observeTranslateOn(novelId) ?: kotlinx.coroutines.flow.flowOf(false) }.collectAsState(false)
     val aiConfig by (app?.translationSettings?.config ?: remember { kotlinx.coroutines.flow.MutableStateFlow(com.abhinavxt.novelforge.data.translation.TranslationConfig()) }).collectAsState()
+    // Raw book: the chip offers translation; with no engine ready it opens the setup instead.
+    var showSetup by remember { mutableStateOf(false) }
+    if (showSetup && app != null) {
+        @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { showSetup = false }) {
+            androidx.compose.foundation.layout.Column(
+                androidx.compose.ui.Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp)
+            ) {
+                com.abhinavxt.novelforge.ui.components.TranslationSettingsSection(app.translationSettings)
+            }
+        }
+    }
     val storyAvailable = app != null && com.abhinavxt.novelforge.data.ai.ReaderAssistant.isAvailable(aiConfig)
     if (showStory && storyAvailable && app != null) {
         com.abhinavxt.novelforge.ui.components.RecapSheet(
@@ -297,6 +310,17 @@ fun NovelDetailScreen(
     }
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    // After a raw book is added with translation on: say so, with a way to change it.
+    val translateHint by viewModel.translateHint.collectAsState()
+    LaunchedEffect(translateHint) {
+        val hint = translateHint ?: return@LaunchedEffect
+        viewModel.consumeTranslateHint()
+        // Own scope: consuming changes the effect's key, which would cancel a snackbar shown from here.
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(hint, actionLabel = "Change")
+            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) showTranslation = true
+        }
+    }
 
     // ── Merged sources (several sources behind one book) ──
     val sourcesVm: com.abhinavxt.novelforge.ui.viewmodel.MergeSourcesViewModel = viewModel(
@@ -675,6 +699,18 @@ fun NovelDetailScreen(
                         onOpenSources = { showSources = true },
                         onOpenNovel = onOpenNovel,
                         onOpenTag = onOpenTag,
+                        rawChip = if (app == null || state.isLocalNovel || state.novel.contentType == "MANGA" ||
+                            !com.abhinavxt.novelforge.data.source.isRaw(viewModel.sourceLang, aiConfig.targetLanguage)) null
+                        else {
+                            val name = java.util.Locale.forLanguageTag(viewModel.sourceLang.replace('_', '-'))
+                                .getDisplayLanguage(java.util.Locale.ENGLISH).ifEmpty { viewModel.sourceLang }
+                            when {
+                                !com.abhinavxt.novelforge.data.translation.AiCompletions.canTranslate(aiConfig) ->
+                                    "Set up translation" to { showSetup = true }
+                                state.isInLibrary -> (if (translateOn) "Raw · $name · Translating" else "Raw · $name") to { showTranslation = true }
+                                else -> "Raw · $name · Add & translate" to { viewModel.toggleLibrary() }
+                            }
+                        },
                         onSetReadingPosition = { chapter ->
                             viewModel.startReadingFrom(chapter)
                         },

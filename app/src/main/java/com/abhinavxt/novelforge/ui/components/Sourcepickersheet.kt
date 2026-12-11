@@ -332,7 +332,8 @@ private fun subtitleFor(source: Source, health: SourceHealth?): String {
         health.status == HealthStatus.CLOUDFLARE -> " · cloudflare"
         else -> ""
     }
-    return host + state + checked
+    val lang = sourceLanguage(source).takeIf { it != "en" }?.uppercase()?.plus(" · ") ?: ""
+    return lang + host + state + checked
 }
 
 private fun agoText(timestamp: Long): String {
