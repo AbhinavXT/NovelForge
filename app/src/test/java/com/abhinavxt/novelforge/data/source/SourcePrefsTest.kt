@@ -80,4 +80,12 @@ class SourcePrefsTest {
         assertTrue(decodePresets("{not json").isEmpty())
         assertTrue(decodePresets("""{"s":[null,{"name":""}]}""")["s"]!!.isEmpty())
     }
+
+    @Test fun filterSourcesByType_skipsOtherTypes_unknownOnlyInAll() {
+        val src = listOf("n" to false, "c" to true, "u" to null)
+        val f = { t: SearchTypeFilter -> filterSourcesByType(src, t) { it.second }.map { it.first } }
+        assertEquals(listOf("n", "c", "u"), f(SearchTypeFilter.ALL))
+        assertEquals(listOf("n"), f(SearchTypeFilter.NOVELS))
+        assertEquals(listOf("c"), f(SearchTypeFilter.COMICS))
+    }
 }

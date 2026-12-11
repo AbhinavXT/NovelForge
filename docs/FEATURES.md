@@ -407,6 +407,8 @@ Every installed source is searched at once, and each source's results appear as 
 
 The source picker has a language filter, and a long-press on a source excludes it from Search all sources. A toggle at the top of Search all sources switches between **All** and **Pinned only**.
 
+A second row of chips, **All**, **Novels** and **Manga & comics**, chooses which kind of source is searched: the others are skipped, not hidden, so a narrower search is also faster. A source whose type can't be read (a plugin that failed to load) is only searched under **All**. The choice is remembered and changing it re-runs the current search.
+
 A source gets 10 seconds. One that is slow, down or broken never holds up the rest: it's listed under **Couldn't search** at the bottom with the reason and a **Retry**. A site that asks for a Cloudflare browser check is listed with **Open** instead, which switches to that source and runs the same search there, where the check can run. Sources with nothing for the query are counted in one line rather than listed. Typing a new search cancels the old one.
 
 ### Latest feed

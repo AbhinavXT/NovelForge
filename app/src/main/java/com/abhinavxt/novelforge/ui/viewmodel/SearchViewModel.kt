@@ -8,7 +8,12 @@ import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.data.source.SourcePrefs
+import com.abhinavxt.novelforge.data.source.SearchTypeFilter
+import com.abhinavxt.novelforge.data.source.filterSourcesByType
 import com.abhinavxt.novelforge.data.source.globalSearchSources
+import com.abhinavxt.novelforge.data.source.sourceIsComic
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -110,6 +115,16 @@ class SearchViewModel(
         }
         _excludedSourceIds.value = updated
         sourcePrefs.setExcludedIds(updated)
+    }
+
+    private val _searchType = MutableStateFlow(sourcePrefs.searchType)
+    val searchType: StateFlow<SearchTypeFilter> = _searchType.asStateFlow()
+
+    fun setSearchType(value: SearchTypeFilter) {
+        if (_searchType.value == value) return
+        _searchType.value = value
+        sourcePrefs.searchType = value
+        if (_allSourcesMode.value && _searchQuery.value.isNotBlank()) searchNow()
     }
 
     fun setPinnedOnly(value: Boolean) {
@@ -341,11 +356,17 @@ class SearchViewModel(
     private suspend fun performGlobalSearch(query: String) {
         cancelGlobalRetries()
         val gen = searchGeneration.begin()
+        val type = _searchType.value
+        // Reading a plugin's type may compile its script: off the main thread.
         val sources = globalSearchOrder(
-            globalSearchSources(
-                availableSources, { it.id },
-                _pinnedSourceIds.value, _excludedSourceIds.value, _pinnedOnly.value,
-            )
+            withContext(Dispatchers.Default) {
+                filterSourcesByType(
+                    globalSearchSources(
+                        availableSources, { it.id },
+                        _pinnedSourceIds.value, _excludedSourceIds.value, _pinnedOnly.value,
+                    ), type, ::sourceIsComic,
+                )
+            }
         )
         globalQuery = query
         globalResults = sources.map { SourceSearchResult(it.id, it.name, SourceSearchStatus.Searching) }
