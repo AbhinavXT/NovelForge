@@ -1898,4 +1898,22 @@ class SyncEngineTest {
         assertTrue(encFiles().any { it.endsWith("/${a.settings.deviceId}.nfe") })
         tick(); assertTrue(Device("c").e2e.join(pw("another long phrase")) is E2eResult.Done)
     }
+
+    @Test
+    fun e2e_turnOff_lostRaceToPlainFolder_isDone_keepsPlaintext() = runBlocking {
+        val (a, b) = enabled()
+        var once = false
+        a.injector.answer = { r ->
+            if (!once && r.method == "PUT" && r.url.encodedPath.endsWith("sync.json")) {
+                once = true
+                runBlocking { tick(); assertTrue(b.e2e.turnOff() is E2eResult.Done) }
+            }
+            null
+        }
+        tick(); val r = a.e2e.turnOff(); assertTrue(r.toString(), r is E2eResult.Done)
+        assertEquals(E2eState.OFF, a.settings.e2eState)
+        assertNull(a.settings.dataKey)
+        assertTrue(encFiles().isEmpty())
+        assertTrue(plainFiles().toString(), plainFiles().any { it.endsWith("/${a.settings.deviceId}.json.gz") })
+    }
 }

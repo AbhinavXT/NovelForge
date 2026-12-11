@@ -202,8 +202,14 @@ class SyncE2e(
             try {
                 writeMeta(created, null, own.seen)
             } catch (e: WebDavException) {
-                deleteQuietly("$id$PLAIN_SUFFIX")
-                throw e
+                // Another device turned encryption off first: the folder is plain, so our copy belongs there.
+                val plainNow = try { readFolder() is Folder.Plain } catch (_: IOException) { false } catch (_: WebDavException) { false }
+                if (!plainNow) {
+                    deleteQuietly("$id$PLAIN_SUFFIX")
+                    throw e
+                }
+                // The winner's sync may have removed our copy as stray; put it back.
+                engine.upload(id, PLAIN_SUFFIX, plain)
             }
         } finally { dk.fill(0) }
         finishOff()
