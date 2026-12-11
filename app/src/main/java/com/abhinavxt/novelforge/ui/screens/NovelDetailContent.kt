@@ -25,6 +25,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
@@ -147,6 +148,8 @@ internal fun NovelDetailContent(
     onGroupPrefsChange: (com.abhinavxt.novelforge.data.GroupPrefs) -> Unit = {},
     chapterTitleMode: com.abhinavxt.novelforge.data.ChapterTitleMode = com.abhinavxt.novelforge.data.ChapterTitleMode.TITLE_AND_NUMBER,
     onChapterTitleModeChange: (com.abhinavxt.novelforge.data.ChapterTitleMode) -> Unit = {},
+    groupByVolume: Boolean = false,
+    onGroupByVolumeChange: (Boolean) -> Unit = {},
     onToggleChapterOrder: () -> Unit = {},
     estimatedTimeToFinish: String? = null,
     m4bBuildState: M4BAudiobookBuilder.BuildState = M4BAudiobookBuilder.BuildState.Idle,
@@ -202,6 +205,9 @@ internal fun NovelDetailContent(
             isRead = { com.abhinavxt.novelforge.ui.viewmodel.isChapterRead(it.number, currentChapterNumber, hasProgress) }
         )
     }
+    val volumeHeaders = remember(filteredChapters, groupByVolume) {
+        if (groupByVolume) com.abhinavxt.novelforge.data.volumeHeaders(filteredChapters.map { it.chapter.title }) else emptyMap()
+    }
     val displayedIds = remember(filteredChapters) { filteredChapters.map { it.chapter.id } }
 
     // Auto-scroll to current reading chapter on first load (the rows as filtered, not all chapters)
@@ -226,6 +232,8 @@ internal fun NovelDetailContent(
         ChapterDisplayDialog(
             titleMode = chapterTitleMode,
             onTitleModeChange = onChapterTitleModeChange,
+            groupByVolume = groupByVolume,
+            onGroupByVolumeChange = onGroupByVolumeChange,
             onDismiss = { showDisplayDialog = false }
         )
     }
@@ -724,7 +732,7 @@ internal fun NovelDetailContent(
                                 )
                             }
                             FilterChip(
-                                selected = chapterTitleMode != com.abhinavxt.novelforge.data.ChapterTitleMode.TITLE_AND_NUMBER,
+                                selected = chapterTitleMode != com.abhinavxt.novelforge.data.ChapterTitleMode.TITLE_AND_NUMBER || groupByVolume,
                                 onClick = { showDisplayDialog = true },
                                 label = { Text("Display", style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.heightIn(min = 28.dp)
@@ -803,11 +811,19 @@ internal fun NovelDetailContent(
                         }
                     }
                 } else {
-                    items(
+                    itemsIndexed(
                         items = filteredChapters,
-                        key = { it.chapter.id }
-                    ) { row ->
+                        key = { _, row -> row.chapter.id }
+                    ) { index, row ->
                         val chapter = row.chapter
+                        volumeHeaders[index]?.let { volume ->
+                            Text(
+                                text = "Volume $volume",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+                            )
+                        }
                         ChapterListItem(
                             pendingDelete = row.pendingDelete,
                             onUndoDelete = { onUndoChapterDelete(chapter) },

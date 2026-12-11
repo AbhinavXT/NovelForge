@@ -593,7 +593,7 @@ Downloads go into a queue that runs in the background: you can leave the screen 
 
 **Filters.** Unread, Downloaded and Bookmarked narrow the list. They are remembered per series.
 
-**Chapter titles.** The Display chip in the chapter list chooses Title and number (the default), Number only (rows read "Chapter N") or Title only. It applies to every book and comic; a chapter with no title always shows its number.
+**Chapter titles.** The Display chip in the chapter list chooses Title and number (the default), Number only (rows read "Chapter N") or Title only. It applies to every book and comic; a chapter with no title always shows its number. **Group by volume** (same dialog) adds a header before each volume named at the start of chapter titles ("Volume 2", "Vol. 2", "Book II"); it needs at least two volumes and follows the list order.
 
 **Sorting.** The sort options in the chapter list switch between source order (the default), chapter number and, when the source gives upload dates, upload date (chapters without a date first), with a newest-first or oldest-first toggle. It is remembered per book and changes only how the list is shown: reading order, Next chapter, downloads and your position are not affected.
 

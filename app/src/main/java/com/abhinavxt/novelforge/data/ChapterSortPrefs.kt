@@ -76,6 +76,13 @@ class ChapterSortPrefs(private val prefs: SharedPreferences) {
         prefs.edit().apply { if (mode == ChapterTitleMode.TITLE_AND_NUMBER) remove("title_mode") else putString("title_mode", mode.name) }.apply()
     }
 
+    /** Global: whether the chapter list inserts a header before each volume found in the titles. */
+    fun groupByVolume(): Boolean = prefs.getBoolean("group_volumes", false)
+
+    fun setGroupByVolume(on: Boolean) {
+        prefs.edit().apply { if (on) putBoolean("group_volumes", true) else remove("group_volumes") }.apply()
+    }
+
     private fun key(novelId: String) = "desc_$novelId"
 
     companion object {

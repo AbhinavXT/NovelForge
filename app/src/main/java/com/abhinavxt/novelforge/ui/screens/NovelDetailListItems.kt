@@ -594,6 +594,8 @@ internal fun ChapterSelectionBar(
 internal fun ChapterDisplayDialog(
     titleMode: com.abhinavxt.novelforge.data.ChapterTitleMode,
     onTitleModeChange: (com.abhinavxt.novelforge.data.ChapterTitleMode) -> Unit,
+    groupByVolume: Boolean,
+    onGroupByVolumeChange: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     androidx.compose.material3.AlertDialog(
@@ -614,6 +616,10 @@ internal fun ChapterDisplayDialog(
                         androidx.compose.material3.RadioButton(selected = titleMode == mode, onClick = { onTitleModeChange(mode) })
                         Text(label)
                     }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Group by volume", modifier = Modifier.weight(1f))
+                    androidx.compose.material3.Switch(checked = groupByVolume, onCheckedChange = onGroupByVolumeChange)
                 }
             }
         },
