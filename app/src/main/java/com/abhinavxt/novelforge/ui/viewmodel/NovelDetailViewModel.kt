@@ -165,6 +165,7 @@ class NovelDetailViewModel(
                         .moreLike(seed, input, onPartial = { p -> onPartial(p.map { it.candidate }) }).map { it.candidate }
                 }
             } catch (e: CancellationException) {
+                _moreLike.value = MoreLikeUi(items = previous)
                 throw e
             } catch (e: Exception) {
                 Logger.e("NovelDetailViewModel", "More like this failed: ${e.message}")

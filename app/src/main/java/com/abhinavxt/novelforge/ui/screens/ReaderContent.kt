@@ -80,6 +80,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -795,15 +797,6 @@ internal fun ReaderContent(
             ) {
                 ReaderBottomBar(
                     settings = settings,
-                    chapterProgress = if (progressParagraphs > 1) chapterFraction else null,
-                    onSeekChapter = { f ->
-                        val target = (f * (progressParagraphs - 1)).roundToInt().coerceIn(0, progressParagraphs - 1)
-                        if (pagedMode) {
-                            pagedFindRequest = ((pagedFindRequest?.first ?: 0) + 1) to target
-                        } else {
-                            findScope.launch { listState.scrollToItem(activeSegment.startIndex + target) }
-                        }
-                    },
                     canGoPrevious = canGoPrevious,
                     canGoNext = canGoNext,
                     onPreviousClick = onPreviousChapter,
@@ -850,6 +843,8 @@ internal fun ReaderContent(
         // ── Common wrapper Box ──────────────────────────────────
         // Both reading modes sit inside this Box so the TTS controls
         // and immersive mode overlay can float on top of either mode.
+        // Bottom strip reserved for the status footer so it never overlaps text.
+        val footerBand = if (comfort.statusFooter && isImmersive) 24.dp else 0.dp
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -882,6 +877,7 @@ internal fun ReaderContent(
                     canGoPrevious = canGoPrevious,
                     canGoNext = canGoNext,
                     modifier = Modifier
+                        .padding(bottom = footerBand)
                         .fillMaxSize()
                         .then(
                             if (colors.isPaper) paperBackgroundModifier()
@@ -903,6 +899,7 @@ internal fun ReaderContent(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
+                        .padding(bottom = footerBand)
                         .fillMaxSize()
                         .then(
                             if (colors.isPaper) paperBackgroundModifier()
@@ -1175,11 +1172,17 @@ internal fun ReaderContent(
                 }
             }
 
+            // Opaque band under the footer and progress line, in the reader background colour.
+            if (footerBand > 0.dp) {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(footerBand).background(colors.background))
+            }
+
             // ── Progress line (2dp, bottom of the text area) ────────
             if (comfort.progressLine != ProgressLineMode.OFF) {
-                val lineColor = colors.text
+                val lineColor = MaterialTheme.colorScheme.primary
                 androidx.compose.foundation.Canvas(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)
+                        .semantics { contentDescription = "Reading progress"; progressBarRangeInfo = ProgressBarRangeInfo(lineFraction, 0f..1f) }
                 ) {
                     drawRect(lineColor.copy(alpha = 0.12f))
                     drawRect(lineColor.copy(alpha = 0.55f), size = androidx.compose.ui.geometry.Size(size.width * lineFraction, size.height))
@@ -1197,8 +1200,8 @@ internal fun ReaderContent(
                     minutesLeft = dynamicMinutesLeft,
                     showTimeBattery = comfort.footerTimeBattery,
                     color = colors.secondaryText,
-                    background = colors.background.copy(alpha = 0.85f),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
+                    background = Color.Transparent,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
                 )
             }
 
