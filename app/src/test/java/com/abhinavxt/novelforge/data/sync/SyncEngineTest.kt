@@ -1309,4 +1309,140 @@ class SyncEngineTest {
         assertEquals(atSnapshot, a.settings.lastSyncTime)
         assertTrue(a.settings.lastSyncTime < t)
     }
+
+    // ---- end-to-end encryption (E3: folder mode, decision table, encrypted files) ----------------
+
+    private val e2eDk = ByteArray(32) { (it + 1).toByte() }
+    private val e2eKeyId = ByteArray(16) { (it + 100).toByte() }
+    private fun b64(b: ByteArray) = android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP)
+
+    /** Server folder marked encrypted. The wrap is a stand-in: the engine never unwraps (that is E4). */
+    private fun markEncrypted(keyId: ByteArray = e2eKeyId) {
+        val enc = FolderEnc(1, "pbkdf2-sha256", 100_000, ByteArray(16), keyId, ByteArray(SyncCrypto.WRAP_LEN))
+        val meta = com.google.gson.JsonObject().apply {
+            addProperty("format", 2); addProperty("created", 1); add("enc", enc.toJson())
+        }
+        fake.seed("NovelForge/sync.json", meta.toString().toByteArray())
+    }
+
+    private fun giveKey(d: Device, keyId: ByteArray = e2eKeyId) {
+        d.settings.dataKey = e2eDk
+        d.settings.keyId = b64(keyId)
+        d.settings.e2eState = E2eState.ON
+    }
+
+    private fun deletes() = fake.requestLog.filter { it.startsWith("DELETE") }
+
+    private fun encFiles() = fake.files.keys.filter { it.endsWith(".nfe") }
+
+    @Test
+    fun encryptedFolder_twoDevicesMerge_serverHoldsOnlyCiphertext() = runBlocking {
+        markEncrypted()
+        val a = Device("a"); val b = Device("b")
+        giveKey(a); giveKey(b)
+        addNovel(a, "rr_1", "Royal Road")
+        a.ok(); b.ok()
+        assertEquals(listOf("rr_1"), b.novelIds())
+        assertEquals(2, encFiles().size)
+        assertTrue(fake.files.keys.none { it.endsWith(".json.gz") })
+        fake.files.values.forEach { assertFalse(String(it, Charsets.ISO_8859_1).contains("Title rr_1")) }
+    }
+
+    @Test
+    fun encryptedFolder_withoutKey_needsPassphrase_andWritesNothing() = runBlocking {
+        markEncrypted()
+        val b = Device("b")
+        addNovel(b, "rr_1", "Royal Road")
+        fake.requestLog.clear()
+        assertEquals(SyncOutcome.PassphraseNeeded(false), b.sync())
+        assertTrue(puts().isEmpty()); assertTrue(deletes().isEmpty())
+        assertTrue(b.shadow().isEmpty())
+    }
+
+    @Test
+    fun encryptedFolder_otherKeyId_needsPassphraseKeyChanged() = runBlocking {
+        markEncrypted(ByteArray(16) { 7 })
+        val b = Device("b")
+        giveKey(b)
+        fake.requestLog.clear()
+        assertEquals(SyncOutcome.PassphraseNeeded(true), b.sync())
+        assertTrue(puts().isEmpty()); assertTrue(deletes().isEmpty())
+    }
+
+    @Test
+    fun encryptedFolder_olderApp_stopsWithoutWriting() = runBlocking {
+        markEncrypted()
+        val a = Device("a")
+        val dav = WebDavClient(fake.base, fake.client(), now = { t })
+        val old = SyncEngine(a.flaky, dav, HybridClock({ t }) { 0L }, a.settings, "test", { t }, Mutex(), 1)
+        fake.requestLog.clear()
+        assertEquals(SyncOutcome.ServerFormatTooNew(2), old.sync(SyncTrigger.Manual))
+        assertTrue(puts().isEmpty()); assertTrue(deletes().isEmpty())
+    }
+
+    @Test
+    fun plainFolder_onEncryptedDevice_isDowngradeAndUploadsNothing() = runBlocking {
+        val a = Device("a")
+        a.ok() // creates a plain folder
+        giveKey(a)
+        addNovel(a, "rr_1", "Royal Road")
+        fake.requestLog.clear()
+        assertEquals(SyncOutcome.EncryptionTurnedOffElsewhere, a.sync())
+        assertTrue(puts().isEmpty()); assertTrue(deletes().isEmpty())
+    }
+
+    @Test
+    fun missingSyncJson_onEncryptedDevice_doesNotCreatePlainFolder() = runBlocking {
+        val a = Device("a")
+        giveKey(a)
+        assertEquals(SyncOutcome.EncryptionTurnedOffElsewhere, a.sync())
+        assertTrue(puts().isEmpty())
+    }
+
+    @Test
+    fun encryptedFolder_plaintextLeftoverIsNeverMergedAndIsDeleted() = runBlocking {
+        val c = Device("c")
+        addNovel(c, "rr_9", "Royal Road")
+        c.ok() // plain file for c
+        assertTrue(fake.files.keys.any { it.endsWith("/${c.settings.deviceId}.json.gz") })
+        markEncrypted()
+        val a = Device("a")
+        giveKey(a)
+        a.ok()
+        assertEquals(emptyList<String>(), a.novelIds())
+        assertTrue(fake.files.keys.none { it.endsWith(".json.gz") })
+        assertEquals(1, encFiles().size)
+    }
+
+    @Test
+    fun peerFileWithOtherKeyId_isSkipped_notDeleted_notOverwritten() = runBlocking {
+        markEncrypted()
+        val a = Device("a")
+        giveKey(a)
+        val file = SyncFile(deviceId = "peer", deviceName = "P", appVersion = "t", writtenAt = t, records = emptyList())
+        val sealed = SyncCrypto.seal(e2eDk, ByteArray(16) { 9 }, "peer", SyncFileCodec.encode(file))
+        fake.seed("NovelForge/devices/peer.nfe", sealed)
+        fake.requestLog.clear()
+        val o = a.ok()
+        assertTrue(o.skippedDevices.any { it.contains("older key") })
+        assertTrue(deletes().isEmpty())
+        assertTrue(fake.requestLog.none { it.contains("peer.nfe") && !it.startsWith("PROPFIND") && !it.startsWith("GET") })
+        assertTrue(fake.files.getValue("dav/NovelForge/devices/peer.nfe").contentEquals(sealed))
+        assertTrue(a.settings.knownEtags().isEmpty() || !a.settings.knownEtags().containsKey("peer.nfe"))
+    }
+
+    @Test
+    fun peerFileCorruptOrRenamed_isSkippedAsDamaged() = runBlocking {
+        markEncrypted()
+        val a = Device("a")
+        giveKey(a)
+        val file = SyncFile(deviceId = "x", deviceName = "X", appVersion = "t", writtenAt = t, records = emptyList())
+        val sealed = SyncCrypto.seal(e2eDk, e2eKeyId, "x", SyncFileCodec.encode(file))
+        fake.seed("NovelForge/devices/y.nfe", sealed) // moved to another name: AAD mismatch
+        val flipped = sealed.copyOf().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() }
+        fake.seed("NovelForge/devices/z.nfe", flipped)
+        val o = a.ok()
+        assertEquals(2, o.skippedDevices.count { it.contains("file damaged") })
+        assertTrue(deletes().isEmpty())
+    }
 }

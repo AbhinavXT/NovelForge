@@ -40,6 +40,8 @@ class SyncEngine(
     private val appVersion: String = BuildConfig.VERSION_NAME,
     private val now: () -> Long = System::currentTimeMillis,
     private val mutex: Mutex = SyncGate.mutex,
+    /** Test seam: the highest sync.json format this engine accepts (1 simulates an older app). */
+    private val folderMax: Int = SyncFormat.FOLDER_MAX,
     /** Test seam: runs after the downloads and before the transaction. */
     private val afterDownloads: suspend () -> Unit = {},
 ) {
@@ -88,6 +90,15 @@ class SyncEngine(
         val skips: Map<String, String>,
     )
 
+    private sealed class Layout {
+        class Stop(val outcome: SyncOutcome) : Layout()
+        object Plain : Layout()
+        class Encrypted(val enc: FolderEnc) : Layout()
+    }
+
+    /** The data key and its id for this run. Never logged. */
+    private class Crypt(val dk: ByteArray, val keyId: ByteArray)
+
     private sealed class Tx {
         class Guard(val res: MergeResult) : Tx()
         class Done(val res: MergeResult, val report: ApplyReport) : Tx()
@@ -102,19 +113,36 @@ class SyncEngine(
         val allowLocal = settings.allowLocalRemovals
 
         // b. Layout.
-        ensureLayout()?.let { return it }
+        // Decision table (design section 5): before any list, read or upload.
+        val crypt: Crypt? = when (val layout = ensureLayout()) {
+            is Layout.Stop -> return layout.outcome
+            // Never upload plaintext to a folder that was switched back to plain behind our back.
+            Layout.Plain -> if (settings.e2eState == E2eState.ON) return SyncOutcome.EncryptionTurnedOffElsewhere else null
+            is Layout.Encrypted -> {
+                val dk = settings.dataKey
+                val kid = settings.keyId
+                if (dk == null || kid == null) return SyncOutcome.PassphraseNeeded()
+                if (kid != android.util.Base64.encodeToString(layout.enc.keyId, android.util.Base64.NO_WRAP)) {
+                    return SyncOutcome.PassphraseNeeded(keyChanged = true)
+                }
+                // An enable that crashed after the sync.json PUT is finished.
+                if (settings.e2eState == E2eState.ENABLING) settings.e2eState = E2eState.ON
+                Crypt(dk, layout.enc.keyId)
+            }
+        }
+        val suffix = if (crypt != null) ENC_SUFFIX else SUFFIX
 
         // c. List and download.
         val entries = dav.list(DEVICES)
         for (e in entries) {
             // A crashed upload of ours leaves a temp file; nobody reads it, remove it when we can.
-            if (!e.isCollection && e.name.startsWith("$deviceId$SUFFIX$TMP")) {
+            if (!e.isCollection && e.name.startsWith("$deviceId$suffix$TMP")) {
                 try { dav.delete("$DEVICES/${e.name}") } catch (_: IOException) {} catch (_: WebDavException) {}
             }
         }
-        val ownName = "$deviceId$SUFFIX"
+        val ownName = "$deviceId$suffix"
         val ownExists = entries.any { !it.isCollection && it.name == ownName }
-        val dl = download(entries, deviceId)
+        val dl = download(entries, deviceId, suffix, crypt)
         afterDownloads()
 
         // d. The clock reads dav.serverDateOffsetMs on every tick (see create()); a request has been made.
@@ -190,11 +218,20 @@ class SyncEngine(
         val serverIntact = ownExists && (recordedTag == null || ownTag == recordedTag)
         val upload = !(serverIntact && hash == settings.lastUploadHash)
         if (upload) {
-            upload(deviceId, SyncFileCodec.encode(file))
+            val encoded = SyncFileCodec.encode(file)
+            upload(deviceId, suffix, if (crypt != null) SyncCrypto.seal(crypt.dk, crypt.keyId, deviceId, encoded) else encoded)
             settings.lastUploadHash = hash
             settings.lastUploadTag = try {
                 dav.list(DEVICES).firstOrNull { !it.isCollection && it.name == ownName }?.let { tagOf(it) }
             } catch (_: IOException) { null } catch (_: WebDavException) { null }
+        }
+
+        // Plaintext leftovers (old devices, the enable race) are never merged here; remove them from the server.
+        if (crypt != null) {
+            for (e in entries) {
+                if (e.isCollection || !e.name.contains(SUFFIX)) continue
+                try { dav.delete("$DEVICES/${e.name}") } catch (_: IOException) {} catch (_: WebDavException) {}
+            }
         }
 
         // g. Bookkeeping.
@@ -213,17 +250,27 @@ class SyncEngine(
         )
     }
 
-    /** Null when the layout is usable, otherwise the outcome to return. */
-    private suspend fun ensureLayout(): SyncOutcome? {
+    private suspend fun ensureLayout(): Layout {
+        val unreadable = Layout.Stop(SyncOutcome.Failed("The server's sync.json cannot be read"))
         when (val g = dav.get("$ROOT/sync.json", null, 1024L * 1024)) {
-            DavGet.TooLarge -> return SyncOutcome.Failed("The server's sync.json cannot be read")
+            DavGet.TooLarge -> return unreadable
             is DavGet.Body -> {
-                val format = runCatching {
-                    JsonParser.parseString(String(g.bytes, Charsets.UTF_8)).asJsonObject.get("format").asInt
-                }.getOrNull() ?: return SyncOutcome.Failed("The server's sync.json cannot be read")
-                if (format > SyncFormat.CURRENT) return SyncOutcome.ServerFormatTooNew(format)
+                val meta = runCatching { JsonParser.parseString(String(g.bytes, Charsets.UTF_8)).asJsonObject }.getOrNull()
+                val format = runCatching { meta!!.get("format").asInt }.getOrNull() ?: return unreadable
+                if (format > folderMax) return Layout.Stop(SyncOutcome.ServerFormatTooNew(format))
+                val enc = meta!!.get("enc")
+                if (format < 2 && (enc == null || enc.isJsonNull)) return Layout.Plain
+                // Format 2 without a readable enc object is not something this app wrote.
+                if (enc == null || !enc.isJsonObject) return Layout.Stop(SyncOutcome.ServerFormatTooNew(format))
+                return when (val p = FolderEnc.parse(enc.asJsonObject)) {
+                    is FolderEnc.Parsed.Ok -> Layout.Encrypted(p.enc)
+                    FolderEnc.Parsed.Newer -> Layout.Stop(SyncOutcome.ServerFormatTooNew(format))
+                    FolderEnc.Parsed.Invalid -> unreadable
+                }
             }
             else -> {
+                // A wiped server must not make an encrypted device publish a plain marker.
+                if (settings.e2eState == E2eState.ON) return Layout.Stop(SyncOutcome.EncryptionTurnedOffElsewhere)
                 dav.mkcol(DEVICES)
                 val meta = JsonObject().apply {
                     addProperty("format", SyncFormat.CURRENT)
@@ -231,12 +278,12 @@ class SyncEngine(
                     add("enc", com.google.gson.JsonNull.INSTANCE)
                 }
                 dav.put("$ROOT/sync.json", meta.toString().toByteArray(Charsets.UTF_8), "application/json")
+                return Layout.Plain
             }
         }
-        return null
     }
 
-    private suspend fun download(entries: List<DavEntry>, ownId: String): Downloaded {
+    private suspend fun download(entries: List<DavEntry>, ownId: String, suffix: String, crypt: Crypt?): Downloaded {
         val known = if (store.shadow().isEmpty()) emptyMap() else settings.knownEtags()
         val etags = HashMap<String, String>()
         val skips = LinkedHashMap<String, String>()
@@ -244,9 +291,9 @@ class SyncEngine(
         val remotes = ArrayList<SyncFile>()
         var devices = 0
         var skew = false
-        val ownName = "$ownId$SUFFIX"
+        val ownName = "$ownId$suffix"
         for (e in entries) {
-            if (e.isCollection || !e.name.endsWith(SUFFIX) || e.name.contains(TMP) || e.name == ownName) continue
+            if (e.isCollection || !e.name.endsWith(suffix) || e.name.contains(TMP) || e.name == ownName) continue
             devices++
             val tag = tagOf(e)
             if (tag != null && known[e.name] == tag) {
@@ -254,7 +301,7 @@ class SyncEngine(
                 notes[e.name]?.let { skips[e.name] = it } // still skipped: it has not changed
                 continue
             }
-            val label = "Device ${e.name.removeSuffix(SUFFIX).take(8)}"
+            val label = "Device ${e.name.removeSuffix(suffix).take(8)}"
             val got = dav.get("$DEVICES/${e.name}", null, SyncFileCodec.MAX_COMPRESSED_BYTES)
             if (got is DavGet.TooLarge) {
                 // Reported, and not downloaded again until the file changes.
@@ -264,7 +311,20 @@ class SyncEngine(
             }
             val body = got as? DavGet.Body ?: continue
             val file = try {
-                SyncFileCodec.decode(body.bytes)
+                val plain = if (crypt == null) body.bytes else when (
+                    val r = SyncCrypto.open(crypt.dk, crypt.keyId, e.name.removeSuffix(suffix), body.bytes)
+                ) {
+                    is SyncCrypto.OpenResult.Ok -> r.plain
+                    SyncCrypto.OpenResult.KeyMismatch -> {
+                        skips[e.name] = "$label: encrypted with an older key, open NovelForge on it" // ETag not recorded
+                        continue
+                    }
+                    SyncCrypto.OpenResult.NewerVersion -> {
+                        skips[e.name] = "$label: needs a newer NovelForge"
+                        continue
+                    }
+                }
+                SyncFileCodec.decode(plain)
             } catch (_: SyncFileCorruptException) {
                 skips[e.name] = "$label: file damaged" // ETag not recorded: read again next time
                 continue
@@ -292,8 +352,8 @@ class SyncEngine(
         else -> null
     }
 
-    private suspend fun upload(deviceId: String, bytes: ByteArray) {
-        val finalPath = "$DEVICES/$deviceId$SUFFIX"
+    private suspend fun upload(deviceId: String, suffix: String, bytes: ByteArray) {
+        val finalPath = "$DEVICES/$deviceId$suffix"
         val tmp = "$finalPath$TMP${UUID.randomUUID().toString().replace("-", "").take(12)}"
         putWithParents(tmp, bytes)
         try {
@@ -327,6 +387,8 @@ class SyncEngine(
         is SyncOutcome.GuardTripped ->
             if (o.fromRemote) "Stopped: another device removed ${o.count} books" else "Stopped: ${o.count} books would be removed from this device"
         is SyncOutcome.ServerFormatTooNew -> "The server folder needs a newer NovelForge"
+        is SyncOutcome.PassphraseNeeded -> "Enter the sync passphrase to keep syncing"
+        SyncOutcome.EncryptionTurnedOffElsewhere -> "Encryption was turned off on another device"
         SyncOutcome.Busy -> "Another sync is running"
         is SyncOutcome.Failed -> o.message
     }
@@ -335,6 +397,7 @@ class SyncEngine(
         private const val ROOT = "NovelForge"
         private const val DEVICES = "NovelForge/devices"
         private const val SUFFIX = ".json.gz"
+        private const val ENC_SUFFIX = ".nfe"
         private const val TMP = ".tmp-"
         private const val TYPE = "application/octet-stream"
         private const val MAX_FUTURE_MS = 24 * 60 * 60 * 1000L

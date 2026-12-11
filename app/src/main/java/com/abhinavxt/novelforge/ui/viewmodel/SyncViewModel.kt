@@ -430,6 +430,13 @@ class SyncViewModel(
             is SyncOutcome.GuardTripped -> SyncMessage("Sync is paused. Nothing was changed.", true)
             is SyncOutcome.ServerFormatTooNew ->
                 SyncMessage("This server folder was written by a newer NovelForge. Update NovelForge to sync.", true)
+            is SyncOutcome.PassphraseNeeded -> SyncMessage(
+                if (o.keyChanged) "The encryption key was changed on another device. Enter the current passphrase."
+                else "This sync folder is encrypted. Enter its passphrase to keep syncing on this device.",
+                true,
+            )
+            SyncOutcome.EncryptionTurnedOffElsewhere ->
+                SyncMessage("Encryption was turned off on another device. Sync is paused.", true)
             SyncOutcome.Busy -> SyncMessage("Another sync is already running.", false)
             is SyncOutcome.Failed -> SyncMessage(o.message, true)
         }

@@ -27,6 +27,7 @@ fun verdictFor(outcome: SyncOutcome, runAttemptCount: Int): SyncWorkVerdict {
         // Out of memory (retry = false) would only repeat itself.
         is SyncOutcome.Failed -> outcome.retry
         is SyncOutcome.ServerError -> outcome.status >= 500
+        // PassphraseNeeded / EncryptionTurnedOffElsewhere need the user, like ServerFormatTooNew.
         else -> false
     }
     return if (transient && runAttemptCount + 1 < SYNC_MAX_ATTEMPTS) SyncWorkVerdict.Retry else SyncWorkVerdict.Done
