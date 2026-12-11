@@ -7,6 +7,7 @@ object AudiobookMath {
     const val RESTART_THRESHOLD_MS = 3_000L
     const val TICK_MS = 500L
     const val SAVE_INTERVAL_MS = 15_000L
+    const val FINISHED_TAIL_MS = 30_000L
 
     /** Index of the last chapter starting at or before the position; 0 when before the first or the list is empty. */
     fun chapterAt(chapters: List<AudioChapter>, trackIndex: Int, positionMs: Long): Int {
@@ -29,6 +30,10 @@ object AudiobookMath {
     /** True once the position is within one ticker step of the chapter end (the 500 ms ticker cannot hit it exactly). */
     fun reachedChapterEnd(positionMs: Long, chapterEndMs: Long): Boolean =
         chapterEndMs > 0 && positionMs >= chapterEndMs - TICK_MS
+
+    /** Finished = on the last track and within the final 30 s (or past it); unknown duration never counts. */
+    fun isFinished(trackIndex: Int, trackCount: Int, positionMs: Long, durationMs: Long): Boolean =
+        trackCount > 0 && trackIndex == trackCount - 1 && durationMs > 0 && positionMs >= durationMs - FINISHED_TAIL_MS
 
     fun sleepRemainingMs(deadlineMs: Long, nowMs: Long): Long = (deadlineMs - nowMs).coerceAtLeast(0)
 

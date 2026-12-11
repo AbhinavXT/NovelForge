@@ -90,4 +90,12 @@ class AudiobookMathTest {
         // armed on chapter 0 while paused; a gapless hand-over already moved the live chapter to 1
         assertTrue(AudiobookMath.endOfChapterTriggered(200, 18_000, 0, 1))
     }
+
+    @Test fun finishedOnlyInLastThirtySecondsOfLastTrack() {
+        assertTrue(AudiobookMath.isFinished(2, 3, 570_000, 600_000))
+        assertTrue(AudiobookMath.isFinished(0, 1, 600_000, 600_000))
+        assertFalse(AudiobookMath.isFinished(2, 3, 569_999, 600_000))
+        assertFalse(AudiobookMath.isFinished(1, 3, 599_000, 600_000))
+        assertFalse(AudiobookMath.isFinished(0, 1, 5, 0))
+    }
 }
