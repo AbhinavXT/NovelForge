@@ -174,6 +174,14 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.34.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Highlights: Export to Markdown from the Highlights screen menu: one book to a file, or all books to a folder with one file per book. The files are ready for Obsidian (front matter, chapter headings, quoted highlights, notes and colour tags), and exporting again replaces the old file",
+            "Highlights: Send highlights to Readwise. Paste your own Readwise access token in Settings, Readwise; it is stored encrypted on this device and left out of backups"
+        )
+    ),
+    VersionEntry(
         version = "v2.33.0",
         date = "Dec 2026",
         changes = listOf(
