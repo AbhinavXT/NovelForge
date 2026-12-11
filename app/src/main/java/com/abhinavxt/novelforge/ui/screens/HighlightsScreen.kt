@@ -19,7 +19,28 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.abhinavxt.novelforge.data.export.HighlightMarkdown
+import com.abhinavxt.novelforge.data.export.ReadwiseClient
+import com.abhinavxt.novelforge.data.export.ReadwiseResult
+import com.abhinavxt.novelforge.data.source.SourceHttp
+import com.abhinavxt.novelforge.data.sync.KeystoreSecretStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import com.abhinavxt.novelforge.ui.components.QuoteCardSheet
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,14 +82,104 @@ fun HighlightsScreen(
     val all by remember { repository.getAllHighlightsWithBook() }.collectAsState(initial = null)
     var book by rememberSaveable { mutableStateOf<String?>(null) }
     var sharing by remember { mutableStateOf<HighlightWithBook?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var menu by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+
+    // One book -> one file picked by the user; all books -> a folder, one file per book.
+    // With one book in the library there are no filter chips, so that book is the target.
+    val target = book ?: all?.map { it.highlight.novelId }?.distinct()?.singleOrNull()
+    val singleFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        val items = all?.filter { it.highlight.novelId == target }.orEmpty()
+        if (uri != null) scope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { writeMarkdown(context, uri, items) }.isSuccess }
+            snackbar.showSnackbar(if (ok) "Exported ${items.size} highlights" else "Could not write the file")
+        }
+    }
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val items = all.orEmpty()
+        if (tree != null) scope.launch {
+            val groups = items.groupBy { it.highlight.novelId }.values.toList()
+            val failed = withContext(Dispatchers.IO) {
+                val used = mutableSetOf<String>()
+                groups.mapNotNull { g ->
+                    val first = g.first()
+                    // Suffix after truncation: appending to the title could be cut off and repeat the name forever.
+                    val base = HighlightMarkdown.fileName(first.novelTitle).removeSuffix(".md")
+                    var name = "$base.md"
+                    var n = 2
+                    while (!used.add(name.lowercase())) name = "$base (${n++}).md"
+                    runCatching { writeMarkdownToFolder(context, tree, name, g) }.exceptionOrNull()?.let { first.novelTitle }
+                }
+            }
+            val where = DocumentsContract.getTreeDocumentId(tree).substringAfterLast(':').substringAfterLast('/').ifBlank { "the folder" }
+            snackbar.showSnackbar(
+                when {
+                    failed.isEmpty() -> "Exported ${groups.size} ${if (groups.size == 1) "book" else "books"} to $where"
+                    failed.size == groups.size -> "Could not write to $where"
+                    else -> "Exported ${groups.size - failed.size} of ${groups.size} books to $where; failed: ${failed.joinToString()}"
+                }
+            )
+        }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("Highlights") },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go back")
+                    }
+                },
+                actions = {
+                    if (!all.isNullOrEmpty()) {
+                        IconButton(onClick = { menu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Export")
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = {
+                                    val title = all?.firstOrNull { it.highlight.novelId == target }?.novelTitle
+                                    Text(
+                                        if (title == null) "Export all books to Markdown" else "Export $title to Markdown",
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                onClick = {
+                                    menu = false
+                                    val first = all?.firstOrNull { it.highlight.novelId == target }
+                                    if (target == null) folder.launch(null)
+                                    else singleFile.launch(HighlightMarkdown.fileName(first?.novelTitle.orEmpty()))
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (sending) "Sending\u2026"
+                                        else if (book == null) "Send all to Readwise" else "Send this book to Readwise"
+                                    )
+                                },
+                                enabled = !sending,
+                                onClick = {
+                                    menu = false
+                                    sending = true
+                                    val items = all?.filter { book == null || it.highlight.novelId == book }.orEmpty()
+                                    scope.launch {
+                                        val token = withContext(Dispatchers.IO) { readwiseStore(context).get(READWISE_TOKEN) }.orEmpty()
+                                        val msg = when (val r = ReadwiseClient(SourceHttp.client).send(token, items)) {
+                                            is ReadwiseResult.Ok -> "Sent ${r.sent} highlights to Readwise"
+                                            is ReadwiseResult.Failed -> r.message
+                                        }
+                                        sending = false
+                                        snackbar.showSnackbar(msg)
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             )
@@ -168,3 +279,45 @@ fun HighlightCard(
 /** Today's highlight for the Home card: a different one each day, the same one all day. */
 fun highlightOfTheDay(list: List<HighlightWithBook>, epochDay: Long): HighlightWithBook? =
     if (list.isEmpty()) null else list[Math.floorMod(epochDay, list.size)]
+
+const val READWISE_TOKEN = "readwise_token"
+
+/** The Readwise access token lives in its own Keystore-backed file, left out of backups. */
+fun readwiseStore(context: Context) =
+    KeystoreSecretStore(context, "readwise_secret", "novelforge_readwise_secret_v1")
+
+private fun markdownFor(items: List<HighlightWithBook>): String {
+    val first = items.first()
+    return HighlightMarkdown.format(
+        title = first.novelTitle,
+        author = first.novelAuthor,
+        source = items.firstNotNullOfOrNull { it.chapterUrl } ?: "NovelForge",
+        exportedDate = LocalDate.now().toString(),
+        highlights = items.map { it.highlight },
+    )
+}
+
+private fun writeMarkdown(context: Context, uri: Uri, items: List<HighlightWithBook>) {
+    if (items.isEmpty()) return
+    context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(markdownFor(items).toByteArray()) }
+}
+
+/** Overwrites a file of the same name in the folder, so re-exporting does not pile up "Title (1).md". */
+private fun writeMarkdownToFolder(context: Context, tree: Uri, name: String, items: List<HighlightWithBook>) {
+    val resolver = context.contentResolver
+    val dirId = DocumentsContract.getTreeDocumentId(tree)
+    val dir = DocumentsContract.buildDocumentUriUsingTree(tree, dirId)
+    val existing = resolver.query(
+        DocumentsContract.buildChildDocumentsUriUsingTree(tree, dirId),
+        arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+        null, null, null
+    )?.use { c ->
+        var found: Uri? = null
+        while (found == null && c.moveToNext()) {
+            if (c.getString(1) == name) found = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
+        }
+        found
+    }
+    val file = existing ?: DocumentsContract.createDocument(resolver, dir, "text/markdown", name) ?: error("create failed")
+    writeMarkdown(context, file, items)
+}
