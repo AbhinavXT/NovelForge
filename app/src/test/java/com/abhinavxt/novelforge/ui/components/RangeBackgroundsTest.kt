@@ -95,4 +95,13 @@ class RangeBackgroundsTest {
         assertTrue(bg.pending.isEmpty())
         assertEquals(1, built.spanStyles.count { it.item.background != Color.Unspecified })
     }
+
+    @Test
+    fun justifiedLineSpreadsItsSlackOverTheSpaces() {
+        // 40px of slack over 4 spaces: the 3rd word starts 20px right of its natural x.
+        val extra = RangeBackgrounds.extraPerSpace(lineWidth = 400f, naturalRight = 360f, spaces = 4)
+        assertEquals(10f, extra, 0f)
+        assertEquals(0f, RangeBackgrounds.extraPerSpace(400f, 360f, 0), 0f)
+        assertEquals(0f, RangeBackgrounds.extraPerSpace(300f, 360f, 4), 0f)
+    }
 }

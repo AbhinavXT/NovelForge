@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextAlign
 
 /** A coloured background over `start until end` of a paragraph's text. */
 class RangeBackground(val start: Int, val end: Int, val color: Color)
@@ -44,6 +45,16 @@ class RangeBackgrounds(private val drawn: Boolean) {
             (baseline - lineHeightPx * ASCENT_SHARE) to (baseline + lineHeightPx * (1f - ASCENT_SHARE))
 
         private const val ASCENT_SHARE = 0.85f
+
+        /**
+         * Extra width each space of a justified line gets. The layout's own
+         * offsets (getBoundingBox) ignore justification, which is applied only
+         * when the line is drawn, so rects would drift left along the line.
+         * [lineWidth] is the width the line is stretched to, [naturalRight] its
+         * unstretched right edge, [spaces] the spaces inside it.
+         */
+        fun extraPerSpace(lineWidth: Float, naturalRight: Float, spaces: Int): Float =
+            if (spaces > 0) maxOf(0f, lineWidth - naturalRight) / spaces else 0f
     }
 }
 
@@ -63,9 +74,21 @@ fun Modifier.rangeBackgrounds(layout: TextLayoutResult?, items: List<RangeBackgr
                 if (to <= from) continue
                 val a = layout.getBoundingBox(from)
                 val b = layout.getBoundingBox(to - 1)
-                val left = minOf(a.left, b.left)
-                val right = maxOf(a.right, b.right)
                 val style = layout.layoutInput.style
+                // Justified lines (all but the last) are stretched at draw time.
+                val extra = if (style.textAlign == TextAlign.Justify && line < layout.lineCount - 1) {
+                    val lineStart = layout.getLineStart(line)
+                    val text = layout.layoutInput.text.text
+                    val lineEnd = layout.getLineEnd(line, visibleEnd = true)
+                    RangeBackgrounds.extraPerSpace(
+                        layout.size.width.toFloat(), layout.getLineRight(line),
+                        (lineStart until lineEnd).count { text[it] == ' ' }
+                    )
+                } else 0f
+                val text = layout.layoutInput.text.text
+                val ls = layout.getLineStart(line)
+                val left = minOf(a.left, b.left) + extra * (ls until from).count { text[it] == ' ' }
+                val right = maxOf(a.right, b.right) + extra * (ls until to).count { text[it] == ' ' }
                 val lineHeight = style.lineHeight.takeIf { it.isSp }?.toPx() ?: (style.fontSize.toPx() * 1.3f)
                 val (top, bottom) = RangeBackgrounds.band(layout.getLineBaseline(line), lineHeight)
                 drawRect(item.color, Offset(left, top), Size(right - left, bottom - top))
