@@ -30,11 +30,13 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -52,6 +54,20 @@ fun interface ImageHttp {
     /** Writes the body to [dest] (at most [maxBytes], else throws IOException) and returns the status. */
     @Throws(IOException::class)
     suspend fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult
+}
+
+/** Caps in-flight requests per image host, process-wide (sessions for reader, prefetch and downloads share it). */
+class HostLimitedImageHttp(private val inner: ImageHttp, private val permits: Int = MAX_PER_HOST) : ImageHttp {
+    override suspend fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult {
+        val host = request.url.toHttpUrlOrNull()?.host ?: return inner.fetch(request, dest, maxBytes)
+        return semaphores.getOrPut("$permits@$host") { Semaphore(permits) }.withPermit { inner.fetch(request, dest, maxBytes) }
+    }
+
+    companion object {
+        const val MAX_PER_HOST = 4
+        // Shared by every instance: the reader, the download worker and DownloadManager each build their own downloader.
+        private val semaphores = ConcurrentHashMap<String, Semaphore>()
+    }
 }
 
 class OkHttpImageHttp(private val client: () -> OkHttpClient) : ImageHttp {
@@ -112,7 +128,7 @@ class RemoteChapterDownloader(
     private val filesDir: File,
     internal val database: AppDatabase,
     internal val sourceFor: (novelId: String) -> Source? = SourceManager::getSourceFromNovelId,
-    internal val http: ImageHttp = ShrinkingImageHttp(OkHttpImageHttp { PluginManager.imageClient }),
+    internal val http: ImageHttp = ShrinkingImageHttp(HostLimitedImageHttp(OkHttpImageHttp { PluginManager.imageClient })),
     internal val imageSize: (File) -> Pair<Int, Int>? = ::decodeBounds,
     internal val maxPageBytes: Long = MAX_PAGE_BYTES,
     internal val maxChapterBytes: Long = MAX_CHAPTER_BYTES,
