@@ -1,5 +1,9 @@
 package com.abhinavxt.novelforge.data.source
 
+import com.abhinavxt.novelforge.data.server.KomgaApi
+import com.abhinavxt.novelforge.data.server.ServerConfig
+import com.abhinavxt.novelforge.data.server.ServerKind
+import com.abhinavxt.novelforge.data.server.ServerSource
 import com.abhinavxt.novelforge.data.translation.AiProvider
 import com.abhinavxt.novelforge.data.translation.TranslationConfig
 import com.abhinavxt.novelforge.data.translation.TranslationEngine
@@ -87,5 +91,11 @@ class SourcePrefsTest {
         assertEquals(listOf("n", "c", "u"), f(SearchTypeFilter.ALL))
         assertEquals(listOf("n"), f(SearchTypeFilter.NOVELS))
         assertEquals(listOf("c"), f(SearchTypeFilter.COMICS))
+    }
+
+    @Test fun sourceIsComic_komgaKavitaServerIsComic() {
+        val api = KomgaApi("https://komga.example", "srv-komga-1", "My Komga", "", { "k" })
+        val server = ServerSource(ServerConfig("srv-komga-1", ServerKind.KOMGA, "My Komga", "https://komga.example"), api)
+        assertEquals(true, sourceIsComic(server))
     }
 }
