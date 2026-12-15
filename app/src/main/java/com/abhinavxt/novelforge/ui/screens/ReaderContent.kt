@@ -1517,7 +1517,8 @@ private fun BookmarkableParagraph(
                                 ranges = searchRanges,
                                 activeRange = activeSearchRange,
                                 textColor = colors.text,
-                                backgroundColor = colors.background
+                                backgroundColor = colors.background,
+                                backgrounds = backgrounds
                             )
                         }
                     }

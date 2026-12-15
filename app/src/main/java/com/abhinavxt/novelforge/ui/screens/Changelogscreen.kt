@@ -174,6 +174,14 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.37.2",
+        date = "Dec 2026",
+        changes = listOf(
+            "Reader: On a drop-cap paragraph, find-in-chapter matches, read-aloud and your highlights now sit on the words, including with justified text",
+            "Manga: Online chapters ask each image server for at most 4 pages at once, across reading, prefetch and downloads, so long chapters stall less"
+        )
+    ),
+    VersionEntry(
         version = "v2.37.1",
         date = "Dec 2026",
         changes = listOf(

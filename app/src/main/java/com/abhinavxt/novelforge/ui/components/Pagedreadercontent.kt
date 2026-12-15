@@ -432,7 +432,8 @@ fun PagedReaderContent(
                                                 ranges = MatchHighlight.findOccurrences(paragraph, searchQuery),
                                                 activeRange = if (index == activeSearchParagraph) activeSearchRange else null,
                                                 textColor = colors.text,
-                                                backgroundColor = colors.background
+                                                backgroundColor = colors.background,
+                                                backgrounds = backgrounds
                                             )
                                         }
                                     }

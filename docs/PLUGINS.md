@@ -192,7 +192,7 @@ fails to load; returning a string from a manga plugin does the same.
 
 The plugin only names the images. The app downloads them itself, with the
 headers you gave plus a default User-Agent when you give none, three at a
-time, and checks each file: it must really be a JPEG, PNG, WebP, GIF or
+time (at most 4 at once per image host), and checks each file: it must really be a JPEG, PNG, WebP, GIF or
 AVIF (the file's first bytes are checked, not the extension or
 `Content-Type`), at most 25 MB, and a chapter at most 500 MB. A page that
 fails the check fails the chapter, and nothing partial is kept.

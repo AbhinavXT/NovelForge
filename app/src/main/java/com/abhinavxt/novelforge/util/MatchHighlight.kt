@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.util
 
 import androidx.compose.ui.graphics.Color
+import com.abhinavxt.novelforge.ui.components.RangeBackgrounds
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -51,20 +52,16 @@ object MatchHighlight {
         ranges: List<IntRange>,
         activeRange: IntRange?,
         textColor: Color,
-        backgroundColor: Color
+        backgroundColor: Color,
+        backgrounds: RangeBackgrounds? = null
     ) {
         ranges.forEach { r ->
-            if (r == activeRange) {
-                addStyle(
-                    SpanStyle(background = textColor, color = backgroundColor),
-                    r.first, r.last + 1
-                )
-            } else {
-                addStyle(
-                    SpanStyle(background = textColor.copy(alpha = 0.18f)),
-                    r.first, r.last + 1
-                )
-            }
+            val active = r == activeRange
+            val fill = if (active) textColor else textColor.copy(alpha = 0.18f)
+            // Drop-cap paragraphs draw the fill from baselines (see RangeBackgrounds).
+            if (backgrounds != null) with(backgrounds) { add(r.first, r.last + 1, fill) }
+            else addStyle(SpanStyle(background = fill), r.first, r.last + 1)
+            if (active) addStyle(SpanStyle(color = backgroundColor), r.first, r.last + 1)
         }
     }
 

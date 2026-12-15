@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import com.abhinavxt.novelforge.ui.components.BionicReading.add
+import com.abhinavxt.novelforge.util.MatchHighlight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,5 +68,40 @@ class RangeBackgroundsTest {
         val (top, bottom) = RangeBackgrounds.band(baseline = 200f, lineHeightPx = 100f)
         assertEquals(115f, top, 0.001f)
         assertEquals(215f, bottom, 0.001f)
+    }
+
+    @Test
+    fun searchMatchesOnDropCapParagraphAreDrawnNotSpanned() {
+        val bg = RangeBackgrounds(drawn = true)
+        val active = 0 until 3
+        val other = 10 until 13
+        val built = buildAnnotatedString {
+            append(text)
+            with(MatchHighlight) { addSearchSpans(listOf(active, other), active, Color.Black, Color.White, bg) }
+        }
+        assertEquals(listOf(0 to 3, 10 to 13), bg.pending.map { it.start to it.end })
+        assertEquals(Color.Black, bg.pending[0].color)
+        assertTrue(built.spanStyles.none { it.item.background != Color.Unspecified })
+        assertEquals(1, built.spanStyles.count { it.item.color == Color.White && it.start == 0 && it.end == 3 })
+    }
+
+    @Test
+    fun searchMatchesOnPlainParagraphStaySpans() {
+        val bg = RangeBackgrounds(drawn = false)
+        val built = buildAnnotatedString {
+            append(text)
+            with(MatchHighlight) { addSearchSpans(listOf(0 until 3), null, Color.Black, Color.White, bg) }
+        }
+        assertTrue(bg.pending.isEmpty())
+        assertEquals(1, built.spanStyles.count { it.item.background != Color.Unspecified })
+    }
+
+    @Test
+    fun justifiedLineSpreadsItsSlackOverTheSpaces() {
+        // 40px of slack over 4 spaces: the 3rd word starts 20px right of its natural x.
+        val extra = RangeBackgrounds.extraPerSpace(lineWidth = 400f, naturalRight = 360f, spaces = 4)
+        assertEquals(10f, extra, 0f)
+        assertEquals(0f, RangeBackgrounds.extraPerSpace(400f, 360f, 0), 0f)
+        assertEquals(0f, RangeBackgrounds.extraPerSpace(300f, 360f, 4), 0f)
     }
 }
