@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.data.source
 
 import android.content.Context
+import com.abhinavxt.novelforge.data.server.ServerSource
 import com.abhinavxt.novelforge.data.source.plugin.JsPluginSource
 import com.abhinavxt.novelforge.data.translation.AiCompletions
 import com.abhinavxt.novelforge.data.translation.TranslationConfig
@@ -54,9 +55,10 @@ fun <T> globalSearchSources(
 /** What a global search looks for. */
 enum class SearchTypeFilter { ALL, NOVELS, COMICS }
 
-/** A source's content type, or null when unknown (a plugin that failed to load). Built-in sources are novels. */
+/** A source's content type, or null when unknown (a plugin that failed to load). Komga/Kavita servers are comics; built-in sources are novels. */
 fun sourceIsComic(source: Source): Boolean? = when (source) {
     is JsPluginSource -> source.declaredContentType?.let { it == "manga" }
+    is ServerSource -> true
     else -> false
 }
 

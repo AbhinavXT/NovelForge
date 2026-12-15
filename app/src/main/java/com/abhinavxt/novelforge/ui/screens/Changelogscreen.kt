@@ -174,6 +174,13 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.37.1",
+        date = "Dec 2026",
+        changes = listOf(
+            "Search: Your Komga and Kavita servers are now searched under Manga & comics, not Novels"
+        )
+    ),
+    VersionEntry(
         version = "v2.37.0",
         date = "Dec 2026",
         changes = listOf(
