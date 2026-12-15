@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui.components
 
+import android.os.Build
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -47,11 +48,12 @@ class RangeBackgrounds(private val drawn: Boolean) {
         private const val ASCENT_SHARE = 0.85f
 
         /**
-         * Extra width each space of a justified line gets. The layout's own
-         * offsets (getBoundingBox) ignore justification, which is applied only
-         * when the line is drawn, so rects would drift left along the line.
-         * [lineWidth] is the width the line is stretched to, [naturalRight] its
-         * unstretched right edge, [spaces] the spaces inside it.
+         * Extra width each space of a justified line gets. The layout's offsets
+         * (getBoundingBox) ignore justification, which is applied only when the
+         * line is drawn, so rects would drift left along the line. [lineWidth]
+         * is the width the line is stretched to, [naturalRight] its unstretched
+         * right edge, [spaces] the U+0020 spaces before its visible end (the
+         * only ones Android's inter-word justification stretches).
          */
         fun extraPerSpace(lineWidth: Float, naturalRight: Float, spaces: Int): Float =
             if (spaces > 0) maxOf(0f, lineWidth - naturalRight) / spaces else 0f
@@ -62,7 +64,9 @@ class RangeBackgrounds(private val drawn: Boolean) {
 fun Modifier.rangeBackgrounds(layout: TextLayoutResult?, items: List<RangeBackground>): Modifier {
     if (layout == null || items.isEmpty()) return this
     return drawBehind {
-        val length = layout.layoutInput.text.length
+        val text = layout.layoutInput.text.text
+        val length = text.length
+        val style = layout.layoutInput.style
         for (item in items) {
             val s = item.start.coerceIn(0, length)
             val e = item.end.coerceIn(s, length)
@@ -74,19 +78,21 @@ fun Modifier.rangeBackgrounds(layout: TextLayoutResult?, items: List<RangeBackgr
                 if (to <= from) continue
                 val a = layout.getBoundingBox(from)
                 val b = layout.getBoundingBox(to - 1)
-                val style = layout.layoutInput.style
-                // Justified lines (all but the last) are stretched at draw time.
-                val extra = if (style.textAlign == TextAlign.Justify && line < layout.lineCount - 1) {
-                    val lineStart = layout.getLineStart(line)
-                    val text = layout.layoutInput.text.text
-                    val lineEnd = layout.getLineEnd(line, visibleEnd = true)
+                val ls = layout.getLineStart(line)
+                val visibleEnd = layout.getLineEnd(line, visibleEnd = true)
+                // Justified lines (all but a paragraph's last, API 26+) are stretched only when
+                // drawn; getLineRight already reports the stretched edge, so measure the natural
+                // one from the last visible character, which is as unstretched as a and b.
+                val extra = if (
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    style.textAlign == TextAlign.Justify &&
+                    line < layout.lineCount - 1 && text[layout.getLineEnd(line) - 1] != '\n'
+                ) {
                     RangeBackgrounds.extraPerSpace(
-                        layout.size.width.toFloat(), layout.getLineRight(line),
-                        (lineStart until lineEnd).count { text[it] == ' ' }
+                        layout.multiParagraph.width, layout.getBoundingBox(visibleEnd - 1).right,
+                        (ls until visibleEnd).count { text[it] == ' ' }
                     )
                 } else 0f
-                val text = layout.layoutInput.text.text
-                val ls = layout.getLineStart(line)
                 val left = minOf(a.left, b.left) + extra * (ls until from).count { text[it] == ' ' }
                 val right = maxOf(a.right, b.right) + extra * (ls until to).count { text[it] == ' ' }
                 val lineHeight = style.lineHeight.takeIf { it.isSp }?.toPx() ?: (style.fontSize.toPx() * 1.3f)
