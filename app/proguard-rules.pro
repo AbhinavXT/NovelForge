@@ -28,6 +28,8 @@
 # throwing. Narrow keeps rather than blanket ones, so the rest still shrinks.
 -keep class com.abhinavxt.novelforge.data.BackupManager$** { <fields>; }
 -keep class com.abhinavxt.novelforge.data.source.health.SourceHealth { <fields>; }
+# Search filters saved in SourcePrefs as Gson JSON.
+-keep class com.abhinavxt.novelforge.ui.viewmodel.CrossFilters { <fields>; }
 
 # Gson's own reflective machinery.
 -keepattributes Signature, *Annotation*, EnclosingMethod, InnerClasses

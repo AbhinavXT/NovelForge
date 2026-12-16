@@ -18,6 +18,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -39,6 +40,16 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import com.abhinavxt.novelforge.ui.viewmodel.TitleGroup
+import com.abhinavxt.novelforge.ui.viewmodel.CrossFilters
+import com.abhinavxt.novelforge.ui.viewmodel.CheckedDetails
+import com.abhinavxt.novelforge.ui.viewmodel.applyFilters
+import com.abhinavxt.novelforge.ui.viewmodel.entriesToCheck
+import com.abhinavxt.novelforge.ui.viewmodel.filterPreviews
+import com.abhinavxt.novelforge.ui.viewmodel.withDetails
+import com.abhinavxt.novelforge.ui.viewmodel.genresSeen
+import com.abhinavxt.novelforge.data.Tags
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -95,6 +106,10 @@ fun SearchScreen(
     val selectedSource by viewModel.selectedSource.collectAsState()
     val allSourcesMode by viewModel.allSourcesMode.collectAsState()
     val byTitle by viewModel.byTitle.collectAsState()
+    val filters by viewModel.filters.collectAsState()
+    val checkedDetails by viewModel.checkedDetails.collectAsState()
+    val checking by viewModel.checking.collectAsState()
+    var showFilters by rememberSaveable { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
 
     // ── Outer column ──
@@ -239,6 +254,22 @@ fun SearchScreen(
                             label = { Text(label) },
                         )
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = filters.active,
+                        onClick = { showFilters = true },
+                        label = { Text(if (filters.active) "Filters on" else "Filters") },
+                    )
+                }
+                if (showFilters) {
+                    val seen = (uiState as? SearchUiState.SuccessGrouped)?.titleGroups.orEmpty()
+                    CrossFilterSheet(
+                        filters = filters,
+                        genreChoices = genresSeen(seen, checkedDetails),
+                        onChange = viewModel::setFilters,
+                        onDismiss = { showFilters = false },
+                    )
                 }
                 if (pinnedOnly && pinnedIds.isEmpty()) {
                     Text(
@@ -411,6 +442,10 @@ fun SearchScreen(
                             state = state,
                             repository = repository,
                             byTitle = byTitle,
+                            filters = filters,
+                            details = checkedDetails,
+                            checking = checking,
+                            onCheckDetails = viewModel::checkDetails,
                             onByTitleChange = viewModel::setByTitle,
                             onNovelClick = onNovelClick,
                             onRetrySource = viewModel::retryGlobalSource,
@@ -590,6 +625,10 @@ private fun GroupedNovelList(
     state: SearchUiState.SuccessGrouped,
     repository: NovelRepository,
     byTitle: Boolean,
+    filters: CrossFilters,
+    details: Map<String, CheckedDetails>,
+    checking: Boolean,
+    onCheckDetails: (List<com.abhinavxt.novelforge.ui.viewmodel.GroupEntry>) -> Unit,
     onByTitleChange: (Boolean) -> Unit,
     onNovelClick: (NovelPreview) -> Unit,
     onRetrySource: (String) -> Unit,
@@ -597,10 +636,15 @@ private fun GroupedNovelList(
     onOpenWebView: (url: String, title: String) -> Unit
 ) {
     var picking by remember { mutableStateOf<TitleGroup?>(null) }
+    val filtered = remember(state.titleGroups, filters, details) { applyFilters(state.titleGroups, filters, details) }
+    val toCheck = remember(filtered, filters, details) {
+        entriesToCheck(filtered.shown + filtered.unknown, filters, details)
+    }
     picking?.let { group ->
         SourcePickerForBook(
             group = group,
             repository = repository,
+            details = details,
             onPick = { picking = null; onNovelClick(it) },
             onDismiss = { picking = null },
         )
@@ -629,9 +673,36 @@ private fun GroupedNovelList(
                     FilterChip(selected = !byTitle, onClick = { onByTitleChange(false) }, label = { Text("By source") })
                 }
             }
+            if (filters.active) {
+                item(key = "filter_status") {
+                    Column {
+                        if (filtered.hidden > 0) {
+                            Text(
+                                text = "${filtered.hidden} hidden by filters",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        if (toCheck.isNotEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(enabled = !checking, onClick = { onCheckDetails(toCheck) }) {
+                                    Text(if (checking) "Checking..." else "Check details (${toCheck.size})")
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Opens each book's page on its source",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.outline,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             if (byTitle) {
                 items(
-                    items = state.titleGroups,
+                    items = filtered.shown,
                     key = { "title_${it.key}_${it.entries.first().preview.id}" }
                 ) { group ->
                     TitleGroupCard(
@@ -641,18 +712,41 @@ private fun GroupedNovelList(
                         }
                     )
                 }
+                if (filtered.unknown.isNotEmpty()) {
+                    item(key = "unknown_header") {
+                        Text(
+                            text = "Unknown status or details · ${filtered.unknown.size}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(
+                        items = filtered.unknown,
+                        key = { "unknown_${it.key}_${it.entries.first().preview.id}" }
+                    ) { group ->
+                        TitleGroupCard(
+                            group = group,
+                            onClick = {
+                                if (group.sourceCount == 1) onNovelClick(group.entries.first().preview) else picking = group
+                            }
+                        )
+                    }
+                }
             }
             if (!byTitle) state.groups.forEach { group ->
+                val novels = filterPreviews(group.novels, filters, details)
+                if (novels.isEmpty()) return@forEach
                 item(key = "header_${group.sourceId}") {
                     Text(
-                        text = "${group.sourceName} · ${group.novels.size}",
+                        text = "${group.sourceName} · ${novels.size}",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
                     )
                 }
                 items(
-                    items = group.novels.distinctBy { it.id },
+                    items = novels.distinctBy { it.id },
                     key = { "${group.sourceId}_${it.id}" }
                 ) { novel ->
                     NovelListItem(
@@ -782,6 +876,7 @@ private fun TitleGroupCard(group: TitleGroup, onClick: () -> Unit) {
 private fun SourcePickerForBook(
     group: TitleGroup,
     repository: NovelRepository,
+    details: Map<String, CheckedDetails>,
     onPick: (NovelPreview) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -798,7 +893,7 @@ private fun SourcePickerForBook(
                 items(items = group.entries, key = { "${it.sourceId}_${it.preview.id}" }) { entry ->
                     val owned by produceState(false, entry.preview.id) { value = repository.isInLibrary(entry.preview.id) }
                     val detail = listOfNotNull(
-                        entry.preview.chapterCount?.let { "$it chapters" },
+                        entry.preview.withDetails(details).chapterCount?.let { "$it chapters" },
                         "In library".takeIf { owned },
                     ).joinToString(" · ")
                     Column(
@@ -811,6 +906,93 @@ private fun SourcePickerForBook(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Filter sheet for Search all sources. Genre chips cycle off, include (must have), exclude (must
+ * not have); the chips are the genres seen in the current results plus any already chosen.
+ */
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun CrossFilterSheet(
+    filters: CrossFilters,
+    genreChoices: List<String>,
+    onChange: (CrossFilters) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var typed by remember { mutableStateOf("") }
+    val chosen = Tags.distinct(filters.include.toList() + filters.exclude.toList())
+    val chips = Tags.distinct(chosen + genreChoices)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Filters", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Only results where the source tells us the value can be filtered. The rest are listed apart as unknown.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.outline
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Completed only", modifier = Modifier.weight(1f))
+                Switch(checked = filters.completedOnly, onCheckedChange = { onChange(filters.copy(completedOnly = it)) })
+            }
+            OutlinedTextField(
+                value = filters.minChapters?.toString().orEmpty(),
+                onValueChange = { t -> onChange(filters.copy(minChapters = t.filter { it.isDigit() }.take(5).toIntOrNull())) },
+                label = { Text("Minimum chapters") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text("Genres: tap to include, tap again to exclude", style = MaterialTheme.typography.labelLarge)
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                chips.forEach { g ->
+                    val k = Tags.key(g)
+                    val inc = filters.include.any { Tags.key(it) == k }
+                    val exc = filters.exclude.any { Tags.key(it) == k }
+                    FilterChip(
+                        selected = inc || exc,
+                        onClick = {
+                            val i = filters.include.filter { Tags.key(it) != k }.toSet()
+                            val e = filters.exclude.filter { Tags.key(it) != k }.toSet()
+                            onChange(
+                                when {
+                                    inc -> filters.copy(include = i, exclude = e + g)
+                                    exc -> filters.copy(include = i, exclude = e)
+                                    else -> filters.copy(include = i + g, exclude = e)
+                                }
+                            )
+                        },
+                        label = { Text((if (exc) "Not " else "") + g) },
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = typed,
+                    onValueChange = { typed = it },
+                    label = { Text("Add a genre") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    enabled = Tags.key(typed).isNotEmpty(),
+                    onClick = { onChange(filters.copy(include = filters.include + Tags.display(typed))); typed = "" }
+                ) { Text("Add") }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Show results with unknown values", modifier = Modifier.weight(1f))
+                Switch(checked = filters.showUnknown, onCheckedChange = { onChange(filters.copy(showUnknown = it)) })
+            }
+            TextButton(onClick = { onChange(CrossFilters(showUnknown = filters.showUnknown)) }) { Text("Reset filters") }
         }
     }
 }

@@ -149,7 +149,13 @@ class SourcePrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SEARCH_BY_TITLE, true)
         set(value) { prefs.edit().putBoolean(KEY_SEARCH_BY_TITLE, value).apply() }
 
+    /** Search all sources cross-source filters as JSON (see CrossFilters); null when never set. */
+    var crossFiltersJson: String?
+        get() = prefs.getString(KEY_CROSS_FILTERS, null)
+        set(value) { prefs.edit().putString(KEY_CROSS_FILTERS, value).apply() }
+
     private companion object {
+        const val KEY_CROSS_FILTERS = "search_cross_filters"
         const val KEY_SEARCH_BY_TITLE = "search_by_title"
         const val KEY_SEARCH_TYPE = "search_type_filter"
         const val KEY_PRESETS = "browse_presets"

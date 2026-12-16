@@ -139,6 +139,91 @@ class SearchViewModel(
         sourcePrefs.searchByTitle = value
     }
 
+    // Cross-source filters (remembered) and the details fetched by "Check details" for this search.
+    private val _filters = MutableStateFlow(decodeCrossFilters(sourcePrefs.crossFiltersJson))
+    val filters: StateFlow<CrossFilters> = _filters.asStateFlow()
+
+    fun setFilters(value: CrossFilters) {
+        _filters.value = value
+        // The sheet changes this on every keystroke: keep state immediate, write once it settles.
+        saveFiltersJob?.cancel()
+        saveFiltersJob = viewModelScope.launch {
+            delay(400)
+            sourcePrefs.crossFiltersJson = encodeCrossFilters(value)
+        }
+    }
+    private var saveFiltersJob: Job? = null
+
+    override fun onCleared() {
+        // viewModelScope is cancelled before this runs: write the last value now.
+        sourcePrefs.crossFiltersJson = encodeCrossFilters(_filters.value)
+    }
+
+    private fun cancelCheck() {
+        checkJob?.cancel()
+        _checking.value = false
+    }
+
+    private val _checkedDetails = MutableStateFlow<Map<String, CheckedDetails>>(emptyMap())
+    val checkedDetails: StateFlow<Map<String, CheckedDetails>> = _checkedDetails.asStateFlow()
+
+    private val _checking = MutableStateFlow(false)
+    val checking: StateFlow<Boolean> = _checking.asStateFlow()
+    private var checkJob: Job? = null
+
+    /**
+     * "Check details": opens the page of each of [entries] (at most [CHECK_DETAILS_CAP], four at
+     * once, [CHECK_TIMEOUT_MS] each) to fill in status, chapter count and genres. Runs only when the
+     * user taps it. A site asking for a Cloudflare check is skipped; a failed page stays unknown.
+     */
+    fun checkDetails(entries: List<GroupEntry>) {
+        if (_checking.value) return
+        val gen = searchGeneration.current()
+        val todo = entries.distinctBy { it.preview.id }.take(CHECK_DETAILS_CAP)
+        if (todo.isEmpty()) return
+        _checking.value = true
+        checkJob = viewModelScope.launch {
+            try {
+                val gate = kotlinx.coroutines.sync.Semaphore(4)
+                kotlinx.coroutines.coroutineScope {
+                    todo.forEach { entry ->
+                        launch {
+                            gate.acquire()
+                            try {
+                                val d = fetchDetails(entry)
+                                if (d != null && searchGeneration.isCurrent(gen)) {
+                                    _checkedDetails.value = _checkedDetails.value + (entry.preview.id to d)
+                                }
+                            } finally {
+                                gate.release()
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (checkJob === coroutineContext[Job]) _checking.value = false
+            }
+        }.also { job -> job.invokeOnCompletion { if (checkJob === job) _checking.value = false } }
+    }
+
+    private suspend fun fetchDetails(entry: GroupEntry): CheckedDetails? {
+        val source = SourceManager.getSource(entry.sourceId) ?: return null
+        val probe = com.abhinavxt.novelforge.data.source.net.BrowserCheck.Probe()
+        return try {
+            val novel = withContext(Dispatchers.IO + com.abhinavxt.novelforge.data.source.net.BrowserCheck.element(probe)) {
+                kotlinx.coroutines.withTimeoutOrNull(CHECK_TIMEOUT_MS) {
+                    source.getNovelDetails(SourceManager.constructNovelUrl(entry.preview.id))
+                }
+            }
+            if (novel == null || probe.hit) null
+            else CheckedDetails(novel.status.ifBlank { null }, novel.chapters.size.takeIf { it > 0 }, novel.genres)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun setPinnedOnly(value: Boolean) {
         if (_pinnedOnly.value == value) return
         _pinnedOnly.value = value
@@ -181,6 +266,7 @@ class SearchViewModel(
         searchJob?.cancel()
         cancelGlobalRetries()
         popularJob?.cancel()
+        cancelCheck()
         _allSourcesMode.value = true
         _searchQuery.value = ""
         _uiState.value = SearchUiState.Initial
@@ -237,6 +323,7 @@ class SearchViewModel(
         _allSourcesMode.value = false
 
         // Cancel any ongoing requests
+        cancelCheck()
         searchJob?.cancel()
         cancelGlobalRetries()
         popularJob?.cancel()
@@ -292,6 +379,7 @@ class SearchViewModel(
             // Invalidate any search still running outside searchJob (e.g. a settings reload).
             searchGeneration.invalidate()
             cancelGlobalRetries()
+            cancelCheck()
             if (popularPending && !_allSourcesMode.value) loadPopularNovels()
             _uiState.value = SearchUiState.Initial
             return
@@ -381,6 +469,8 @@ class SearchViewModel(
     private suspend fun performGlobalSearch(query: String) {
         cancelGlobalRetries()
         val gen = searchGeneration.begin()
+        cancelCheck()
+        _checkedDetails.value = emptyMap()
         val type = _searchType.value
         // Reading a plugin's type may compile its script: off the main thread.
         val sources = globalSearchOrder(
@@ -446,6 +536,7 @@ class SearchViewModel(
         private const val PREF_PINNED = "pinned_source_ids"
         private const val PREF_RECENTS = "recent_source_ids"
         private const val MAX_RECENTS = 5
+        private const val CHECK_TIMEOUT_MS = 10_000L
 
         fun provideFactory(
             repository: NovelRepository,
