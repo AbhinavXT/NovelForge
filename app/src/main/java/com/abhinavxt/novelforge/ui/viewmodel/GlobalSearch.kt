@@ -162,6 +162,7 @@ fun buildGlobalState(
     results: List<SourceSearchResult>,
     pinnedIds: Set<String>,
     typeOf: (sourceId: String) -> String = { "NOVEL" },
+    aliases: Map<String, String> = emptyMap(),
 ): SearchUiState.SuccessGrouped {
     val found = results.mapNotNull { r ->
         (r.status as? SourceSearchStatus.Found)?.let { SourceResults(r.sourceName, r.sourceId, it.novels) }
@@ -178,7 +179,7 @@ fun buildGlobalState(
     }
     return SearchUiState.SuccessGrouped(
         groups = pinned + rest,
-        titleGroups = buildTitleGroups(pinned + rest, typeOf),
+        titleGroups = buildTitleGroups(pinned + rest, aliases, typeOf),
         searching = results.count { it.status == SourceSearchStatus.Searching },
         total = results.size,
         problems = problems,

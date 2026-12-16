@@ -1,7 +1,11 @@
 package com.abhinavxt.novelforge.ui.viewmodel
 
 import com.abhinavxt.novelforge.data.model.NovelPreview
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -75,5 +79,44 @@ class SearchAltGroupTitleTest {
         )
         assertEquals(1, groups.size)
         assertEquals("Main Title", groups[0].title)
+    }
+
+    @Test
+    fun lookupDoesNotBlockTheCallingThread() = runBlocking {
+        val caller = java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        try {
+            val callerThread = withContext(caller) { Thread.currentThread() }
+            var lookupThread: Thread? = null
+            val lookup = AltTitleLookup(enabled = { true }, lookup = { _, _ -> lookupThread = Thread.currentThread(); Thread.sleep(300); listOf("a") })
+            var ticks = 0
+            val result = withContext(caller) {
+                val ticker = launch { while (true) { ticks++; delay(20) } }
+                val r = lookup.lookupTitles("q", false)
+                ticker.cancel()
+                r
+            }
+            assertEquals(listOf("a"), result.titles)
+            assertTrue(lookupThread !== callerThread)
+            assertTrue("caller thread was blocked (ticks=$ticks)", ticks >= 5)
+        } finally { caller.close() }
+    }
+
+    @Test
+    fun lookupTimesOutAndReportsIt() = runBlocking {
+        val slow = AltTitleLookup(enabled = { true }, lookup = { _, _ -> delay(60_000); listOf("a") }, timeoutMs = 100)
+        val r = slow.lookupTitles("q", false)
+        assertTrue(r.timedOut)
+        assertTrue(r.titles.isEmpty())
+    }
+
+    @Test
+    fun groupingManyResultsIsFast() {
+        val sources = (1..30).map { s -> SourceResults("S$s", "s$s", (1..60).map { NovelPreview("s$s-$it", "Book number $it (Official)", "Author ${it % 7}", null, "", "") }) }
+        val t0 = System.nanoTime()
+        val groups = buildTitleGroups(sources, aliasMap("Book number 1", listOf("Other name")))
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertEquals(60, groups.size)
+        assertTrue(groups.all { it.sourceCount == 30 })
+        assertTrue("took ${ms}ms", ms < 2_000)
     }
 }

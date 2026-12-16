@@ -79,8 +79,10 @@ sealed interface AltTitlesUi {
     object Idle : AltTitlesUi
     object Searching : AltTitlesUi
     /** The titles found and searched; empty when the catalogs knew no other title. */
-    data class Done(val titles: List<String>) : AltTitlesUi
+    data class Done(val titles: List<String>, val timedOut: Boolean = false) : AltTitlesUi
 }
+
+class AltTitleResult(val titles: List<String>, val timedOut: Boolean)
 
 /**
  * The one door to the public catalogs for Search. [titles] makes no call at all while the catalogs are off, and is
@@ -89,20 +91,30 @@ sealed interface AltTitlesUi {
 class AltTitleLookup(
     private val enabled: () -> Boolean,
     private val lookup: suspend (title: String, comic: Boolean) -> List<String>,
+    private val timeoutMs: Long = LOOKUP_TIMEOUT_MS,
 ) {
-    suspend fun titles(query: String, comic: Boolean): List<String> {
-        if (!enabled()) return emptyList()
+    suspend fun titles(query: String, comic: Boolean): List<String> = lookupTitles(query, comic).titles
+
+    /** [titles] plus whether the lookup ran out of time. Runs off the calling thread and is cancellable. */
+    suspend fun lookupTitles(query: String, comic: Boolean): AltTitleResult {
+        if (!enabled()) return AltTitleResult(emptyList(), false)
         return try {
-            lookup(query, comic).take(MAX_ALT_SEARCHES)
+            // Catalog work (disk cache, client setup, network) never runs on the caller's (main) thread.
+            val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { lookup(query, comic).take(MAX_ALT_SEARCHES) }
+            }
+            if (found == null) AltTitleResult(emptyList(), true) else AltTitleResult(found, false)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            emptyList()
+            AltTitleResult(emptyList(), false)
         }
     }
 
     companion object {
         const val MAX_ALT_SEARCHES = 3
+        /** The whole catalog lookup (both catalogs, including the rate-limit gap) must finish within this. */
+        const val LOOKUP_TIMEOUT_MS = 25_000L
     }
 }
 
@@ -377,8 +389,10 @@ class SearchViewModel(
         altJob = viewModelScope.launch {
             val comic = globalSources.isNotEmpty() && globalSources.all { globalTypes[it.id] == "MANGA" } ||
                 _searchType.value == SearchTypeFilter.COMICS
-            val titles = altLookup.titles(query, comic)
-            if (searchGeneration.isCurrent(gen)) searchAltTitles(titles, gen)
+            val result = altLookup.lookupTitles(query, comic)
+            if (!searchGeneration.isCurrent(gen)) return@launch
+            if (result.timedOut) _altTitles.value = AltTitlesUi.Done(emptyList(), timedOut = true)
+            else searchAltTitles(result.titles, gen)
         }
     }
 
@@ -473,13 +487,14 @@ class SearchViewModel(
     private suspend fun searchAltTitles(titles: List<String>, gen: Int) {
         val query = globalQuery
         altAliases = aliasMap(query, titles)
+        if (titles.isNotEmpty()) publishGlobalOffMain()
         for (t in titles) {
             if (!searchGeneration.isCurrent(gen)) return
             globalSearcher.search(globalSources, t).collect { r ->
                 val found = (r.status as? SourceSearchStatus.Found)?.novels.orEmpty()
                 if (found.isNotEmpty() && searchGeneration.isCurrent(gen)) {
                     altExtra = altExtra + (r.sourceId to ((altExtra[r.sourceId].orEmpty() + found).distinctBy { it.id }))
-                    publishGlobal()
+                    publishGlobalOffMain(gen)
                 }
             }
         }
@@ -657,9 +672,17 @@ class SearchViewModel(
 
     private fun publishGlobal() {
         val typeOf = { id: String -> globalTypes[id] ?: "NOVEL" }
-        val state = buildGlobalState(mergeAltResults(globalResults, altExtra), _pinnedSourceIds.value, typeOf)
-        _uiState.value = if (altAliases.isEmpty()) state
-        else state.copy(titleGroups = buildTitleGroups(state.groups, altAliases, typeOf))
+        _uiState.value = buildGlobalState(mergeAltResults(globalResults, altExtra), _pinnedSourceIds.value, typeOf, altAliases)
+    }
+
+    /** [publishGlobal] with the grouping computed on a background thread (it is heavy with many results). */
+    private suspend fun publishGlobalOffMain(gen: Int? = null) {
+        val typeOf = { id: String -> globalTypes[id] ?: "NOVEL" }
+        val results = mergeAltResults(globalResults, altExtra)
+        val pinned = _pinnedSourceIds.value
+        val aliases = altAliases
+        val state = withContext(Dispatchers.Default) { buildGlobalState(results, pinned, typeOf, aliases) }
+        if (gen == null || searchGeneration.isCurrent(gen)) _uiState.value = state
     }
 
     private fun replaceGlobal(result: SourceSearchResult) {

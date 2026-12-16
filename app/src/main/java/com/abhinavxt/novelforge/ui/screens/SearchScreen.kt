@@ -742,7 +742,8 @@ private fun GroupedNovelList(
                     )
                     (altTitles as? com.abhinavxt.novelforge.ui.viewmodel.AltTitlesUi.Done)?.let { done ->
                         Text(
-                            text = if (done.titles.isEmpty()) "No other titles found" else "Also searched: " + done.titles.joinToString(", "),
+                            text = if (done.timedOut) "The catalog took too long to answer. Try again later."
+                            else if (done.titles.isEmpty()) "No other titles found" else "Also searched: " + done.titles.joinToString(", "),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.outline,
                             modifier = Modifier.weight(1f),
