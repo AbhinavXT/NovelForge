@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.Notes
@@ -271,6 +272,16 @@ fun NovelDetailScreen(
             onDismiss = { showStory = false }
         )
     }
+    var showAsk by remember { mutableStateOf(false) }
+    if (showAsk && storyAvailable && app != null) {
+        com.abhinavxt.novelforge.ui.components.AskBookSheet(
+            title = (uiState as? NovelDetailUiState.Success)?.novel?.title.orEmpty(),
+            novelId = novelId,
+            assistant = app.readerAssistant,
+            position = { repository.getReadingProgress(novelId)?.let { it.currentChapterNumber to it.paragraphIndex } },
+            onDismiss = { showAsk = false }
+        )
+    }
     val estimatedTimeToFinish by viewModel.estimatedTimeToFinish.collectAsState()
     val downloadState by remember(novelId) { downloadManager.novelDownloadState(novelId) }
         .collectAsState(initial = null)
@@ -511,6 +522,12 @@ fun NovelDetailScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Notes,
                             contentDescription = "The story so far"
+                        )
+                    }
+                    IconButton(onClick = { showAsk = true }) {
+                        Icon(
+                            imageVector = Icons.Default.QuestionAnswer,
+                            contentDescription = "Ask the book"
                         )
                     }
                 }

@@ -62,6 +62,22 @@ class ReaderAssistant(
         return ask(config, AssistantContext.CHARACTER_SYSTEM, user)
     }
 
+    /** Answers [question] from the chapters read so far, favouring passages that share its words. */
+    suspend fun askAboutBook(
+        novelId: String,
+        question: String,
+        upToChapterNumber: Int,
+        upToParagraphIndex: Int? = null
+    ): AssistantResult {
+        val config = settings.config.value
+        if (!isAvailable(config)) return AssistantResult.NotConfigured
+        val texts = chapters.getStoredTexts(novelId, 1, upToChapterNumber)
+        val passages = AssistantContext.askPassages(texts, question, upToChapterNumber, upToParagraphIndex)
+        if (passages.isEmpty()) return AssistantResult.NoText
+        val user = "Passages:\n" + AssistantContext.render(passages) + "\n\nQuestion: ${question.trim()}"
+        return ask(config, AssistantContext.BOOK_SYSTEM, user)
+    }
+
     private suspend fun ask(config: TranslationConfig, system: String, user: String): AssistantResult = try {
         val reply = AiCompletions.use(config) { complete -> complete(system, user) }?.trim()
         if (reply.isNullOrEmpty()) AssistantResult.Failed("The reply came back empty or cut off. Try again.")
@@ -106,6 +122,65 @@ object AssistantContext {
         "any outside knowledge of the book and do not speculate about what happens next. If the passages " +
         "do not contain the answer, say so in one sentence rather than guessing. Keep the answer short. " +
         "Answer in the language of the question."
+
+    const val BOOK_SYSTEM = "You answer a reader's question about a novel they are partway through, using " +
+        "only the passages supplied, which are parts of what they have already read. Do not use any outside " +
+        "knowledge of the book and do not speculate about later events. If the passages do not contain the " +
+        "answer, say so in one sentence rather than guessing. Keep the answer short. Answer in the language " +
+        "of the question."
+
+    private val STOP_WORDS = setOf(
+        "the", "and", "that", "this", "with", "what", "who", "whom", "whose", "when", "where", "why", "how",
+        "did", "does", "was", "were", "are", "is", "has", "have", "had", "about", "again", "from", "into",
+        "his", "her", "their", "they", "them", "she", "him", "you", "your", "for", "not", "but", "which"
+    )
+
+    /** Lower-case words of [question] worth matching on: 3+ letters, not a stop word. */
+    fun keywords(question: String): Set<String> = Regex("[\\p{L}\\p{N}]+").findAll(question.lowercase())
+        .map { it.value }.filter { it.length >= 3 && it !in STOP_WORDS }.toSet()
+
+    /**
+     * Paragraphs up to the reader's position for answering [question]. A third of [budget] goes to the
+     * most recent paragraphs, the rest to those sharing the most question words (newer first on ties);
+     * the result is in reading order.
+     */
+    fun askPassages(
+        texts: List<ChapterText>,
+        question: String,
+        upToChapter: Int,
+        upToParagraph: Int?,
+        budget: Int = BUDGET
+    ): List<Passage> {
+        val words = keywords(question)
+        val all = texts.filter { it.number <= upToChapter }.sortedBy { it.number }.flatMap { chapter ->
+            var paragraphs = ParagraphSplitter.split(chapter.content)
+            if (chapter.number == upToChapter && upToParagraph != null) {
+                paragraphs = paragraphs.take((upToParagraph + 1).coerceAtLeast(0))
+            }
+            paragraphs.map { Passage(chapter.number, it.take(MAX_PARAGRAPH)) }
+        }
+        val kept = sortedSetOf<Int>()
+        var left = budget
+        fun take(i: Int): Boolean {
+            if (i in kept) return true
+            if (all[i].text.length > left) return false
+            kept += i
+            left -= all[i].text.length
+            return true
+        }
+        val recentShare = budget / 3
+        for (i in all.indices.reversed()) if (budget - left >= recentShare || !take(i)) break
+        if (words.isNotEmpty()) {
+            all.indices
+                .map { i -> i to words.count { all[i].text.lowercase().contains(it) } }
+                .filter { it.second > 0 }
+                .sortedWith(compareByDescending<Pair<Int, Int>> { it.second }.thenByDescending { it.first })
+                .forEach { take(it.first) }
+        }
+        // Whatever is left goes to more recent text.
+        for (i in all.indices.reversed()) take(i)
+        return kept.map { all[it] }
+    }
 
     /**
      * The chapters up to the reader's position, newest first until [budget] is used, then back in
