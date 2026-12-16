@@ -17,8 +17,10 @@ data class SurpriseExclusions(
 sealed interface SurpriseOutcome {
     data class Pick(val novel: NovelPreview) : SurpriseOutcome
     object Nothing : SurpriseOutcome
+    object TimedOut : SurpriseOutcome
 }
 
+const val SURPRISE_TIMEOUT_MESSAGE = "The source took too long to respond"
 const val SURPRISE_NOTHING_MESSAGE = "Nothing new here; try another source"
 
 /**

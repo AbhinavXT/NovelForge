@@ -7,6 +7,8 @@ import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.catalog.CatalogPrefs
 import com.abhinavxt.novelforge.data.catalog.Catalogs
 import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.discovery.SaveResult
+import com.abhinavxt.novelforge.data.discovery.SavedSearchRepository
 import com.abhinavxt.novelforge.data.recs.RecPrefs
 import com.abhinavxt.novelforge.data.source.plugin.PluginManager
 import com.abhinavxt.novelforge.data.model.NovelPreview
@@ -63,6 +65,13 @@ sealed interface PopularStatus {
     object Loading : PopularStatus
     object Loaded : PopularStatus
     data class Error(val message: String) : PopularStatus
+}
+
+fun saveResultMessage(r: SaveResult): String = when (r) {
+    SaveResult.SAVED -> "Saved. You will be told about new matches."
+    SaveResult.UPDATED -> "Saved search updated"
+    SaveResult.DUPLICATE -> "Already saved"
+    SaveResult.LIMIT -> "You can save up to ${SavedSearchRepository.MAX_WATCHES} searches."
 }
 
 /** State of the "Try other titles" chip of a global search. */
@@ -373,6 +382,26 @@ class SearchViewModel(
         }
     }
 
+    // ── Save this search: the query, the type and the current filters go to the saved searches ──
+    private val _saveMessage = MutableStateFlow<String?>(null)
+    val saveMessage: StateFlow<String?> = _saveMessage.asStateFlow()
+    /** True when the field text is the query of the last global search (what "Save this search" would save). */
+    fun canSaveSearch(text: String): Boolean = globalQuery.isNotBlank() && text.trim() == globalQuery.trim()
+    fun saveMessageShown() { _saveMessage.value = null }
+
+    fun saveSearch() {
+        // Only what the user sees and has searched: the text must match the last global search.
+        val query = globalQuery.trim()
+        if (query.isEmpty() || query != _searchQuery.value.trim()) return
+        val filters = _filters.value
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                SavedSearchRepository.get(appCtx).saveQuery(query, _searchType.value, if (filters.active) encodeCrossFilters(filters) else null)
+            }
+            _saveMessage.value = saveResultMessage(result)
+        }
+    }
+
     // ── Surprise me: one random book from a source's popular list (installed sources only, no catalogs) ──
     private val _surprise = MutableStateFlow<SurpriseOutcome?>(null)
     val surprise: StateFlow<SurpriseOutcome?> = _surprise.asStateFlow()
@@ -393,7 +422,7 @@ class SearchViewModel(
                 val pick = if (_allSourcesMode.value) pickFromRandomSources(excl) else {
                     val src = _selectedSource.value
                     val comic = withContext(Dispatchers.Default) { sourceIsComic(src) == true }
-                    val list = _popularNovels.value.ifEmpty { runCatching { repository.getPopularNovels(source = src) }.getOrDefault(emptyList()) }
+                    val list = _popularNovels.value.ifEmpty { fetchPopularWithTimeout(src, 1) ?: run { _surprise.value = SurpriseOutcome.TimedOut; return@launch } }
                     pickSurprise(list, { if (comic) "MANGA" else "NOVEL" }, excl)
                 }
                 _surprise.value = pick?.let { SurpriseOutcome.Pick(it) } ?: SurpriseOutcome.Nothing
@@ -405,6 +434,15 @@ class SearchViewModel(
                 _surprising.value = false
             }
         }
+    }
+
+    /** The popular list of [src], or null on a timeout or failure. */
+    private suspend fun fetchPopularWithTimeout(src: Source, page: Int): List<NovelPreview>? = try {
+        withContext(Dispatchers.IO) { kotlinx.coroutines.withTimeoutOrNull(CHECK_TIMEOUT_MS) { repository.getPopularNovels(page, src) } }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     private suspend fun pickFromRandomSources(excl: SurpriseExclusions): NovelPreview? {
@@ -467,10 +505,11 @@ class SearchViewModel(
                 val alts = req.altTitles.filter { it.isNotBlank() }.take(AltTitleLookup.MAX_ALT_SEARCHES)
                 if (alts.isNotEmpty()) {
                     val job = searchJob
-                    // Not altJob: starting the search resets and cancels that one. A newer search outdates this by generation.
+                    // Becomes altJob once the search has finished (starting a search resets altJob), so a newer search cancels it.
                     viewModelScope.launch {
                         job?.join()
                         if (job?.isCancelled == true) return@launch
+                        altJob = coroutineContext[Job]
                         val gen = searchGeneration.current()
                         _altTitles.value = AltTitlesUi.Searching
                         searchAltTitles(alts.take(AltTitleLookup.MAX_ALT_SEARCHES), gen)

@@ -29,7 +29,7 @@ class WatchRunner(
             val f = fetch(w) ?: continue
             val at = now()
             val seeded = parseSeeded(w.seededSources)
-            val outcome = evaluateWatch(w.id, seeded, f.hits, dao.seenKeys(w.id).toSet(), ownedKeys, at)
+            val outcome = evaluateWatch(w.id, seeded, if (w.kind == SavedSearchRepository.KIND_QUERY) applySavedFilters(w.filtersJson, f.hits) else f.hits, dao.seenKeys(w.id).toSet(), ownedKeys, at)
             dao.storeRun(w.id, outcome.store, at, KEEP_SEEN, (seeded + f.answered).let { all -> knownSources?.invoke()?.let { k -> all.filter { it in k } } ?: all }.joinToString("\n"))
             if (outcome.newHits.isNotEmpty()) out += w to outcome.newHits.size
         }

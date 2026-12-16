@@ -135,12 +135,13 @@ class SavedSearchWorker(
         if (answered.isEmpty()) return null
         return WatchFetch(answered.flatMap { r ->
             val type = typeOf(byId.getValue(r.sourceId))
-            (r.status as? SourceSearchStatus.Found)?.novels.orEmpty().map { hitOf(it.id, it.title, it.author, it.coverUrl, type, r.sourceId) }
+            (r.status as? SourceSearchStatus.Found)?.novels.orEmpty().map { hitOf(it.id, it.title, it.author, it.coverUrl, type, r.sourceId, it.status, it.chapterCount, it.genres) }
         }, answered.map { it.sourceId }.toSet())
     }
 
-    private fun hitOf(id: String, title: String, author: String, cover: String?, type: String, sourceId: String = "") =
-        WatchHit(id, sourceId.ifEmpty { SourceManager.getSourceFromNovelId(id)?.id.orEmpty() }, title, author, cover, type)
+    private fun hitOf(id: String, title: String, author: String, cover: String?, type: String, sourceId: String = "",
+        status: String? = null, chapterCount: Int? = null, genres: List<String> = emptyList()) =
+        WatchHit(id, sourceId.ifEmpty { SourceManager.getSourceFromNovelId(id)?.id.orEmpty() }, title, author, cover, type, status, chapterCount, genres)
 
     private suspend fun ownedKeys(db: AppDatabase, adult: Boolean): Set<String> {
         val input = loadRecInput(db, adult)

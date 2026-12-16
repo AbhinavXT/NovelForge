@@ -1829,6 +1829,12 @@ interface SavedSearchDao {
     @Query("SELECT COUNT(*) FROM saved_searches WHERE kind = :kind AND LOWER(query) = LOWER(:query) AND IFNULL(contentType, '') = IFNULL(:contentType, '')")
     suspend fun countSame(kind: String, query: String, contentType: String?): Int
 
+    @Query("SELECT * FROM saved_searches WHERE kind = :kind AND LOWER(query) = LOWER(:query) AND IFNULL(contentType, '') = IFNULL(:contentType, '') LIMIT 1")
+    suspend fun findSame(kind: String, query: String, contentType: String?): SavedSearchEntity?
+
+    @Query("UPDATE saved_searches SET filtersJson = :filtersJson WHERE id = :id")
+    suspend fun setFilters(id: Long, filtersJson: String?)
+
     @Insert
     suspend fun insert(row: SavedSearchEntity): Long
 

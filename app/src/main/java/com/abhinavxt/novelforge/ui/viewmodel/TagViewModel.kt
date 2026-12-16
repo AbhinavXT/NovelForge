@@ -94,14 +94,21 @@ class TagViewModel(
     fun surpriseHandled() { _surprise.value = null }
 
     /** A random book from this tag's results in the sources (searched first when not yet), minus owned and Not interested ones. */
+    private var surprising = false
     fun surpriseMe() {
+        if (surprising) return
+        surprising = true
         viewModelScope.launch {
+          try {
             val done = (_sources.value as? TagSourceState.Done) ?: run {
                 searchSources()
                 _sources.first { it !is TagSourceState.Loading && it !is TagSourceState.Idle } as? TagSourceState.Done
             }
             val pick = done?.let { pickSurprise(it.items, { _ -> contentType.ifBlank { ContentType.NOVEL } }, exclusions()) }
             _surprise.value = pick?.let { SurpriseOutcome.Pick(it) } ?: SurpriseOutcome.Nothing
+          } finally {
+            surprising = false
+          }
         }
     }
 

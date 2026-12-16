@@ -112,15 +112,24 @@ fun SearchScreen(
     val altTitles by viewModel.altTitles.collectAsState()
     val catalogsEnabled by viewModel.catalogsEnabled.collectAsState()
     androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.refreshCatalogs() }
+    val saveMessage by viewModel.saveMessage.collectAsState()
     val surprise by viewModel.surprise.collectAsState()
     val surprising by viewModel.surprising.collectAsState()
     val toastContext = LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(saveMessage) {
+        saveMessage?.let {
+            android.widget.Toast.makeText(toastContext, it, android.widget.Toast.LENGTH_SHORT).show()
+            viewModel.saveMessageShown()
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(surprise) {
         when (val o = surprise) {
             null -> return@LaunchedEffect
             is com.abhinavxt.novelforge.ui.viewmodel.SurpriseOutcome.Pick -> onNovelClick(o.novel)
             com.abhinavxt.novelforge.ui.viewmodel.SurpriseOutcome.Nothing ->
                 android.widget.Toast.makeText(toastContext, com.abhinavxt.novelforge.ui.viewmodel.SURPRISE_NOTHING_MESSAGE, android.widget.Toast.LENGTH_SHORT).show()
+            com.abhinavxt.novelforge.ui.viewmodel.SurpriseOutcome.TimedOut ->
+                android.widget.Toast.makeText(toastContext, com.abhinavxt.novelforge.ui.viewmodel.SURPRISE_TIMEOUT_MESSAGE, android.widget.Toast.LENGTH_SHORT).show()
         }
         viewModel.surpriseHandled()
     }
@@ -281,6 +290,10 @@ fun SearchScreen(
                         selected = filters.active,
                         onClick = { showFilters = true },
                         label = { Text(if (filters.active) "Filters on" else "Filters") },
+                    )
+                    if (viewModel.canSaveSearch(searchQuery)) androidx.compose.material3.AssistChip(
+                        onClick = viewModel::saveSearch,
+                        label = { Text("Save this search") },
                     )
                 }
                 if (showFilters) {

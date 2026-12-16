@@ -6,7 +6,7 @@ import com.abhinavxt.novelforge.data.database.SavedSearchDao
 import com.abhinavxt.novelforge.data.database.SavedSearchEntity
 import com.abhinavxt.novelforge.data.source.SearchTypeFilter
 
-enum class SaveResult { SAVED, DUPLICATE, LIMIT }
+enum class SaveResult { SAVED, DUPLICATE, LIMIT, UPDATED }
 
 /** Saved searches and watched tags. At most [MAX_WATCHES] so one daily run's request budget covers them all. */
 class SavedSearchRepository(
@@ -27,7 +27,12 @@ class SavedSearchRepository(
 
     private suspend fun save(kind: String, query: String, contentType: String, filtersJson: String?): SaveResult {
         if (query.isEmpty()) return SaveResult.DUPLICATE
-        if (dao.countSame(kind, query, contentType) > 0) return SaveResult.DUPLICATE
+        dao.findSame(kind, query, contentType)?.let { old ->
+            // Same query and type: only new filters count as a change; the seen-set and seeded sources stay.
+            if (kind != KIND_QUERY || old.filtersJson == filtersJson) return SaveResult.DUPLICATE
+            dao.setFilters(old.id, filtersJson)
+            return SaveResult.UPDATED
+        }
         if (dao.count() >= MAX_WATCHES) return SaveResult.LIMIT
         dao.insert(SavedSearchEntity(kind = kind, query = query, contentType = contentType, filtersJson = filtersJson,
             notify = true, createdAt = now(), lastRunAt = null, lastViewedAt = null))

@@ -62,3 +62,18 @@ class SearchAltTitlesTest {
         assertTrue(out[2].status === SourceSearchStatus.TimedOut)
     }
 }
+
+class SearchAltGroupTitleTest {
+    private fun p(id: String, title: String) = NovelPreview(id, title, "", null, "", "")
+
+    @Test
+    fun groupKeepsThePrimaryTitleEvenWhenTheAliasResultCameFirst() {
+        val aliases = aliasMap("Main Title", listOf("Other Name"))
+        val groups = buildTitleGroups(
+            listOf(SourceResults("A", "a", listOf(p("1", "Other Name"))), SourceResults("B", "b", listOf(p("2", "Main Title")))),
+            aliases,
+        )
+        assertEquals(1, groups.size)
+        assertEquals("Main Title", groups[0].title)
+    }
+}

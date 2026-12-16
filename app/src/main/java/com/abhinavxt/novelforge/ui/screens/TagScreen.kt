@@ -74,6 +74,7 @@ fun TagScreen(
         when (val o = surprise) {
             null -> return@LaunchedEffect
             is com.abhinavxt.novelforge.ui.viewmodel.SurpriseOutcome.Pick -> onOpenNovel(o.novel.id)
+            com.abhinavxt.novelforge.ui.viewmodel.SurpriseOutcome.TimedOut -> snackbar.showSnackbar(com.abhinavxt.novelforge.ui.viewmodel.SURPRISE_TIMEOUT_MESSAGE)
             com.abhinavxt.novelforge.ui.viewmodel.SurpriseOutcome.Nothing -> snackbar.showSnackbar(com.abhinavxt.novelforge.ui.viewmodel.SURPRISE_NOTHING_MESSAGE)
         }
         viewModel.surpriseHandled()

@@ -53,6 +53,8 @@ fun buildTitleGroups(
     fun canon(title: String): String = normalizeTitle(title).let { aliases[it] ?: title }
     val groups = ArrayList<TitleGroup>()
     val types = ArrayList<String>()
+    // True while a group's title came from a result found only under an alias title.
+    val viaAlias = ArrayList<Boolean>()
     for (src in sources) {
         val type = typeOf(src.sourceId)
         for (novel in src.novels.distinctBy { it.id }) {
@@ -66,9 +68,14 @@ fun buildTitleGroups(
             if (at == null) {
                 groups += TitleGroup(titleKey(type, novel.title), novel.title, novel.author, novel.coverUrl, listOf(entry))
                 types += type
+                viaAlias += (normalizeTitle(novel.title) in aliases)
             } else {
                 val g = groups[at]
+                val primary = viaAlias[at] && normalizeTitle(novel.title) !in aliases
+                if (primary) viaAlias[at] = false
                 groups[at] = g.copy(
+                    key = if (primary) titleKey(type, novel.title) else g.key,
+                    title = if (primary) novel.title else g.title,
                     author = g.author.ifBlank { novel.author },
                     cover = g.cover ?: novel.coverUrl,
                     entries = g.entries + entry,
