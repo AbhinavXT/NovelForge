@@ -110,7 +110,7 @@ object ReadingLists {
      * when nothing usable is found.
      */
     fun parse(text: String, fallbackName: String = "Reading list"): ReadingList? {
-        val trimmed = text.trim().removePrefix("﻿")
+        val trimmed = text.trim().removePrefix("\uFEFF")
         if (trimmed.isEmpty() || trimmed.length > MAX_TEXT_CHARS) return null
         val fromJson = if (trimmed.startsWith("{") || trimmed.startsWith("[")) parseJson(trimmed, fallbackName) else null
         return fromJson ?: parseText(trimmed, fallbackName)
