@@ -1,0 +1,74 @@
+{
+ "data": {
+  "Page": {
+   "media": [
+    {
+     "id": 214026,
+     "siteUrl": "https://anilist.co/manga/214026",
+     "format": "NOVEL",
+     "status": "RELEASING",
+     "chapters": null,
+     "countryOfOrigin": "JP",
+     "genres": [
+      "Comedy",
+      "Romance",
+      "Supernatural"
+     ],
+     "synonyms": [
+      "Seishun Buta Yarou Series",
+      "青春ブタ野郎シリーズ"
+     ],
+     "title": {
+      "romaji": "Seishun Buta Yarou wa Doctor Pig no Yume wo Minai+",
+      "english": null,
+      "native": "青春ブタ野郎はドクターピッグの夢を見ない＋"
+     },
+     "coverImage": {
+      "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx214026-KwJAEDHDharc.jpg"
+     }
+    },
+    {
+     "id": 216539,
+     "siteUrl": "https://anilist.co/manga/216539",
+     "format": "NOVEL",
+     "status": "RELEASING",
+     "chapters": null,
+     "countryOfOrigin": "JP",
+     "genres": [],
+     "synonyms": [],
+     "title": {
+      "romaji": "Drifted",
+      "english": null,
+      "native": "ドリフテッド"
+     },
+     "coverImage": {
+      "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx216539-AFmIG7xpNNIh.png"
+     }
+    },
+    {
+     "id": 216935,
+     "siteUrl": "https://anilist.co/manga/216935",
+     "format": "NOVEL",
+     "status": "RELEASING",
+     "chapters": null,
+     "countryOfOrigin": "JP",
+     "genres": [
+      "Adventure",
+      "Fantasy"
+     ],
+     "synonyms": [
+      "The Forgotten Curse Knight"
+     ],
+     "title": {
+      "romaji": "Boukyaku no Curse Knight",
+      "english": null,
+      "native": "忘却のカースナイト"
+     },
+     "coverImage": {
+      "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx216935-Xmp71A8Q4cSb.jpg"
+     }
+    }
+   ]
+  }
+ }
+}

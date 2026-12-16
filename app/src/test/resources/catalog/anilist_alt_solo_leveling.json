@@ -1,0 +1,60 @@
+{
+ "data": {
+  "Page": {
+   "media": [
+    {
+     "id": 105398,
+     "format": "MANGA",
+     "countryOfOrigin": "KR",
+     "synonyms": [
+      "I Level Up Alone",
+      "Only I Level Up",
+      "俺だけレベルアップな件",
+      "我獨自升級",
+      "Ore dake Level Up na Ken",
+      "Поднятие уровня в одиночку",
+      "Тільки я візьму новий рівень",
+      "Вебтун. Поднятие уровня в одиночку. Solo Leveling"
+     ],
+     "title": {
+      "romaji": "Na Honjaman Level Up",
+      "english": "Solo Leveling",
+      "native": "나 혼자만 레벨업"
+     }
+    },
+    {
+     "id": 201652,
+     "format": "MANGA",
+     "countryOfOrigin": "KR",
+     "synonyms": [
+      "Aiming for Maximal Level in a Post-Apocalyptic World",
+      "Aiming For Maximal Volume in the Apocalypse",
+      "Apocalypse Reborn Leveling Like Mad",
+      "Solo Leveling in Apocalypse",
+      "末日重生后我疯狂升级",
+      "終末世界でレベルカンストを狙います"
+     ],
+     "title": {
+      "romaji": "Insaeng 2-hoechaui Teukgwoneun Pokpung Rebereop",
+      "english": "The Privilege of the Second Life is Power Leveling",
+      "native": "인생 2회차의 특권은 폭풍 레벨업"
+     }
+    },
+    {
+     "id": 179445,
+     "format": "MANGA",
+     "countryOfOrigin": "KR",
+     "synonyms": [
+      "俺だけレベルアップな件〜ラグナロク〜",
+      "我独自升级 : 诸神黄昏"
+     ],
+     "title": {
+      "romaji": "Na Honjaman Level Up: Ragnarok",
+      "english": "Solo Leveling: Ragnarok",
+      "native": "나 혼자만 레벨업 : 라그나로크"
+     }
+    }
+   ]
+  }
+ }
+}

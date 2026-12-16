@@ -1,0 +1,142 @@
+{
+ "total_hits": 10000,
+ "page": 1,
+ "per_page": 30,
+ "results": [
+  {
+   "record": {
+    "series_id": 48287839619,
+    "title": "Pizangpazang Romance",
+    "url": "https://www.mangaupdates.com/series/m6lbzib/pizangpazang-romance",
+    "description": "For the two of them, positions during sex didn't really matter. The only thing t",
+    "image": {
+     "url": {
+      "original": "https://cdn.mangaupdates.com/image/i545189.jpg",
+      "thumb": "https://cdn.mangaupdates.com/image/thumb/i545189.jpg"
+     },
+     "height": 400,
+     "width": 300
+    },
+    "type": "Manhwa",
+    "year": "2026",
+    "bayesian_rating": 6.95,
+    "rating_votes": 10,
+    "genres": [
+     {
+      "genre": "Romance"
+     },
+     {
+      "genre": "Smut"
+     },
+     {
+      "genre": "Yaoi"
+     }
+    ],
+    "last_updated": {
+     "timestamp": 1797257368,
+     "as_rfc3339": "2026-12-14T06:09:28-08:00",
+     "as_string": "December 14th, 2026 6:09am PST"
+    }
+   },
+   "hit_title": null,
+   "metadata": {}
+  },
+  {
+   "record": {
+    "series_id": 47955563021,
+    "title": "Solo Leveling: Ragnarok",
+    "url": "https://www.mangaupdates.com/series/m13i58t/solo-leveling-ragnarok",
+    "description": "From Tapas:  \nAfter witnessing the death of one of their own, the Absolute Ones,",
+    "image": {
+     "url": {
+      "original": "https://cdn.mangaupdates.com/image/i541451.jpg",
+      "thumb": "https://cdn.mangaupdates.com/image/thumb/i541451.jpg"
+     },
+     "height": 400,
+     "width": 281
+    },
+    "type": "Manhwa",
+    "year": "2024",
+    "bayesian_rating": 7.39,
+    "rating_votes": 158,
+    "genres": [
+     {
+      "genre": "Action"
+     },
+     {
+      "genre": "Adventure"
+     },
+     {
+      "genre": "Comedy"
+     },
+     {
+      "genre": "Drama"
+     },
+     {
+      "genre": "Fantasy"
+     },
+     {
+      "genre": "School Life"
+     },
+     {
+      "genre": "Shounen"
+     }
+    ],
+    "last_updated": {
+     "timestamp": 1795985499,
+     "as_rfc3339": "2026-11-29T12:51:39-08:00",
+     "as_string": "November 29th, 2026 12:51pm PST"
+    }
+   },
+   "hit_title": null,
+   "metadata": {}
+  },
+  {
+   "record": {
+    "series_id": 10026584081,
+    "title": "The Former Pastor's Otherworldly Life",
+    "url": "https://www.mangaupdates.com/series/4ltkhsh/the-former-pastor-s-otherworldly-life",
+    "description": "Kim Gwang-oh, the Star Pastor of a Famous Gangnam Church.\n\nKim Gwang-oh was a su",
+    "image": {
+     "url": {
+      "original": "https://cdn.mangaupdates.com/image/i545248.jpg",
+      "thumb": "https://cdn.mangaupdates.com/image/thumb/i545248.jpg"
+     },
+     "height": 400,
+     "width": 281
+    },
+    "type": "Manhwa",
+    "year": "2026",
+    "bayesian_rating": 7.06,
+    "rating_votes": 11,
+    "genres": [
+     {
+      "genre": "Action"
+     },
+     {
+      "genre": "Comedy"
+     },
+     {
+      "genre": "Fantasy"
+     },
+     {
+      "genre": "Harem"
+     },
+     {
+      "genre": "Shounen"
+     },
+     {
+      "genre": "Supernatural"
+     }
+    ],
+    "last_updated": {
+     "timestamp": 1797434420,
+     "as_rfc3339": "2026-12-16T07:20:20-08:00",
+     "as_string": "December 16th, 2026 7:20am PST"
+    }
+   },
+   "hit_title": null,
+   "metadata": {}
+  }
+ ]
+}

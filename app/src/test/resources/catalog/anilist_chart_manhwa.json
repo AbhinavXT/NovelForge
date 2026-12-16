@@ -1,0 +1,83 @@
+{
+ "data": {
+  "Page": {
+   "media": [
+    {
+     "id": 217660,
+     "siteUrl": "https://anilist.co/manga/217660",
+     "format": "MANGA",
+     "status": "RELEASING",
+     "chapters": null,
+     "countryOfOrigin": "KR",
+     "genres": [
+      "Action",
+      "Fantasy"
+     ],
+     "synonyms": [
+      "Copying Skills with Affinity!",
+      "Copy Skills With Affection",
+      "Copy Skills via Favorability!",
+      "Copy Skills with Affinity!"
+     ],
+     "title": {
+      "romaji": "Hogamdoro Skill Boksa!",
+      "english": null,
+      "native": "호감도로 스킬 복사!"
+     },
+     "coverImage": {
+      "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx217660-w2vrMgfcl8XQ.jpg"
+     }
+    },
+    {
+     "id": 217902,
+     "siteUrl": "https://anilist.co/manga/217902",
+     "format": "MANGA",
+     "status": "RELEASING",
+     "chapters": null,
+     "countryOfOrigin": "KR",
+     "genres": [
+      "Action",
+      "Fantasy",
+      "Romance"
+     ],
+     "synonyms": [
+      "The Regressor and the Blind Saintess",
+      "The Regressionist and the Blind Saintess",
+      "Le Régresseur et la Sainte Aveugle",
+      "ย้อนเวลาพิทักษ์นักบุญตาบอด"
+     ],
+     "title": {
+      "romaji": "Hoegwijawa Maengin Seongnyeo",
+      "english": "The Regressor and the Saintess",
+      "native": "회귀자와 맹인 성녀"
+     },
+     "coverImage": {
+      "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx217902-arRt6KbtGQtP.png"
+     }
+    },
+    {
+     "id": 218041,
+     "siteUrl": "https://anilist.co/manga/218041",
+     "format": "MANGA",
+     "status": "RELEASING",
+     "chapters": null,
+     "countryOfOrigin": "KR",
+     "genres": [
+      "Supernatural"
+     ],
+     "synonyms": [
+      "The Crazy Villain Regains His Sanity"
+     ],
+     "title": {
+      "romaji": "Michin Billeoni Jeongsineul Doechajeum",
+      "english": null,
+      "native": "미친 빌런이 정신을 되찾음"
+     },
+     "coverImage": {
+      "large": "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/bx218041-GHsg9eaTZmEB.jpg"
+     }
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,57 @@
+{
+ "total_hits": 1715,
+ "page": 1,
+ "per_page": 5,
+ "results": [
+  {
+   "record": {
+    "series_id": 15180124327,
+    "title": "Solo Leveling",
+    "url": "https://www.mangaupdates.com/series/6z1uqw7/solo-leveling",
+    "type": "Manhwa",
+    "year": "2018"
+   },
+   "hit_title": "Solo Leveling"
+  },
+  {
+   "record": {
+    "series_id": 13184758110,
+    "title": "Solo Leveling (Novel)",
+    "url": "https://www.mangaupdates.com/series/621v4gu/solo-leveling-novel",
+    "type": "Novel",
+    "year": "2016"
+   },
+   "hit_title": "Solo Leveling (Novel)"
+  },
+  {
+   "record": {
+    "series_id": 47955563021,
+    "title": "Solo Leveling: Ragnarok",
+    "url": "https://www.mangaupdates.com/series/m13i58t/solo-leveling-ragnarok",
+    "type": "Manhwa",
+    "year": "2024"
+   },
+   "hit_title": "Solo Leveling : Ragnarok"
+  },
+  {
+   "record": {
+    "series_id": 16872781790,
+    "title": "Solo Leveling: Ragnarok (Novel)",
+    "url": "https://www.mangaupdates.com/series/7r1m9r2/solo-leveling-ragnarok-novel",
+    "type": "Novel",
+    "year": "2023"
+   },
+   "hit_title": "Solo Leveling: Ragnarok (Novel)"
+  },
+  {
+   "record": {
+    "series_id": 33692781764,
+    "title": "Solo Leveling: Arise",
+    "url": "https://www.mangaupdates.com/series/fh7t8sk/solo-leveling-arise",
+    "type": "Manhwa",
+    "year": "2024"
+   },
+   "hit_title": "Solo Leveling: Arise"
+  }
+ ]
+}
