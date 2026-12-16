@@ -91,7 +91,8 @@ enum class AppFont(val label: String) {
  */
 enum class LibraryViewMode(val label: String) {
     LIST("List"),
-    GRID("Grid")
+    GRID("Grid"),
+    SHELF("Shelf")
 }
 
 /**
