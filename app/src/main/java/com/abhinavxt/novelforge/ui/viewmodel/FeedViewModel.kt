@@ -12,6 +12,7 @@ import com.abhinavxt.novelforge.data.source.FilterOption
 import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.data.source.SourcePrefs
+import com.abhinavxt.novelforge.data.source.sourceIsComic
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +24,7 @@ private val LATEST_RE = Regex("latest|new|updat|recent", RegexOption.IGNORE_CASE
 
 const val FEED_RECENT_LIMIT = 8
 const val FEED_ROW_LIMIT = 30
+const val FEED_POPULAR_LIMIT = 100
 
 /** The sort order that means "newest first", if the source offers one (label or value matches). */
 fun latestOrderBy(filters: BrowseFilters): FilterOption? =
@@ -70,8 +72,14 @@ data class FeedRow(
     val status: SourceSearchStatus,
 )
 
+/** What the feed lists: each source's latest, or one merged ranking of their popular lists. */
+enum class FeedMode { LATEST, POPULAR }
+
 data class FeedUiState(
+    val mode: FeedMode = FeedMode.LATEST,
     val rows: List<FeedRow> = emptyList(),
+    /** Merged ranking, filled in [FeedMode.POPULAR] only; re-ranked as sources answer. */
+    val ranked: List<RankedBook> = emptyList(),
     val loading: Boolean = false,
     val loaded: Boolean = false,
 )
@@ -88,12 +96,16 @@ class FeedViewModel(appContext: Context) : ViewModel() {
         maxConcurrent = globalSearchConcurrency(
             (app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
         ),
-        search = { source, _ -> fetchLatest(source) },
+        search = { source, _ -> if (mode == FeedMode.POPULAR) fetchPopular(source) else fetchLatest(source) },
     )
+
+    private var mode: FeedMode = runCatching {
+        FeedMode.valueOf(pickerPrefs.getString("feed_mode", FeedMode.LATEST.name)!!)
+    }.getOrDefault(FeedMode.LATEST)
 
     // The session cache is only valid for the same set of feed sources (pin / exclude / source changes drop it).
     private val _state = MutableStateFlow(
-        cached?.takeIf { cachedKey == sources().map { it.id } } ?: FeedUiState()
+        cached?.takeIf { cachedKey == cacheKey(sources()) } ?: FeedUiState(mode = mode)
     )
     val state: StateFlow<FeedUiState> = _state.asStateFlow()
 
@@ -118,6 +130,23 @@ class FeedViewModel(appContext: Context) : ViewModel() {
         return dedupeFeedRow(novels)
     }
 
+    private suspend fun fetchPopular(source: Source): List<NovelPreview> {
+        labels[source.id] = "Popular"
+        return dedupeFeedRow(source.getPopular(1))
+    }
+
+    private fun typeOf(sourceId: String): String =
+        if (SourceManager.getSource(sourceId)?.let { sourceIsComic(it) } == true) "MANGA" else "NOVEL"
+
+    private fun cacheKey(sources: List<Source>) = sources.map { it.id } + mode.name
+
+    fun setMode(newMode: FeedMode) {
+        if (newMode == mode) return
+        mode = newMode
+        pickerPrefs.edit().putString("feed_mode", newMode.name).apply()
+        refresh()
+    }
+
     private fun sources(): List<Source> {
         val pinned = pickerPrefs.getStringSet("pinned_source_ids", emptySet())!!.toSet()
         val recent = pickerPrefs.getString("recent_source_ids", "")!!.split(',').filter { it.isNotBlank() }
@@ -132,8 +161,9 @@ class FeedViewModel(appContext: Context) : ViewModel() {
         retryJobs.values.forEach { it.cancel() }
         retryJobs.clear()
         val sources = sources()
-        val key = sources.map { it.id }
+        val key = cacheKey(sources)
         _state.value = FeedUiState(
+            mode = mode,
             rows = sources.map { FeedRow(it.id, it.name, "Latest", SourceSearchStatus.Searching) },
             loading = true,
         )
@@ -147,7 +177,7 @@ class FeedViewModel(appContext: Context) : ViewModel() {
 
     fun retry(sourceId: String) {
         val source = SourceManager.getSource(sourceId) ?: return
-        publish(FeedRow(source.id, source.name, "Latest", SourceSearchStatus.Searching))
+        publish(FeedRow(source.id, source.name, if (mode == FeedMode.POPULAR) "Popular" else "Latest", SourceSearchStatus.Searching))
         retryJobs.remove(sourceId)?.cancel()
         retryJobs[sourceId] = viewModelScope.launch {
             val r = row(searcher.searchOne(source, ""))
@@ -158,7 +188,11 @@ class FeedViewModel(appContext: Context) : ViewModel() {
     private fun publish(row: FeedRow, onlyIfPresent: Boolean = false) {
         // A late result for a source no longer in the list must not add its row back.
         if (onlyIfPresent && _state.value.rows.none { it.sourceId == row.sourceId }) return
-        _state.value = _state.value.copy(rows = mergeFeedRow(_state.value.rows, row))
+        val rows = mergeFeedRow(_state.value.rows, row)
+        _state.value = _state.value.copy(
+            rows = rows,
+            ranked = if (mode == FeedMode.POPULAR) rankAcrossSources(rows, ::typeOf).take(FEED_POPULAR_LIMIT) else emptyList(),
+        )
         if (_state.value.loaded) cached = _state.value
     }
 
