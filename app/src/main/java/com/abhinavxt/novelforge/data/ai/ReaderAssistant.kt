@@ -71,7 +71,13 @@ class ReaderAssistant(
     ): AssistantResult {
         val config = settings.config.value
         if (!isAvailable(config)) return AssistantResult.NotConfigured
-        val texts = chapters.getStoredTexts(novelId, 1, upToChapterNumber)
+        // Recent chapters plus older ones that mention the question's words: never the whole book.
+        val recentFrom = (upToChapterNumber - RECENT_CHAPTERS + 1).coerceAtLeast(1)
+        val older = AssistantContext.keywords(question).sortedByDescending { it.length }.take(5)
+            .flatMap { chapters.getNumbersContaining(novelId, it, recentFrom - 1, MATCH_CHAPTERS) }
+            .distinct().sortedDescending().take(MATCH_CHAPTERS)
+        val texts = (older.sorted().flatMap { chapters.getStoredTexts(novelId, it, it) }) +
+            chapters.getStoredTexts(novelId, recentFrom, upToChapterNumber)
         val passages = AssistantContext.askPassages(texts, question, upToChapterNumber, upToParagraphIndex)
         if (passages.isEmpty()) return AssistantResult.NoText
         val user = "Passages:\n" + AssistantContext.render(passages) + "\n\nQuestion: ${question.trim()}"
@@ -95,6 +101,8 @@ class ReaderAssistant(
     companion object {
         private const val MENTION_CHAPTERS = 40
         private const val STORY_CHAPTERS = 30
+        private const val RECENT_CHAPTERS = 60
+        private const val MATCH_CHAPTERS = 40
 
         /** An AI engine with a key is set up. Offline translation doesn't count: it can't write. */
         fun isAvailable(config: TranslationConfig): Boolean = AiCompletions.isConfigured(config)

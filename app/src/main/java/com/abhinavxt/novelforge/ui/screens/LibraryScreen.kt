@@ -847,10 +847,10 @@ fun LibraryScreen(
                             ) {
                                 Icon(
                                     // Show the mode you'd SWITCH TO, not the current one
-                                    imageVector = if (viewMode == LibraryViewMode.SHELF) {
-                                        Icons.AutoMirrored.Filled.ViewList
-                                    } else {
-                                        Icons.Default.GridView
+                                    imageVector = when (viewMode) {
+                                        LibraryViewMode.LIST -> Icons.Default.GridView
+                                        LibraryViewMode.GRID -> Icons.AutoMirrored.Filled.LibraryBooks
+                                        LibraryViewMode.SHELF -> Icons.AutoMirrored.Filled.ViewList
                                     },
                                     contentDescription = when (viewMode) {
                                         LibraryViewMode.LIST -> "Switch to grid view"

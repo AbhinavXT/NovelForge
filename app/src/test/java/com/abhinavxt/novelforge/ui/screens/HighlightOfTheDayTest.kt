@@ -26,6 +26,7 @@ class HighlightOfTheDayTest {
 
     @Test
     fun orderOfTheInputDoesNotMatter() {
-        assertEquals(highlightOfTheDay(listOf(hw(1), hw(2), hw(3)), 7), highlightOfTheDay(listOf(hw(3), hw(1), hw(2)), 7))
+        val (a, b, c) = listOf(hw(1), hw(2), hw(3)) // built once: entities stamp the current time
+        assertEquals(highlightOfTheDay(listOf(a, b, c), 7), highlightOfTheDay(listOf(c, a, b), 7))
     }
 }
