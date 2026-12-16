@@ -152,6 +152,8 @@ fun LibraryScreen(
     onImportUrlClick: (String) -> Unit = {},
     onAnnasArchiveClick: () -> Unit = {},
     onCatalogsClick: () -> Unit = {},
+    /** Opens the reading-list import screen (route reading_list_import). */
+    onImportReadingListClick: () -> Unit = {},
     onComicHistoryClick: () -> Unit = {},
     networkMonitor: NetworkMonitor,
     viewModel: LibraryViewModel = viewModel(
@@ -775,7 +777,10 @@ fun LibraryScreen(
                             onRemove = { bulkConfirm = BulkConfirm.REMOVE },
                             onOptions = if (selection.size == 1) {
                                 { optionsNovel = novels.firstOrNull { it.id == selection.first() } }
-                            } else null
+                            } else null,
+                            onShareAsList = {
+                                exportScope.launch { shareReadingList(context, viewModel.readingListForSelection()) }
+                            }
                         )
                     } else Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -831,6 +836,19 @@ fun LibraryScreen(
                                             libraryMenu = false
                                             if (revealed) HiddenLibrary.conceal() else revealHidden()
                                         }
+                                    )
+                                    selectedCategoryId?.let { categoryId ->
+                                        DropdownMenuItem(
+                                            text = { Text("Share category as list") },
+                                            onClick = {
+                                                libraryMenu = false
+                                                exportScope.launch { shareReadingList(context, viewModel.readingListForCategory(categoryId)) }
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Import reading list") },
+                                        onClick = { libraryMenu = false; onImportReadingListClick() }
                                     )
                                 }
                             }
@@ -2216,4 +2234,27 @@ private fun ComicBadge(modifier: Modifier = Modifier) {
             color = MaterialTheme.colorScheme.onTertiaryContainer
         )
     }
+}
+
+/** Writes [list] to a JSON file in the cache and opens the share sheet with the file and a plain-text body. */
+private fun shareReadingList(context: android.content.Context, list: com.abhinavxt.novelforge.data.ReadingList) {
+    if (list.items.isEmpty()) {
+        Toast.makeText(context, "Nothing to share.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    runCatching {
+        val dir = File(context.cacheDir, "reading_lists").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val safe = list.name.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().take(60).ifEmpty { "reading list" }.replace(' ', '_')
+        val file = File(dir, "$safe.json").apply { writeText(com.abhinavxt.novelforge.data.ReadingLists.toJson(list)) }
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, list.name)
+            putExtra(Intent.EXTRA_TEXT, com.abhinavxt.novelforge.data.ReadingLists.toText(list))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(send, "Share reading list").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure { Toast.makeText(context, "Could not share the list.", Toast.LENGTH_SHORT).show() }
 }

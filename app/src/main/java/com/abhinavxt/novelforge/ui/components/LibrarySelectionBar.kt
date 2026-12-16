@@ -49,6 +49,7 @@ fun LibrarySelectionBar(
     onDownload: () -> Unit,
     onRemove: () -> Unit,
     onOptions: (() -> Unit)?,
+    onShareAsList: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -94,6 +95,7 @@ fun LibrarySelectionBar(
                     BarMenuItem("Set status", close, onStatus)
                     BarMenuItem("Mark read", close, onMarkRead)
                     BarMenuItem("Mark unread", close, onMarkUnread)
+                    if (onShareAsList != null) BarMenuItem("Share as list", close, onShareAsList)
                     if (onOptions != null) BarMenuItem("Options", close, onOptions)
                 }
             }

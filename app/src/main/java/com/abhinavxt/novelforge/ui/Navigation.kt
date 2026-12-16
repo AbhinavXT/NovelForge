@@ -615,6 +615,9 @@ fun NavigationHost(
                             onHighlightsClick = {
                                 navController.navigate(Screen.Highlights.route)
                             },
+                            onImportReadingListClick = {
+                                navController.navigate(Screen.ReadingListImport.route)
+                            },
                             onVocabularyClick = {
                                 navController.navigate(Screen.Vocabulary.route)
                             },
