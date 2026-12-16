@@ -1158,14 +1158,7 @@ class NovelDetailViewModel(
 
     // ── Reading time estimate ───────────────────────────────────
 
-    /**
-     * Calculate estimated time to finish the novel based on:
-     *  - User's WPM from ReadingStatsTracker (defaults to 250 if no data)
-     *  - Current reading progress (which chapter they're on)
-     *  - Average web novel chapter length (~2200 words)
-     *
-     * Result is formatted as "~45 min" or "~12 hrs".
-     */
+    /** Projects a finish date from the recent reading pace. */
     private suspend fun updateFinishForecast(minutesLeft: Int) {
         val zone = java.time.ZoneId.systemDefault()
         val today = java.time.LocalDate.now(zone)
@@ -1177,6 +1170,14 @@ class NovelDetailViewModel(
             ?.let { FinishForecast.format(it, today, java.util.Locale.getDefault()) }
     }
 
+    /**
+     * Calculate estimated time to finish the novel based on:
+     *  - User's WPM from ReadingStatsTracker (defaults to 250 if no data)
+     *  - Current reading progress (which chapter they're on)
+     *  - Average web novel chapter length (~2200 words)
+     *
+     * Result is formatted as "~45 min" or "~12 hrs".
+     */
     private fun calculateEstimatedTime(novel: Novel) {
         viewModelScope.launch {
             try {

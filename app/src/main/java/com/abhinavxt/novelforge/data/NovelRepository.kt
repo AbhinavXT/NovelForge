@@ -1140,7 +1140,7 @@ class NovelRepository(
     /**
      * Moves a library book onto another source's copy of it ([target], with
      * its chapter list). Chapters are matched by number. Progress, bookmarks,
-     * highlights, categories, stats, status, per-book look and text
+     * highlights, reactions, categories, stats, status, per-book look and text
      * replacements follow; downloaded text does not, because the new source's
      * text is different. The codex is cleared so the next scan rebuilds it
      * from the new text. Bookmarks and highlights in chapters the new source
@@ -1161,7 +1161,9 @@ class NovelRepository(
         }
         val old = novelDao.getNovelById(oldId) ?: throw UserFacingException("The book is no longer in your library.")
         val byNumber = target.chapters.associateBy { it.number }
-        val matched = chapterDao.getChaptersForNovelOnce(oldId).count { it.number in byNumber }
+        val oldChapters = chapterDao.getChaptersForNovelOnce(oldId)
+        val oldNumbers = oldChapters.associate { it.id to it.number }
+        val matched = oldChapters.count { it.number in byNumber }
         var bookmarksMoved = 0
         var bookmarksToNearest = 0
         var highlightsMoved = 0
@@ -1220,6 +1222,12 @@ class NovelRepository(
                 if (c != null) highlightsMoved++
                 highlightDao.insertHighlightReplace(h.copy(novelId = target.id, chapterId = c?.id ?: h.chapterId))
             }
+            // A reaction belongs to a chapter: it follows its number, or goes with the old chapter row.
+            for (r in reactionDao.getForNovel(oldId)) {
+                val c = byNumber[oldNumbers[r.chapterId]] ?: continue
+                reactionDao.upsert(r.copy(chapterId = c.id, novelId = target.id))
+            }
+            reactionDao.deleteForNovel(oldId)
             novelDao.moveReadingStats(oldId, target.id)
             novelDao.moveTextReplacements(oldId, target.id)
             novelDao.moveCategories(oldId, target.id)

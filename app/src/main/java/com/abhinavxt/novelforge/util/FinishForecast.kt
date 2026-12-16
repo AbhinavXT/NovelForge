@@ -22,7 +22,7 @@ object FinishForecast {
      */
     fun minutesPerDay(points: List<PacePoint>, now: LocalDate, zone: ZoneId): Double? {
         val since = now.minusDays(WINDOW_DAYS - 1)
-        val recent = points.map { LocalDate.ofInstant(Instant.ofEpochMilli(it.atMs), zone) to it.readingTimeMs }
+        val recent = points.map { Instant.ofEpochMilli(it.atMs).atZone(zone).toLocalDate() to it.readingTimeMs }
             .filter { !it.first.isBefore(since) && !it.first.isAfter(now) }
         if (recent.map { it.first }.distinct().size < MIN_DAYS_READ) return null
         val span = ChronoUnit.DAYS.between(recent.minOf { it.first }, now) + 1

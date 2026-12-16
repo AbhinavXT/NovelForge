@@ -780,10 +780,14 @@ class BackupManager(
             }
 
             // Reactions: a bad row is skipped; restoring twice keeps one row per chapter.
-            backup.reactions?.forEach {
+            backup.reactions?.forEach { r0 ->
+                var chapterId = r0.chapterId
+                if (foreignTarget.containsKey(chapterId)) {
+                    chapterId = foreignTarget[chapterId]?.id ?: return@forEach
+                }
                 runCatching {
-                    if (it.chapterId.isNotBlank() && it.emoji.isNotBlank())
-                        repository.saveReaction(ChapterReactionEntity(it.chapterId, it.novelId, it.emoji, it.note, it.createdAt))
+                    if (chapterId.isNotBlank() && r0.emoji.isNotBlank())
+                        repository.saveReaction(ChapterReactionEntity(chapterId, r0.novelId, r0.emoji, r0.note, r0.createdAt))
                 }
             }
 

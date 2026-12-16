@@ -1796,4 +1796,13 @@ interface ChapterReactionDao {
 
     @Query("DELETE FROM chapter_reactions WHERE novelId = :novelId")
     suspend fun deleteForNovel(novelId: String)
+
+    @Query("SELECT * FROM chapter_reactions WHERE novelId = :novelId")
+    suspend fun getForNovel(novelId: String): List<ChapterReactionEntity>
+
+    @Query("UPDATE chapter_reactions SET novelId = :to WHERE chapterId IN (:ids)")
+    suspend fun moveOfChapters(ids: List<String>, to: String)
+
+    @Query("UPDATE OR REPLACE chapter_reactions SET chapterId = :newId WHERE chapterId = :old")
+    suspend fun repoint(old: String, newId: String)
 }
