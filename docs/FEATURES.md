@@ -368,9 +368,9 @@ Highlights are included in backup/restore. To take them elsewhere, Library → l
 
 ### Chapter reactions
 
-At the end of a chapter in the reader, five emoji (funny, surprised, sad, angry, love) let you react to it. Tap one to set it and a line appears to add a short note; tap the same emoji again to remove the reaction. One reaction per chapter.
+At the end of every chapter in the reader (between one chapter and the next in the continuous scroll), five emoji (funny, surprised, sad, angry, love) let you react to it. Tap one to set it and a line appears to add a short note; tap the same emoji again to remove the reaction. One reaction per chapter.
 
-Reactions need **Scroll** mode, because paged mode has no end-of-chapter view. They are not shown, and not saved, in [incognito mode](#incognito-mode). The book's page lists them under **Reactions** in chapter order; tap one to open that chapter. They are included in the highlights Markdown export and in [backups](#backup-and-restore), and they follow a chapter when you migrate a book to another source or merge books. They are not [synced](#sync) yet.
+Reactions need **Scroll** mode; paged mode does not show them. They are not shown, and not saved, in [incognito mode](#incognito-mode). The book's page lists them under **Reactions** in chapter order; tap one to open that chapter. They are included in the highlights Markdown export and in [backups](#backup-and-restore), and they follow a chapter when you migrate a book to another source or merge books. They are not [synced](#sync) yet.
 
 ---
 

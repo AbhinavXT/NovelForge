@@ -1037,6 +1037,11 @@ internal fun ReaderContent(
                         // Divider before every stitched chapter
                         if (segIdx > 0) {
                             item(key = "divider_${seg.chapterId}") {
+                                // Inside the divider item (not a new one) so the
+                                // item index -> paragraph mapping stays unchanged.
+                                if (reactionFor != null) {
+                                    ChapterReactionRow(segments[segIdx - 1].chapterId, reactionFor, onReact, colors)
+                                }
                                 StitchChapterDivider(
                                     title = seg.title,
                                     number = seg.number,
