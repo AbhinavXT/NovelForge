@@ -49,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.abhinavxt.novelforge.NovelReaderApplication
+import com.abhinavxt.novelforge.data.AmbientType
 import com.abhinavxt.novelforge.data.NightLightMode
 import com.abhinavxt.novelforge.data.ProgressLineMode
 import com.abhinavxt.novelforge.data.ReaderComfort
@@ -1251,4 +1253,22 @@ private fun ComfortSettings(comfort: ReaderComfort, onChange: (ReaderComfort) ->
         checked = comfort.readingRuler,
         onCheckedChange = { onChange(comfort.copy(readingRuler = it)) }
     )
+    ChoiceRow(
+        "Ambient sound",
+        listOf(
+            AmbientType.OFF to "Off", AmbientType.RAIN to "Rain",
+            AmbientType.BROWN to "Brown", AmbientType.PINK to "Pink"
+        ),
+        comfort.ambient
+    ) { onChange(comfort.copy(ambient = it)) }
+    if (comfort.ambient != AmbientType.OFF) {
+        CompactSlider(
+            icon = Icons.AutoMirrored.Filled.VolumeUp,
+            label = "Ambient volume",
+            value = comfort.ambientVolume,
+            valueDisplay = "${(comfort.ambientVolume * 100).roundToInt()}%",
+            onValueChange = { onChange(comfort.copy(ambientVolume = it)) },
+            valueRange = 0f..1f
+        )
+    }
 }

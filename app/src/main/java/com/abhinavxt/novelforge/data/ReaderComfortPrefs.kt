@@ -21,7 +21,11 @@ data class ReaderComfort(
     val footerTimeBattery: Boolean = false,
     val readingRuler: Boolean = false,
     /** Ruler top edge as a fraction of the text area height. */
-    val rulerPosition: Float = 0.4f
+    val rulerPosition: Float = 0.4f,
+    /** Ambient sound while reading; app-wide (not per book). */
+    val ambient: AmbientType = AmbientType.OFF,
+    /** 0..1. */
+    val ambientVolume: Float = 0.5f
 )
 
 class ReaderComfortPrefs(private val prefs: SharedPreferences) {
@@ -41,7 +45,9 @@ class ReaderComfortPrefs(private val prefs: SharedPreferences) {
             statusFooter = prefs.getBoolean("status_footer", d.statusFooter),
             footerTimeBattery = prefs.getBoolean("footer_time_battery", d.footerTimeBattery),
             readingRuler = prefs.getBoolean("reading_ruler", d.readingRuler),
-            rulerPosition = prefs.getFloat("ruler_position", d.rulerPosition).coerceIn(0f, 1f)
+            rulerPosition = prefs.getFloat("ruler_position", d.rulerPosition).coerceIn(0f, 1f),
+            ambient = enumOr(prefs.getString("ambient", null), d.ambient),
+            ambientVolume = prefs.getFloat("ambient_volume", d.ambientVolume).coerceIn(0f, 1f)
         )
     }
 
@@ -58,6 +64,8 @@ class ReaderComfortPrefs(private val prefs: SharedPreferences) {
             .putBoolean("footer_time_battery", value.footerTimeBattery)
             .putBoolean("reading_ruler", value.readingRuler)
             .putFloat("ruler_position", value.rulerPosition.coerceIn(0f, 1f))
+            .putString("ambient", value.ambient.name)
+            .putFloat("ambient_volume", value.ambientVolume.coerceIn(0f, 1f))
             .apply()
     }
 

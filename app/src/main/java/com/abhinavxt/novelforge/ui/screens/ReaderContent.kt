@@ -73,6 +73,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.abhinavxt.novelforge.data.NightLightMode
 import kotlin.math.roundToInt
 import com.abhinavxt.novelforge.data.ProgressLineMode
+import com.abhinavxt.novelforge.data.AmbientSound
+import com.abhinavxt.novelforge.data.AmbientType
 import com.abhinavxt.novelforge.data.ReaderComfortPrefs
 import com.abhinavxt.novelforge.data.statusFooterText
 import com.abhinavxt.novelforge.data.rulerPositionAfterDrag
@@ -627,6 +629,26 @@ internal fun ReaderContent(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+
+    // Ambient sound: plays while this screen is started, or while read-aloud runs.
+    // No audio focus is taken, so TTS is never ducked.
+    val ambient = remember { AmbientSound() }
+    var started by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    DisposableEffect(lifecycleOwner) {
+        val o = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_START) started = true
+            if (e == Lifecycle.Event.ON_STOP) started = false
+        }
+        lifecycleOwner.lifecycle.addObserver(o)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(o) }
+    }
+    val ttsActive = ttsState == TTSState.PLAYING
+    LaunchedEffect(comfort.ambient, started, ttsActive) {
+        if (comfort.ambient != AmbientType.OFF && (started || ttsActive)) ambient.start(comfort.ambient, comfort.ambientVolume)
+        else ambient.stop()
+    }
+    LaunchedEffect(comfort.ambientVolume) { ambient.setVolume(comfort.ambientVolume) }
+    DisposableEffect(ambient) { onDispose { ambient.stop() } }
 
     // Stop auto-scroll on screen exit. Without this, the coroutine
     // scope persists for one frame after navigation and the loop
