@@ -8,6 +8,9 @@ import com.abhinavxt.novelforge.data.HiddenLibrary
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.Tags
 import com.abhinavxt.novelforge.data.filterHidden
+import com.abhinavxt.novelforge.data.database.ContentType
+import com.abhinavxt.novelforge.data.discovery.SaveResult
+import com.abhinavxt.novelforge.data.discovery.SavedSearchRepository
 import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.recs.RecPrefs
@@ -52,6 +55,7 @@ class TagViewModel(
     val tag: String,
     private val contentType: String,
     private val search: suspend (tag: String, contentType: String) -> TagSearchResult,
+    private val watches: SavedSearchRepository? = null,
     revealed: StateFlow<Boolean> = HiddenLibrary.revealed
 ) : ViewModel() {
     private val key = Tags.key(tag)
@@ -63,6 +67,25 @@ class TagViewModel(
 
     private val _sources = MutableStateFlow<TagSourceState>(TagSourceState.Idle)
     val sources: StateFlow<TagSourceState> = _sources.asStateFlow()
+
+    private val _watched = MutableStateFlow(false)
+    val watched: StateFlow<Boolean> = _watched.asStateFlow()
+
+    init {
+        viewModelScope.launch { _watched.value = watches?.isTagWatched(tag, watchType()) == true }
+    }
+
+    private fun watchType() = contentType.ifBlank { ContentType.NOVEL }
+
+    /** Starts watching the tag (a daily check that notifies about new books); a second tap does nothing. */
+    fun watchTag() {
+        val repo = watches ?: return
+        viewModelScope.launch { if (repo.saveTag(tag, watchType()) != SaveResult.LIMIT) _watched.value = true else _watchMessage.value = "You can save up to ${SavedSearchRepository.MAX_WATCHES} searches." }
+    }
+
+    private val _watchMessage = MutableStateFlow<String?>(null)
+    val watchMessage: StateFlow<String?> = _watchMessage.asStateFlow()
+    fun watchMessageShown() { _watchMessage.value = null }
 
     fun searchSources() {
         if (_sources.value == TagSourceState.Loading) return
@@ -96,7 +119,7 @@ class TagViewModel(
                             }
                         ).search(t, type)
                     }
-                }) as T
+                }, SavedSearchRepository.get(app)) as T
             }
         }
     }

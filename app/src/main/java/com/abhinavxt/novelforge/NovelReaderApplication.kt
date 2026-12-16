@@ -137,7 +137,7 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
     val ttsManagerIfCreated get() = if (ttsManagerLazy.isInitialized()) ttsManagerLazy.value else null
 
     // Backup manager - depends on repository
-    val backupManager by lazy { BackupManager(this, repository, recDao = database.recommendationDao()) }
+    val backupManager by lazy { BackupManager(this, repository, recDao = database.recommendationDao(), savedSearchDao = database.savedSearchDao()) }
 
     // Theme preferences
     val themePreferences by lazy { ThemePreferences(this) }
@@ -310,6 +310,9 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         com.abhinavxt.novelforge.worker.SourceHealthWorker.schedule(this, true)
         // Daily recommendations: only after the user's first manual run (applySettings checks).
         appScope.launch { com.abhinavxt.novelforge.data.recs.RecScheduler.applySettings(this@NovelReaderApplication) }
+
+        // Daily saved searches: scheduled only while a watch notifies (applySettings checks).
+        appScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.abhinavxt.novelforge.data.discovery.WatchScheduler.applySettings(this@NovelReaderApplication) }
 
         networkMonitor.start()
 

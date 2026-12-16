@@ -25,10 +25,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,13 +66,21 @@ fun TagScreen(
 ) {
     val library by viewModel.library.collectAsState()
     val sources by viewModel.sources.collectAsState()
+    val watched by viewModel.watched.collectAsState()
+    val watchMessage by viewModel.watchMessage.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(watchMessage) { watchMessage?.let { snackbar.showSnackbar(it); viewModel.watchMessageShown() } }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(tag, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                },
+                actions = {
+                    TextButton(onClick = viewModel::watchTag, enabled = !watched) { Text(if (watched) "Watching" else "Watch this tag") }
                 }
             )
         }

@@ -340,6 +340,13 @@ private fun handleDeepLink(intent: Intent, navController: NavHostController): Bo
         return true
     }
 
+    // ── 1a. Saved searches notification ─────────────────────────
+    if (intent.getBooleanExtra(com.abhinavxt.novelforge.worker.SavedSearchWorker.EXTRA_OPEN_WATCHES, false)) {
+        intent.removeExtra(com.abhinavxt.novelforge.worker.SavedSearchWorker.EXTRA_OPEN_WATCHES)
+        navController.navigate(com.abhinavxt.novelforge.ui.Screen.Watches.route)
+        return true
+    }
+
     // ── 1b. Launcher shortcut (Search / Library / Updates) ──────
     AppShortcuts.targetForAction(intent.action)?.let { target ->
         val route = AppShortcuts

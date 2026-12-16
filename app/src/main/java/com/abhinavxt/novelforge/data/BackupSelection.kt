@@ -8,7 +8,8 @@ enum class BackupSection(val label: String) {
     SETTINGS("Reader and TTS settings"),
     PRONUNCIATION("Pronunciation and text replacements"),
     GLOSSARY("Translation glossaries"),
-    VOCABULARY("Vocabulary")
+    VOCABULARY("Vocabulary"),
+    SAVED_SEARCHES("Saved searches")
 }
 
 /** The optional sections to write into a backup. */
@@ -34,7 +35,8 @@ fun applySelection(data: BackupData, selection: BackupSelection): BackupData = d
     pronunciationEntries = data.pronunciationEntries.takeIf { BackupSection.PRONUNCIATION in selection },
     textReplacements = data.textReplacements.takeIf { BackupSection.PRONUNCIATION in selection },
     glossary = data.glossary.takeIf { BackupSection.GLOSSARY in selection },
-    vocabulary = data.vocabulary.takeIf { BackupSection.VOCABULARY in selection }
+    vocabulary = data.vocabulary.takeIf { BackupSection.VOCABULARY in selection },
+    savedSearches = data.savedSearches.takeIf { BackupSection.SAVED_SEARCHES in selection }
 )
 
 /** Item count per section present in [data]; a section the file does not contain is absent from the map. */
@@ -53,4 +55,5 @@ fun sectionCounts(data: BackupData): Map<BackupSection, Int> = buildMap {
     }
     data.glossary?.let { put(BackupSection.GLOSSARY, it.size) }
     data.vocabulary?.let { put(BackupSection.VOCABULARY, it.size) }
+    data.savedSearches?.let { put(BackupSection.SAVED_SEARCHES, it.size) }
 }

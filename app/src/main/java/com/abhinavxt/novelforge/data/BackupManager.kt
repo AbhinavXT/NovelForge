@@ -57,7 +57,9 @@ data class BackupData(
     val recDismissals: List<RecDismissalBackup>? = null,
     /** Books liked outside the library; null or absent restores nothing (never wipes). Not synced: local only. */
     val likedBooks: List<LikedBookBackup>? = null,
-    val reactions: List<ReactionBackup>? = null
+    val reactions: List<ReactionBackup>? = null,
+    /** Saved searches and watched tags (no seen-set); null or absent restores nothing. Not synced. */
+    val savedSearches: List<SavedSearchBackup>? = null
 ) {
     companion object {
         const val BACKUP_VERSION = 3
@@ -159,6 +161,11 @@ data class ChapterBackup(
     val uploadDate: Long? = null,
     /** Merged entries: the member whose source serves this chapter; null = the book's own source. */
     val originNovelId: String? = null
+)
+
+data class SavedSearchBackup(
+    val kind: String, val query: String, val contentType: String?, val filtersJson: String?,
+    val notify: Boolean, val createdAt: Long
 )
 
 data class LikedBookBackup(
@@ -299,7 +306,8 @@ class BackupManager(
     var pronunciationManager: PronunciationManager? = null,
     var textReplacements: TextReplacementManager? = null,
     var readingStatsTracker: ReadingStatsTracker? = null,
-    private val recDao: RecommendationDao? = null
+    private val recDao: RecommendationDao? = null,
+    private val savedSearchDao: com.abhinavxt.novelforge.data.database.SavedSearchDao? = null
 ) {
     private val gson: Gson = GsonBuilder()
         .setPrettyPrinting()
@@ -487,7 +495,10 @@ class BackupManager(
                 }.ifEmpty { null },
                 reactions = repository.getReactionsForBackup().map {
                     ReactionBackup(it.chapterId, it.novelId, it.emoji, it.note, it.createdAt)
-                }.ifEmpty { null }
+                }.ifEmpty { null },
+                savedSearches = savedSearchDao?.getAll()?.map {
+                    SavedSearchBackup(it.kind, it.query, it.contentType, it.filtersJson, it.notify, it.createdAt)
+                }?.ifEmpty { null }
             ), selection)
 
             // Write to file
@@ -618,6 +629,26 @@ class BackupManager(
                     if (it.novelId.isNotBlank() && it.title.isNotBlank())
                         repository.restoreLikedBook(LikedBookEntity(it.novelId, it.sourceId, it.title, it.author, it.coverUrl, it.contentType, it.genres, it.likedAt))
                 }
+            }
+
+            // Saved searches merge by kind, text and type; lastRunAt stays null so the first run re-seeds silently.
+            var watchesSkipped = 0
+            backup.savedSearches?.forEach {
+                runCatching {
+                    val dao = savedSearchDao ?: return@runCatching
+                    if (it.query.isNotBlank() && it.kind.isNotBlank() && dao.countSame(it.kind, it.query, it.contentType) == 0) {
+                        if (dao.count() >= com.abhinavxt.novelforge.data.discovery.SavedSearchRepository.MAX_WATCHES) {
+                            watchesSkipped++
+                            return@runCatching
+                        }
+                        dao.insert(com.abhinavxt.novelforge.data.database.SavedSearchEntity(kind = it.kind, query = it.query,
+                            contentType = it.contentType, filtersJson = it.filtersJson, notify = it.notify,
+                            createdAt = it.createdAt, lastRunAt = null, lastViewedAt = null))
+                    }
+                }
+            }
+            if (!backup.savedSearches.isNullOrEmpty()) {
+                runCatching { com.abhinavxt.novelforge.data.discovery.WatchScheduler.applySettings(context) }
             }
 
             // Dismissals merge by key; REPLACE keeps one row per key, so restoring twice adds nothing.
@@ -884,6 +915,7 @@ class BackupManager(
                         (if (statsRestored > 0) ", $statsRestored reading sessions" else "") +
                         (if (staleRemoved > 0) "\n$staleRemoved chapters with downloads or bookmarks from sources no longer in this merge were removed" else "") +
                         (if (foreignDownloadsSkipped > 0) "\n$foreignDownloadsSkipped downloaded chapters from other sources not restored" else "") +
+                        (if (watchesSkipped > 0) "\n$watchesSkipped saved searches not restored (the limit is ${com.abhinavxt.novelforge.data.discovery.SavedSearchRepository.MAX_WATCHES})" else "") +
                         (if (marksDropped > 0) "\n$marksDropped bookmarks or reading positions pointed at chapters of another source and were skipped" else "")
             )
         } catch (e: com.google.gson.JsonSyntaxException) {

@@ -1806,3 +1806,76 @@ interface ChapterReactionDao {
     @Query("UPDATE OR REPLACE chapter_reactions SET chapterId = :newId WHERE chapterId = :old")
     suspend fun repoint(old: String, newId: String)
 }
+
+data class SavedSearchNewCount(val searchId: Long, val n: Int)
+
+@Dao
+interface SavedSearchDao {
+    @Query("SELECT * FROM saved_searches ORDER BY createdAt DESC, id DESC")
+    fun observeAll(): Flow<List<SavedSearchEntity>>
+
+    @Query("SELECT * FROM saved_searches ORDER BY createdAt DESC, id DESC")
+    suspend fun getAll(): List<SavedSearchEntity>
+
+    @Query("SELECT * FROM saved_searches WHERE id = :id")
+    suspend fun getById(id: Long): SavedSearchEntity?
+
+    @Query("SELECT COUNT(*) FROM saved_searches")
+    suspend fun count(): Int
+
+    @Query("SELECT COUNT(*) FROM saved_searches WHERE notify = 1")
+    suspend fun countNotify(): Int
+
+    @Query("SELECT COUNT(*) FROM saved_searches WHERE kind = :kind AND LOWER(query) = LOWER(:query) AND IFNULL(contentType, '') = IFNULL(:contentType, '')")
+    suspend fun countSame(kind: String, query: String, contentType: String?): Int
+
+    @Insert
+    suspend fun insert(row: SavedSearchEntity): Long
+
+    @Query("DELETE FROM saved_searches WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("UPDATE saved_searches SET notify = :notify WHERE id = :id")
+    suspend fun setNotify(id: Long, notify: Boolean)
+
+    @Query("UPDATE saved_searches SET lastRunAt = :at WHERE id = :id")
+    suspend fun setLastRun(id: Long, at: Long)
+
+    @Query("UPDATE saved_searches SET lastViewedAt = :at WHERE id = :id")
+    suspend fun setLastViewed(id: Long, at: Long)
+
+    @Query("SELECT itemKey FROM saved_search_seen WHERE searchId = :searchId")
+    suspend fun seenKeys(searchId: Long): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSeen(rows: List<SavedSearchSeenEntity>)
+
+    @Query("SELECT * FROM saved_search_seen WHERE searchId = :searchId ORDER BY firstSeenAt DESC, title")
+    fun observeMatches(searchId: Long): Flow<List<SavedSearchSeenEntity>>
+
+    @Query("SELECT * FROM saved_search_seen WHERE searchId = :searchId")
+    suspend fun getSeen(searchId: Long): List<SavedSearchSeenEntity>
+
+    @Query(
+        "SELECT s.searchId AS searchId, COUNT(*) AS n FROM saved_search_seen s JOIN saved_searches q ON q.id = s.searchId " +
+            "WHERE s.firstSeenAt > IFNULL(q.lastViewedAt, 0) GROUP BY s.searchId"
+    )
+    fun observeNewCounts(): Flow<List<SavedSearchNewCount>>
+
+    @Query(
+        "DELETE FROM saved_search_seen WHERE searchId = :searchId AND itemKey NOT IN " +
+            "(SELECT itemKey FROM saved_search_seen WHERE searchId = :searchId ORDER BY firstSeenAt DESC LIMIT :keep)"
+    )
+    suspend fun prune(searchId: Long, keep: Int)
+
+    @Query("UPDATE saved_searches SET seededSources = :sources WHERE id = :id")
+    suspend fun setSeeded(id: Long, sources: String?)
+
+    @Transaction
+    suspend fun storeRun(searchId: Long, rows: List<SavedSearchSeenEntity>, at: Long, keep: Int, seeded: String?) {
+        insertSeen(rows)
+        setLastRun(searchId, at)
+        setSeeded(searchId, seeded)
+        prune(searchId, keep)
+    }
+}

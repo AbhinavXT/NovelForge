@@ -643,7 +643,10 @@ fun NavigationHost(
                     com.abhinavxt.novelforge.ui.screens.ChartsScreen(onBack = { navController.popBackStack() })
                 }
                 composable(Screen.Watches.route) {
-                    com.abhinavxt.novelforge.ui.screens.WatchesScreen(onBack = { navController.popBackStack() })
+                    com.abhinavxt.novelforge.ui.screens.WatchesScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenNovel = { id -> navController.navigate(Screen.Detail.createRoute(id, constructNovelUrl(id))) }
+                    )
                 }
                 composable(Screen.ReadingListImport.route) {
                     com.abhinavxt.novelforge.ui.screens.ReadingListImportScreen(onBack = { navController.popBackStack() })
