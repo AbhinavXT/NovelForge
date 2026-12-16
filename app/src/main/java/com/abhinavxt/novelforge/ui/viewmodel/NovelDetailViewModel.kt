@@ -1,5 +1,7 @@
 package com.abhinavxt.novelforge.ui.viewmodel
 
+import com.abhinavxt.novelforge.util.FinishForecast
+import com.abhinavxt.novelforge.util.PacePoint
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -245,6 +247,9 @@ class NovelDetailViewModel(
      */
     private val _estimatedTimeToFinish = MutableStateFlow<String?>(null)
     val estimatedTimeToFinish: StateFlow<String?> = _estimatedTimeToFinish.asStateFlow()
+
+    private val _finishForecast = MutableStateFlow<String?>(null)
+    val finishForecast: StateFlow<String?> = _finishForecast.asStateFlow()
 
     // Check if this is a local novel (imported EPUB)
     private val isLocalNovel: Boolean = novelId.startsWith("local_")
@@ -1153,6 +1158,18 @@ class NovelDetailViewModel(
 
     // ── Reading time estimate ───────────────────────────────────
 
+    /** Projects a finish date from the recent reading pace. */
+    private suspend fun updateFinishForecast(minutesLeft: Int) {
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.LocalDate.now(zone)
+        val since = today.minusDays(29).atStartOfDay(zone).toInstant().toEpochMilli()
+        val events = statsTracker?.getEventsSince(since).orEmpty()
+        val all = events.map { PacePoint(it.completedAt, it.readingTimeMs) }
+        val book = events.filter { it.novelId == novelId }.map { PacePoint(it.completedAt, it.readingTimeMs) }
+        _finishForecast.value = FinishForecast.finishDate(minutesLeft, book, all, today, zone)
+            ?.let { FinishForecast.format(it, today, java.util.Locale.getDefault()) }
+    }
+
     /**
      * Calculate estimated time to finish the novel based on:
      *  - User's WPM from ReadingStatsTracker (defaults to 250 if no data)
@@ -1171,6 +1188,7 @@ class NovelDetailViewModel(
 
                 if (remainingChapters == 0) {
                     _estimatedTimeToFinish.value = null
+                    _finishForecast.value = null
                     return@launch
                 }
 
@@ -1184,6 +1202,7 @@ class NovelDetailViewModel(
                 val notDownloaded = (remainingChapters - ahead.chapters).coerceAtLeast(0)
                 val estimatedWords = ahead.chars / CHARS_PER_WORD + notDownloaded * avgWordsPerChapter
                 val estimatedMinutes = (estimatedWords.toDouble() / wpm).toInt()
+                updateFinishForecast(estimatedMinutes)
 
                 _estimatedTimeToFinish.value = when {
                     estimatedMinutes < 1 -> null

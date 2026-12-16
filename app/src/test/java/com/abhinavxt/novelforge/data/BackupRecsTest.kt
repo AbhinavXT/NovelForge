@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.ChapterReactionEntity
 import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.data.database.RecDismissalEntity
 import kotlinx.coroutines.runBlocking
@@ -156,5 +157,22 @@ class BackupRecsTest {
         val file = File(app.cacheDir, "liked-bad.json").apply { writeText(json) }
         assertTrue(manager.restoreBackup(Uri.fromFile(file)) is BackupResult.Success)
         assertEquals(setOf("A", "C"), db.likedBookDao().getAll().map { it.novelId }.toSet())
+    }
+
+    @Test
+    fun reactionsRoundTripAndOldBackupWithoutThemRestores() = runBlocking {
+        seed(null)
+        db.chapterReactionDao().upsert(ChapterReactionEntity("c1", "n1", "😢", "sad", 7L))
+        val file = File(app.cacheDir, "react.json")
+        manager.createBackup(Uri.fromFile(file))
+        db.chapterReactionDao().delete("c1")
+        assertTrue(manager.restoreBackup(Uri.fromFile(file)) is BackupResult.Success)
+        assertEquals("sad", db.chapterReactionDao().getAll().single().note)
+
+        db.chapterReactionDao().delete("c1")
+        val old = """{"version":3,"createdAt":1,"novels":[],"chapters":[],"readingProgress":[]}"""
+        val oldFile = File(app.cacheDir, "old-react.json").apply { writeText(old) }
+        assertTrue(manager.restoreBackup(Uri.fromFile(oldFile)) is BackupResult.Success)
+        assertTrue(db.chapterReactionDao().getAll().isEmpty())
     }
 }

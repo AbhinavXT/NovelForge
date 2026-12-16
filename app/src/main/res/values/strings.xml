@@ -7,4 +7,6 @@
     <string name="shortcut_updates">Updates</string>
     <string name="shortcut_continue_long">Continue reading</string>
     <string name="tile_continue_reading">Continue reading</string>
+    <string name="highlight_widget_label">Highlight of the day</string>
+    <string name="highlight_widget_description">A highlight from your books, a new one each day</string>
 </resources>

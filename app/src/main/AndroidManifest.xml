@@ -124,6 +124,18 @@
                 android:resource="@xml/continue_reading_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".widget.HighlightOfTheDayWidgetReceiver"
+            android:exported="true"
+            android:label="@string/highlight_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/highlight_widget_info" />
+        </receiver>
+
         <!-- Quick Settings tile. exported=true is required for the system to
              bind it; BIND_QUICK_SETTINGS_TILE restricts binding to the system. -->
         <service

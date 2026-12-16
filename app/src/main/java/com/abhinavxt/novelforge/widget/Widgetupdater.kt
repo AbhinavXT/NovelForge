@@ -50,6 +50,11 @@ object WidgetUpdater {
             } catch (e: Exception) {
                 Logger.e(TAG, "updateAll failed", e)
             }
+            try {
+                HighlightOfTheDayWidget().updateAll(context.applicationContext)
+            } catch (e: Exception) {
+                Logger.e(TAG, "highlight widget updateAll failed", e)
+            }
             // Shortcut and tile follow the same state as the widget.
             AppShortcuts.refresh(context.applicationContext)
         }

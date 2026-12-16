@@ -32,7 +32,9 @@ If you just want a quick summary, see the [README](../README.md).
   - [Bookmarks and highlights](#bookmarks-and-highlights)
     - [Bookmarks](#bookmarks)
     - [Highlights](#highlights)
+    - [Chapter reactions](#chapter-reactions)
   - [The story so far](#the-story-so-far)
+  - [Ask the book](#ask-the-book)
   - [Search](#search)
     - [Full-text library search](#full-text-library-search)
     - [In-book find](#in-book-find)
@@ -81,8 +83,10 @@ If you just want a quick summary, see the [README](../README.md).
     - [What's tracked](#whats-tracked)
     - [Display](#display)
     - [Share card](#share-card)
+    - [Finish forecast](#finish-forecast)
     - [Privacy](#privacy)
   - [Continue-reading widget](#continue-reading-widget)
+  - [Highlight of the day widget](#highlight-of-the-day-widget)
   - [Backup and restore](#backup-and-restore)
   - [Sync](#sync)
   - [Privacy](#privacy-1)
@@ -119,6 +123,8 @@ The reader is where you'll spend most of your time. The screen has three layers:
 **Edge gestures** - in both scroll and paged mode, drag vertically along the left edge (the outer 28 dp) to change the screen brightness; drag up for brighter. A small pill shows the level while you drag. Horizontal swipes still turn pages. Optionally (off by default, Quick Settings -> More) the right edge changes the font size, one step per 24 dp, 12 to 32, saved when you let go.
 
 **Warm light** - Quick Settings -> More: an amber filter over the text, Off, On or Scheduled (default 21:00 to 07:00, across midnight), strength 10 to 80 %. It does not tint the bars or dialogs and is off in e-ink mode. Comics keep their own Warm filter.
+
+**Ambient sound** - Quick Settings -> More: **Off, Rain, Brown or Pink** noise under your reading, with an **Ambient volume** slider. The sound is generated on the phone, so nothing is downloaded. It plays alongside [read-aloud](#text-to-speech) without pausing it, keeps playing with the screen off while read-aloud is playing, and stops when you leave the reader. It's one choice for the whole app, not per book.
 
 **Progress line** - Quick Settings -> More: a thin line in the accent colour at the bottom of the text showing your place in the chapter or in the book, with ticks at the chapter's contents entries (or at each chapter when the book has 60 or fewer). **Status footer** adds "45 % - 6 min left" while the bars are hidden, and **Show time and battery** appends the clock (your 12/24 h format) and battery level to it. **Reading ruler** adds a translucent band about two lines tall over the text (scroll and paged); the band never blocks taps, swipes or selection; drag the grip at its right edge (or use TalkBack's Move up / Move down actions) and its position is remembered. These comfort options are app-wide and are not included in backups.
 
@@ -355,10 +361,16 @@ Highlights are included in backup/restore. To take them elsewhere, Library → l
 
 **Send to Readwise.** Paste your own access token in Settings → **Readwise** (stored encrypted on the device, left out of backups; **Check token** verifies it). On the Highlights screen, ⋮ → **Send … to Readwise** uploads the chosen book's highlights, or all of them, to your Readwise account in batches. Nothing is sent unless you tap it, and only to readwise.io.
 
-**All highlights.** The quote icon at the top of the Library opens every highlight in your library, newest first, with chips to narrow it to one book. Tap one to open the reader at it. On the home screen, **From Your Highlights** shows one past highlight a day, a different one each day.
+**All highlights.** The quote icon at the top of the Library opens every highlight in your library, newest first, with chips to narrow it to one book. Tap one to open the reader at it. On the home screen, **From Your Highlights** shows one past highlight a day, a different one each day. Its share icon makes a quote card of it (see below), and the [Highlight of the day widget](#highlight-of-the-day-widget) shows the same highlight on your home screen.
 
 **Quote cards.** The share icon on a highlight in that list turns it into a picture: the line, the book and its author, in one of three looks (Paper, Night, or Accent, which takes the highlight's own colour). **Share** hands a 1080-pixel-wide PNG to any app. Long highlights get smaller type, and past about 600 characters the line is cut at a word with an ellipsis.
 
+
+### Chapter reactions
+
+At the end of every chapter in the reader (between one chapter and the next in the continuous scroll), five emoji (funny, surprised, sad, angry, love) let you react to it. Tap one to set it and a line appears to add a short note; tap the same emoji again to remove the reaction. One reaction per chapter.
+
+Reactions need **Scroll** mode; paged mode does not show them. They are not shown, and not saved, in [incognito mode](#incognito-mode). The book's page lists them under **Reactions** in chapter order; tap one to open that chapter. They are included in the highlights Markdown export and in [backups](#backup-and-restore), and they follow a chapter when you migrate a book to another source or merge books. They are not [synced](#sync) yet.
 
 ---
 
@@ -505,7 +517,7 @@ Mentions, snippets, and the graph's bonds aren't stored - they're served live by
 
 The library is your collection of novels you've added. Find it in the bottom navigation bar.
 
-**How it looks:** the icon at the top right switches between a list and a grid of covers. In the grid, **Covers: Small / Medium / Large** sets how many fit across (4, 3 or 2 on a typical phone). **Style: Comfortable / Compact / Cover only** picks where the title goes: under the cover, over a shadow at the bottom of it, or nowhere (the title is still read aloud by screen readers). **Group by: Categories / Source / Reading status / Type** changes the chip row: Categories shows yours, the others show groups worked out from your books (an imported book is under Imported, a book whose source is no longer installed under Unknown source), each with a count. Every book you've opened shows how far you are: a bar along the bottom of its cover in the grid, a bar with "12 / 340" in the list, and a check once you've finished it.
+**How it looks:** the icon at the top right cycles through List, Grid and Shelf. **Shelf** lays your books out as spines on shelves. In the grid, **Covers: Small / Medium / Large** sets how many fit across (4, 3 or 2 on a typical phone). **Style: Comfortable / Compact / Cover only** picks where the title goes: under the cover, over a shadow at the bottom of it, or nowhere (the title is still read aloud by screen readers). **Group by: Categories / Source / Reading status / Type** changes the chip row: Categories shows yours, the others show groups worked out from your books (an imported book is under Imported, a book whose source is no longer installed under Unknown source), each with a count. Every book you've opened shows how far you are: a bar along the bottom of its cover in the grid, a bar with "12 / 340" in the list, and a check once you've finished it.
 
 **Adding a novel:** browse a source (Search tab → pick a source → search/browse), tap a novel, tap "Add to Library". Or import an EPUB (see below).
 
@@ -1049,6 +1061,12 @@ The **Audio** tab plays audiobook files you already have, as well as audio Novel
 
 ---
 
+## Ask the book
+
+Ask a question about a book you're partway through and get an answer that uses only what you've read. It needs the same AI provider as [The story so far](#the-story-so-far); without one the icon isn't shown.
+
+Tap the question icon at the top of a library book's page, type your question and tap **Ask**. Nothing is sent until you tap Ask, and the question and answer are not stored; close the sheet and they are gone. The app sends your provider your question and passages from your recent chapters (about the last 60) plus up to 40 earlier chapters that contain the question's words, never anything past your reading position, and within the same size budget as the summary. Only chapters saved on the phone count, so a book with nothing downloaded gets a "nothing to answer from" message. If the passages don't contain the answer, it says so rather than guessing, and a question about something far back that shares no words with the text may miss it.
+
 ## Reading stats
 
 Find the stats screen via Settings → Reading Stats, or tap the streak indicator on the home screen.
@@ -1080,6 +1098,10 @@ Tap the share icon in the top right of the stats screen. Generates a 1080×1920 
 
 The card is rendered with a fixed density so it looks identical on every device. No watermarks beyond a small "NOVELFORGE" wordmark at the bottom. Save to gallery or share via the system share sheet.
 
+### Finish forecast
+
+On a library book's page, under the time-to-finish estimate, **At your pace, done around 3 Jan** projects a finish date. The pace is the minutes you read per calendar day over the last 30 days, and it needs at least 3 different reading days. It uses your reading of that book, and falls back to your overall pace across all books if the book alone has too little. The line is hidden when there is no usable pace, when nothing is left to read, or when the date would be over two years away. It is an estimate: a few big days followed by none will push the date out.
+
 ### Privacy
 
 Everything's computed locally in your phone's Room database. There's no analytics service, no NovelForge server and no remote storage of ours. (Only if you turn on [sync](#sync) do reading data go to a WebDAV folder you chose.) If you delete the app, the stats are gone (back them up first if you care).
@@ -1101,6 +1123,16 @@ The widget shows:
 Tap the widget to jump straight back into the reader at the saved paragraph.
 
 The widget refreshes itself when you save reading position, finish a reading session, or change the goal, so it's always current. It does _not_ poll periodically - battery cost is essentially zero.
+
+---
+
+## Highlight of the day widget
+
+A home-screen widget that shows the same highlight as **From Your Highlights** on the home screen: one of your highlights a day, a different one each day. Long-press your home screen → Widgets → NovelForge → Highlight of the day. Tap it to open the reader at that chapter. With no highlights yet it says to highlight passages while you read.
+
+With [App lock](#app-lock) on, the quote is hidden and tapping just opens the app. The widget refreshes when you turn the lock on or off.
+
+**Share as a quote card.** On the home screen's From Your Highlights card, the share icon makes a quote card of the highlight, as described under [Highlights](#highlights).
 
 ---
 

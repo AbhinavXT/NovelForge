@@ -12,6 +12,7 @@ import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.ChapterPrefetcher
 import com.abhinavxt.novelforge.data.ReadingStatsTracker
 import com.abhinavxt.novelforge.data.ThemePreferences
+import com.abhinavxt.novelforge.data.database.ChapterReactionEntity
 import com.abhinavxt.novelforge.data.database.HighlightEntity
 import com.abhinavxt.novelforge.data.epub.LocalBookArchive
 import com.abhinavxt.novelforge.ui.components.ArchiveProblem
@@ -945,6 +946,18 @@ class ReaderViewModel(
         val currentState = _uiState.value
         if (currentState is ReaderUiState.Success) {
             updateSettings(currentState.settings.copy(font = font, customFont = null))
+        }
+    }
+
+    // ============ CHAPTER REACTIONS ============
+
+    fun reactionFor(chapterId: String) = repository.observeReaction(chapterId)
+
+    /** emoji null clears the reaction; a blank note is stored as none. */
+    fun react(chapterId: String, emoji: String?, note: String?) {
+        viewModelScope.launch {
+            if (emoji == null) repository.clearReaction(chapterId)
+            else repository.saveReaction(ChapterReactionEntity(chapterId, novelId, emoji, note?.trim()?.ifEmpty { null }, System.currentTimeMillis()))
         }
     }
 

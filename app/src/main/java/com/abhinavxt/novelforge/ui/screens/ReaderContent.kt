@@ -73,6 +73,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.abhinavxt.novelforge.data.NightLightMode
 import kotlin.math.roundToInt
 import com.abhinavxt.novelforge.data.ProgressLineMode
+import com.abhinavxt.novelforge.data.AmbientSound
+import com.abhinavxt.novelforge.data.AmbientType
 import com.abhinavxt.novelforge.data.ReaderComfortPrefs
 import com.abhinavxt.novelforge.data.statusFooterText
 import com.abhinavxt.novelforge.data.rulerPositionAfterDrag
@@ -241,7 +243,10 @@ internal fun ReaderContent(
     onOpenCodex: ((name: String) -> Unit)? = null,
     // Whether the defined word is in the vocabulary list, and the save/forget action.
     wordSaved: Boolean = false,
-    onToggleSaveWord: () -> Unit = {}
+    onToggleSaveWord: () -> Unit = {},
+    // null hides the end-of-chapter reaction row (incognito).
+    reactionFor: ((chapterId: String) -> kotlinx.coroutines.flow.Flow<com.abhinavxt.novelforge.data.database.ChapterReactionEntity?>)? = null,
+    onReact: (chapterId: String, emoji: String?, note: String?) -> Unit = { _, _, _ -> }
 ) {
     val colors = getThemeColors(settings)
 
@@ -628,6 +633,26 @@ internal fun ReaderContent(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Ambient sound: plays while this screen is started, or while read-aloud runs.
+    // No audio focus is taken, so TTS is never ducked.
+    val ambient = remember { AmbientSound() }
+    var started by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    DisposableEffect(lifecycleOwner) {
+        val o = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_START) started = true
+            if (e == Lifecycle.Event.ON_STOP) started = false
+        }
+        lifecycleOwner.lifecycle.addObserver(o)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(o) }
+    }
+    val ttsActive = ttsState == TTSState.PLAYING
+    val ambientTarget = if (comfort.ambient != AmbientType.OFF && (started || ttsActive)) comfort.ambient else null
+    LaunchedEffect(ambientTarget) {
+        if (ambientTarget != null) ambient.start(ambientTarget, comfort.ambientVolume) else ambient.stop()
+    }
+    LaunchedEffect(comfort.ambientVolume) { ambient.setVolume(comfort.ambientVolume) }
+    DisposableEffect(ambient) { onDispose { ambient.stop() } }
+
     // Stop auto-scroll on screen exit. Without this, the coroutine
     // scope persists for one frame after navigation and the loop
     // can fire one final scrollBy on a recycled LazyListState.
@@ -1012,6 +1037,11 @@ internal fun ReaderContent(
                         // Divider before every stitched chapter
                         if (segIdx > 0) {
                             item(key = "divider_${seg.chapterId}") {
+                                // Inside the divider item (not a new one) so the
+                                // item index -> paragraph mapping stays unchanged.
+                                if (reactionFor != null) {
+                                    ChapterReactionRow(segments[segIdx - 1].chapterId, reactionFor, onReact, colors)
+                                }
                                 StitchChapterDivider(
                                     title = seg.title,
                                     number = seg.number,
@@ -1135,6 +1165,10 @@ internal fun ReaderContent(
 
                             item {
                                 val lastSeg = segments.last()
+                                if (reactionFor != null) {
+                                    ChapterReactionRow(lastSeg.chapterId, reactionFor, onReact, colors)
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                }
                                 ChapterEndNavigation(
                                     chapter = chapter.copy(
                                         chapterId = lastSeg.chapterId,

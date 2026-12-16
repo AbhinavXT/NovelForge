@@ -187,6 +187,8 @@ class ReadingStatsTracker(private val dao: ReadingStatDao) {
         )
     }
 
+    suspend fun getEventsSince(sinceMs: Long) = withContext(Dispatchers.IO) { dao.getEventsSince(sinceMs) }
+
     /**
      * Calculate the user's average reading speed in words-per-minute.
      *

@@ -86,6 +86,7 @@ internal fun NovelHeader(
     isArchived: Boolean = false,
     downloadState: NovelDownloadState?,
     estimatedTimeToFinish: String? = null,
+    finishForecast: String? = null,
     onToggleLibrary: () -> Unit,
     onStartReading: () -> Unit,
     onReimport: () -> Unit = {},
@@ -339,6 +340,15 @@ internal fun NovelHeader(
                         }
                     }
                 }
+            }
+
+            if (estimatedTimeToFinish != null && finishForecast != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "At your pace, done around $finishForecast",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))

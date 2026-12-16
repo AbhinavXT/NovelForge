@@ -51,4 +51,13 @@ class AnnotationExporterTest {
         assertTrue(markdown, "> ${"x".repeat(160)}…\n" in markdown)
         assertTrue(markdown, "> short\n" in markdown)
     }
+
+    @Test
+    fun `reactions are listed under their chapter`() {
+        val markdown = AnnotationExporter.buildMarkdown(
+            "Book", emptyList(), emptyList(),
+            listOf(com.abhinavxt.novelforge.data.database.ChapterReactionRow("c", 3, "Twist", "😮", "no way", 1))
+        )
+        assertTrue(markdown, "### Twist\n\n> 😮\n> no way\n" in markdown)
+    }
 }

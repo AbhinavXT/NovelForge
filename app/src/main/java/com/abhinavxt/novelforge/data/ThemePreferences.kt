@@ -91,7 +91,8 @@ enum class AppFont(val label: String) {
  */
 enum class LibraryViewMode(val label: String) {
     LIST("List"),
-    GRID("Grid")
+    GRID("Grid"),
+    SHELF("Shelf")
 }
 
 /**
@@ -245,6 +246,8 @@ class ThemePreferences(context: Context) {
     fun setAppLock(on: Boolean) {
         prefs.edit().putBoolean(KEY_APP_LOCK, on).apply()
         _appLock.value = on
+        // The highlight widget hides its quote while locked, so repaint it now.
+        com.abhinavxt.novelforge.widget.WidgetUpdater.requestUpdate(appContext)
     }
 
     /** While on, reading isn't recorded: no stats, history, streak or goal minutes. Your place still saves. */

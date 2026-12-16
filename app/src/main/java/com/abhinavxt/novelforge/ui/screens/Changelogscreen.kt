@@ -174,6 +174,16 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.38.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Book page: Ask the book answers a question using only the chapters you've read, through your AI provider, and a finish forecast says when you'll be done at your current pace",
+            "Home: A Highlight of the day widget shows one of your highlights, and the Home card can share it as a quote card",
+            "Reader: Chapter reactions let you end a chapter with an emoji and a note, and optional ambient rain, brown or pink noise plays while you read",
+            "Library: A Shelf view joins List and Grid"
+        )
+    ),
+    VersionEntry(
         version = "v2.37.2",
         date = "Dec 2026",
         changes = listOf(

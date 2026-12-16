@@ -278,7 +278,8 @@ fun HighlightCard(
 
 /** Today's highlight for the Home card: a different one each day, the same one all day. */
 fun highlightOfTheDay(list: List<HighlightWithBook>, epochDay: Long): HighlightWithBook? =
-    if (list.isEmpty()) null else list[Math.floorMod(epochDay, list.size)]
+    // Sorted by id: the list arrives newest first, so a new highlight would otherwise change today's pick.
+    if (list.isEmpty()) null else list.sortedBy { it.highlight.id }[Math.floorMod(epochDay, list.size)]
 
 const val READWISE_TOKEN = "readwise_token"
 

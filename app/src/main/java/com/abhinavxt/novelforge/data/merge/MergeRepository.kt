@@ -7,6 +7,7 @@ import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.claimOutsideLike
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.database.ChapterEntity
+import com.abhinavxt.novelforge.data.database.ChapterReactionEntity
 import com.abhinavxt.novelforge.data.database.ContentType
 import com.abhinavxt.novelforge.data.database.EntryChapterRow
 import com.abhinavxt.novelforge.data.database.HighlightEntity
@@ -71,6 +72,7 @@ class MergeRepository(
     private val progressDao = database.readingProgressDao()
     private val bookmarkDao = database.bookmarkDao()
     private val highlightDao = database.highlightDao()
+    private val reactionDao = database.chapterReactionDao()
     private val codexDao = database.codexDao()
 
     private fun refuse(msg: String): Nothing = throw MergeRefusedException(msg)
@@ -228,7 +230,7 @@ class MergeRepository(
         val keyByNumber = absorbedRows.associate { it.number to keyById[it.id] }
         remapMarks(
             bookmarkDao.getBookmarksForNovelOnce(absorbed.id), highlightDao.getHighlightsForNovelOnce(absorbed.id),
-            entryId, rowIds, { id -> keyById[id] }, index,
+            reactionDao.getForNovel(absorbed.id), entryId, rowIds, { id -> keyById[id] }, index,
         )
         // Stats follow their chapter to the slot with the same number, so they don't pin a stray row.
         for (r in absorbedRows) {
@@ -484,7 +486,8 @@ class MergeRepository(
         if (!asBook) {
             val sb = bookmarkDao.getBookmarksForNovelOnce(entryId).filter { it.chapterId in servedIds }
             val sh = highlightDao.getHighlightsForNovelOnce(entryId).filter { it.chapterId in servedIds }
-            remapMarks(sb, sh, entryId, finalRows.map { it.id }.toSet(), { keyRefs[it] }, index)
+            val sr = reactionDao.getForNovel(entryId).filter { it.chapterId in servedIds }
+            remapMarks(sb, sh, sr, entryId, finalRows.map { it.id }.toSet(), { keyRefs[it] }, index)
             // The member is gone: its rows go with it, unless a highlight or bookmark still points at one (a
             // highlight whose offsets fit no other chapter). Those stay, without their text, listed after the others.
             for (r in served) {
@@ -646,6 +649,7 @@ class MergeRepository(
         if (chapterDao.isDownloaded(old) != false) return // has text (or no row): left alone, the stray pass keeps it
         mergeDao.repointBookmarks(old, new, mc.url, mc.title)
         mergeDao.repointHighlights(old, new, mc.title)
+        reactionDao.repoint(old, new)
         mergeDao.repointProgress(old, new)
         mergeDao.repointStats(old, new)
         mergeDao.repointQueue(old, new, mc.url, mc.title)
@@ -715,7 +719,8 @@ class MergeRepository(
      * bookmarks; a highlight's offsets belong to other text, so it stays where it was, like a source move).
      */
     private suspend fun remapMarks(
-        bookmarks: List<BookmarkEntity>, highlights: List<HighlightEntity>, entryId: String, rowIds: Set<String>,
+        bookmarks: List<BookmarkEntity>, highlights: List<HighlightEntity>, reactions: List<ChapterReactionEntity>,
+        entryId: String, rowIds: Set<String>,
         keyOf: (chapterId: String) -> KeyRef?, index: SlotIndex,
     ) {
         for (b in bookmarks) {
@@ -740,6 +745,15 @@ class MergeRepository(
                 else h.copy(novelId = entryId, chapterId = slot.row.id, chapterNumber = slot.row.number, chapterTitle = slot.row.title)
             )
         }
+        // A reaction is one per chapter: it follows an exact slot (replacing that chapter's own), else stays put.
+        for (r in reactions) {
+            val slot = if (r.chapterId in rowIds) null else {
+                val ref = keyOf(r.chapterId)
+                index.slotFor(ref?.key)?.takeIf { it.exact && ref?.exact != false }
+            }
+            if (slot != null) reactionDao.delete(r.chapterId)
+            reactionDao.upsert(r.copy(novelId = entryId, chapterId = slot?.row?.id ?: r.chapterId))
+        }
     }
 
     /** Re-points every table that keys on a chapter id to a different novel (rows moving between entry and member). */
@@ -747,6 +761,7 @@ class MergeRepository(
         for (chunk in ids.chunked(500)) {
             mergeDao.moveBookmarksOfChapters(chunk, to)
             mergeDao.moveHighlightsOfChapters(chunk, to)
+            reactionDao.moveOfChapters(chunk, to)
             mergeDao.moveStatsOfChapters(chunk, to)
             mergeDao.moveQueueOfChapters(chunk, to)
             mergeDao.moveFormattingOfChapters(chunk, to)

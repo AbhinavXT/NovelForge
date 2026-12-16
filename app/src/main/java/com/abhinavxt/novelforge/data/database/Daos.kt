@@ -384,6 +384,10 @@ interface ChapterDao {
     @Query("SELECT number, content FROM chapters WHERE novelId = :novelId AND number BETWEEN :from AND :to AND content IS NOT NULL ORDER BY number")
     suspend fun getStoredTexts(novelId: String, from: Int, to: Int): List<ChapterText>
 
+    /** Numbers of the latest chapters up to [to] whose text contains [word] (letters and digits only, so no LIKE wildcards). */
+    @Query("SELECT number FROM chapters WHERE novelId = :novelId AND number <= :to AND content LIKE '%' || :word || '%' ORDER BY number DESC LIMIT :limit")
+    suspend fun getNumbersContaining(novelId: String, word: String, to: Int, limit: Int): List<Int>
+
     @Query("""
         SELECT id, novelId, number, title, url, isDownloaded, downloadedAt, chapterNumber, uploadDate
         FROM chapters WHERE novelId = :novelId ORDER BY number ASC
@@ -1766,4 +1770,39 @@ interface LikedBookDao {
 
     @Query("DELETE FROM liked_books WHERE novelId = :id")
     suspend fun delete(id: String)
+}
+
+@Dao
+interface ChapterReactionDao {
+    @Query("SELECT * FROM chapter_reactions WHERE chapterId = :chapterId")
+    fun observe(chapterId: String): Flow<ChapterReactionEntity?>
+
+    @Query("SELECT r.chapterId, c.number AS chapterNumber, c.title AS chapterTitle, r.emoji, r.note, r.createdAt " +
+        "FROM chapter_reactions r JOIN chapters c ON c.id = r.chapterId WHERE r.novelId = :novelId ORDER BY c.number")
+    fun observeRows(novelId: String): Flow<List<ChapterReactionRow>>
+
+    @Query("SELECT r.chapterId, c.number AS chapterNumber, c.title AS chapterTitle, r.emoji, r.note, r.createdAt " +
+        "FROM chapter_reactions r JOIN chapters c ON c.id = r.chapterId WHERE r.novelId = :novelId ORDER BY c.number")
+    suspend fun getRows(novelId: String): List<ChapterReactionRow>
+
+    @Query("SELECT * FROM chapter_reactions")
+    suspend fun getAll(): List<ChapterReactionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(row: ChapterReactionEntity)
+
+    @Query("DELETE FROM chapter_reactions WHERE chapterId = :chapterId")
+    suspend fun delete(chapterId: String)
+
+    @Query("DELETE FROM chapter_reactions WHERE novelId = :novelId")
+    suspend fun deleteForNovel(novelId: String)
+
+    @Query("SELECT * FROM chapter_reactions WHERE novelId = :novelId")
+    suspend fun getForNovel(novelId: String): List<ChapterReactionEntity>
+
+    @Query("UPDATE chapter_reactions SET novelId = :to WHERE chapterId IN (:ids)")
+    suspend fun moveOfChapters(ids: List<String>, to: String)
+
+    @Query("UPDATE OR REPLACE chapter_reactions SET chapterId = :newId WHERE chapterId = :old")
+    suspend fun repoint(old: String, newId: String)
 }

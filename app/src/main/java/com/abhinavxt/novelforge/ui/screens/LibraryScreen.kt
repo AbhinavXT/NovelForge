@@ -837,22 +837,25 @@ fun LibraryScreen(
                             IconButton(
                                 onClick = {
                                     themePreferences.setLibraryViewMode(
-                                        if (viewMode == LibraryViewMode.LIST) LibraryViewMode.GRID
-                                        else LibraryViewMode.LIST
+                                        when (viewMode) {
+                                            LibraryViewMode.LIST -> LibraryViewMode.GRID
+                                            LibraryViewMode.GRID -> LibraryViewMode.SHELF
+                                            LibraryViewMode.SHELF -> LibraryViewMode.LIST
+                                        }
                                     )
                                 }
                             ) {
                                 Icon(
                                     // Show the mode you'd SWITCH TO, not the current one
-                                    imageVector = if (viewMode == LibraryViewMode.LIST) {
-                                        Icons.Default.GridView
-                                    } else {
-                                        Icons.AutoMirrored.Filled.ViewList
+                                    imageVector = when (viewMode) {
+                                        LibraryViewMode.LIST -> Icons.Default.GridView
+                                        LibraryViewMode.GRID -> Icons.AutoMirrored.Filled.LibraryBooks
+                                        LibraryViewMode.SHELF -> Icons.AutoMirrored.Filled.ViewList
                                     },
-                                    contentDescription = if (viewMode == LibraryViewMode.LIST) {
-                                        "Switch to grid view"
-                                    } else {
-                                        "Switch to list view"
+                                    contentDescription = when (viewMode) {
+                                        LibraryViewMode.LIST -> "Switch to grid view"
+                                        LibraryViewMode.GRID -> "Switch to shelf view"
+                                        LibraryViewMode.SHELF -> "Switch to list view"
                                     }
                                 )
                             }
@@ -1198,6 +1201,19 @@ fun LibraryScreen(
                                 }
                             }
                         }
+                    } else if (viewMode == LibraryViewMode.SHELF) {
+                        com.abhinavxt.novelforge.ui.components.LibraryShelf(
+                            novels = novels,
+                            selectedIds = selection,
+                            onClick = { novel ->
+                                if (selecting) viewModel.toggleSelected(novel.id) else {
+                                    viewModel.clearUpdateBadge(novel.id)
+                                    onNovelClick(novel.id)
+                                }
+                            },
+                            onLongPress = { viewModel.toggleSelected(it.id) },
+                            modifier = Modifier.weight(1f)
+                        )
                     } else if (viewMode == LibraryViewMode.GRID) {
                         // ── Grid view ────────────────────────────
                         // Covers-first browsing. No inline delete button;

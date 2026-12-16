@@ -72,4 +72,30 @@ class AssistantContextTest {
         // About 100 characters each: the first, then the newest two fit after it.
         assertEquals(listOf(1, 5, 6), out.map { it.chapterNumber })
     }
+
+    @Test
+    fun askNeverPassesThePositionOrBudget() {
+        val texts = listOf(chapter(1, "a".repeat(100)), chapter(2, "b".repeat(100), "late"), chapter(3, "c".repeat(100)))
+        val out = AssistantContext.askPassages(texts, "anything", upToChapter = 2, upToParagraph = 0, budget = 150)
+        assertTrue(out.all { it.chapterNumber <= 2 })
+        assertFalse(out.joinToString { it.text }.contains("late"))
+        assertTrue(out.sumOf { it.text.length } <= 150)
+    }
+
+    @Test
+    fun askPrefersMatchingPassagesAndKeepsReadingOrder() {
+        val texts = listOf(
+            chapter(1, "Lin Feng bowed to Master Zhao."),
+            chapter(2, "x".repeat(60)),
+            chapter(3, "y".repeat(60)),
+            chapter(4, "z".repeat(60))
+        )
+        val out = AssistantContext.askPassages(texts, "Who is Lin Feng's master?", 4, null, budget = 130)
+        assertEquals(listOf(1, 4), out.map { it.chapterNumber })
+    }
+
+    @Test
+    fun askWithNoTextIsEmpty() {
+        assertTrue(AssistantContext.askPassages(emptyList(), "who?", 3, null).isEmpty())
+    }
 }

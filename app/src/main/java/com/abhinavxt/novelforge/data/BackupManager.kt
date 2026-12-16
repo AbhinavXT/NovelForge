@@ -3,6 +3,7 @@ package com.abhinavxt.novelforge.data
 import android.content.Context
 import android.net.Uri
 import com.abhinavxt.novelforge.data.database.ChapterEntity
+import com.abhinavxt.novelforge.data.database.ChapterReactionEntity
 import com.abhinavxt.novelforge.data.database.LikedBookEntity
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.database.ContentType
@@ -55,7 +56,8 @@ data class BackupData(
     /** "Not interested" titles (BACKUP_VERSION stays 3); absent in older backups, ignored by older apps. */
     val recDismissals: List<RecDismissalBackup>? = null,
     /** Books liked outside the library; null or absent restores nothing (never wipes). Not synced: local only. */
-    val likedBooks: List<LikedBookBackup>? = null
+    val likedBooks: List<LikedBookBackup>? = null,
+    val reactions: List<ReactionBackup>? = null
 ) {
     companion object {
         const val BACKUP_VERSION = 3
@@ -163,6 +165,8 @@ data class LikedBookBackup(
     val novelId: String, val sourceId: String, val title: String, val author: String,
     val coverUrl: String?, val contentType: String, val genres: String?, val likedAt: Long
 )
+
+data class ReactionBackup(val chapterId: String, val novelId: String, val emoji: String, val note: String?, val createdAt: Long)
 
 data class RecDismissalBackup(val key: String, val novelId: String?, val title: String, val dismissedAt: Long)
 
@@ -480,6 +484,9 @@ class BackupManager(
                     ?.ifEmpty { null },
                 likedBooks = repository.getLikedBooksForBackup().map {
                     LikedBookBackup(it.novelId, it.sourceId, it.title, it.author, it.coverUrl, it.contentType, it.genres, it.likedAt)
+                }.ifEmpty { null },
+                reactions = repository.getReactionsForBackup().map {
+                    ReactionBackup(it.chapterId, it.novelId, it.emoji, it.note, it.createdAt)
                 }.ifEmpty { null }
             ), selection)
 
@@ -769,6 +776,18 @@ class BackupManager(
                     bookmarksRestored++
                 } catch (e: Exception) {
                     Logger.w("BackupManager", "Failed to restore bookmark: ${e.message}")
+                }
+            }
+
+            // Reactions: a bad row is skipped; restoring twice keeps one row per chapter.
+            backup.reactions?.forEach { r0 ->
+                var chapterId = r0.chapterId
+                if (foreignTarget.containsKey(chapterId)) {
+                    chapterId = foreignTarget[chapterId]?.id ?: return@forEach
+                }
+                runCatching {
+                    if (chapterId.isNotBlank() && r0.emoji.isNotBlank())
+                        repository.saveReaction(ChapterReactionEntity(chapterId, r0.novelId, r0.emoji, r0.note, r0.createdAt))
                 }
             }
 
