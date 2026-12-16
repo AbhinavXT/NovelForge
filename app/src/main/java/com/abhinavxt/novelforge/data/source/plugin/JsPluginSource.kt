@@ -246,6 +246,10 @@ class JsPluginSource(
                     coverUrl = coverUrl(item.str("cover")),
                     description = item.str("summary") ?: "",
                     source = name,
+                    status = item.str("status"),
+                    chapterCount = (item["chapterCount"] as? Number)?.toDouble()
+                        ?.takeIf { it.isFinite() && it >= 0 }?.toInt(),
+                    genres = parseGenres(item["genres"]),
                 )
             }
             .distinctBy { it.id }

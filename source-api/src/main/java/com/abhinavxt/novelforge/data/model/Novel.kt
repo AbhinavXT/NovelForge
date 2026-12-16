@@ -15,7 +15,11 @@ data class NovelPreview(
     val author: String,       // Who wrote it
     val coverUrl: String?,    // URL to cover image (nullable - might not exist)
     val description: String,  // Short summary
-    val source: String        // Which website this came from (e.g., "Royal Road")
+    val source: String,       // Which website this came from (e.g., "Royal Road")
+    // Optional extras a source may know at list time; null / empty when it does not.
+    val status: String? = null,
+    val chapterCount: Int? = null,
+    val genres: List<String> = emptyList()
 )
 
 // Chapter represents a single chapter in a novel.

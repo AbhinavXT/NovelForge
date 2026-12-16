@@ -62,6 +62,9 @@ class KomgaApi(
             coverUrl = "$baseUrl/api/v1/series/$id/thumbnail",
             description = meta?.str("summary") ?: books?.str("summary") ?: "",
             source = sourceName,
+            status = meta?.str("status"),
+            chapterCount = o.int("booksCount"),
+            genres = meta?.list("genres")?.mapNotNull { g -> g.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf { it.isNotEmpty() } }.orEmpty(),
         )
     }
 

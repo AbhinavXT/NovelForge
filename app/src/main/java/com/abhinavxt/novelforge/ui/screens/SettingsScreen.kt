@@ -786,6 +786,11 @@ fun SettingsScreen(
             HorizontalDivider()
             Spacer(modifier = Modifier.height(24.dp))
 
+            com.abhinavxt.novelforge.ui.components.CatalogSettingsSection()
+            Spacer(modifier = Modifier.height(24.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(24.dp))
+
             // ── Sync Section ─────────────────────────────────────
             Text(
                 text = "Sync",

@@ -189,6 +189,17 @@ class SearchViewModel(
 
     init {
         loadPopularNovels()
+        // Other screens ask for a global search through SearchRequests.
+        viewModelScope.launch {
+            SearchRequests.pending.collect { req ->
+                if (req == null) return@collect
+                SearchRequests.pending.value = null
+                selectAllSources()
+                req.type?.let { setSearchType(it) }
+                onSearchQueryChange(req.query)
+                searchNow()
+            }
+        }
         // Saving a source's settings makes its popular list and results stale.
         viewModelScope.launch {
             SourceManager.sourceChanges.collect { id ->

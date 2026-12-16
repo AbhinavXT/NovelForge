@@ -108,6 +108,24 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.MenuBook
     )
 
+    object Charts : Screen(
+        route = "charts",
+        title = "Charts",
+        icon = Icons.Default.Search
+    )
+
+    object Watches : Screen(
+        route = "watches",
+        title = "Saved searches",
+        icon = Icons.Default.Search
+    )
+
+    object ReadingListImport : Screen(
+        route = "reading_list_import",
+        title = "Import reading list",
+        icon = Icons.Default.Search
+    )
+
     object Vocabulary : Screen(
         route = "vocabulary",
         title = "Vocabulary",
@@ -455,6 +473,8 @@ fun NavigationHost(
                             onLatestClick = {
                                 navController.navigate(Screen.Feed.route)
                             },
+                            onChartsClick = { navController.navigate(Screen.Charts.route) },
+                            onWatchesClick = { navController.navigate(Screen.Watches.route) },
                             onOpenWebView = { url, title ->
                                 navController.navigate(Screen.WebView.createRoute(url, title))
                             }
@@ -614,6 +634,16 @@ fun NavigationHost(
                         )
 
                     }
+                }
+
+                composable(Screen.Charts.route) {
+                    com.abhinavxt.novelforge.ui.screens.ChartsScreen(onBack = { navController.popBackStack() })
+                }
+                composable(Screen.Watches.route) {
+                    com.abhinavxt.novelforge.ui.screens.WatchesScreen(onBack = { navController.popBackStack() })
+                }
+                composable(Screen.ReadingListImport.route) {
+                    com.abhinavxt.novelforge.ui.screens.ReadingListImportScreen(onBack = { navController.popBackStack() })
                 }
 
                 composable(Screen.Vocabulary.route) {
