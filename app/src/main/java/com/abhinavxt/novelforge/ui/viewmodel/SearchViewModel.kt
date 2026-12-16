@@ -264,8 +264,10 @@ class SearchViewModel(
                             gate.acquire()
                             try {
                                 val d = fetchDetails(entry)
-                                if (d != null && searchGeneration.isCurrent(gen)) {
-                                    _checkedDetails.value = _checkedDetails.value + (entry.preview.id to d)
+                                // A page that could not be read is recorded as empty, so it counts as checked and the
+                                // button does not offer the same books again and again.
+                                if (searchGeneration.isCurrent(gen)) {
+                                    _checkedDetails.value = _checkedDetails.value + (entry.preview.id to (d ?: CheckedDetails(null, null, emptyList())))
                                 }
                             } finally {
                                 gate.release()

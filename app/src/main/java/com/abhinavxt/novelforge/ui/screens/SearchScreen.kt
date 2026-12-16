@@ -161,11 +161,11 @@ fun SearchScreen(
             val pinnedOnly by viewModel.pinnedOnly.collectAsState()
             val sourceHealth by SourceHealthStore.health.collectAsState()
 
-            Row(
+            // The shortcuts wrap onto as many lines as they need, so none (Surprise me, Saved searches) sits off-screen.
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
+                modifier = Modifier.fillMaxWidth()
             ) {
                 // Browse leads to the filterable per-source catalog screen.
                 FilterChip(
@@ -194,11 +194,6 @@ fun SearchScreen(
                     onClick = { viewModel.surpriseMe() },
                     label = { Text(if (surprising) "Picking..." else "Surprise me") }
                 )
-                FilterChip(
-                    selected = allSourcesMode,
-                    onClick = { viewModel.selectAllSources() },
-                    label = { Text("All sources") }
-                )
                 // Not a source like the others (whole EPUBs, not chapters), so
                 // it opens its own screen, carrying over whatever was typed.
                 FilterChip(
@@ -210,6 +205,18 @@ fun SearchScreen(
                     selected = false,
                     onClick = onCatalogsClick,
                     label = { Text("Catalogs") }
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                FilterChip(
+                    selected = allSourcesMode,
+                    onClick = { viewModel.selectAllSources() },
+                    label = { Text("All sources") }
                 )
                 FilterChip(
                     selected = !allSourcesMode,
@@ -482,6 +489,7 @@ fun SearchScreen(
                             altTitles = altTitles,
                             catalogsEnabled = catalogsEnabled,
                             onTryOtherTitles = viewModel::tryOtherTitles,
+                            onClearFilters = { viewModel.setFilters(CrossFilters()) },
                             onCheckDetails = viewModel::checkDetails,
                             onByTitleChange = viewModel::setByTitle,
                             onNovelClick = onNovelClick,
@@ -668,6 +676,7 @@ private fun GroupedNovelList(
     altTitles: com.abhinavxt.novelforge.ui.viewmodel.AltTitlesUi,
     catalogsEnabled: Boolean,
     onTryOtherTitles: () -> Unit,
+    onClearFilters: () -> Unit,
     onCheckDetails: (List<com.abhinavxt.novelforge.ui.viewmodel.GroupEntry>) -> Unit,
     onByTitleChange: (Boolean) -> Unit,
     onNovelClick: (NovelPreview) -> Unit,
@@ -685,16 +694,17 @@ private fun GroupedNovelList(
                 Text(
                     "This looks up other names of the book (for example the English or romanized one) on AniList or " +
                         "MangaUpdates, then searches your sources for them. It sends only the title you searched, " +
-                        "nothing about your library. It is off until you turn on Public catalogs in Settings."
+                        "nothing about your library. It is off until you turn on Public catalogs in Settings, under Discovery."
                 )
             },
             confirmButton = { TextButton(onClick = { explainCatalogs = false }) { Text("OK") } },
         )
     }
     val filtered = remember(state.titleGroups, filters, details) { applyFilters(state.titleGroups, filters, details) }
-    val toCheck = remember(filtered, filters, details) {
-        entriesToCheck(filtered.shown + filtered.unknown, filters, details)
+    val allToCheck = remember(filtered, filters, details) {
+        entriesToCheck(filtered.shown + filtered.unknown, filters, details, limit = Int.MAX_VALUE)
     }
+    val toCheck = remember(allToCheck) { allToCheck.take(com.abhinavxt.novelforge.ui.viewmodel.CHECK_DETAILS_CAP) }
     picking?.let { group ->
         SourcePickerForBook(
             group = group,
@@ -754,17 +764,23 @@ private fun GroupedNovelList(
             if (filters.active) {
                 item(key = "filter_status") {
                     Column {
-                        if (filtered.hidden > 0) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "${filtered.hidden} hidden by filters",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline
+                                text = if (filtered.hidden > 0) "Filters on · ${filtered.hidden} hidden" else "Filters on · nothing hidden",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
                             )
+                            TextButton(onClick = onClearFilters) { Text("Clear") }
                         }
                         if (toCheck.isNotEmpty()) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 OutlinedButton(enabled = !checking, onClick = { onCheckDetails(toCheck) }) {
-                                    Text(if (checking) "Checking..." else "Check details (${toCheck.size})")
+                                    Text(
+                                        if (checking) "Checking..."
+                                        else if (allToCheck.size > toCheck.size) "Check details (${toCheck.size} of ${allToCheck.size})"
+                                        else "Check details (${toCheck.size})"
+                                    )
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 Text(
