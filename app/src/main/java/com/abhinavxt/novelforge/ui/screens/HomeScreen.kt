@@ -304,11 +304,21 @@ fun HomeScreen(
                 )
 
                 // ── A highlight from the past, a different one each day ──
+                var sharingHighlight by remember { mutableStateOf<com.abhinavxt.novelforge.data.database.HighlightWithBook?>(null) }
+                sharingHighlight?.let { item ->
+                    com.abhinavxt.novelforge.ui.components.QuoteCardSheet(
+                        quote = item.highlight.selectedText,
+                        bookTitle = item.novelTitle,
+                        author = item.novelAuthor,
+                        highlightColor = item.highlight.color,
+                        onDismiss = { sharingHighlight = null }
+                    )
+                }
                 val allHighlights by remember { repository.getAllHighlightsWithBook() }.collectAsState(initial = emptyList())
                 highlightOfTheDay(allHighlights, java.time.LocalDate.now().toEpochDay())?.let { today ->
                     SectionHeader(title = "From Your Highlights", action = "See all", onAction = onSeeHighlights)
                     Spacer(modifier = Modifier.height(10.dp))
-                    HighlightCard(today, onOpenHighlight, Modifier.padding(horizontal = 16.dp))
+                    HighlightCard(today, onOpenHighlight, Modifier.padding(horizontal = 16.dp), onShare = { sharingHighlight = it })
                     Spacer(modifier = Modifier.height(24.dp))
                 }
 
