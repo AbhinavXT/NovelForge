@@ -379,10 +379,12 @@ class SearchViewModel(
 
     // Cache of normalized titles, used only by the publisher's single consumer, so each arrival does incremental work.
     private val normMemo = HashMap<String, String>()
+    // The generation globalResults belong to, so a queued publish never pairs a new generation with the previous search's list.
+    private var globalResultsGen = -1
     private val globalPublisher = LatestPublisher<GlobalSnapshot, SearchUiState.SuccessGrouped>(
         scope = viewModelScope,
         snapshot = {
-            GlobalSnapshot(searchGeneration.current(), mergeAltResults(globalResults, altExtra), _pinnedSourceIds.value, altAliases, globalTypes)
+            GlobalSnapshot(globalResultsGen, mergeAltResults(globalResults, altExtra), _pinnedSourceIds.value, altAliases, globalTypes)
         },
         compute = { s -> buildGlobalState(s.results, s.pinned, { id -> s.types[id] ?: "NOVEL" }, s.aliases, normMemo) },
         isCurrent = { s -> _allSourcesMode.value && searchGeneration.isCurrent(s.gen) },
@@ -754,6 +756,7 @@ class SearchViewModel(
         globalQuery = query
         globalSources = sources
         globalResults = sources.map { SourceSearchResult(it.id, it.name, SourceSearchStatus.Searching) }
+        globalResultsGen = gen
         publishGlobal()
 
         val started = System.currentTimeMillis()

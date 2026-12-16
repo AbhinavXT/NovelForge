@@ -257,9 +257,11 @@ class CatalogsTest {
     }
 
     @Test fun cancellingTheCoroutineCancelsTheHttpCallAndFreesTheLock() = runBlocking {
+        val started = java.util.concurrent.CountDownLatch(1)
         val sawCancel = java.util.concurrent.CountDownLatch(1)
         val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             if (chain.request().url.encodedPath == "/slow") {
+                started.countDown()
                 val end = System.currentTimeMillis() + 10_000
                 while (!chain.call().isCanceled() && System.currentTimeMillis() < end) Thread.sleep(10)
                 if (chain.call().isCanceled()) sawCancel.countDown()
@@ -269,13 +271,14 @@ class CatalogsTest {
                 .body("ok".toResponseBody("text/plain".toMediaType())).build()
         }).build()
         val t = CatalogTransport(client, 0)
-        val job = kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+        val job = launch(kotlinx.coroutines.Dispatchers.Default) {
             t.send(Request.Builder().url("https://graphql.anilist.co/slow").build())
         }
-        kotlinx.coroutines.delay(200)
+        // Cancel only once the request is really in flight.
+        assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
         job.cancelAndJoin()
-        assertTrue("the call was not cancelled", sawCancel.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue("the call was not cancelled", sawCancel.await(5, java.util.concurrent.TimeUnit.SECONDS))
         // The lock is free again: the next request goes through at once.
-        assertEquals("ok", kotlinx.coroutines.withTimeout(3_000) { t.send(Request.Builder().url("https://graphql.anilist.co/fast").build()) })
+        assertEquals("ok", kotlinx.coroutines.withTimeout(5_000) { t.send(Request.Builder().url("https://graphql.anilist.co/fast").build()) })
     }
 }

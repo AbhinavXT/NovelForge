@@ -145,4 +145,35 @@ class SearchAltGroupTitleTest {
         assertEquals(2, shown!!.single().sourceCount)
         scope.cancel()
     }
+
+    @Test
+    fun resultsAreStillPublishedWhileRequestsKeepArriving() = runBlocking {
+        var n = 0
+        val shown = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        val scope = kotlinx.coroutines.CoroutineScope(coroutineContext + kotlinx.coroutines.SupervisorJob())
+        val publisher = LatestPublisher<Int, Int>(
+            scope = scope,
+            snapshot = { n },
+            compute = { s -> delay(30); s },
+            isCurrent = { true },
+            assign = { shown += it },
+        )
+        // A request every 10 ms, three times faster than one computation finishes.
+        repeat(20) { n++; publisher.request(); delay(10) }
+        kotlinx.coroutines.withTimeout(5_000) { while (shown.lastOrNull() != 20) delay(10) }
+        assertTrue("nothing published during the burst", shown.size >= 3)
+        scope.cancel()
+    }
+
+    @Test
+    fun aFailedComputationDoesNotStopLaterPublishes() = runBlocking {
+        var n = 0
+        val shown = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        val scope = kotlinx.coroutines.CoroutineScope(coroutineContext + kotlinx.coroutines.SupervisorJob())
+        val publisher = LatestPublisher<Int, Int>(scope, { n }, { s -> if (s == 1) throw IllegalStateException("boom"); s }, { true }, { shown += it })
+        n = 1; publisher.request(); delay(100)
+        n = 2; publisher.request()
+        kotlinx.coroutines.withTimeout(5_000) { while (shown.lastOrNull() != 2) delay(10) }
+        scope.cancel()
+    }
 }

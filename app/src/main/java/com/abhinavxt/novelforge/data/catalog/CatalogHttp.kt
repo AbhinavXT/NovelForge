@@ -72,6 +72,7 @@ class CatalogTransport(
         try {
             call(request)
         } finally {
+            // Also on cancel: the gap is counted from the cancel, so the next request is never closer than minGapMs.
             lastEnd = now()
         }
     }

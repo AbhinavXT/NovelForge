@@ -191,7 +191,7 @@ fun buildGlobalState(
 /**
  * The one path that turns results into UI state. [request] is cheap and may be called from anywhere and as often as
  * results arrive; a single consumer takes a fresh [snapshot] (on the caller's dispatcher), computes it on [compute]'s
- * dispatcher and hands it to [assign] only when nothing newer was requested meanwhile and [isCurrent] still holds.
+ * dispatcher and hands it to [assign] when [isCurrent] still holds.
  * So a slow computation can never overwrite a newer state, and the last request always ends up shown.
  */
 class LatestPublisher<S, R>(
@@ -203,27 +203,25 @@ class LatestPublisher<S, R>(
     computeContext: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.Default,
 ) {
     private val requests = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
-    @Volatile private var version = 0
 
     init {
         scope.launch {
             for (ignored in requests) {
-                val seen = version
-                val snap = snapshot()
-                val result = try {
-                    kotlinx.coroutines.withContext(computeContext) { compute(snap) }
+                try {
+                    val snap = snapshot()
+                    val result = kotlinx.coroutines.withContext(computeContext) { compute(snap) }
+                    // Single consumer: a finished result is newer than the one shown, and a queued request recomputes anyway.
+                    if (isCurrent(snap)) assign(result)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
-                } catch (e: Exception) {
-                    continue
+                } catch (e: Throwable) {
+                    // One failed computation must not stop later publishes.
                 }
-                if (seen == version && isCurrent(snap)) assign(result)
             }
         }
     }
 
     fun request() {
-        version++
         requests.trySend(Unit)
     }
 }
