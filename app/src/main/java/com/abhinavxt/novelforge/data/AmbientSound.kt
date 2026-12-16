@@ -76,33 +76,42 @@ object AmbientNoise {
 
 /** Plays synthesised ambient noise on a background thread. Never takes audio focus, so read-aloud is left alone. */
 class AmbientSound {
-    private var thread: Thread? = null
-    @Volatile private var running = false
-    @Volatile private var volume = 0.5f
-    @Volatile private var track: AudioTrack? = null
+    /** One playback thread's state; each thread only touches its own run. */
+    private class Run(val type: AmbientType) {
+        @Volatile var stopped = false
+        @Volatile var track: AudioTrack? = null
+    }
 
+    private var current: Run? = null
+    @Volatile private var volume = 0.5f
+
+    /** Same type while running is a no-op (only the volume updates); a different type restarts. */
     @Synchronized
     fun start(type: AmbientType, volume: Float) {
+        this.volume = volume.coerceIn(0f, 1f)
+        if (current?.type == type) { current?.track?.setVolume(this.volume); return }
         stop()
         if (type == AmbientType.OFF) return
-        this.volume = volume.coerceIn(0f, 1f)
-        running = true
-        thread = Thread({ run(type) }, "ambient-sound").also { it.isDaemon = true; it.start() }
-    }
-
-    fun setVolume(v: Float) {
-        volume = v.coerceIn(0f, 1f)
-        track?.setVolume(volume)
+        val r = Run(type)
+        current = r
+        Thread({ run(r) }, "ambient-sound").also { it.isDaemon = true; it.start() }
     }
 
     @Synchronized
-    fun stop() {
-        running = false
-        thread?.let { runCatching { it.join(1500) } }
-        thread = null
+    fun setVolume(v: Float) {
+        volume = v.coerceIn(0f, 1f)
+        current?.track?.setVolume(volume)
     }
 
-    private fun run(type: AmbientType) {
+    /** Never blocks: the thread fades out and releases its own track. */
+    @Synchronized
+    fun stop() {
+        current?.stopped = true
+        current = null
+    }
+
+    private fun run(r: Run) {
+        val type = r.type
         val rate = AmbientNoise.SAMPLE_RATE
         val chunk = rate / 10
         val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -124,8 +133,8 @@ class AmbientSound {
                 .setBufferSizeInBytes(maxOf(minBuf, chunk * 2 * 2))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-        }.getOrNull() ?: run { running = false; return }
-        track = t
+        }.getOrNull() ?: return
+        r.track = t
         val state = NoiseState(type, System.nanoTime().toInt())
         val f = FloatArray(chunk)
         val pcm = ShortArray(chunk)
@@ -135,7 +144,7 @@ class AmbientSound {
             t.setVolume(volume)
             t.play()
             while (true) {
-                val out = !running
+                val out = r.stopped
                 AmbientNoise.fill(state, f)
                 for (i in f.indices) {
                     gain = if (out) maxOf(0f, gain - step) else minOf(1f, gain + step)
@@ -146,7 +155,7 @@ class AmbientSound {
             }
         } catch (_: Exception) {
         } finally {
-            track = null
+            r.track = null
             runCatching { t.stop() }
             t.release()
         }

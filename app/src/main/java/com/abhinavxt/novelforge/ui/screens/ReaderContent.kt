@@ -646,9 +646,9 @@ internal fun ReaderContent(
         onDispose { lifecycleOwner.lifecycle.removeObserver(o) }
     }
     val ttsActive = ttsState == TTSState.PLAYING
-    LaunchedEffect(comfort.ambient, started, ttsActive) {
-        if (comfort.ambient != AmbientType.OFF && (started || ttsActive)) ambient.start(comfort.ambient, comfort.ambientVolume)
-        else ambient.stop()
+    val ambientTarget = if (comfort.ambient != AmbientType.OFF && (started || ttsActive)) comfort.ambient else null
+    LaunchedEffect(ambientTarget) {
+        if (ambientTarget != null) ambient.start(ambientTarget, comfort.ambientVolume) else ambient.stop()
     }
     LaunchedEffect(comfort.ambientVolume) { ambient.setVolume(comfort.ambientVolume) }
     DisposableEffect(ambient) { onDispose { ambient.stop() } }
