@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,6 +57,7 @@ class TagViewModel(
     private val contentType: String,
     private val search: suspend (tag: String, contentType: String) -> TagSearchResult,
     private val watches: SavedSearchRepository? = null,
+    private val exclusions: suspend () -> SurpriseExclusions = { SurpriseExclusions() },
     revealed: StateFlow<Boolean> = HiddenLibrary.revealed
 ) : ViewModel() {
     private val key = Tags.key(tag)
@@ -86,6 +88,22 @@ class TagViewModel(
     private val _watchMessage = MutableStateFlow<String?>(null)
     val watchMessage: StateFlow<String?> = _watchMessage.asStateFlow()
     fun watchMessageShown() { _watchMessage.value = null }
+
+    private val _surprise = MutableStateFlow<SurpriseOutcome?>(null)
+    val surprise: StateFlow<SurpriseOutcome?> = _surprise.asStateFlow()
+    fun surpriseHandled() { _surprise.value = null }
+
+    /** A random book from this tag's results in the sources (searched first when not yet), minus owned and Not interested ones. */
+    fun surpriseMe() {
+        viewModelScope.launch {
+            val done = (_sources.value as? TagSourceState.Done) ?: run {
+                searchSources()
+                _sources.first { it !is TagSourceState.Loading && it !is TagSourceState.Idle } as? TagSourceState.Done
+            }
+            val pick = done?.let { pickSurprise(it.items, { _ -> contentType.ifBlank { ContentType.NOVEL } }, exclusions()) }
+            _surprise.value = pick?.let { SurpriseOutcome.Pick(it) } ?: SurpriseOutcome.Nothing
+        }
+    }
 
     fun searchSources() {
         if (_sources.value == TagSourceState.Loading) return
@@ -119,7 +137,11 @@ class TagViewModel(
                             }
                         ).search(t, type)
                     }
-                }, SavedSearchRepository.get(app)) as T
+                }, SavedSearchRepository.get(app), {
+                    withContext(Dispatchers.IO) {
+                        loadSurpriseExclusions(com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(app), RecPrefs(app).adultSources)
+                    }
+                }) as T
             }
         }
     }

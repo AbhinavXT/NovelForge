@@ -68,7 +68,16 @@ fun TagScreen(
     val sources by viewModel.sources.collectAsState()
     val watched by viewModel.watched.collectAsState()
     val watchMessage by viewModel.watchMessage.collectAsState()
+    val surprise by viewModel.surprise.collectAsState()
     val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(surprise) {
+        when (val o = surprise) {
+            null -> return@LaunchedEffect
+            is com.abhinavxt.novelforge.ui.viewmodel.SurpriseOutcome.Pick -> onOpenNovel(o.novel.id)
+            com.abhinavxt.novelforge.ui.viewmodel.SurpriseOutcome.Nothing -> snackbar.showSnackbar(com.abhinavxt.novelforge.ui.viewmodel.SURPRISE_NOTHING_MESSAGE)
+        }
+        viewModel.surpriseHandled()
+    }
     LaunchedEffect(watchMessage) { watchMessage?.let { snackbar.showSnackbar(it); viewModel.watchMessageShown() } }
 
     Scaffold(
@@ -80,6 +89,7 @@ fun TagScreen(
                     IconButton(onClick = onBackClick) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },
                 actions = {
+                    TextButton(onClick = viewModel::surpriseMe) { Text("Surprise me") }
                     TextButton(onClick = viewModel::watchTag, enabled = !watched) { Text(if (watched) "Watching" else "Watch this tag") }
                 }
             )

@@ -112,6 +112,18 @@ fun SearchScreen(
     val altTitles by viewModel.altTitles.collectAsState()
     val catalogsEnabled by viewModel.catalogsEnabled.collectAsState()
     androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.refreshCatalogs() }
+    val surprise by viewModel.surprise.collectAsState()
+    val surprising by viewModel.surprising.collectAsState()
+    val toastContext = LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(surprise) {
+        when (val o = surprise) {
+            null -> return@LaunchedEffect
+            is com.abhinavxt.novelforge.ui.viewmodel.SurpriseOutcome.Pick -> onNovelClick(o.novel)
+            com.abhinavxt.novelforge.ui.viewmodel.SurpriseOutcome.Nothing ->
+                android.widget.Toast.makeText(toastContext, com.abhinavxt.novelforge.ui.viewmodel.SURPRISE_NOTHING_MESSAGE, android.widget.Toast.LENGTH_SHORT).show()
+        }
+        viewModel.surpriseHandled()
+    }
     var showFilters by rememberSaveable { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -166,6 +178,12 @@ fun SearchScreen(
                     selected = false,
                     onClick = onWatchesClick,
                     label = { Text("Saved searches") }
+                )
+                FilterChip(
+                    selected = false,
+                    enabled = !surprising,
+                    onClick = { viewModel.surpriseMe() },
+                    label = { Text(if (surprising) "Picking..." else "Surprise me") }
                 )
                 FilterChip(
                     selected = allSourcesMode,

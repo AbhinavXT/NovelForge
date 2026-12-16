@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.catalog.CatalogPrefs
 import com.abhinavxt.novelforge.data.catalog.Catalogs
+import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.recs.RecPrefs
+import com.abhinavxt.novelforge.data.source.plugin.PluginManager
 import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.SourceManager
@@ -370,6 +373,64 @@ class SearchViewModel(
         }
     }
 
+    // ── Surprise me: one random book from a source's popular list (installed sources only, no catalogs) ──
+    private val _surprise = MutableStateFlow<SurpriseOutcome?>(null)
+    val surprise: StateFlow<SurpriseOutcome?> = _surprise.asStateFlow()
+    private val _surprising = MutableStateFlow(false)
+    val surprising: StateFlow<Boolean> = _surprising.asStateFlow()
+    fun surpriseHandled() { _surprise.value = null }
+
+    /**
+     * Picks a book at random: from the selected source's popular list, or in all-sources mode from page 1 to 3 of
+     * the popular list of a random source of the current type. Library books and Not interested ones are left out.
+     */
+    fun surpriseMe() {
+        if (_surprising.value) return
+        _surprising.value = true
+        viewModelScope.launch {
+            try {
+                val excl = withContext(Dispatchers.IO) { loadSurpriseExclusions(AppDatabase.getDatabase(appCtx), RecPrefs(appCtx).adultSources) }
+                val pick = if (_allSourcesMode.value) pickFromRandomSources(excl) else {
+                    val src = _selectedSource.value
+                    val comic = withContext(Dispatchers.Default) { sourceIsComic(src) == true }
+                    val list = _popularNovels.value.ifEmpty { runCatching { repository.getPopularNovels(source = src) }.getOrDefault(emptyList()) }
+                    pickSurprise(list, { if (comic) "MANGA" else "NOVEL" }, excl)
+                }
+                _surprise.value = pick?.let { SurpriseOutcome.Pick(it) } ?: SurpriseOutcome.Nothing
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _surprise.value = SurpriseOutcome.Nothing
+            } finally {
+                _surprising.value = false
+            }
+        }
+    }
+
+    private suspend fun pickFromRandomSources(excl: SurpriseExclusions): NovelPreview? {
+        val adult = RecPrefs(appCtx).adultSources
+        val nsfw = PluginManager.installed.value.filter { it.nsfw }.map { it.sourceId }.toSet()
+        val candidates = withContext(Dispatchers.Default) {
+            filterSourcesByType(
+                availableSources.filter { it.id !in _excludedSourceIds.value && (adult || it.id !in nsfw) },
+                _searchType.value, ::sourceIsComic,
+            ).map { it to (sourceIsComic(it) == true) }
+        }.shuffled().take(SURPRISE_SOURCE_TRIES)
+        for ((src, comic) in candidates) {
+            val list = try {
+                withContext(Dispatchers.IO) {
+                    kotlinx.coroutines.withTimeoutOrNull(CHECK_TIMEOUT_MS) { repository.getPopularNovels((1..3).random(), src) }
+                }.orEmpty()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+            pickSurprise(list, { if (comic) "MANGA" else "NOVEL" }, excl)?.let { return it }
+        }
+        return null
+    }
+
     /** Searches [titles] over the current sources, one title after the other, and folds the books into the groups. */
     private suspend fun searchAltTitles(titles: List<String>, gen: Int) {
         val query = globalQuery
@@ -662,6 +723,7 @@ class SearchViewModel(
         private const val PREF_RECENTS = "recent_source_ids"
         private const val MAX_RECENTS = 5
         private const val CHECK_TIMEOUT_MS = 10_000L
+        private const val SURPRISE_SOURCE_TRIES = 3
 
         fun provideFactory(
             repository: NovelRepository,
