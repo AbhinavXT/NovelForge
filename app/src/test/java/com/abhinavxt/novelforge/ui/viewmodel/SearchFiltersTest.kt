@@ -124,6 +124,17 @@ class SearchFiltersTest {
         assertEquals(CrossFilters(), decodeCrossFilters(null))
         assertEquals(CrossFilters(completedOnly = true), decodeCrossFilters("{\"completedOnly\":true}"))
     }
+
+    @Test fun failedChecksAreRetriedAfterUntriedOnes() {
+        val gs = groups(*(1..25).map { p("u$it") }.toTypedArray())
+        val f = CrossFilters(completedOnly = true)
+        val all = entriesToCheck(gs, f, emptyMap(), limit = Int.MAX_VALUE)
+        val failedIds = all.take(20).map { it.preview.id }.toSet()
+        val next = entriesToCheck(gs, f, emptyMap(), failed = failedIds)
+        assertEquals(20, next.size)
+        assertTrue(next.take(5).none { it.preview.id in failedIds })
+        assertTrue(next.drop(5).all { it.preview.id in failedIds })
+    }
 }
 
 class SearchFiltersSavedJsonTest {

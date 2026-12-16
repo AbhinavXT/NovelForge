@@ -163,6 +163,7 @@ fun buildGlobalState(
     pinnedIds: Set<String>,
     typeOf: (sourceId: String) -> String = { "NOVEL" },
     aliases: Map<String, String> = emptyMap(),
+    memo: MutableMap<String, String> = HashMap(),
 ): SearchUiState.SuccessGrouped {
     val found = results.mapNotNull { r ->
         (r.status as? SourceSearchStatus.Found)?.let { SourceResults(r.sourceName, r.sourceId, it.novels) }
@@ -179,10 +180,50 @@ fun buildGlobalState(
     }
     return SearchUiState.SuccessGrouped(
         groups = pinned + rest,
-        titleGroups = buildTitleGroups(pinned + rest, aliases, typeOf),
+        titleGroups = buildTitleGroups(pinned + rest, aliases, typeOf, memo),
         searching = results.count { it.status == SourceSearchStatus.Searching },
         total = results.size,
         problems = problems,
         emptyCount = results.count { it.status == SourceSearchStatus.Empty },
     )
+}
+
+/**
+ * The one path that turns results into UI state. [request] is cheap and may be called from anywhere and as often as
+ * results arrive; a single consumer takes a fresh [snapshot] (on the caller's dispatcher), computes it on [compute]'s
+ * dispatcher and hands it to [assign] only when nothing newer was requested meanwhile and [isCurrent] still holds.
+ * So a slow computation can never overwrite a newer state, and the last request always ends up shown.
+ */
+class LatestPublisher<S, R>(
+    scope: kotlinx.coroutines.CoroutineScope,
+    private val snapshot: () -> S,
+    private val compute: suspend (S) -> R,
+    private val isCurrent: (S) -> Boolean,
+    private val assign: (R) -> Unit,
+    computeContext: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.Default,
+) {
+    private val requests = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    @Volatile private var version = 0
+
+    init {
+        scope.launch {
+            for (ignored in requests) {
+                val seen = version
+                val snap = snapshot()
+                val result = try {
+                    kotlinx.coroutines.withContext(computeContext) { compute(snap) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    continue
+                }
+                if (seen == version && isCurrent(snap)) assign(result)
+            }
+        }
+    }
+
+    fun request() {
+        version++
+        requests.trySend(Unit)
+    }
 }

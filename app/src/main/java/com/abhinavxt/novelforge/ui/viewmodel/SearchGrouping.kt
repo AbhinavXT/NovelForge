@@ -48,10 +48,12 @@ fun buildTitleGroups(
     sources: List<SourceResults>,
     aliases: Map<String, String>,
     typeOf: (sourceId: String) -> String = { "NOVEL" },
+    memo: MutableMap<String, String> = HashMap(),
 ): List<TitleGroup> {
     // Normalizing a title runs several regexes, so it is done once per distinct string, and groups are found by
     // key instead of by comparing every group (this runs on every result that arrives, with hundreds of books).
-    val norm = HashMap<String, String>()
+    val norm = memo
+    if (norm.size > 50_000) norm.clear()
     fun n(s: String): String = norm.getOrPut(s) { normalizeTitle(s) }
     fun keyOf(type: String, title: String): String = "$type|" + n(n(title).let { aliases[it] ?: title })
 

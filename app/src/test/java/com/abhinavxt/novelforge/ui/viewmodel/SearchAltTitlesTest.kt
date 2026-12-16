@@ -2,6 +2,7 @@ package com.abhinavxt.novelforge.ui.viewmodel
 
 import com.abhinavxt.novelforge.data.model.NovelPreview
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -118,5 +119,30 @@ class SearchAltGroupTitleTest {
         assertEquals(60, groups.size)
         assertTrue(groups.all { it.sourceCount == 30 })
         assertTrue("took ${ms}ms", ms < 2_000)
+    }
+
+    @Test
+    fun slowAltRegroupNeverHidesALaterPrimaryArrival() = runBlocking {
+        var sources = listOf(SourceResults("A", "a", listOf(p("a1", "Book"))))
+        var shown: List<TitleGroup>? = null
+        val firstStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var calls = 0
+        val scope = kotlinx.coroutines.CoroutineScope(coroutineContext + kotlinx.coroutines.SupervisorJob())
+        val publisher = LatestPublisher<List<SourceResults>, List<TitleGroup>>(
+            scope = scope,
+            snapshot = { sources },
+            compute = { s -> if (calls++ == 0) { firstStarted.complete(Unit); release.await() }; buildTitleGroups(s) },
+            isCurrent = { true },
+            assign = { shown = it },
+        )
+        publisher.request()            // the slow alt regroup, already holding its snapshot
+        firstStarted.await()
+        sources = sources + SourceResults("B", "b", listOf(p("b1", "Book")))   // a source answers meanwhile
+        publisher.request()
+        release.complete(Unit)
+        kotlinx.coroutines.withTimeout(5_000) { while (shown?.firstOrNull()?.sourceCount != 2) delay(10) }
+        assertEquals(2, shown!!.single().sourceCount)
+        scope.cancel()
     }
 }

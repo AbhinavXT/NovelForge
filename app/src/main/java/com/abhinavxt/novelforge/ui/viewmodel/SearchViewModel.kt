@@ -239,6 +239,9 @@ class SearchViewModel(
 
     private val _checkedDetails = MutableStateFlow<Map<String, CheckedDetails>>(emptyMap())
     val checkedDetails: StateFlow<Map<String, CheckedDetails>> = _checkedDetails.asStateFlow()
+    // Books whose page could not be read (Cloudflare, timeout, network): offered again on the next tap, after the untried ones.
+    private val _checkFailed = MutableStateFlow<Set<String>>(emptySet())
+    val checkFailed: StateFlow<Set<String>> = _checkFailed.asStateFlow()
 
     private val _checking = MutableStateFlow(false)
     val checking: StateFlow<Boolean> = _checking.asStateFlow()
@@ -264,10 +267,13 @@ class SearchViewModel(
                             gate.acquire()
                             try {
                                 val d = fetchDetails(entry)
-                                // A page that could not be read is recorded as empty, so it counts as checked and the
-                                // button does not offer the same books again and again.
                                 if (searchGeneration.isCurrent(gen)) {
-                                    _checkedDetails.value = _checkedDetails.value + (entry.preview.id to (d ?: CheckedDetails(null, null, emptyList())))
+                                    if (d != null) {
+                                        _checkedDetails.value = _checkedDetails.value + (entry.preview.id to d)
+                                        _checkFailed.value = _checkFailed.value - entry.preview.id
+                                    } else {
+                                        _checkFailed.value = _checkFailed.value + entry.preview.id
+                                    }
                                 }
                             } finally {
                                 gate.release()
@@ -362,6 +368,27 @@ class SearchViewModel(
     private var altExtra: Map<String, List<NovelPreview>> = emptyMap()
     private var altAliases: Map<String, String> = emptyMap()
     private var altJob: Job? = null
+
+    private class GlobalSnapshot(
+        val gen: Int,
+        val results: List<SourceSearchResult>,
+        val pinned: Set<String>,
+        val aliases: Map<String, String>,
+        val types: Map<String, String>,
+    )
+
+    // Cache of normalized titles, used only by the publisher's single consumer, so each arrival does incremental work.
+    private val normMemo = HashMap<String, String>()
+    private val globalPublisher = LatestPublisher<GlobalSnapshot, SearchUiState.SuccessGrouped>(
+        scope = viewModelScope,
+        snapshot = {
+            GlobalSnapshot(searchGeneration.current(), mergeAltResults(globalResults, altExtra), _pinnedSourceIds.value, altAliases, globalTypes)
+        },
+        compute = { s -> buildGlobalState(s.results, s.pinned, { id -> s.types[id] ?: "NOVEL" }, s.aliases, normMemo) },
+        isCurrent = { s -> _allSourcesMode.value && searchGeneration.isCurrent(s.gen) },
+        assign = { _uiState.value = it },
+    )
+
     private val appCtx = appContext.applicationContext
     private val altLookup = AltTitleLookup(
         enabled = { CatalogPrefs(appCtx).enabled },
@@ -489,14 +516,14 @@ class SearchViewModel(
     private suspend fun searchAltTitles(titles: List<String>, gen: Int) {
         val query = globalQuery
         altAliases = aliasMap(query, titles)
-        if (titles.isNotEmpty()) publishGlobalOffMain()
+        if (titles.isNotEmpty()) publishGlobal()
         for (t in titles) {
             if (!searchGeneration.isCurrent(gen)) return
             globalSearcher.search(globalSources, t).collect { r ->
                 val found = (r.status as? SourceSearchStatus.Found)?.novels.orEmpty()
                 if (found.isNotEmpty() && searchGeneration.isCurrent(gen)) {
                     altExtra = altExtra + (r.sourceId to ((altExtra[r.sourceId].orEmpty() + found).distinctBy { it.id }))
-                    publishGlobalOffMain(gen)
+                    publishGlobal()
                 }
             }
         }
@@ -672,20 +699,8 @@ class SearchViewModel(
     }
 
 
-    private fun publishGlobal() {
-        val typeOf = { id: String -> globalTypes[id] ?: "NOVEL" }
-        _uiState.value = buildGlobalState(mergeAltResults(globalResults, altExtra), _pinnedSourceIds.value, typeOf, altAliases)
-    }
-
-    /** [publishGlobal] with the grouping computed on a background thread (it is heavy with many results). */
-    private suspend fun publishGlobalOffMain(gen: Int? = null) {
-        val typeOf = { id: String -> globalTypes[id] ?: "NOVEL" }
-        val results = mergeAltResults(globalResults, altExtra)
-        val pinned = _pinnedSourceIds.value
-        val aliases = altAliases
-        val state = withContext(Dispatchers.Default) { buildGlobalState(results, pinned, typeOf, aliases) }
-        if (gen == null || searchGeneration.isCurrent(gen)) _uiState.value = state
-    }
+    /** Regroups the latest results on a background thread; always the newest state wins (see [LatestPublisher]). */
+    private fun publishGlobal() = globalPublisher.request()
 
     private fun replaceGlobal(result: SourceSearchResult) {
         globalResults = globalResults.filter { it.sourceId != result.sourceId } + result
@@ -716,6 +731,7 @@ class SearchViewModel(
         val gen = searchGeneration.begin()
         cancelCheck()
         _checkedDetails.value = emptyMap()
+        _checkFailed.value = emptySet()
         altJob?.cancel()
         altExtra = emptyMap()
         altAliases = emptyMap()

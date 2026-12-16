@@ -108,6 +108,7 @@ fun SearchScreen(
     val byTitle by viewModel.byTitle.collectAsState()
     val filters by viewModel.filters.collectAsState()
     val checkedDetails by viewModel.checkedDetails.collectAsState()
+    val checkFailed by viewModel.checkFailed.collectAsState()
     val checking by viewModel.checking.collectAsState()
     val altTitles by viewModel.altTitles.collectAsState()
     val catalogsEnabled by viewModel.catalogsEnabled.collectAsState()
@@ -485,6 +486,7 @@ fun SearchScreen(
                             byTitle = byTitle,
                             filters = filters,
                             details = checkedDetails,
+                            failedChecks = checkFailed,
                             checking = checking,
                             altTitles = altTitles,
                             catalogsEnabled = catalogsEnabled,
@@ -672,6 +674,7 @@ private fun GroupedNovelList(
     byTitle: Boolean,
     filters: CrossFilters,
     details: Map<String, CheckedDetails>,
+    failedChecks: Set<String>,
     checking: Boolean,
     altTitles: com.abhinavxt.novelforge.ui.viewmodel.AltTitlesUi,
     catalogsEnabled: Boolean,
@@ -701,8 +704,8 @@ private fun GroupedNovelList(
         )
     }
     val filtered = remember(state.titleGroups, filters, details) { applyFilters(state.titleGroups, filters, details) }
-    val allToCheck = remember(filtered, filters, details) {
-        entriesToCheck(filtered.shown + filtered.unknown, filters, details, limit = Int.MAX_VALUE)
+    val allToCheck = remember(filtered, filters, details, failedChecks) {
+        entriesToCheck(filtered.shown + filtered.unknown, filters, details, limit = Int.MAX_VALUE, failed = failedChecks)
     }
     val toCheck = remember(allToCheck) { allToCheck.take(com.abhinavxt.novelforge.ui.viewmodel.CHECK_DETAILS_CAP) }
     picking?.let { group ->
@@ -784,7 +787,9 @@ private fun GroupedNovelList(
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Opens each book's page on its source",
+                                    text = allToCheck.count { it.preview.id in failedChecks }.let { n ->
+                                        if (n > 0) "$n couldn't be read. Tap to try again." else "Opens each book's page on its source"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.outline,
                                     modifier = Modifier.weight(1f)

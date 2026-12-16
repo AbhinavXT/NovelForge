@@ -1,5 +1,7 @@
 package com.abhinavxt.novelforge.data.catalog
 
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -252,5 +254,28 @@ class CatalogsTest {
         assertTrue(excluded("backup_rules.xml", "full-backup-content"))
         assertTrue(excluded("data_extraction_rules.xml", "cloud-backup"))
         assertTrue(excluded("data_extraction_rules.xml", "device-transfer"))
+    }
+
+    @Test fun cancellingTheCoroutineCancelsTheHttpCallAndFreesTheLock() = runBlocking {
+        val sawCancel = java.util.concurrent.CountDownLatch(1)
+        val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            if (chain.request().url.encodedPath == "/slow") {
+                val end = System.currentTimeMillis() + 10_000
+                while (!chain.call().isCanceled() && System.currentTimeMillis() < end) Thread.sleep(10)
+                if (chain.call().isCanceled()) sawCancel.countDown()
+                throw IOException("Canceled")
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("ok".toResponseBody("text/plain".toMediaType())).build()
+        }).build()
+        val t = CatalogTransport(client, 0)
+        val job = kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            t.send(Request.Builder().url("https://graphql.anilist.co/slow").build())
+        }
+        kotlinx.coroutines.delay(200)
+        job.cancelAndJoin()
+        assertTrue("the call was not cancelled", sawCancel.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        // The lock is free again: the next request goes through at once.
+        assertEquals("ok", kotlinx.coroutines.withTimeout(3_000) { t.send(Request.Builder().url("https://graphql.anilist.co/fast").build()) })
     }
 }

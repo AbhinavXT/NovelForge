@@ -111,16 +111,20 @@ fun filterPreviews(
     }
 }
 
-/** Entries of [groups] that a filter needs a value for and that have not been checked yet, capped at [limit]. */
+/** Entries of [groups] that a filter needs a value for and that have not been checked yet, capped at [limit]; [failed] ones last. */
 fun entriesToCheck(
     groups: List<TitleGroup>,
     filters: CrossFilters,
     details: Map<String, CheckedDetails>,
     limit: Int = CHECK_DETAILS_CAP,
+    failed: Set<String> = emptySet(),
 ): List<GroupEntry> = groups.asSequence().flatMap { it.entries.asSequence() }
     .filter { it.preview.id !in details && it.preview.withDetails(details).hasUnknownForFilters(filters) }
     .distinctBy { it.preview.id }
-    .take(limit).toList()
+    .toList()
+    // Books not tried yet come before the ones that failed once, so a tap never loops on the same failures.
+    .sortedBy { it.preview.id in failed }
+    .take(limit)
 
 const val CHECK_DETAILS_CAP = 20
 

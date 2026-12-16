@@ -1,16 +1,18 @@
 package com.abhinavxt.novelforge.data.catalog
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.CookieJar
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
+import kotlin.coroutines.resumeWithException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -34,6 +36,8 @@ object CatalogHttp {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
+            // One request never outlives this, whatever the individual timeouts add up to.
+            .callTimeout(25, TimeUnit.SECONDS)
             .addInterceptor(Interceptor { chain ->
                 val req = chain.request()
                 if (req.url.host !in ALLOWED) throw IOException("Host not allowed for catalogs: ${req.url.host}")
@@ -66,12 +70,26 @@ class CatalogTransport(
         val wait = lastEnd + minGapMs - now()
         if (lastEnd != 0L && wait > 0) sleep(wait)
         try {
-            withContext(Dispatchers.IO) {
-                client.newCall(request).execute().use { resp -> read(resp) }
-            }
+            call(request)
         } finally {
             lastEnd = now()
         }
+    }
+
+    /** Runs [request] without blocking the caller; cancelling the coroutine cancels the HTTP call, so the lock is freed at once. */
+    private suspend fun call(request: Request): String = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val outcome = runCatching { response.use { read(it) } }
+                if (cont.isActive) cont.resumeWith(outcome)
+            }
+        })
     }
 
     private fun read(resp: Response): String {
