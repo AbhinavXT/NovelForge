@@ -42,6 +42,8 @@ sealed interface SearchUiState {
      */
     data class SuccessGrouped(
         val groups: List<SourceResults>,
+        /** The same results merged by book (see [buildTitleGroups]). */
+        val titleGroups: List<TitleGroup> = emptyList(),
         val searching: Int = 0,
         val total: Int = groups.size,
         val problems: List<SourceProblem> = emptyList(),
@@ -127,6 +129,16 @@ class SearchViewModel(
         if (_allSourcesMode.value && _searchQuery.value.isNotBlank()) searchNow()
     }
 
+    // Search all: one card per book ("By title") or one list per source.
+    private val _byTitle = MutableStateFlow(sourcePrefs.searchByTitle)
+    val byTitle: StateFlow<Boolean> = _byTitle.asStateFlow()
+
+    fun setByTitle(value: Boolean) {
+        if (_byTitle.value == value) return
+        _byTitle.value = value
+        sourcePrefs.searchByTitle = value
+    }
+
     fun setPinnedOnly(value: Boolean) {
         if (_pinnedOnly.value == value) return
         _pinnedOnly.value = value
@@ -184,6 +196,8 @@ class SearchViewModel(
         search = { source, q -> repository.searchNovels(q, source = source) }
     )
     private var globalResults: List<SourceSearchResult> = emptyList()
+    // Content type per source of the current global search ("MANGA" or "NOVEL"), read off the main thread.
+    private var globalTypes: Map<String, String> = emptyMap()
     private var globalQuery = ""
     private val globalRetryJobs = mutableListOf<Job>()
 
@@ -337,7 +351,7 @@ class SearchViewModel(
 
 
     private fun publishGlobal() {
-        _uiState.value = buildGlobalState(globalResults, _pinnedSourceIds.value)
+        _uiState.value = buildGlobalState(globalResults, _pinnedSourceIds.value) { globalTypes[it] ?: "NOVEL" }
     }
 
     private fun replaceGlobal(result: SourceSearchResult) {
@@ -379,6 +393,9 @@ class SearchViewModel(
                 )
             }
         )
+        globalTypes = withContext(Dispatchers.Default) {
+            sources.associate { it.id to if (sourceIsComic(it) == true) "MANGA" else "NOVEL" }
+        }
         globalQuery = query
         globalResults = sources.map { SourceSearchResult(it.id, it.name, SourceSearchStatus.Searching) }
         publishGlobal()

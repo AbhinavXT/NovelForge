@@ -144,7 +144,13 @@ class SourcePrefs(context: Context) {
         get() = SearchTypeFilter.entries.firstOrNull { it.name == prefs.getString(KEY_SEARCH_TYPE, null) } ?: SearchTypeFilter.ALL
         set(value) { prefs.edit().putString(KEY_SEARCH_TYPE, value.name).apply() }
 
+    /** Search all sources shows one card per book (true) or one list per source. */
+    var searchByTitle: Boolean
+        get() = prefs.getBoolean(KEY_SEARCH_BY_TITLE, true)
+        set(value) { prefs.edit().putBoolean(KEY_SEARCH_BY_TITLE, value).apply() }
+
     private companion object {
+        const val KEY_SEARCH_BY_TITLE = "search_by_title"
         const val KEY_SEARCH_TYPE = "search_type_filter"
         const val KEY_PRESETS = "browse_presets"
         const val KEY_EXCLUDED = "search_excluded_ids"

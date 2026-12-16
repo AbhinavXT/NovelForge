@@ -33,6 +33,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import com.abhinavxt.novelforge.ui.viewmodel.TitleGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -88,6 +94,7 @@ fun SearchScreen(
     val popularStatus by viewModel.popularStatus.collectAsState()
     val selectedSource by viewModel.selectedSource.collectAsState()
     val allSourcesMode by viewModel.allSourcesMode.collectAsState()
+    val byTitle by viewModel.byTitle.collectAsState()
     val keyboardController = LocalSoftwareKeyboardController.current
 
     // ── Outer column ──
@@ -300,7 +307,7 @@ fun SearchScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Results are grouped by source",
+                                    text = "Copies of the same book from several sources are shown as one",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.outline
                                 )
@@ -402,6 +409,9 @@ fun SearchScreen(
                     } else {
                         GroupedNovelList(
                             state = state,
+                            repository = repository,
+                            byTitle = byTitle,
+                            onByTitleChange = viewModel::setByTitle,
                             onNovelClick = onNovelClick,
                             onRetrySource = viewModel::retryGlobalSource,
                             onOpenSource = viewModel::openSourceWithQuery,
@@ -578,11 +588,23 @@ private fun NovelListItem(
 @Composable
 private fun GroupedNovelList(
     state: SearchUiState.SuccessGrouped,
+    repository: NovelRepository,
+    byTitle: Boolean,
+    onByTitleChange: (Boolean) -> Unit,
     onNovelClick: (NovelPreview) -> Unit,
     onRetrySource: (String) -> Unit,
     onOpenSource: (String) -> Unit,
     onOpenWebView: (url: String, title: String) -> Unit
 ) {
+    var picking by remember { mutableStateOf<TitleGroup?>(null) }
+    picking?.let { group ->
+        SourcePickerForBook(
+            group = group,
+            repository = repository,
+            onPick = { picking = null; onNovelClick(it) },
+            onDismiss = { picking = null },
+        )
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         if (state.searching > 0) {
             androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -601,7 +623,26 @@ private fun GroupedNovelList(
             contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            state.groups.forEach { group ->
+            item(key = "view_toggle") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = byTitle, onClick = { onByTitleChange(true) }, label = { Text("By title") })
+                    FilterChip(selected = !byTitle, onClick = { onByTitleChange(false) }, label = { Text("By source") })
+                }
+            }
+            if (byTitle) {
+                items(
+                    items = state.titleGroups,
+                    key = { "title_${it.key}_${it.entries.first().preview.id}" }
+                ) { group ->
+                    TitleGroupCard(
+                        group = group,
+                        onClick = {
+                            if (group.sourceCount == 1) onNovelClick(group.entries.first().preview) else picking = group
+                        }
+                    )
+                }
+            }
+            if (!byTitle) state.groups.forEach { group ->
                 item(key = "header_${group.sourceId}") {
                     Text(
                         text = "${group.sourceName} · ${group.novels.size}",
@@ -665,6 +706,109 @@ private fun GroupedNovelList(
                         color = MaterialTheme.colorScheme.outline,
                         modifier = Modifier.padding(top = 16.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+/** One book found in one or more sources: cover, title, author and a "N sources" chip. */
+@Composable
+private fun TitleGroupCard(group: TitleGroup, onClick: () -> Unit) {
+    val first = group.entries.first().preview
+    Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+            if (group.cover != null) {
+                AsyncImage(
+                    model = group.cover,
+                    contentDescription = "Cover of ${group.title}",
+                    modifier = Modifier.size(60.dp, 80.dp)
+                )
+            } else {
+                Box(modifier = Modifier.size(60.dp, 80.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Book,
+                        contentDescription = null,
+                        modifier = Modifier.size(32.dp),
+                        tint = MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = group.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (group.author.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = group.author,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (group.sourceCount > 1) "${group.sourceCount} sources" else group.entries.first().sourceName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (group.sourceCount == 1) {
+                    com.abhinavxt.novelforge.ui.components.MergedMemberLabel(novelId = first.id)
+                }
+                if (first.description.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = first.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Bottom sheet listing each source that has the book: its name, chapter count when known, "In library" if owned. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SourcePickerForBook(
+    group: TitleGroup,
+    repository: NovelRepository,
+    onPick: (NovelPreview) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Text(group.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                "Open it from which source?",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            LazyColumn {
+                items(items = group.entries, key = { "${it.sourceId}_${it.preview.id}" }) { entry ->
+                    val owned by produceState(false, entry.preview.id) { value = repository.isInLibrary(entry.preview.id) }
+                    val detail = listOfNotNull(
+                        entry.preview.chapterCount?.let { "$it chapters" },
+                        "In library".takeIf { owned },
+                    ).joinToString(" · ")
+                    Column(
+                        modifier = Modifier.fillMaxWidth().clickable { onPick(entry.preview) }.padding(vertical = 10.dp)
+                    ) {
+                        Text(entry.sourceName, style = MaterialTheme.typography.bodyLarge)
+                        if (detail.isNotEmpty()) {
+                            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                        }
+                    }
                 }
             }
         }
