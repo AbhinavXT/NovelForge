@@ -174,6 +174,19 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.39.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Search: Search all sources groups the same book from several sources into one card with a source picker, and filters (completed only, minimum chapters, genres) hide what doesn't fit; results with unknown details are listed separately and Check details fills them in when you tap",
+            "Search: Saved searches and watched tags are checked once a day and notify you about new matches, and Surprise me picks a random book from your own sources",
+            "Discovery: Charts from AniList and MangaUpdates, and Try other titles for alternative names, are off by default (Settings > Discovery > Public catalogs). Only the chart you pick or the one title you ask about is sent, with no account and nothing about your library",
+            "Book page: Find elsewhere searches your sources for this book, and a What next card with More like this appears after the last chapter of a finished book",
+            "Latest: A Popular mode ranks books by how many of your sources list them",
+            "Library: Share a category or a selection as a reading list, and import one with a preview before anything is added",
+            "Sources: MangaDex, Wattpad and AO3 now send status, chapter counts and genres (plugin API 7)"
+        )
+    ),
+    VersionEntry(
         version = "v2.38.0",
         date = "Dec 2026",
         changes = listOf(
