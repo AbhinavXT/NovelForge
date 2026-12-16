@@ -10,7 +10,7 @@ import org.junit.Test
 class HighlightOfTheDayTest {
     private fun hw(id: Long) = HighlightWithBook(
         HighlightEntity(id = id, novelId = "n", chapterId = "c", chapterNumber = 1, chapterTitle = "t",
-            paragraphIndex = 0, startOffset = 0, endOffset = 1, selectedText = "h$id"),
+            paragraphIndex = 0, startOffset = 0, endOffset = 1, selectedText = "h$id", createdAt = id),
         novelTitle = "T", chapterUrl = "u"
     )
 
