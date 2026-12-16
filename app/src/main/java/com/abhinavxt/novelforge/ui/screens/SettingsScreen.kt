@@ -786,11 +786,6 @@ fun SettingsScreen(
             HorizontalDivider()
             Spacer(modifier = Modifier.height(24.dp))
 
-            com.abhinavxt.novelforge.ui.components.CatalogSettingsSection()
-            Spacer(modifier = Modifier.height(24.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(24.dp))
-
             // ── Sync Section ─────────────────────────────────────
             Text(
                 text = "Sync",
@@ -1168,6 +1163,19 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            Spacer(modifier = Modifier.height(24.dp))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // ── Discovery Section ────────────────────────────────
+            Text(
+                text = "Discovery",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            com.abhinavxt.novelforge.ui.components.CatalogSettingsSection()
 
             Spacer(modifier = Modifier.height(24.dp))
             HorizontalDivider()

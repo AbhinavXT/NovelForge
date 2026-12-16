@@ -138,8 +138,8 @@ private fun OffCard(onEnable: () -> Unit) {
                 Text(
                     "Sends only the chart you pick to AniList or MangaUpdates; nothing about your library, " +
                         "history or likes. No account is used. Cover pictures load from their servers while this " +
-                        "screen is open. You can turn this off again, or clear what it saved, in Settings under " +
-                        "Public catalogs.",
+                        "screen is open. You can turn this off again, or clear what it saved, in Settings, under " +
+                        "Discovery (Public catalogs).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
