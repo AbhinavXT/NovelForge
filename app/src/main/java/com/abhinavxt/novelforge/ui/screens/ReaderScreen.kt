@@ -142,6 +142,7 @@ fun ReaderScreen(
     var showTTSControls by remember { mutableStateOf(false) }
     var showModelDownloadDialog by remember { mutableStateOf(false) }
 
+    val incognitoNow by (themePreferences?.incognito ?: kotlinx.coroutines.flow.MutableStateFlow(false)).collectAsState()
     // Bookmark state
     val isInLibrary by viewModel.isInLibrary.collectAsState()
     // Bookmark event — collect one-shot from Channel
@@ -323,6 +324,8 @@ fun ReaderScreen(
                 onPreviousChapter = { viewModel.goToPreviousOfActive() },
                 onNextChapter = { viewModel.goToNextOfActive() },
                 onNextChapterWithRetry = { viewModel.goToNextOfActiveWithRetry() },
+                reactionFor = if (incognitoNow) null else viewModel::reactionFor,
+                onReact = viewModel::react,
                 onIncreaseFontSize = { viewModel.increaseFontSize() },
                 onDecreaseFontSize = { viewModel.decreaseFontSize() },
                 onCycleTheme = { viewModel.cycleTheme() },

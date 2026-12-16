@@ -29,7 +29,7 @@ class Migration42To43Test {
             it.version = 42
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_42_43).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_42_43, AppDatabase.MIGRATION_43_44).allowMainThreadQueries().build()
         try {
             val dao = migrated.likedBookDao()
             assertTrue(dao.getAll().isEmpty())

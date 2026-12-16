@@ -169,6 +169,7 @@ internal fun NovelDetailContent(
     onOpenTag: (tag: String, contentType: String) -> Unit = { _, _ -> },
     /** Raw-language book: the chip's label and action. Null for books already in the reader's language. */
     rawChip: Pair<String, () -> Unit>? = null,
+    reactions: List<com.abhinavxt.novelforge.data.database.ChapterReactionRow> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     // Audio export, voices and M4B all read chapter text; a comic has none.
@@ -352,6 +353,12 @@ internal fun NovelDetailContent(
         // On demand: it goes to the network. Above the tabs, since the chapter list below can be thousands long.
         if (viewModel != null) item {
             MoreLikeThis(viewModel, novel, onOpenNovel)
+        }
+
+        if (reactions.isNotEmpty()) item {
+            com.abhinavxt.novelforge.ui.components.ReactionsSection(reactions) { id ->
+                novel.chapters.firstOrNull { it.id == id }?.let { onChapterClick(it.id, it.url) }
+            }
         }
 
         // ===== TAB ROW: Chapters / Bookmarks =====

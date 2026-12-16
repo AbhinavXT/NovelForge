@@ -293,6 +293,7 @@ fun NovelDetailScreen(
             .filter { it.value.status == DownloadStatus.DOWNLOADING }
             .keys
     }
+    val reactions by remember(novelId) { repository.observeReactionRows(novelId) }.collectAsState(initial = emptyList())
     val bookmarks by viewModel.bookmarks.collectAsState()
     val bookmarkCount by viewModel.bookmarkCount.collectAsState()
     val highlights by viewModel.highlights.collectAsState()
@@ -783,6 +784,7 @@ fun NovelDetailScreen(
                         exportingChapters = exportingChapters,
                         audioExportedChapters = audioExportedChapters,
                         exportState = exportState,
+                        reactions = reactions,
                         bookmarks = bookmarks,
                         bookmarkCount = bookmarkCount,
                         highlights = highlights,

@@ -243,7 +243,10 @@ internal fun ReaderContent(
     onOpenCodex: ((name: String) -> Unit)? = null,
     // Whether the defined word is in the vocabulary list, and the save/forget action.
     wordSaved: Boolean = false,
-    onToggleSaveWord: () -> Unit = {}
+    onToggleSaveWord: () -> Unit = {},
+    // null hides the end-of-chapter reaction row (incognito).
+    reactionFor: ((chapterId: String) -> kotlinx.coroutines.flow.Flow<com.abhinavxt.novelforge.data.database.ChapterReactionEntity?>)? = null,
+    onReact: (chapterId: String, emoji: String?, note: String?) -> Unit = { _, _, _ -> }
 ) {
     val colors = getThemeColors(settings)
 
@@ -1157,6 +1160,10 @@ internal fun ReaderContent(
 
                             item {
                                 val lastSeg = segments.last()
+                                if (reactionFor != null) {
+                                    ChapterReactionRow(lastSeg.chapterId, reactionFor, onReact, colors)
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                }
                                 ChapterEndNavigation(
                                     chapter = chapter.copy(
                                         chapterId = lastSeg.chapterId,

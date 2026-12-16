@@ -49,9 +49,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecDismissalEntity::class,       // NEW in v38 — "Not interested" titles
         AudiobookEntity::class,          // NEW in v39 — audiobooks and resume positions
         RecImpressionEntity::class,      // NEW in v41 — recently shown recommendation cards
-        LikedBookEntity::class           // NEW in v43 — liked books that are not in the library
+        LikedBookEntity::class,          // NEW in v43 — liked books that are not in the library
+        ChapterReactionEntity::class     // NEW in v44 — emoji reaction + note per chapter
     ],
-    version = 43,
+    version = 44,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -79,6 +80,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun recommendationDao(): RecommendationDao  // NEW in v38
     abstract fun audiobookDao(): AudiobookDao            // NEW in v39
     abstract fun likedBookDao(): LikedBookDao            // NEW in v43
+    abstract fun chapterReactionDao(): ChapterReactionDao // NEW in v44
 
     companion object {
         @Volatile
@@ -639,6 +641,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v44: chapter reactions. One new empty table. */
+        internal val MIGRATION_43_44 = object : Migration(43, 44) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `chapter_reactions` (`chapterId` TEXT NOT NULL, `novelId` TEXT NOT NULL, " +
+                        "`emoji` TEXT NOT NULL, `note` TEXT, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`chapterId`))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_chapter_reactions_novelId` ON `chapter_reactions` (`novelId`)")
+            }
+        }
+
         /** Must match what Room generates for [MangaPageEntity]; a test compares the two. */
         internal fun createMangaPagesTable(db: SupportSQLiteDatabase) {
             db.execSQL(
@@ -722,7 +735,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42, MIGRATION_42_43)
+                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42, MIGRATION_42_43, MIGRATION_43_44)
                     // No fallbackToDestructiveMigration() — if a migration is missing,
                     // the app crashes instead of silently wiping the user's library,
                     // bookmarks, reading progress, and stats. Always write migrations.

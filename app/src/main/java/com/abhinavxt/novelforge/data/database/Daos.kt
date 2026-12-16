@@ -1767,3 +1767,29 @@ interface LikedBookDao {
     @Query("DELETE FROM liked_books WHERE novelId = :id")
     suspend fun delete(id: String)
 }
+
+@Dao
+interface ChapterReactionDao {
+    @Query("SELECT * FROM chapter_reactions WHERE chapterId = :chapterId")
+    fun observe(chapterId: String): Flow<ChapterReactionEntity?>
+
+    @Query("SELECT r.chapterId, c.number AS chapterNumber, c.title AS chapterTitle, r.emoji, r.note, r.createdAt " +
+        "FROM chapter_reactions r JOIN chapters c ON c.id = r.chapterId WHERE r.novelId = :novelId ORDER BY c.number")
+    fun observeRows(novelId: String): Flow<List<ChapterReactionRow>>
+
+    @Query("SELECT r.chapterId, c.number AS chapterNumber, c.title AS chapterTitle, r.emoji, r.note, r.createdAt " +
+        "FROM chapter_reactions r JOIN chapters c ON c.id = r.chapterId WHERE r.novelId = :novelId ORDER BY c.number")
+    suspend fun getRows(novelId: String): List<ChapterReactionRow>
+
+    @Query("SELECT * FROM chapter_reactions")
+    suspend fun getAll(): List<ChapterReactionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(row: ChapterReactionEntity)
+
+    @Query("DELETE FROM chapter_reactions WHERE chapterId = :chapterId")
+    suspend fun delete(chapterId: String)
+
+    @Query("DELETE FROM chapter_reactions WHERE novelId = :novelId")
+    suspend fun deleteForNovel(novelId: String)
+}
