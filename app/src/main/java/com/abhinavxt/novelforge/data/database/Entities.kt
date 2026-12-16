@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.data.database
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -722,4 +723,41 @@ data class ChapterReactionRow(
     val emoji: String,
     val note: String?,
     val createdAt: Long
+)
+
+/**
+ * A saved search or watched tag (v45). [kind] is "QUERY" (text + search type) or "TAG". [seededSources] lists the sources whose
+ * first answer was recorded silently (a source's first answer never notifies); matches with firstSeenAt after [lastViewedAt] count as new.
+ */
+@Entity(tableName = "saved_searches")
+data class SavedSearchEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val kind: String,
+    val query: String,
+    val contentType: String?,
+    val filtersJson: String?,
+    val notify: Boolean,
+    val createdAt: Long,
+    val lastRunAt: Long?,
+    val lastViewedAt: Long?,
+    /** Source ids (newline separated) whose first answer for this watch has been recorded silently; null = none yet. */
+    val seededSources: String? = null
+)
+
+/** A book a saved search has already shown (v45). Seeded rows have firstSeenAt 0 so they never count as new. */
+@Entity(
+    tableName = "saved_search_seen",
+    primaryKeys = ["searchId", "itemKey"],
+    foreignKeys = [ForeignKey(entity = SavedSearchEntity::class, parentColumns = ["id"], childColumns = ["searchId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("searchId")]
+)
+data class SavedSearchSeenEntity(
+    val searchId: Long,
+    val itemKey: String,
+    val novelId: String,
+    val sourceId: String,
+    val title: String,
+    val author: String,
+    val coverUrl: String?,
+    val firstSeenAt: Long
 )

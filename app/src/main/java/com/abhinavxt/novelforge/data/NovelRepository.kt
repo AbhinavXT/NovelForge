@@ -1043,6 +1043,9 @@ class NovelRepository(
     suspend fun setReadingStatus(novelId: String, status: ReadingStatus?) =
         novelDao.setReadingStatus(novelId, status?.name)
 
+    /** True when the book is over (see [isOver] for a loaded book). */
+    suspend fun isOver(novelId: String): Boolean = novelDao.getNovelById(novelId)?.let { isOver(it) } ?: false
+
     /**
      * The reader reached the end of the last chapter. Only a book that is
      * actually over (an imported file, or one its source calls complete)
@@ -1050,7 +1053,7 @@ class NovelRepository(
      */
     suspend fun markFinished(novelId: String) {
         val novel = novelDao.getNovelById(novelId) ?: return
-        val over = novel.source == "local" || novel.status.contains("complet", ignoreCase = true)
+        val over = isOver(novel)
         val current = novel.readingStatus
         if (over && (current == null || current == ReadingStatus.READING.name || current == ReadingStatus.PLAN_TO_READ.name)) {
             novelDao.setReadingStatus(novelId, ReadingStatus.COMPLETED.name)
@@ -1795,3 +1798,8 @@ internal fun closestChapter(chapters: List<Chapter>, number: Int): Chapter? =
     chapters.firstOrNull { it.number == number }
         ?: chapters.filter { it.number < number }.maxByOrNull { it.number }
         ?: chapters.minByOrNull { it.number }
+
+/** A book is over when it is an imported file, the reader marked it Completed, or its source says it is complete. */
+internal fun isOver(novel: NovelEntity): Boolean =
+    novel.source == "local" || novel.status.contains("complet", ignoreCase = true) ||
+        novel.readingStatus == ReadingStatus.COMPLETED.name

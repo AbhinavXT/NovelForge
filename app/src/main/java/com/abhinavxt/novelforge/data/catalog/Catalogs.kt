@@ -1,0 +1,79 @@
+package com.abhinavxt.novelforge.data.catalog
+
+import android.content.Context
+import com.abhinavxt.novelforge.BuildConfig
+import com.abhinavxt.novelforge.data.source.SourceHttp
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import java.io.File
+import java.util.Calendar
+
+/** Charts with a 6 hour cache; a stale copy is returned when the refresh fails. */
+class ChartRepository(
+    private val aniList: AniListClient,
+    private val mangaUpdates: MangaUpdatesClient,
+    private val cache: CatalogCache,
+    private val enabled: () -> Boolean,
+    private val today: () -> Calendar = { Calendar.getInstance() },
+) {
+    data class Result(val entries: List<CatalogEntry>, val stale: Boolean)
+
+    private val gson = Gson()
+    private val listType = object : TypeToken<List<CatalogEntry>>() {}.type
+
+    suspend fun chart(provider: CatalogProvider, type: ChartType, kind: ChartKind, refresh: Boolean = false): Result {
+        if (!enabled()) throw CatalogDisabled()
+        val key = "chart|${provider.name}|${type.name}|${kind.name}"
+        if (!refresh) cache.get(key, CatalogCache.CHART_TTL_MS)?.let { return Result(gson.fromJson(it, listType), false) }
+        return try {
+            val entries = when (provider) {
+                CatalogProvider.ANILIST -> aniList.chart(type, kind, today())
+                CatalogProvider.MANGAUPDATES -> mangaUpdates.chart(type, kind)
+            }
+            if (!enabled()) throw CatalogDisabled()
+            cache.put(key, gson.toJson(entries))
+            Result(entries, false)
+        } catch (e: CatalogDisabled) {
+            throw e
+        } catch (e: java.io.IOException) {
+            if (!enabled()) throw CatalogDisabled()
+            val old = cache.get(key, CatalogCache.CHART_TTL_MS, allowStale = true) ?: throw e
+            Result(gson.fromJson(old, listType), true)
+        }
+    }
+}
+
+/** Process-wide wiring. Nothing here touches the network until a client method is called with the toggle on. */
+object Catalogs {
+    private var charts: ChartRepository? = null
+    private var alt: AltTitles? = null
+
+    fun prefs(context: Context) = CatalogPrefs(context)
+
+    @Synchronized
+    private fun init(context: Context) {
+        if (charts != null) return
+        val app = context.applicationContext
+        val prefs = CatalogPrefs(app)
+        val enabled = { prefs.enabled }
+        val http = CatalogHttp.build(SourceHttp.client, "NovelForge/${BuildConfig.VERSION_NAME}")
+        val ani = AniListClient(CatalogTransport(http, 2_500), enabled)
+        val mu = MangaUpdatesClient(CatalogTransport(http, 1_000), enabled)
+        val cache = CatalogCache(cacheDir(app))
+        charts = ChartRepository(ani, mu, cache, enabled)
+        alt = AltTitles(ani, mu, cache, enabled)
+    }
+
+    fun charts(context: Context): ChartRepository { init(context); return charts!! }
+    fun altTitles(context: Context): AltTitles { init(context); return alt!! }
+
+    fun clearCache(context: Context) = CatalogCache(cacheDir(context.applicationContext)).clear()
+
+    /** Turns the catalogs on or off; turning them off also deletes everything cached from them. */
+    fun setEnabled(context: Context, on: Boolean) {
+        CatalogPrefs(context).enabled = on
+        if (!on) clearCache(context)
+    }
+
+    private fun cacheDir(context: Context) = File(context.cacheDir, "catalog")
+}

@@ -8,6 +8,9 @@ import com.abhinavxt.novelforge.data.HiddenLibrary
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.Tags
 import com.abhinavxt.novelforge.data.filterHidden
+import com.abhinavxt.novelforge.data.database.ContentType
+import com.abhinavxt.novelforge.data.discovery.SaveResult
+import com.abhinavxt.novelforge.data.discovery.SavedSearchRepository
 import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.recs.RecPrefs
@@ -24,6 +27,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,6 +56,8 @@ class TagViewModel(
     val tag: String,
     private val contentType: String,
     private val search: suspend (tag: String, contentType: String) -> TagSearchResult,
+    private val watches: SavedSearchRepository? = null,
+    private val exclusions: suspend () -> SurpriseExclusions = { SurpriseExclusions() },
     revealed: StateFlow<Boolean> = HiddenLibrary.revealed
 ) : ViewModel() {
     private val key = Tags.key(tag)
@@ -63,6 +69,48 @@ class TagViewModel(
 
     private val _sources = MutableStateFlow<TagSourceState>(TagSourceState.Idle)
     val sources: StateFlow<TagSourceState> = _sources.asStateFlow()
+
+    private val _watched = MutableStateFlow(false)
+    val watched: StateFlow<Boolean> = _watched.asStateFlow()
+
+    init {
+        viewModelScope.launch { _watched.value = watches?.isTagWatched(tag, watchType()) == true }
+    }
+
+    private fun watchType() = contentType.ifBlank { ContentType.NOVEL }
+
+    /** Starts watching the tag (a daily check that notifies about new books); a second tap does nothing. */
+    fun watchTag() {
+        val repo = watches ?: return
+        viewModelScope.launch { if (repo.saveTag(tag, watchType()) != SaveResult.LIMIT) _watched.value = true else _watchMessage.value = "You can save up to ${SavedSearchRepository.MAX_WATCHES} searches." }
+    }
+
+    private val _watchMessage = MutableStateFlow<String?>(null)
+    val watchMessage: StateFlow<String?> = _watchMessage.asStateFlow()
+    fun watchMessageShown() { _watchMessage.value = null }
+
+    private val _surprise = MutableStateFlow<SurpriseOutcome?>(null)
+    val surprise: StateFlow<SurpriseOutcome?> = _surprise.asStateFlow()
+    fun surpriseHandled() { _surprise.value = null }
+
+    /** A random book from this tag's results in the sources (searched first when not yet), minus owned and Not interested ones. */
+    private var surprising = false
+    fun surpriseMe() {
+        if (surprising) return
+        surprising = true
+        viewModelScope.launch {
+          try {
+            val done = (_sources.value as? TagSourceState.Done) ?: run {
+                searchSources()
+                _sources.first { it !is TagSourceState.Loading && it !is TagSourceState.Idle } as? TagSourceState.Done
+            }
+            val pick = done?.let { pickSurprise(it.items, { _ -> contentType.ifBlank { ContentType.NOVEL } }, exclusions()) }
+            _surprise.value = pick?.let { SurpriseOutcome.Pick(it) } ?: SurpriseOutcome.Nothing
+          } finally {
+            surprising = false
+          }
+        }
+    }
 
     fun searchSources() {
         if (_sources.value == TagSourceState.Loading) return
@@ -95,6 +143,10 @@ class TagViewModel(
                                     (adult || s.id !in nsfw)
                             }
                         ).search(t, type)
+                    }
+                }, SavedSearchRepository.get(app), {
+                    withContext(Dispatchers.IO) {
+                        loadSurpriseExclusions(com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(app), RecPrefs(app).adultSources)
                     }
                 }) as T
             }

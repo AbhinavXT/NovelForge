@@ -193,4 +193,29 @@ class JsPluginSourceTest {
         assertEquals(true, browserFetchOn(store, false))
         assertTrue(prefs.isCustomised(BROWSER_PREF_KEY))
     }
+
+    private fun previewsOf(item: String) = runBlocking {
+        scriptSource("parseNovel: function () { return {}; }, searchNovels: function () { return [{ name: 'N', url: '/n', $item }]; }").search("x")
+    }
+
+    @Test
+    fun `list items carry optional status chapterCount and genres`() {
+        val p = previewsOf("status: 'Completed', chapterCount: 120, genres: [' Action ', 'Fantasy']").single()
+        assertEquals("Completed", p.status)
+        assertEquals(120, p.chapterCount)
+        assertEquals(listOf("Action", "Fantasy"), p.genres)
+    }
+
+    @Test
+    fun `missing or malformed list extras are ignored`() {
+        val none = previewsOf("author: 'a'").single()
+        assertEquals(null, none.status)
+        assertEquals(null, none.chapterCount)
+        assertEquals(emptyList<String>(), none.genres)
+        val bad = previewsOf("status: 5, chapterCount: 'x', genres: 'Action'").single()
+        assertEquals(null, bad.status)
+        assertEquals(null, bad.chapterCount)
+        assertEquals(emptyList<String>(), bad.genres)
+        assertEquals(null, previewsOf("chapterCount: -3").single().chapterCount)
+    }
 }

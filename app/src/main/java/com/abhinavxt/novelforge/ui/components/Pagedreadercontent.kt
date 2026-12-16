@@ -119,6 +119,8 @@ fun PagedReaderContent(
     onNextChapter: () -> Unit,
     canGoPrevious: Boolean,
     canGoNext: Boolean,
+    /** Content for one extra page after the chapter's last (the "What next" card); null for none. */
+    endPage: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -214,7 +216,7 @@ fun PagedReaderContent(
 
     val pagerState = rememberPagerState(
         initialPage = initialPage.coerceIn(0, pages.size - 1),
-        pageCount = { pages.size }
+        pageCount = { pages.size + (if (endPage != null) 1 else 0) }
     )
 
     // ── In-book find support ────────────────────────────────────
@@ -243,9 +245,11 @@ fun PagedReaderContent(
     val currentPages by rememberUpdatedState(pages)
 
     // Track page changes → map back to paragraph index for position saving
+    var onEndPage by remember { mutableStateOf(false) }
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.collect { pageIndex ->
             val now = currentPages
+            onEndPage = pageIndex >= now.size
             if (pageIndex in now.indices) {
                 // Landing on the page that already holds the anchor (after a
                 // re-pagination) keeps it, so repeated toggles don't drift back.
@@ -259,6 +263,11 @@ fun PagedReaderContent(
 
     // New page breaks: go back to the page holding the anchor paragraph.
     LaunchedEffect(pages) {
+        // Re-pagination (rotation, full screen) keeps a reader who is on the end page there.
+        if (onEndPage && endPage != null) {
+            if (pagerState.currentPage != pages.size) pagerState.scrollToPage(pages.size)
+            return@LaunchedEffect
+        }
         val target = findPageForParagraph(pages, anchorParagraph).coerceIn(0, pages.size - 1)
         if (pagerState.currentPage != target) pagerState.scrollToPage(target)
     }
@@ -274,7 +283,7 @@ fun PagedReaderContent(
                 app.volumeKeyEvents.collect { event ->
                     when (event) {
                         VolumeKeyEvent.DOWN -> {
-                            if (pagerState.currentPage < pages.size - 1) {
+                            if (pagerState.currentPage < pagerState.pageCount - 1) {
                                 turnTo(pagerState.currentPage + 1)
                             } else if (canGoNext) {
                                 onNextChapter()
@@ -290,6 +299,29 @@ fun PagedReaderContent(
                     }
                 }
             }
+        }
+    }
+
+    // Tap zones, shared by text pages and the end page.
+    fun handleTap(xFrac: Float, yFrac: Float) {
+        when (settings.tapZoneLayout.resolve(xFrac = xFrac, yFrac = yFrac)) {
+            // Previous page or previous chapter
+            TapAction.BACK -> {
+                if (pagerState.currentPage > 0) {
+                    coroutineScope.launch { turnTo(pagerState.currentPage - 1) }
+                } else if (canGoPrevious) {
+                    onPreviousChapter()
+                }
+            }
+            // Next page or next chapter
+            TapAction.FORWARD -> {
+                if (pagerState.currentPage < pagerState.pageCount - 1) {
+                    coroutineScope.launch { turnTo(pagerState.currentPage + 1) }
+                } else if (canGoNext) {
+                    onNextChapter()
+                }
+            }
+            TapAction.MENU -> onToggleImmersive()
         }
     }
 
@@ -334,45 +366,24 @@ fun PagedReaderContent(
             // center 40% toggles immersive. Because this is on the
             // page content itself (not an overlay), HorizontalPager's
             // swipe gesture works naturally alongside taps.
+            if (pageIndex >= pages.size) {
+                Box(
+                    modifier = pageModifier
+                        .background(colors.background)
+                        .padding(horizontal = (settings.horizontalMargin + sideInsetDp).dp, vertical = PAGE_VERTICAL_PADDING)
+                        .pointerInput(pagerState.currentPage, settings.tapZoneLayout) {
+                            detectTapGestures { offset -> handleTap(offset.x / size.width, offset.y / size.height) }
+                        },
+                    contentAlignment = Alignment.Center
+                ) { endPage?.invoke() }
+                return@HorizontalPager
+            }
             Box(
                 modifier = pageModifier
                     .background(colors.background)
                     .padding(horizontal = (settings.horizontalMargin + sideInsetDp).dp, vertical = PAGE_VERTICAL_PADDING)
                     .pointerInput(pagerState.currentPage, settings.tapZoneLayout) {
-                        detectTapGestures { offset ->
-                            // Zone geometry from the user's layout —
-                            // same resolver as scroll mode.
-                            val action = settings.tapZoneLayout.resolve(
-                                xFrac = offset.x / size.width,
-                                yFrac = offset.y / size.height
-                            )
-                            when (action) {
-                                // Previous page or previous chapter
-                                TapAction.BACK -> {
-                                    if (pagerState.currentPage > 0) {
-                                        coroutineScope.launch {
-                                            turnTo(pagerState.currentPage - 1)
-                                        }
-                                    } else if (canGoPrevious) {
-                                        onPreviousChapter()
-                                    }
-                                }
-                                // Next page or next chapter
-                                TapAction.FORWARD -> {
-                                    if (pagerState.currentPage < pages.size - 1) {
-                                        coroutineScope.launch {
-                                            turnTo(pagerState.currentPage + 1)
-                                        }
-                                    } else if (canGoNext) {
-                                        onNextChapter()
-                                    }
-                                }
-                                // Toggle immersive mode
-                                TapAction.MENU -> {
-                                    onToggleImmersive()
-                                }
-                            }
-                        }
+                        detectTapGestures { offset -> handleTap(offset.x / size.width, offset.y / size.height) }
                     }
             ) {
                 Column(

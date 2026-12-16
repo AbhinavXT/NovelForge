@@ -71,6 +71,16 @@ class ServerApiTest {
         assertEquals("metadata.titleSort,asc", url.queryParameter("sort"))
     }
 
+    @Test fun komgaPreviewCarriesStatusCountAndGenres() {
+        val list = komga(komgaServer()).browse(1, "LIB1", SORT_TITLE)
+        assertEquals("ENDED", list[0].status)
+        assertEquals(12, list[0].chapterCount)
+        assertEquals(listOf("Action", "Fantasy"), list[0].genres)
+        assertEquals("ONGOING", list[1].status)
+        assertEquals(null, list[1].chapterCount)
+        assertEquals(emptyList<String>(), list[1].genres)
+    }
+
     @Test fun komgaSearchSendsQuery() {
         val s = komgaServer()
         komga(s).search("one piece")

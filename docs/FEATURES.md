@@ -39,6 +39,11 @@ If you just want a quick summary, see the [README](../README.md).
     - [Full-text library search](#full-text-library-search)
     - [In-book find](#in-book-find)
     - [Search all sources](#search-all-sources)
+    - [Filters and grouping](#filters-and-grouping)
+    - [Latest feed](#latest-feed)
+    - [Charts and other titles](#charts-and-other-titles)
+    - [Saved searches and watched tags](#saved-searches-and-watched-tags)
+    - [Surprise me](#surprise-me)
   - [Recommended](#recommended)
   - [The codex](#the-codex)
     - [Character codex](#character-codex)
@@ -423,11 +428,36 @@ A second row of chips, **Novels & comics**, **Novels** and **Manga & comics**, c
 
 A source gets 10 seconds. One that is slow, down or broken never holds up the rest: it's listed under **Couldn't search** at the bottom with the reason and a **Retry**. A site that asks for a Cloudflare browser check is listed with **Open** instead, which switches to that source and runs the same search there, where the check can run. Sources with nothing for the query are counted in one line rather than listed. Typing a new search cancels the old one.
 
+### Filters and grouping
+
+**Grouping.** Copies of the same book from several sources show as one card with an **N sources** chip. Tap it for a picker listing each source, its chapter count when the source gave one, and whether it is in your library. Books match on content type and title; if the authors clash they stay apart. Groups never move while sources are still answering. A **By title / By source** toggle switches to the old per-source lists and is remembered.
+
+**Filters.** **Completed only**, a **minimum number of chapters**, and genres to **include** or **exclude**. Only what a source actually returned is filtered: MangaDex, Wattpad, AO3 and your Komga servers send status, chapter counts and genres (plugin API 7); other sources may not. Results without that detail are listed in a separate **unknown** section, or hidden with a toggle that shows how many. **Check details** fetches the book pages of up to 20 shown results to fill the gaps, only when you tap it. Your filters are remembered, and while any are active a **Filters on, N hidden** row with a **Clear** button stays visible.
+
 ### Latest feed
 
 **Open it:** Search tab → **Latest**.
 
 One horizontal row of covers per source: your pinned sources, or with none pinned the 8 you used most recently (sources you excluded from search are never shown). A source with a "latest" or "recently updated" sort shows that list; one without shows its Popular list, and the row says which. Rows fill in as sources answer, with the same 10-second limit and a few sources at a time as in [Search all sources](#search-all-sources); a slow, broken or Cloudflare-blocked source gets a **Retry** or **Open in WebView** on its own row and never holds up the others. Nothing is requested until you open the screen; the result is kept in memory for the session, and the refresh button fetches again.
+
+**Popular mode.** A toggle on the Latest feed merges the installed sources' popular lists into one ranking. A book listed by several sources is one entry, ordered by how many sources list it, then its best position. The ranking updates as sources answer, and the mode is remembered.
+
+### Charts and other titles
+
+Both are **off by default**. Turn them on in Settings → Discovery → **Public catalogs (AniList, MangaUpdates)**. With the switch off, nothing is ever sent to either service and the buttons say so.
+
+- **Charts.** Open Charts from Search. Pick manga, manhwa, manhua or light novels, and trending, top, or new this season (AniList) or this week and month (MangaUpdates). **Find on my sources** on an entry searches your installed sources for it. Charts are cached for 6 hours.
+- **Try other titles.** In Search all sources, this looks up other names of the book you searched and searches your sources for up to three of them; the results fold into the same book groups. On the book page, **Find elsewhere** opens a search for the book. Lookups happen only on that tap and are cached for 30 days.
+
+Requests are anonymous: no account, and only the chart type or the one title being looked up is sent. Nothing about your library, likes or reading history. Your recommendations still come only from your own sources.
+
+### Saved searches and watched tags
+
+In Search all sources, **Save this search** keeps the query, the content type and the current filters; on a tag page, **Watch this tag** does the same for the tag. **Saved searches** lists them (up to 10). Once a day, on Wi-Fi by default and with the battery not low, using the same download-rule schedule, they are re-run against your sources and one notification reports new matches, after your saved filters are applied. The first run of a new search only records what already exists. Saved searches are included in [backups](#backup-and-restore).
+
+### Surprise me
+
+A **Surprise me** chip on Search and on tag pages picks one random book from your installed sources (the selected source's popular list, or a random source of the current type in all-sources mode; on a tag page, from that tag's results). Books already in your library, merge members, liked books and Not interested ones are skipped. It never uses the public catalogs.
 
 ## Recommended
 
@@ -442,6 +472,8 @@ Suggestions are worked out on this phone from your installed sources only: nothi
 **Ratings:** books in your library show five stars under the Read button. Tap a star to rate 1 to 5; tap the current star again to clear it. 4 and 5 stars count toward Recommended (5 as strongly as a like), 1 and 2 stars count like a dropped book unless you liked it, and 3 stars changes nothing. Library sort **Rating** puts the highest rated first and unrated books last. Ratings are kept in backups and sync; when two devices rate the same book differently, the one that syncs last wins.
 
 **More like this:** on a book's page, above the chapter list, **More like this** looks for similar titles from your installed sources, using the same rules as Recommended (no library books, no blocked genres or languages). It runs only when you tap it, since it goes online. Results are remembered for a week (and filtered by your current library, likes, blocked genres and languages), so the row shows straight away next time; the refresh icon looks again, and if that fails the old results stay. Tap a cover to open that book.
+
+**What next:** after the last chapter of a book that is over (an imported book, or one its source calls completed), a **What next** card shows **More like this**, loaded from cache or on tap. It appears at the end of scroll mode, as a last page in paged mode and after the last page of the comic reader. Ongoing books get no card.
 
 **Tags:** a book's page shows its tags under the synopsis: genres from the source, or an EPUB's subjects and a comic's ComicInfo genres and tags when you import it (up to 12 shown, tap +N for the rest). Tap a tag to open its page: the books in your library with that tag (same type), and **Search sources** to find more on your installed sources, using each source's genre filter where it has one and a search otherwise. In the Library, the **Tags** button filters by tag and shows how many of your books have each.
 
@@ -534,6 +566,8 @@ The library is your collection of novels you've added. Find it in the bottom nav
 **Update one category:** Library, Categories **Edit**, then the refresh icon on a category row checks only that category's titles for new chapters.
 
 **Hidden categories:** in the same Categories dialog, the eye icon hides a category. Titles in at least one hidden category, and the hidden category's chip, are left out of the library until you reveal them with the top-right menu, **Show hidden**. Revealing asks for your fingerprint, face or screen lock; with no screen lock set it reveals without asking, and the dialog says "Hidden, not locked". They stay revealed until the app goes to the background, or until **Hide again**. A title also in a visible category is still hidden; deleting a hidden category unhides its titles. While the library is not revealed, Manage categories lists only visible categories, so hidden names cannot be seen, unhidden or deleted without the lock; when that list is empty it says hidden categories are listed there while the hidden library is shown. Hidden titles are also left out of Home and Continue reading, the home widget, the Continue reading Quick Settings tile and app shortcuts (always, even while revealed), History, Updates, Failed updates, Downloads and library text search, and their names stay out of update and download notifications. The app's recent-apps thumbnail is hidden while they are revealed. Global source search can still show a title you have in a hidden category. Reading stats still count them and they still sync and back up.
+
+**Reading lists:** share a category (its menu) or the library selection (selection bar) as a reading list: a JSON file and a plain-text list through the share sheet. Local files and books from your own Komga or Kavita server share only title, author and type. **Import reading list** (Library menu) reads such a file, finds each book by its source link when that source is installed, otherwise by title search, and shows a preview. Nothing is added until you confirm, and books already in your library are marked and not added again.
 
 **Searching inside books:** the search-in-books icon in the header opens [full-text search](#full-text-library-search) across everything you've downloaded. The filter field below it matches titles only.
 
@@ -1153,6 +1187,7 @@ Long-press the app icon for **Search**, **Library**, **Updates** and **Continue:
 - Text replacement rules
 - Translation glossaries and which books translate (API keys are not included)
 - Vocabulary, with each word's review progress
+- Saved searches and watched tags
 - Reading stats history
 - Categories and custom covers (backup format v3)
 
@@ -1280,6 +1315,10 @@ Whatever's set here is the starting point for new novels; per-novel changes are 
 - **Import backup** - pick a JSON file
 - **Automatic backups** - folder, interval, copies to keep, Back up now
 - **Import from another app** - see [Import from another app](#import-from-another-app)
+
+### Discovery
+
+- **Public catalogs (AniList, MangaUpdates)** - off by default; allows Charts and Try other titles, see [Charts and other titles](#charts-and-other-titles)
 
 ### About
 

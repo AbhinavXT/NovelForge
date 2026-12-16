@@ -23,6 +23,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -40,7 +43,9 @@ import coil.compose.AsyncImage
 import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.data.source.net.WebCookies
+import com.abhinavxt.novelforge.ui.viewmodel.FeedMode
 import com.abhinavxt.novelforge.ui.viewmodel.FeedRow
+import com.abhinavxt.novelforge.ui.viewmodel.RankedBook
 import com.abhinavxt.novelforge.ui.viewmodel.FeedViewModel
 import com.abhinavxt.novelforge.ui.viewmodel.SourceSearchStatus
 
@@ -73,20 +78,81 @@ fun FeedScreen(
             )
         }
     ) { padding ->
+      Column(Modifier.fillMaxSize().padding(padding)) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            FeedMode.values().forEachIndexed { index, mode ->
+                SegmentedButton(
+                    selected = state.mode == mode,
+                    onClick = { viewModel.setMode(mode) },
+                    shape = SegmentedButtonDefaults.itemShape(index, FeedMode.values().size),
+                ) { Text(if (mode == FeedMode.LATEST) "Latest" else "Popular") }
+            }
+        }
         if (state.rows.isEmpty()) {
             Text(
                 "No sources to show. Pin a source, or open a few, to see their latest here.",
-                modifier = Modifier.padding(padding).padding(16.dp),
+                modifier = Modifier.padding(16.dp),
                 color = MaterialTheme.colorScheme.outline,
             )
+        } else if (state.mode == FeedMode.POPULAR) {
+            PopularList(state.ranked, state.loading, onNovelClick)
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(state.rows, key = { it.sourceId }) { row ->
                     FeedRowItem(row, onNovelClick, viewModel::retry, onOpenWebView)
+                }
+            }
+        }
+      }
+    }
+}
+
+/** The merged Popular ranking; books listed by more of your sources come first. */
+@Composable
+private fun PopularList(ranked: List<RankedBook>, loading: Boolean, onNovelClick: (NovelPreview) -> Unit) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(vertical = 8.dp),
+    ) {
+        if (loading) item {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text("  Still collecting from your sources", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (!loading && ranked.isEmpty()) item {
+            Text(
+                "Nothing popular was listed by your sources.",
+                modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.outline,
+            )
+        }
+        items(ranked, key = { it.preview.id }) { book ->
+            Row(
+                Modifier.fillMaxWidth().clickable { onNovelClick(book.preview) }.padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AsyncImage(
+                    model = book.preview.coverUrl,
+                    contentDescription = "Cover of ${book.preview.title}",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(56.dp, 80.dp).clip(MaterialTheme.shapes.small),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(book.preview.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                    if (book.preview.author.isNotBlank()) {
+                        Text(book.preview.author, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                    }
+                    Text(
+                        if (book.sourceCount == 1) "On 1 source: ${book.sourceNames.first()}"
+                        else "On ${book.sourceCount} sources: ${book.sourceNames.joinToString(", ")}",
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }

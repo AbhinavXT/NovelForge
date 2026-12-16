@@ -131,8 +131,19 @@ class ReaderViewModel(
     private val bookArchive: LocalBookArchive? = null,
     private val offlineDictionaries: StarDictManager? = null,
     private val translations: com.abhinavxt.novelforge.data.translation.TranslationManager? = null,
-    private val downloadManager: com.abhinavxt.novelforge.data.DownloadManager? = null
+    private val downloadManager: com.abhinavxt.novelforge.data.DownloadManager? = null,
+    appContext: android.content.Context? = null
 ) : ViewModel() {
+
+    private val whatNextModel = WhatNextModel(viewModelScope, appContext?.applicationContext, novelId, repository)
+
+    /** The book is over (see [NovelRepository.isOver]); with the last chapter on screen this decides the "What next" card. */
+    val whatNextOver: StateFlow<Boolean> = whatNextModel.isOver
+
+    /** Cached "More like this" for the "What next" card; loads only through [loadWhatNext]. */
+    val whatNext: StateFlow<MoreLikeUi> = whatNextModel.state
+
+    fun loadWhatNext() = whatNextModel.load()
 
     /** Why a chapter is showing untranslated, once per failure. */
     val translationErrors = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -215,6 +226,14 @@ class ReaderViewModel(
 
     private val _stitchTail = MutableStateFlow(StitchTailState.END_OF_BOOK)
     val stitchTail: StateFlow<StitchTailState> = _stitchTail.asStateFlow()
+
+    private val _lastChapterActive = MutableStateFlow(false)
+    /** The chapter being read is positively the book's last (list loaded, chapter found); gates the paged "What next" card. */
+    val lastChapterActive: StateFlow<Boolean> = _lastChapterActive.asStateFlow()
+
+    private val _lastChapterStitched = MutableStateFlow(false)
+    /** The last chapter in the scroll window is positively the book's last; gates the scrolling "What next" card. */
+    val lastChapterStitched: StateFlow<Boolean> = _lastChapterStitched.asStateFlow()
 
     private val _activeChapterInfo = MutableStateFlow<ActiveChapterInfo?>(null)
     val activeChapterInfo: StateFlow<ActiveChapterInfo?> = _activeChapterInfo.asStateFlow()
@@ -1202,6 +1221,7 @@ class ReaderViewModel(
             canGoPrevious = idx > 0,
             canGoNext = idx >= 0 && idx < chapterList.size - 1
         )
+        _lastChapterActive.value = com.abhinavxt.novelforge.data.recs.isLastChapterIndex(chapterList.size, idx)
     }
 
     private fun updateStitchTail() {
@@ -1209,6 +1229,7 @@ class ReaderViewModel(
         val lastId = window.lastOrNull()?.nav?.id ?: anchorChapterId
         val idx = chapterList.indexOfFirst { it.id == lastId }
         val hasNext = idx >= 0 && idx < chapterList.size - 1
+        _lastChapterStitched.value = com.abhinavxt.novelforge.data.recs.isLastChapterIndex(chapterList.size, idx)
         _stitchTail.value = when {
             !hasNext -> StitchTailState.END_OF_BOOK
             lastStitchFailed -> StitchTailState.FAILED
@@ -1288,12 +1309,13 @@ class ReaderViewModel(
             bookArchive: LocalBookArchive? = null,
             offlineDictionaries: StarDictManager? = null,
             translations: com.abhinavxt.novelforge.data.translation.TranslationManager? = null,
-            downloadManager: com.abhinavxt.novelforge.data.DownloadManager? = null
+            downloadManager: com.abhinavxt.novelforge.data.DownloadManager? = null,
+            appContext: android.content.Context? = null
         ): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return ReaderViewModel(novelId, chapterId, chapterUrl, novelUrl, repository, themePreferences, statsTracker, prefetcher, targetParagraph, bookArchive, offlineDictionaries, translations, downloadManager) as T
+                    return ReaderViewModel(novelId, chapterId, chapterUrl, novelUrl, repository, themePreferences, statsTracker, prefetcher, targetParagraph, bookArchive, offlineDictionaries, translations, downloadManager, appContext) as T
                 }
             }
         }

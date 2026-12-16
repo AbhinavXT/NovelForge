@@ -120,6 +120,7 @@ import com.abhinavxt.novelforge.data.model.TapAction
 import com.abhinavxt.novelforge.data.database.HighlightEntity
 import com.abhinavxt.novelforge.ui.components.QuickSettingsSheet
 import com.abhinavxt.novelforge.ui.components.PagedReaderContent
+import com.abhinavxt.novelforge.data.recs.shouldShowWhatNext
 import com.abhinavxt.novelforge.ui.components.BookImage
 import com.abhinavxt.novelforge.ui.components.ContentsSheet
 import com.abhinavxt.novelforge.ui.viewmodel.ReaderContents
@@ -212,6 +213,14 @@ internal fun ReaderContent(
     // Infinite scroll (stitching)
     stitchedChapters: List<StitchedChapter> = emptyList(),
     stitchTail: StitchTailState = StitchTailState.END_OF_BOOK,
+    // "What next" after the last chapter of a finished book
+    whatNextOver: Boolean = false,
+    lastChapterActive: Boolean = false,
+    lastChapterStitched: Boolean = false,
+    whatNext: com.abhinavxt.novelforge.ui.viewmodel.MoreLikeUi = com.abhinavxt.novelforge.ui.viewmodel.MoreLikeUi(),
+    onLoadWhatNext: () -> Unit = {},
+    onOpenNovel: (String) -> Unit = {},
+    currentNovelId: String = "",
     onRequestStitchNext: () -> Unit = {},
     onActiveChapterChanged: (String) -> Unit = {},
     // Highlight parameters
@@ -904,6 +913,15 @@ internal fun ReaderContent(
                     onNextChapter = onNextChapter,
                     canGoPrevious = canGoPrevious,
                     canGoNext = canGoNext,
+                    endPage = if (shouldShowWhatNext(lastChapterActive, whatNextOver)) {
+                        {
+                            com.abhinavxt.novelforge.ui.components.WhatNextCard(
+                                state = whatNext, onLoad = onLoadWhatNext, onOpenNovel = onOpenNovel,
+                                onMore = { onOpenNovel(currentNovelId) },
+                                textColor = colors.text, secondaryColor = colors.secondaryText
+                            )
+                        }
+                    } else null,
                     modifier = Modifier
                         .padding(bottom = footerBand)
                         .fillMaxSize()
@@ -1187,6 +1205,14 @@ internal fun ReaderContent(
                                     onPreviousChapter = onPreviousChapter,
                                     onNextChapter = onNextChapter
                                 )
+                                if (shouldShowWhatNext(stitchTail == StitchTailState.END_OF_BOOK && lastChapterStitched, whatNextOver)) {
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    com.abhinavxt.novelforge.ui.components.WhatNextCard(
+                                        state = whatNext, onLoad = onLoadWhatNext, onOpenNovel = onOpenNovel,
+                                        onMore = { onOpenNovel(currentNovelId) },
+                                        textColor = colors.text, secondaryColor = colors.secondaryText
+                                    )
+                                }
                                 Spacer(modifier = Modifier.height(120.dp))
                             }
                         }

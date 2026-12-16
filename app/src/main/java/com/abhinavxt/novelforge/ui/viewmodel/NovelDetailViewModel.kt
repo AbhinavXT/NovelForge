@@ -14,16 +14,11 @@ import com.abhinavxt.novelforge.data.TTSManager
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
 import com.abhinavxt.novelforge.data.recs.MoreLikeCache
-import com.abhinavxt.novelforge.data.recs.MoreLikeLoader
-import com.abhinavxt.novelforge.data.recs.RecBook
-import com.abhinavxt.novelforge.data.recs.excludeKnown
+import com.abhinavxt.novelforge.data.recs.fetchMoreLike
+import com.abhinavxt.novelforge.data.recs.readCachedMoreLike
 import java.io.File
 import com.abhinavxt.novelforge.data.recs.RecCandidate
-import com.abhinavxt.novelforge.data.recs.RecPrefs
-import com.abhinavxt.novelforge.data.recs.appRecFetcher
-import com.abhinavxt.novelforge.data.recs.loadRecInput
 import com.abhinavxt.novelforge.data.source.SourceManager
-import com.abhinavxt.novelforge.data.source.health.SourceHealthStore
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.data.tts.AudioExporter
@@ -64,6 +59,59 @@ internal fun moreLikeResult(items: List<RecCandidate>?, previous: List<RecCandid
 
 /** Cached results show at once; null (nothing usable cached) keeps the idle button. */
 internal fun moreLikeCached(items: List<RecCandidate>?) = items?.let { MoreLikeUi(items = it) } ?: MoreLikeUi()
+
+/**
+ * State behind the reader's "What next" card: whether the book is over, and its "More like this" (cached ones show
+ * at once; otherwise [load] runs on a tap, never by itself). [appContext] null (tests) makes everything inert.
+ */
+class WhatNextModel(
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val appContext: Context?,
+    private val novelId: String,
+    private val repository: NovelRepository
+) {
+    private val cache = appContext?.let { MoreLikeCache(File(it.cacheDir, "morelike")) }
+    private val _isOver = MutableStateFlow(false)
+    val isOver: StateFlow<Boolean> = _isOver.asStateFlow()
+    private val _state = MutableStateFlow(MoreLikeUi())
+    val state: StateFlow<MoreLikeUi> = _state.asStateFlow()
+
+    init {
+        scope.launch {
+            val over = try { repository.isOver(novelId) } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+            _isOver.value = over
+            val ctx = appContext
+            if (over && ctx != null && cache != null) {
+                val cached = withContext(Dispatchers.IO) { readCachedMoreLike(ctx, cache, novelId) }
+                if (cached != null && _state.value == MoreLikeUi()) _state.value = moreLikeCached(cached)
+            }
+        }
+    }
+
+    /** Fetches over the network; call only from a tap. */
+    fun load() {
+        val ctx = appContext ?: return
+        val c = cache ?: return
+        if (_state.value.loading) return
+        val previous = _state.value.items
+        _state.value = MoreLikeUi(loading = true, items = previous)
+        scope.launch {
+            val items = try {
+                val novel = repository.getNovelById(novelId) ?: throw IllegalStateException("no book")
+                fetchMoreLike(ctx, c, novelId, novel.title, novel.author, novel.contentType, novel.genres, 0) { p ->
+                    _state.value = MoreLikeUi(loading = true, items = p)
+                }
+            } catch (e: CancellationException) {
+                _state.value = MoreLikeUi(items = previous)
+                throw e
+            } catch (e: Exception) {
+                Logger.e("WhatNextModel", "What next failed: ${e.message}")
+                null
+            }
+            _state.value = moreLikeResult(items, previous)
+        }
+    }
+}
 
 class NovelDetailViewModel(
     private val novelId: String,
@@ -125,18 +173,7 @@ class NovelDetailViewModel(
 
     init {
         viewModelScope.launch {
-            val cached = withContext(Dispatchers.IO) {
-                try {
-                    moreLikeCache.read(novelId)?.let {
-                        val prefs = RecPrefs(appContext)
-                        excludeKnown(it, loadRecInput(AppDatabase.getDatabase(appContext), prefs.adultSources, prefs.blockedGenres, prefs.allowedLanguages), novelId)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
-                }
-            }
+            val cached = withContext(Dispatchers.IO) { readCachedMoreLike(appContext, moreLikeCache, novelId) }
             // Do not overwrite a load the user already started.
             if (cached != null && _moreLike.value == MoreLikeUi()) _moreLike.value = moreLikeCached(cached)
         }
@@ -150,21 +187,8 @@ class NovelDetailViewModel(
         viewModelScope.launch {
             val items = try {
                 // A tap always refetches (the cache was shown on open); a load already running with the same settings is joined.
-                val prefs = RecPrefs(appContext)
-                val variant = "${prefs.adultSources}|${prefs.allowedLanguages.sorted()}|${prefs.blockedGenres.sorted()}"
-                MoreLikeLoader(moreLikeCache).load(novelId, variant, onPartial = { p ->
+                fetchMoreLike(appContext, moreLikeCache, novelId, novel.title, novel.author, novel.contentType, novel.genres, novel.chapters.size) { p ->
                     _moreLike.value = MoreLikeUi(loading = true, items = p)
-                }) { onPartial ->
-                    SourceHealthStore.load(appContext)
-                    val input = loadRecInput(AppDatabase.getDatabase(appContext), prefs.adultSources, prefs.blockedGenres, prefs.allowedLanguages)
-                    val seed = input.books.firstOrNull { it.id == novelId } ?: RecBook(
-                        id = novelId, sourceIds = listOfNotNull(SourceManager.getSourceFromNovelId(novelId)?.id),
-                        title = novel.title, author = novel.author, contentType = novel.contentType, readingStatus = null,
-                        hasProgress = false, currentChapter = 0, totalChapters = novel.chapters.size, lastReadAt = input.now,
-                        genres = novel.genres
-                    )
-                    appRecFetcher(prefs.adultSources, interactive = true)
-                        .moreLike(seed, input, onPartial = { p -> onPartial(p.map { it.candidate }) }).map { it.candidate }
                 }
             } catch (e: CancellationException) {
                 _moreLike.value = MoreLikeUi(items = previous)

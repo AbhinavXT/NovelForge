@@ -18,8 +18,10 @@ package com.abhinavxt.novelforge.data.source.plugin
  *      ignored by older apps; plugins must not declare api 5 just to send them.
  * - 6: a plugin may export `browserFetch: true` (the site only works through the built-in browser, so "Load through
  *      browser" starts on). Additive and ignored by older apps; plugins must not declare api 6 just to send it.
+ * - 7: list items (search, popular, browse) may carry `status` (string), `chapterCount` (number) and `genres` (string[]).
+ *      Additive and ignored by older apps; plugins must not declare api 7 just to send them.
  */
-const val PLUGIN_API = 6
+const val PLUGIN_API = 7
 
 /** API level assumed for a plugin or index entry that declares none. */
 const val PLUGIN_API_DEFAULT = 1

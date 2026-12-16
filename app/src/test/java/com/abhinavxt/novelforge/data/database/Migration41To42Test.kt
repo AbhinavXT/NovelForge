@@ -45,7 +45,7 @@ class Migration41To42Test {
             )
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_41_42, AppDatabase.MIGRATION_42_43, AppDatabase.MIGRATION_43_44).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_41_42, AppDatabase.MIGRATION_42_43, AppDatabase.MIGRATION_43_44, AppDatabase.MIGRATION_44_45).allowMainThreadQueries().build()
         try {
             val dao = migrated.novelDao()
             assertEquals(0, dao.getNovelById("n1")!!.rating)

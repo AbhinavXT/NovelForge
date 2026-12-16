@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -959,6 +960,37 @@ class LibraryViewModel(
 
 
     fun toggleSelected(id: String) { _selection.value = toggleSelection(_selection.value, id) }
+    /**
+     * A shareable list of [novelIds] (title, author, type; source and url only for books from a
+     * public source: never local files or the user's own Komga/Kavita server).
+     */
+    suspend fun readingListFor(novelIds: Set<String>, name: String): com.abhinavxt.novelforge.data.ReadingList {
+        val all = repository.getLibraryNovels().first()
+        val items = all.filter { it.id in novelIds }.map { novel ->
+            val source = SourceManager.getSourceFromNovelId(novel.id)
+            val local = novel.source == "local" || novel.id.startsWith("local")
+            val public = !local && source != null && source !is com.abhinavxt.novelforge.data.server.ServerSource
+            com.abhinavxt.novelforge.data.ReadingLists.itemOf(
+                title = novel.title, author = novel.author, type = novel.contentType,
+                sourceId = source?.id, sourceName = source?.name,
+                url = if (public) SourceManager.constructNovelUrl(novel.id) else null,
+                shareSource = public,
+            )
+        }
+        return com.abhinavxt.novelforge.data.ReadingList(name, items)
+    }
+
+    /** The reading list for the current selection. */
+    suspend fun readingListForSelection(): com.abhinavxt.novelforge.data.ReadingList =
+        readingListFor(_selection.value, "My reading list")
+
+    /** The reading list for every book in category [categoryId], whatever the current filters hide. */
+    suspend fun readingListForCategory(categoryId: Long): com.abhinavxt.novelforge.data.ReadingList {
+        val ids = _novelCategoryMap.value.filterValues { categoryId in it }.keys
+        val name = _categories.value.firstOrNull { it.id == categoryId }?.name ?: "My reading list"
+        return readingListFor(ids, name)
+    }
+
     fun selectAll() { _selection.value = selectAllVisible(_selection.value, _libraryNovels.value.map { it.id }) }
     fun invertSelection() { _selection.value = invertVisible(_selection.value, _libraryNovels.value.map { it.id }) }
     fun clearSelection() { _selection.value = emptySet() }
