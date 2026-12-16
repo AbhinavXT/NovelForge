@@ -265,6 +265,7 @@ internal fun NovelDetailContent(
                 isArchived = isArchived,
                 downloadState = downloadState,
                 estimatedTimeToFinish = estimatedTimeToFinish,
+                finishForecast = viewModel?.finishForecast?.collectAsState()?.value,
                 onToggleLibrary = onToggleLibrary,
                 hasProgress = hasProgress,
                 currentChapterNumber = currentChapterNumber,

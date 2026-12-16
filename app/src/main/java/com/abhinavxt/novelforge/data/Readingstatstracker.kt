@@ -197,6 +197,8 @@ class ReadingStatsTracker(private val dao: ReadingStatDao) {
      * Clamped to 50–1500 WPM to filter out outliers (e.g., user left the
      * screen open without reading, or skipped through very quickly).
      */
+    suspend fun getEventsSince(sinceMs: Long) = withContext(Dispatchers.IO) { dao.getEventsSince(sinceMs) }
+
     suspend fun getUserWPM(): Int = withContext(Dispatchers.IO) {
         // Comic sessions count toward time read but not toward speed.
         val totalWords = dao.getTextWordsRead()
