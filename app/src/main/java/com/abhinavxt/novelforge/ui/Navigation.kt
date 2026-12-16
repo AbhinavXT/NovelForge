@@ -866,6 +866,13 @@ fun NavigationHost(
                             onOpenTag = { tag, type ->
                                 navController.navigate(Screen.Tag.createRoute(tag, type))
                             },
+                            onFindElsewhere = {
+                                navController.navigate(Screen.Search.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
                             onCodexClick = {
                                 navController.navigate(Screen.Codex.createRoute(novelId))
                             }

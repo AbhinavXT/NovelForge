@@ -109,6 +109,9 @@ fun SearchScreen(
     val filters by viewModel.filters.collectAsState()
     val checkedDetails by viewModel.checkedDetails.collectAsState()
     val checking by viewModel.checking.collectAsState()
+    val altTitles by viewModel.altTitles.collectAsState()
+    val catalogsEnabled by viewModel.catalogsEnabled.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(Unit) { viewModel.refreshCatalogs() }
     var showFilters by rememberSaveable { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -445,6 +448,9 @@ fun SearchScreen(
                             filters = filters,
                             details = checkedDetails,
                             checking = checking,
+                            altTitles = altTitles,
+                            catalogsEnabled = catalogsEnabled,
+                            onTryOtherTitles = viewModel::tryOtherTitles,
                             onCheckDetails = viewModel::checkDetails,
                             onByTitleChange = viewModel::setByTitle,
                             onNovelClick = onNovelClick,
@@ -628,6 +634,9 @@ private fun GroupedNovelList(
     filters: CrossFilters,
     details: Map<String, CheckedDetails>,
     checking: Boolean,
+    altTitles: com.abhinavxt.novelforge.ui.viewmodel.AltTitlesUi,
+    catalogsEnabled: Boolean,
+    onTryOtherTitles: () -> Unit,
     onCheckDetails: (List<com.abhinavxt.novelforge.ui.viewmodel.GroupEntry>) -> Unit,
     onByTitleChange: (Boolean) -> Unit,
     onNovelClick: (NovelPreview) -> Unit,
@@ -636,6 +645,21 @@ private fun GroupedNovelList(
     onOpenWebView: (url: String, title: String) -> Unit
 ) {
     var picking by remember { mutableStateOf<TitleGroup?>(null) }
+    var explainCatalogs by remember { mutableStateOf(false) }
+    if (explainCatalogs) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { explainCatalogs = false },
+            title = { Text("Try other titles") },
+            text = {
+                Text(
+                    "This looks up other names of the book (for example the English or romanized one) on AniList or " +
+                        "MangaUpdates, then searches your sources for them. It sends only the title you searched, " +
+                        "nothing about your library. It is off until you turn on Public catalogs in Settings."
+                )
+            },
+            confirmButton = { TextButton(onClick = { explainCatalogs = false }) { Text("OK") } },
+        )
+    }
     val filtered = remember(state.titleGroups, filters, details) { applyFilters(state.titleGroups, filters, details) }
     val toCheck = remember(filtered, filters, details) {
         entriesToCheck(filtered.shown + filtered.unknown, filters, details)
@@ -671,6 +695,28 @@ private fun GroupedNovelList(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = byTitle, onClick = { onByTitleChange(true) }, label = { Text("By title") })
                     FilterChip(selected = !byTitle, onClick = { onByTitleChange(false) }, label = { Text("By source") })
+                }
+            }
+            if (state.searching == 0) item(key = "alt_titles") {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.AssistChip(
+                        enabled = altTitles !is com.abhinavxt.novelforge.ui.viewmodel.AltTitlesUi.Searching,
+                        onClick = { if (catalogsEnabled) onTryOtherTitles() else explainCatalogs = true },
+                        label = {
+                            Text(
+                                if (altTitles is com.abhinavxt.novelforge.ui.viewmodel.AltTitlesUi.Searching) "Searching other titles..."
+                                else "Try other titles"
+                            )
+                        },
+                    )
+                    (altTitles as? com.abhinavxt.novelforge.ui.viewmodel.AltTitlesUi.Done)?.let { done ->
+                        Text(
+                            text = if (done.titles.isEmpty()) "No other titles found" else "Also searched: " + done.titles.joinToString(", "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
             if (filters.active) {

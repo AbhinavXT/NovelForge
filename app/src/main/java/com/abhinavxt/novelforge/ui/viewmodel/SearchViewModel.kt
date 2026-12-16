@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.abhinavxt.novelforge.data.NovelRepository
+import com.abhinavxt.novelforge.data.catalog.CatalogPrefs
+import com.abhinavxt.novelforge.data.catalog.Catalogs
 import com.abhinavxt.novelforge.data.model.NovelPreview
 import com.abhinavxt.novelforge.data.source.Source
 import com.abhinavxt.novelforge.data.source.SourceManager
@@ -58,6 +60,53 @@ sealed interface PopularStatus {
     object Loading : PopularStatus
     object Loaded : PopularStatus
     data class Error(val message: String) : PopularStatus
+}
+
+/** State of the "Try other titles" chip of a global search. */
+sealed interface AltTitlesUi {
+    object Idle : AltTitlesUi
+    object Searching : AltTitlesUi
+    /** The titles found and searched; empty when the catalogs knew no other title. */
+    data class Done(val titles: List<String>) : AltTitlesUi
+}
+
+/**
+ * The one door to the public catalogs for Search. [titles] makes no call at all while the catalogs are off, and is
+ * only ever called from an explicit tap (never while typing or on opening a screen).
+ */
+class AltTitleLookup(
+    private val enabled: () -> Boolean,
+    private val lookup: suspend (title: String, comic: Boolean) -> List<String>,
+) {
+    suspend fun titles(query: String, comic: Boolean): List<String> {
+        if (!enabled()) return emptyList()
+        return try {
+            lookup(query, comic).take(MAX_ALT_SEARCHES)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    companion object {
+        const val MAX_ALT_SEARCHES = 3
+    }
+}
+
+/** Results of the main query plus the extra books found under other titles, merged per source (by id, main ones first). */
+fun mergeAltResults(main: List<SourceSearchResult>, extra: Map<String, List<NovelPreview>>): List<SourceSearchResult> {
+    if (extra.isEmpty()) return main
+    return main.map { r ->
+        val more = extra[r.sourceId].orEmpty()
+        val found = r.status as? SourceSearchStatus.Found
+        when {
+            more.isEmpty() -> r
+            found != null -> r.copy(status = SourceSearchStatus.Found((found.novels + more).distinctBy { it.id }))
+            r.status === SourceSearchStatus.Empty -> r.copy(status = SourceSearchStatus.Found(more.distinctBy { it.id }))
+            else -> r
+        }
+    }
 }
 
 class SearchViewModel(
@@ -282,6 +331,61 @@ class SearchViewModel(
         search = { source, q -> repository.searchNovels(q, source = source) }
     )
     private var globalResults: List<SourceSearchResult> = emptyList()
+    private var globalSources: List<Source> = emptyList()
+    // Books found under other titles, by source id, and the alias map that folds them into the main groups.
+    private var altExtra: Map<String, List<NovelPreview>> = emptyMap()
+    private var altAliases: Map<String, String> = emptyMap()
+    private var altJob: Job? = null
+    private val appCtx = appContext.applicationContext
+    private val altLookup = AltTitleLookup(
+        enabled = { CatalogPrefs(appCtx).enabled },
+        lookup = { t, comic -> Catalogs.altTitles(appCtx).lookup(t, comic) },
+    )
+
+    private val _altTitles = MutableStateFlow<AltTitlesUi>(AltTitlesUi.Idle)
+    val altTitles: StateFlow<AltTitlesUi> = _altTitles.asStateFlow()
+
+    private val _catalogsEnabled = MutableStateFlow(CatalogPrefs(appCtx).enabled)
+    /** The Settings switch for the public catalogs; re-read by [refreshCatalogs] when the screen is shown. */
+    val catalogsEnabled: StateFlow<Boolean> = _catalogsEnabled.asStateFlow()
+    fun refreshCatalogs() { _catalogsEnabled.value = CatalogPrefs(appCtx).enabled }
+
+    /**
+     * "Try other titles": looks up other titles of the searched book (only the query is sent, only with the catalogs
+     * on) and searches the same sources for up to three of them. Runs on an explicit tap only.
+     */
+    fun tryOtherTitles() {
+        val query = globalQuery
+        if (!_allSourcesMode.value || query.isBlank() || _altTitles.value is AltTitlesUi.Searching) return
+        refreshCatalogs()
+        if (!_catalogsEnabled.value) return
+        val gen = searchGeneration.current()
+        altJob?.cancel()
+        _altTitles.value = AltTitlesUi.Searching
+        altJob = viewModelScope.launch {
+            val comic = globalSources.isNotEmpty() && globalSources.all { globalTypes[it.id] == "MANGA" } ||
+                _searchType.value == SearchTypeFilter.COMICS
+            val titles = altLookup.titles(query, comic)
+            if (searchGeneration.isCurrent(gen)) searchAltTitles(titles, gen)
+        }
+    }
+
+    /** Searches [titles] over the current sources, one title after the other, and folds the books into the groups. */
+    private suspend fun searchAltTitles(titles: List<String>, gen: Int) {
+        val query = globalQuery
+        altAliases = aliasMap(query, titles)
+        for (t in titles) {
+            if (!searchGeneration.isCurrent(gen)) return
+            globalSearcher.search(globalSources, t).collect { r ->
+                val found = (r.status as? SourceSearchStatus.Found)?.novels.orEmpty()
+                if (found.isNotEmpty() && searchGeneration.isCurrent(gen)) {
+                    altExtra = altExtra + (r.sourceId to ((altExtra[r.sourceId].orEmpty() + found).distinctBy { it.id }))
+                    publishGlobal()
+                }
+            }
+        }
+        if (searchGeneration.isCurrent(gen)) _altTitles.value = AltTitlesUi.Done(titles)
+    }
     // Content type per source of the current global search ("MANGA" or "NOVEL"), read off the main thread.
     private var globalTypes: Map<String, String> = emptyMap()
     private var globalQuery = ""
@@ -298,6 +402,19 @@ class SearchViewModel(
                 req.type?.let { setSearchType(it) }
                 onSearchQueryChange(req.query)
                 searchNow()
+                // Titles that came with the request (a chart entry, "Find elsewhere") need no catalog call.
+                val alts = req.altTitles.filter { it.isNotBlank() }.take(AltTitleLookup.MAX_ALT_SEARCHES)
+                if (alts.isNotEmpty()) {
+                    val job = searchJob
+                    // Not altJob: starting the search resets and cancels that one. A newer search outdates this by generation.
+                    viewModelScope.launch {
+                        job?.join()
+                        if (job?.isCancelled == true) return@launch
+                        val gen = searchGeneration.current()
+                        _altTitles.value = AltTitlesUi.Searching
+                        searchAltTitles(alts.take(AltTitleLookup.MAX_ALT_SEARCHES), gen)
+                    }
+                }
             }
         }
         // Saving a source's settings makes its popular list and results stale.
@@ -439,7 +556,10 @@ class SearchViewModel(
 
 
     private fun publishGlobal() {
-        _uiState.value = buildGlobalState(globalResults, _pinnedSourceIds.value) { globalTypes[it] ?: "NOVEL" }
+        val typeOf = { id: String -> globalTypes[id] ?: "NOVEL" }
+        val state = buildGlobalState(mergeAltResults(globalResults, altExtra), _pinnedSourceIds.value, typeOf)
+        _uiState.value = if (altAliases.isEmpty()) state
+        else state.copy(titleGroups = buildTitleGroups(state.groups, altAliases, typeOf))
     }
 
     private fun replaceGlobal(result: SourceSearchResult) {
@@ -471,6 +591,10 @@ class SearchViewModel(
         val gen = searchGeneration.begin()
         cancelCheck()
         _checkedDetails.value = emptyMap()
+        altJob?.cancel()
+        altExtra = emptyMap()
+        altAliases = emptyMap()
+        _altTitles.value = AltTitlesUi.Idle
         val type = _searchType.value
         // Reading a plugin's type may compile its script: off the main thread.
         val sources = globalSearchOrder(
@@ -487,6 +611,7 @@ class SearchViewModel(
             sources.associate { it.id to if (sourceIsComic(it) == true) "MANGA" else "NOVEL" }
         }
         globalQuery = query
+        globalSources = sources
         globalResults = sources.map { SourceSearchResult(it.id, it.name, SourceSearchStatus.Searching) }
         publishGlobal()
 

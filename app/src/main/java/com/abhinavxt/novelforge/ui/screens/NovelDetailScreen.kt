@@ -74,6 +74,7 @@ fun NovelDetailScreen(
     onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
     onOpenNovel: (novelId: String, novelUrl: String) -> Unit = { _, _ -> },
     onOpenTag: (tag: String, contentType: String) -> Unit = { _, _ -> },
+    onFindElsewhere: () -> Unit = {},
     onOpenChapterAt: (chapterId: String, chapterUrl: String, page: Int) -> Unit = { id, url, _ -> onChapterClick(id, url) },
     viewModel: NovelDetailViewModel = viewModel(
         factory = NovelDetailViewModel.provideFactory(
@@ -575,6 +576,27 @@ fun NovelDetailScreen(
                                         }
                                     )
                                 }
+                            if (!isLocalBook) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Find elsewhere") },
+                                onClick = {
+                                    menuOpen = false
+                                    val title = detailState!!.novel.title
+                                    scope.launch {
+                                        // Other titles come from the public catalogs only when the user turned them on in Settings.
+                                        val alts = com.abhinavxt.novelforge.ui.viewmodel.AltTitleLookup(
+                                            enabled = { com.abhinavxt.novelforge.data.catalog.CatalogPrefs(screenContext).enabled },
+                                            lookup = { t, c -> com.abhinavxt.novelforge.data.catalog.Catalogs.altTitles(screenContext).lookup(t, c) },
+                                        ).titles(title, isComic)
+                                        com.abhinavxt.novelforge.ui.viewmodel.SearchRequests.pending.value =
+                                            com.abhinavxt.novelforge.ui.viewmodel.SearchRequest(
+                                                title, alts,
+                                                if (isComic) com.abhinavxt.novelforge.data.source.SearchTypeFilter.COMICS
+                                                else com.abhinavxt.novelforge.data.source.SearchTypeFilter.NOVELS,
+                                            )
+                                        onFindElsewhere()
+                                    }
+                                }
+                            )
                             if (!isLocalBook) androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("Delete read chapters") },
                                 onClick = {

@@ -3,6 +3,7 @@ package com.abhinavxt.novelforge.ui.viewmodel
 import com.abhinavxt.novelforge.data.discovery.sameBook
 import com.abhinavxt.novelforge.data.discovery.titleKey
 import com.abhinavxt.novelforge.data.model.NovelPreview
+import com.abhinavxt.novelforge.data.normalizeTitle
 
 /** One source's copy of a book in a [TitleGroup]. */
 data class GroupEntry(
@@ -31,24 +32,36 @@ data class TitleGroup(
  * are two books. Groups never move: a group's place is where its first copy was seen, later
  * sources only append entries to it or add new groups at the end.
  *
+ * [aliases] maps a normalized alternative title to the normalized title it stands for (see [aliasMap]); two
+ * titles that map to the same canonical title count as equal, so a result found under an alternative title joins
+ * the group of the main title. The group keeps the title it was first seen with.
+ *
  * [typeOf] gives a source's content type ("NOVEL" or "MANGA"), so a novel and a comic with the
  * same title stay apart.
  */
 fun buildTitleGroups(
     sources: List<SourceResults>,
     typeOf: (sourceId: String) -> String = { "NOVEL" },
+): List<TitleGroup> = buildTitleGroups(sources, emptyMap(), typeOf)
+
+/** [buildTitleGroups] with an [aliases] map (see [aliasMap]). */
+fun buildTitleGroups(
+    sources: List<SourceResults>,
+    aliases: Map<String, String>,
+    typeOf: (sourceId: String) -> String = { "NOVEL" },
 ): List<TitleGroup> {
+    fun canon(title: String): String = normalizeTitle(title).let { aliases[it] ?: title }
     val groups = ArrayList<TitleGroup>()
     val types = ArrayList<String>()
     for (src in sources) {
         val type = typeOf(src.sourceId)
         for (novel in src.novels.distinctBy { it.id }) {
             val entry = GroupEntry(src.sourceId, src.sourceName, novel)
-            val rep = NovelPreview(novel.id, novel.title, novel.author, null, "", "")
+            val rep = NovelPreview(novel.id, canon(novel.title), novel.author, null, "", "")
             val at = groups.indices.firstOrNull { i ->
                 val g = groups[i]
                 g.entries.none { it.sourceId == src.sourceId } &&
-                    sameBook(NovelPreview(g.entries[0].preview.id, g.title, g.author, null, "", ""), rep, types[i], type)
+                    sameBook(NovelPreview(g.entries[0].preview.id, canon(g.title), g.author, null, "", ""), rep, types[i], type)
             }
             if (at == null) {
                 groups += TitleGroup(titleKey(type, novel.title), novel.title, novel.author, novel.coverUrl, listOf(entry))
@@ -64,4 +77,11 @@ fun buildTitleGroups(
         }
     }
     return groups
+}
+
+/** Alias map for [buildTitleGroups]: every title in [alternatives] stands for [query] (all keys normalized). */
+fun aliasMap(query: String, alternatives: List<String>): Map<String, String> {
+    val main = normalizeTitle(query)
+    if (main.isEmpty()) return emptyMap()
+    return alternatives.map(::normalizeTitle).filter { it.isNotEmpty() && it != main }.associateWith { main }
 }
