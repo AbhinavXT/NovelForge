@@ -68,6 +68,7 @@ fun ReaderScreen(
     onBackClick: () -> Unit,
     onOpenCodex: ((name: String) -> Unit)? = null,
     onOpenWebView: ((url: String, title: String) -> Unit)? = null,
+    onOpenNovel: ((novelId: String) -> Unit)? = null,
     viewModel: ReaderViewModel = viewModel(
         factory = ReaderViewModel.provideFactory(
             novelId, chapterId, chapterUrl, novelUrl = novelUrl, repository,
@@ -77,7 +78,8 @@ fun ReaderScreen(
             offlineDictionaries = (LocalContext.current.applicationContext as? NovelReaderApplication)
                 ?.offlineDictionaries,
             translations = (LocalContext.current.applicationContext as? NovelReaderApplication)?.translations,
-            downloadManager = (LocalContext.current.applicationContext as? NovelReaderApplication)?.downloadManager
+            downloadManager = (LocalContext.current.applicationContext as? NovelReaderApplication)?.downloadManager,
+            appContext = LocalContext.current.applicationContext
         )
     )
 ) {
@@ -168,6 +170,10 @@ fun ReaderScreen(
     val contents by viewModel.contents.collectAsState()
     val stitchTail by viewModel.stitchTail.collectAsState()
     val activeChapterInfo by viewModel.activeChapterInfo.collectAsState()
+    val whatNextOver by viewModel.whatNextOver.collectAsState()
+    val lastChapterActive by viewModel.lastChapterActive.collectAsState()
+    val lastChapterStitched by viewModel.lastChapterStitched.collectAsState()
+    val whatNext by viewModel.whatNext.collectAsState()
 
     // Highlight state — highlights for the current chapter
     val chapterHighlights by viewModel.chapterHighlights.collectAsState()
@@ -374,6 +380,13 @@ fun ReaderScreen(
                 // Infinite scroll (stitching)
                 stitchedChapters = stitchedChapters,
                 stitchTail = stitchTail,
+                whatNextOver = whatNextOver && onOpenNovel != null,
+                lastChapterActive = lastChapterActive,
+                lastChapterStitched = lastChapterStitched,
+                whatNext = whatNext,
+                onLoadWhatNext = viewModel::loadWhatNext,
+                onOpenNovel = { id -> onOpenNovel?.invoke(id) },
+                currentNovelId = novelId,
                 onRequestStitchNext = { viewModel.requestStitchNext() },
                 onActiveChapterChanged = { chapterId ->
                     viewModel.onActiveChapterChanged(chapterId)

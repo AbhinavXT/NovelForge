@@ -964,7 +964,8 @@ fun NavigationHost(
                             repository = repository,
                             statsTracker = readingStatsTracker,
                             onBackClick = { navController.popBackStack() },
-                            downloadManager = downloadManager
+                            downloadManager = downloadManager,
+                            onOpenNovel = { id -> navController.navigate(Screen.Detail.createRoute(id, constructNovelUrl(id))) }
                         )
                         else -> ReaderScreen(
                             novelId = novelId,
@@ -982,7 +983,8 @@ fun NavigationHost(
                             onOpenCodex = { name -> navController.navigate(Screen.Codex.createRoute(novelId, name)) },
                             onOpenWebView = { url, title ->
                                 navController.navigate(Screen.WebView.createRoute(url, title))
-                            }
+                            },
+                            onOpenNovel = { id -> navController.navigate(Screen.Detail.createRoute(id, constructNovelUrl(id))) }
                         )
                     }
                 }

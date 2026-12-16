@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import com.abhinavxt.novelforge.data.recs.shouldShowWhatNext
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
@@ -129,8 +130,22 @@ class MangaReaderViewModel(
     /** Connectivity; when it comes back, failed pages are retried once. Null: no auto-retry. */
     private val online: Flow<Boolean>? = null,
     /** The series' scanlator group choices: hidden groups and hidden duplicates are skipped by next/previous. */
-    private val groupPrefs: GroupPrefs = GroupPrefs()
+    private val groupPrefs: GroupPrefs = GroupPrefs(),
+    appContext: android.content.Context? = null
 ) : ViewModel() {
+
+    private val whatNextModel = WhatNextModel(viewModelScope, appContext?.applicationContext, novelId, repository)
+    private val atBookEnd = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /** The "What next" card: the reader is on the final page of a book that is over (never for an ongoing book). */
+    val whatNextVisible: StateFlow<Boolean> = combine(atBookEnd, whatNextModel.isOver) { end, over ->
+        shouldShowWhatNext(end, over)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** Cached "More like this"; loads only through [loadWhatNext]. */
+    val whatNext: StateFlow<MoreLikeUi> = whatNextModel.state
+
+    fun loadWhatNext() = whatNextModel.load()
 
     /** The anchor: set by a hard open or a paged swap, never while a webtoon strip grows (the reader is keyed on it). */
     private var chapterId = initialChapterId
@@ -568,6 +583,7 @@ class MangaReaderViewModel(
         openingPosition = null
         moved = true
         finishedMarked = false
+        atBookEnd.value = false
         tailVisibleNow = false
         chapterId = id
         visibleId = id
@@ -603,6 +619,7 @@ class MangaReaderViewModel(
         moved = !force
         maxCountedNumber = Int.MIN_VALUE
         finishedMarked = false
+        atBookEnd.value = false
         tailVisibleNow = false
         chapterId = id
         visibleId = id
@@ -635,21 +652,21 @@ class MangaReaderViewModel(
      * [atEnd] is true when the bottom of the book's last page is on screen.
      */
     fun onPosition(index: Int, offset: Float, atEnd: Boolean = false, tailVisible: Boolean = false) {
-        val ready = _state.value as? MangaReaderUiState.Ready ?: return
+        val ready = _state.value as? MangaReaderUiState.Ready ?: run { atBookEnd.value = false; return }
         applyPosition(ready, index, offset, atEnd, tailVisible)
     }
 
     /** As [onPosition], for the page [pageIndex] of [chapterId]; ignored when that chapter is no longer in the strip. */
     fun onPosition(chapterId: String, pageIndex: Int, offset: Float, atEnd: Boolean = false, tailVisible: Boolean = false) {
-        val ready = _state.value as? MangaReaderUiState.Ready ?: return
+        val ready = _state.value as? MangaReaderUiState.Ready ?: run { atBookEnd.value = false; return }
         val index = if (ready.segments.isNotEmpty()) flatIndexOf(ready.segments, chapterId, pageIndex)
         else ready.pages.indexOfFirst { it.chapterId == chapterId && it.pageIndex == pageIndex }
-        if (index < 0) return
+        if (index < 0) { atBookEnd.value = false; return }
         applyPosition(ready, index, offset, atEnd, tailVisible)
     }
 
     private fun applyPosition(ready: MangaReaderUiState.Ready, index: Int, offset: Float, atEnd: Boolean, tailVisible: Boolean) {
-        val page = ready.pages.getOrNull(index) ?: return
+        val page = ready.pages.getOrNull(index) ?: run { atBookEnd.value = false; return }
         current = MangaPosition(index, offset)
         currentKey = PageKey(page.chapterId, page.pageIndex)
         if (!moved) {
@@ -683,6 +700,10 @@ class MangaReaderViewModel(
         }
         val endOfBook = if (remote) ready.tail == TailState.End && ready.segments.lastOrNull()?.let { index == it.endIndex - 1 } == true
         else index == ready.pages.lastIndex && !ready.hasNext
+        // The card also needs the page's chapter to be positively the last visible one (an unloaded list is not "the end").
+        val visible = chapterList.filter { it.id in visibleSet }
+        atBookEnd.value = atEnd && endOfBook &&
+            com.abhinavxt.novelforge.data.recs.isLastChapterIndex(visible.size, visible.indexOfFirst { it.id == page.chapterId })
         if (!finishedMarked && atEnd && endOfBook) {
             finishedMarked = true
             viewModelScope.launch { runCatching { repository.markFinished(novelId) } }
@@ -824,11 +845,12 @@ class MangaReaderViewModel(
             downloadManager: DownloadManager? = null,
             isUnmetered: () -> Boolean = { true },
             online: Flow<Boolean>? = null,
-            groupPrefs: GroupPrefs = GroupPrefs()
+            groupPrefs: GroupPrefs = GroupPrefs(),
+            appContext: android.content.Context? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                MangaReaderViewModel(novelId, chapterId, targetPage, repository, statsTracker, preferences, downloader, downloadManager, isUnmetered, online, groupPrefs) as T
+                MangaReaderViewModel(novelId, chapterId, targetPage, repository, statsTracker, preferences, downloader, downloadManager, isUnmetered, online, groupPrefs, appContext) as T
         }
     }
 }

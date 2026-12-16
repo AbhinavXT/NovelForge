@@ -199,6 +199,7 @@ import com.abhinavxt.novelforge.ui.components.PageSlice
 import com.abhinavxt.novelforge.ui.viewmodel.MangaPosition
 import com.abhinavxt.novelforge.ui.viewmodel.MangaReaderUiState
 import com.abhinavxt.novelforge.ui.viewmodel.MangaReaderViewModel
+import androidx.compose.foundation.layout.navigationBarsPadding
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
@@ -216,7 +217,8 @@ fun MangaReaderScreen(
     repository: NovelRepository,
     statsTracker: ReadingStatsTracker?,
     onBackClick: () -> Unit,
-    downloadManager: com.abhinavxt.novelforge.data.DownloadManager? = null
+    downloadManager: com.abhinavxt.novelforge.data.DownloadManager? = null,
+    onOpenNovel: ((novelId: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val preferences = remember { MangaPreferences(context) }
@@ -226,7 +228,8 @@ fun MangaReaderScreen(
             androidx.compose.runtime.remember(context) { com.abhinavxt.novelforge.data.manga.RemoteChapterDownloader(context) }, downloadManager,
             { com.abhinavxt.novelforge.util.isUnmeteredNetwork(context) },
             (context.applicationContext as? com.abhinavxt.novelforge.NovelReaderApplication)?.networkMonitor?.isOnline,
-            com.abhinavxt.novelforge.data.ChapterSortPrefs(context).groupPrefs(novelId)
+            com.abhinavxt.novelforge.data.ChapterSortPrefs(context).groupPrefs(novelId),
+            context.applicationContext
         )
     )
     val state by viewModel.state.collectAsState()
@@ -342,6 +345,26 @@ fun MangaReaderScreen(
                 onRetryFailed = viewModel::retryFailedPages
             )
                 }
+            }
+        }
+        // "What next": on the final page of a book that is over. Closing it hides it until the reader leaves and returns to the end.
+        val whatNextVisible by viewModel.whatNextVisible.collectAsState()
+        val whatNext by viewModel.whatNext.collectAsState()
+        var whatNextClosed by remember { mutableStateOf(false) }
+        LaunchedEffect(whatNextVisible) { if (!whatNextVisible) whatNextClosed = false }
+        if (whatNextVisible && !whatNextClosed && onOpenNovel != null) {
+            // Not a Surface: it would swallow page taps and webtoon scrolls over its area.
+            BackHandler { whatNextClosed = true }
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.88f)).navigationBarsPadding()
+            ) {
+                com.abhinavxt.novelforge.ui.components.WhatNextCard(
+                    state = whatNext, onLoad = viewModel::loadWhatNext, onOpenNovel = onOpenNovel,
+                    onMore = { onOpenNovel(novelId) },
+                    textColor = Color.White, secondaryColor = Color.White.copy(alpha = 0.7f)
+                )
+                TextButton(onClick = { whatNextClosed = true }, Modifier.align(Alignment.End).padding(end = 8.dp)) { Text("Close") }
             }
         }
     }
