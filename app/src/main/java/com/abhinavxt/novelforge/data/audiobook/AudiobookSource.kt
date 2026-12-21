@@ -40,13 +40,17 @@ object AudiobookSource {
         (name != null && isMp4Family(name)) || mime?.lowercase()?.substringBefore(';')?.trim() in MP4_MIMES
 
     /** Audio entries in human order; equal names keep every entry, tie-broken by [key]. */
-    fun <T> orderedAudioEntries(entries: List<Pair<String, T>>, key: (T) -> String): List<Pair<String, T>> =
+    fun <T> orderedAudioEntries(entries: List<Pair<String, T>>, generated: Boolean = false, key: (T) -> String): List<Pair<String, T>> =
         entries.filter { isAudioFile(it.first) }
-            .sortedWith(compareBy<Pair<String, T>, String>(com.abhinavxt.novelforge.data.tts.ChapterFileOrder) { it.first }.thenBy { key(it.second) })
+            .sortedWith(compareBy<Pair<String, T>, String>(if (generated) com.abhinavxt.novelforge.data.tts.ChapterFileOrder else NaturalOrder) { it.first }.thenBy { key(it.second) })
+
+    /** True for a folder the app itself exported chapter audio to (Music/NovelForge/<novel>). */
+    fun isGeneratedFolder(path: String): Boolean =
+        path.replace('\\', '/').contains("/Music/${com.abhinavxt.novelforge.data.tts.AudioExporter.SUBFOLDER}/")
 
     /** Audio names only, in human order. */
     fun orderedAudioNames(names: List<String>): List<String> =
-        names.filter(::isAudioFile).sortedWith(com.abhinavxt.novelforge.data.tts.ChapterFileOrder)
+        names.filter(::isAudioFile).sortedWith(NaturalOrder)
 
     /** Folder book: one chapter per track, at 0 ms. */
     fun chaptersFromTracks(tracks: List<AudioTrack>): List<AudioChapter> =
@@ -118,7 +122,7 @@ object AudiobookSource {
             listFolder(context, Uri.parse(root)).map { (name, uri) -> AudioTrack(uri.toString(), titleFromFileName(name)) }
         } else {
             val files = File(root).listFiles()?.filter { it.isFile && !com.abhinavxt.novelforge.data.tts.MergedAudiobook.isOutputName(it.name) }.orEmpty().map { it.name to it.absolutePath }
-            orderedAudioEntries(files) { it }.map { (name, path) -> AudioTrack(path, titleFromFileName(name)) }
+            orderedAudioEntries(files, isGeneratedFolder(root)) { it }.map { (name, path) -> AudioTrack(path, titleFromFileName(name)) }
         }
         if (tracks.isEmpty()) throw UserFacingException("This folder has no audio files.")
         return ResolvedBook(tracks, chaptersFromTracks(tracks))

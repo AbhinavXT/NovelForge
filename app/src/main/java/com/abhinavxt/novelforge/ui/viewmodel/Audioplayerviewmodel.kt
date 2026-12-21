@@ -77,7 +77,7 @@ class AudioPlayerViewModel(
 
         /** Position of [target] among the audio files [paths], in the player's track order; -1 when absent. */
         fun trackIndexOf(paths: List<String>, target: String): Int =
-            AudiobookSource.orderedAudioEntries(paths.map { File(it).name to it }) { it }
+            AudiobookSource.orderedAudioEntries(paths.map { File(it).name to it }, generated = true) { it }
                 .indexOfFirst { it.second == target }
 
         /** Start and length of the current chapter within its track, for the chapter-relative seek bar. */
