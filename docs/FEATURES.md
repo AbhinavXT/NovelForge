@@ -1047,6 +1047,8 @@ You'll be asked:
 
 The export runs in the background and keeps going if you leave the app: a notification shows progress and has a **Cancel** button. Cancelling an M4B build stops at once and leaves any existing audiobook of the same name untouched. When done, the M4B lands in `Music/NovelForge/<novel>/`, next to the chapter files.
 
+**Big books.** An M4B holds at most 255 chapter markers, so a longer book is written as several volumes (`<novel>_audiobook - Part 1.m4b`, `Part 2`, ...) of up to 255 chapters each, every one with its own chapter list. **Merge as Audiobook** (Audio tab, WAV) writes straight to the destination with no temporary copy, and splits a book into `... - Part N.wav` files of under 4 GB each, since a WAV cannot be larger; a book that fits stays one file with the usual name. Chapters are always taken in reading order (1, 2, ... 10, 10.5, 11, ... 1000), also in the Audio list. Before either build starts, NovelForge checks free space and, if it will not fit, says how much is needed and how much is free. Cancelling or a failure removes the unfinished files.
+
 **M4B specifics:**
 
 - Container is MP4, audio is AAC (LC profile), 128 kbps mono, at the voice's own sample rate (chapters must share one, so build from a single voice). This is what audiobook players expect.

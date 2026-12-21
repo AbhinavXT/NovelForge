@@ -1,7 +1,5 @@
 package com.abhinavxt.novelforge.data.audiobook
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import com.abhinavxt.novelforge.data.tts.M4BAudiobookBuilder
 import java.nio.ByteBuffer
 import java.nio.channels.SeekableByteChannel
@@ -41,13 +39,12 @@ class Mp4ChaptersTest {
     }
 
     private fun chplV1(): ByteArray {
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
         val marks = listOf(
             M4BAudiobookBuilder.ChapterMark("Intro", 0L),
             M4BAudiobookBuilder.ChapterMark("Chapter é 2", 61_500_000L),
             M4BAudiobookBuilder.ChapterMark("End", 3_600_000_000L),
         )
-        return M4BAudiobookBuilder(ctx).buildChplAtom(marks)
+        return M4BAudiobookBuilder.buildChplAtom(marks)
     }
 
     private val ftyp get() = box("ftyp", "M4B ".toByteArray() + ByteArray(4))
@@ -68,7 +65,7 @@ class Mp4ChaptersTest {
     }
 
     @Test fun version0HasNoReservedByte() {
-        val body = ByteBuffer.allocate(4 + 4 + 8 + 1 + 1).put(0).put(ByteArray(3)).putInt(1)
+        val body = ByteBuffer.allocate(4 + 1 + 8 + 1 + 1).put(0).put(ByteArray(3)).put(1)
             .putLong(20_000_000L).put(1).put("A".toByteArray()).array()
         val file = ftyp + box("moov", box("udta", box("chpl", body)))
         assertEquals(listOf(ChapterMark(2000, "A")), Mp4Chapters.read(MemChannel(file)))

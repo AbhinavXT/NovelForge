@@ -84,7 +84,28 @@ class M4BAudiobookBuilder(private val context: Context) {
                 .filter { sanitizedVoice == null || it.nameWithoutExtension.endsWith("_$sanitizedVoice", ignoreCase = true) }
                 .sortedBy { if (it.extension == "wav") 0 else 1 }
                 .distinctBy { it.nameWithoutExtension }
-                .sortedBy { Regex("(\\d+)").find(it.nameWithoutExtension)?.value?.toIntOrNull() ?: 0 }
+                .sortedWith { a, b -> ChapterFileOrder.compare(a.nameWithoutExtension, b.nameWithoutExtension) }
+
+        internal fun rafSource(raf: java.io.RandomAccessFile) = object : WavFormat.Source {
+            override val length: Long get() = raf.length()
+            override fun read(pos: Long, n: Int): ByteArray {
+                raf.seek(pos)
+                val b = ByteArray(n)
+                var got = 0
+                while (got < n) {
+                    val r = raf.read(b, got, n - got)
+                    if (r < 0) break
+                    got += r
+                }
+                return if (got == n) b else b.copyOf(got)
+            }
+        }
+
+        private fun freeBytes(dir: File): Long = try {
+            android.os.StatFs(dir.path).availableBytes
+        } catch (e: Exception) {
+            Long.MAX_VALUE
+        }
 
         /** Sample rate of a chapter file (WAV header or .m4a track), or -1 when unreadable. */
         private fun readSampleRate(file: File): Int = try {
@@ -95,11 +116,7 @@ class M4BAudiobookBuilder(private val context: Context) {
                     ex.getTrackFormat(0).getInteger(MediaFormat.KEY_SAMPLE_RATE)
                 } finally { ex.release() }
             } else {
-                file.inputStream().use { input ->
-                    val header = ByteArray(44)
-                    input.read(header)
-                    ByteBuffer.wrap(header, 24, 4).order(ByteOrder.LITTLE_ENDIAN).int
-                }
+                java.io.RandomAccessFile(file, "r").use { WavFormat.parse(rafSource(it)) }?.sampleRate ?: -1
             }
         } catch (e: Exception) {
             -1
@@ -177,6 +194,8 @@ class M4BAudiobookBuilder(private val context: Context) {
         class PcmInput(
             val file: File,
             val skipBytes: Long = 0,
+            /** Bytes to read after [skipBytes]; the rest of the file when unset (a WAV may have trailing chunks). */
+            val maxBytes: Long = Long.MAX_VALUE,
             /** Runs just before the input is read (lazy decode); [file] is deleted after it is consumed. */
             val prepare: (suspend () -> Unit)? = null
         )
@@ -227,7 +246,8 @@ class M4BAudiobookBuilder(private val context: Context) {
                     // Feed PCM to encoder
                     input.prepare?.invoke()
                     FileInputStream(input.file).use { fis ->
-                        fis.skip(input.skipBytes)
+                        fis.channel.position(input.skipBytes)
+                        var remaining = input.maxBytes
 
                         val readBuffer = ByteArray(8192)
                         var bytesRead: Int
@@ -239,7 +259,7 @@ class M4BAudiobookBuilder(private val context: Context) {
                             val inputIndex = encoder.dequeueInputBuffer(CODEC_TIMEOUT_US)
                             if (inputIndex >= 0) {
                                 val inputBuffer = encoder.getInputBuffer(inputIndex)!!
-                                bytesRead = fis.read(readBuffer, 0, minOf(readBuffer.size, inputBuffer.remaining()))
+                                bytesRead = if (remaining <= 0) -1 else fis.read(readBuffer, 0, minOf(minOf(readBuffer.size, inputBuffer.remaining()).toLong(), remaining).toInt())
 
                                 if (bytesRead <= 0) {
                                     // No more data from this chapter
@@ -247,6 +267,7 @@ class M4BAudiobookBuilder(private val context: Context) {
                                     inputDone = true
                                 } else {
                                     inputBuffer.put(readBuffer, 0, bytesRead)
+                                    remaining -= bytesRead
                                     val presentationTimeUs = (totalSamplesWritten * 1_000_000L) / sampleRate
                                     encoder.queueInputBuffer(inputIndex, 0, bytesRead, presentationTimeUs, 0)
                                     totalSamplesWritten += bytesRead / 2 // 16-bit = 2 bytes per sample
@@ -408,6 +429,150 @@ class M4BAudiobookBuilder(private val context: Context) {
             }
             return Triple(ti, ms, samplesWritten)
         }
+        // ── Chapter marker injection ────────────────────────────
+
+        /**
+         * Inject Nero-format chapter markers (`chpl` atom) into the MP4 file.
+         *
+         * [MediaMuxer] writes `moov` last, so a `udta` + `chpl` can be appended to it without moving any
+         * sample data; only the `moov` (and `udta`) sizes change. Any other layout (moov not last, 64-bit
+         * box sizes, more chapters than a `chpl` can hold) is refused before anything is written, so the
+         * file is never corrupted.
+         */
+        internal fun injectChapterMarkersInto(file: File, chapters: List<ChapterMark>) {
+            if (chapters.isEmpty()) return
+            require(chapters.size <= M4bPlan.MAX_CHAPTERS_PER_VOLUME) { "Too many chapters for one M4B" }
+
+            val chpl = buildChplAtom(chapters)
+            RandomAccessFile(file, "rw").use { raf ->
+                val moovPos = findAtom(raf, "moov")
+                check(moovPos >= 0) { "Cannot find moov atom in MP4 file" }
+                raf.seek(moovPos)
+                val rawSize = raf.readInt().toLong() and 0xFFFFFFFFL
+                check(rawSize >= 8) { "Unsupported moov layout (extended size)" }
+                val moovEnd = moovPos + rawSize
+                check(moovEnd == raf.length()) { "Unsupported MP4 layout: moov is not the last box" }
+
+                val udtaPos = findAtomInside(raf, "udta", moovPos + 8, moovEnd)
+                var udtaSize = 0L
+                if (udtaPos >= 0) {
+                    raf.seek(udtaPos)
+                    udtaSize = raf.readInt().toLong() and 0xFFFFFFFFL
+                }
+                val growUdta = udtaPos >= 0 && udtaSize >= 8 && udtaPos + udtaSize == moovEnd
+
+                val newMoov = if (growUdta) rawSize + chpl.size else rawSize + 8 + chpl.size
+                check(newMoov <= 0xFFFFFFFFL) { "moov too large" }
+
+                if (growUdta) {
+                    raf.seek(moovEnd)
+                    raf.write(chpl)
+                    raf.seek(udtaPos)
+                    raf.writeInt((udtaSize + chpl.size).toInt())
+                } else {
+                    val udta = ByteBuffer.allocate(8 + chpl.size).order(ByteOrder.BIG_ENDIAN)
+                    udta.putInt(8 + chpl.size)
+                    udta.put("udta".toByteArray(Charsets.US_ASCII))
+                    udta.put(chpl)
+                    raf.seek(moovEnd)
+                    raf.write(udta.array())
+                }
+                raf.seek(moovPos)
+                raf.writeInt(newMoov.toInt())
+            }
+        }
+
+        /**
+         * Nero `chpl` atom, laid out as ffmpeg reads it:
+         * [size:4]['chpl'][version:1 = 1][flags:3][reserved:4][count:1] then per chapter
+         * [timestamp:8, 100 ns units][titleLength:1][title UTF-8]. The count is one byte, so at most 255.
+         */
+        internal fun buildChplAtom(chapters: List<ChapterMark>): ByteArray {
+            require(chapters.size <= M4bPlan.MAX_CHAPTERS_PER_VOLUME) { "chpl holds at most 255 chapters" }
+            val titles = chapters.map { truncateUtf8(it.title, 255) }
+            val totalSize = 8 + 1 + 3 + 4 + 1 + titles.sumOf { 8 + 1 + it.size }
+            val buf = ByteBuffer.allocate(totalSize).order(ByteOrder.BIG_ENDIAN)
+            buf.putInt(totalSize)
+            buf.put("chpl".toByteArray(Charsets.US_ASCII))
+            buf.put(1.toByte())
+            buf.put(0); buf.put(0); buf.put(0)
+            buf.putInt(0)
+            buf.put(chapters.size.toByte())
+            for ((i, ch) in chapters.withIndex()) {
+                buf.putLong(ch.timestampUs * 10L)
+                buf.put(titles[i].size.toByte())
+                buf.put(titles[i])
+            }
+            return buf.array()
+        }
+
+        /** UTF-8 bytes of [s], cut to at most [max] bytes without splitting a character. */
+        private fun truncateUtf8(s: String, max: Int): ByteArray {
+            val bytes = s.toByteArray(Charsets.UTF_8)
+            if (bytes.size <= max) return bytes
+            var end = max
+            while (end > 0 && (bytes[end].toInt() and 0xC0) == 0x80) end--
+            return bytes.copyOf(end)
+        }
+
+
+        /**
+         * Find a top-level atom by its 4-char type name.
+         * Returns the file offset of the atom's size field, or -1 if not found.
+         */
+        private fun findAtom(raf: RandomAccessFile, atomType: String): Long {
+            raf.seek(0)
+            val typeBytes = atomType.toByteArray(Charsets.US_ASCII)
+            val headerBuf = ByteArray(8)
+
+            while (raf.filePointer < raf.length()) {
+                val atomPos = raf.filePointer
+                if (raf.read(headerBuf) != 8) break
+
+                var size = ByteBuffer.wrap(headerBuf, 0, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xFFFFFFFFL
+                val type = headerBuf.copyOfRange(4, 8)
+
+                if (type.contentEquals(typeBytes)) {
+                    return atomPos
+                }
+
+                // size == 1: the real size follows as 64 bits (MediaMuxer writes mdat this way on newer Android)
+                if (size == 1L) size = raf.readLong()
+
+                // Move to next atom
+                if (size < 8) break // Invalid
+                raf.seek(atomPos + size)
+            }
+            return -1
+        }
+
+        /**
+         * Find a child atom inside a parent atom's content.
+         * Searches from [startPos] to [endPos] (exclusive).
+         */
+        private fun findAtomInside(raf: RandomAccessFile, atomType: String, startPos: Long, endPos: Long): Long {
+            raf.seek(startPos)
+            val typeBytes = atomType.toByteArray(Charsets.US_ASCII)
+            val headerBuf = ByteArray(8)
+
+            while (raf.filePointer < endPos) {
+                val atomPos = raf.filePointer
+                if (raf.read(headerBuf) != 8) break
+
+                val size = ByteBuffer.wrap(headerBuf, 0, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xFFFFFFFFL
+                val type = headerBuf.copyOfRange(4, 8)
+
+                if (type.contentEquals(typeBytes)) {
+                    return atomPos
+                }
+
+                if (size < 8) break
+                raf.seek(atomPos + size)
+            }
+            return -1
+        }
+
+
     }
 
     // ── Observable state ────────────────────────────────────────
@@ -420,7 +585,7 @@ class M4BAudiobookBuilder(private val context: Context) {
             val totalChapters: Int,
             val progress: Float
         ) : BuildState
-        data class Complete(val filePath: String, val fileSizeBytes: Long) : BuildState
+        data class Complete(val filePath: String, val fileSizeBytes: Long, val parts: Int = 1) : BuildState
         data class Error(val message: String) : BuildState
     }
 
@@ -491,8 +656,17 @@ class M4BAudiobookBuilder(private val context: Context) {
 
             Logger.d(TAG, "Building M4B from ${wavFiles.size} chapter files")
 
-            // 2. All chapters must share one sample rate (the voice's)
-            val rates = wavFiles.map { readSampleRate(it) }
+            // 2. All chapters must share one sample rate (the voice's); WAVs must be 16-bit mono
+            val wavInfos = HashMap<File, WavInfo>()
+            for (f in wavFiles.filter { it.extension == "wav" }) {
+                val info = java.io.RandomAccessFile(f, "r").use { WavFormat.parse(rafSource(it)) }
+                if (info == null || info.channels != 1 || info.bitsPerSample != 16) {
+                    _state.value = BuildState.Error("Cannot read audio format from ${f.name}")
+                    return@withContext
+                }
+                wavInfos[f] = info
+            }
+            val rates = wavFiles.map { f -> wavInfos[f]?.sampleRate ?: readSampleRate(f) }
             val sampleRate = rates.first()
             if (sampleRate <= 0) {
                 _state.value = BuildState.Error("Cannot read audio format from chapter files")
@@ -503,70 +677,95 @@ class M4BAudiobookBuilder(private val context: Context) {
                 return@withContext
             }
 
-            // 3. Create temp M4A file, encode all chapters (.m4a ones are decoded to temp PCM first)
-            val tempM4a = File(context.cacheDir, "audiobook_${System.currentTimeMillis()}.m4a")
-            val chapters = mutableListOf<ChapterMark>()
-            val tempPcm = mutableListOf<File>()
+            // 3. Volumes: the chapter atom holds at most 255 chapters, so bigger books become several files
+            val volumes = M4bPlan.splitVolumes(wavFiles.size)
+
+            // Space check before any work: temp volume in cache (+ one decoded chapter), all outputs at the destination
+            val gapPcm = (sampleRate * CHAPTER_GAP_MS / 1000) * 2L
+            fun aacOf(f: File): Long = wavInfos[f]?.let { M4bPlan.estimateAacBytes(it.dataSize, sampleRate) } ?: f.length()
+            val volumeBytes = volumes.map { r -> r.sumOf { aacOf(wavFiles[it]) } + M4bPlan.estimateAacBytes(gapPcm, sampleRate) * (r.count() - 1) }
+            val decodeTemp = wavFiles.filter { it.extension != "wav" }.maxOfOrNull { it.length() * (sampleRate * 2L) / M4bPlan.AAC_BYTES_PER_SECOND } ?: 0L
+            val cacheNeeded = SpaceCheck.needed((volumeBytes.maxOrNull() ?: 0L) + decodeTemp)
+            val destNeeded = SpaceCheck.needed(volumeBytes.sum())
+            freeBytes(context.cacheDir).let { free ->
+                SpaceCheck.shortfallMessage(cacheNeeded, free, "the app cache")?.let {
+                    _state.value = BuildState.Error(it); return@withContext
+                }
+            }
+            freeBytes(baseDir).let { free ->
+                SpaceCheck.shortfallMessage(destNeeded, free, "this device's storage")?.let {
+                    _state.value = BuildState.Error(it); return@withContext
+                }
+            }
+
+            val voiceSuffix = if (voiceFilter != null) "_${sanitizeFilename(voiceFilter)}" else ""
+            val baseName = "${sanitizeFilename(novelTitle)}${voiceSuffix}_audiobook"
+            val saved = mutableListOf<SavedOutput>()
+            var totalBytes = 0L
+            var totalMarks = 0
 
             try {
-                val inputs = wavFiles.mapIndexed { i, f ->
-                    if (f.extension == "wav") PcmInput(f, 44) else {
-                        val pcm = File(context.cacheDir, "m4b_dec_${System.currentTimeMillis()}_$i.pcm")
-                        tempPcm.add(pcm)
-                        // Decoded just before it is encoded and deleted right after, so cache use stays one chapter
-                        PcmInput(pcm, 0) {
-                            _state.value = BuildState.Building("Decoding", i + 1, wavFiles.size, i.toFloat() / wavFiles.size)
-                            decodeM4aToPcm(f, pcm, sampleRate)
+                for ((vi, range) in volumes.withIndex()) {
+                    val files = wavFiles.slice(range)
+                    val partLabel = if (volumes.size > 1) " (part ${vi + 1} of ${volumes.size})" else ""
+                    val tempM4a = File(context.cacheDir, "audiobook_${System.currentTimeMillis()}_$vi.m4a")
+                    val tempPcm = mutableListOf<File>()
+                    val chapters = mutableListOf<ChapterMark>()
+                    try {
+                        val inputs = files.mapIndexed { i, f ->
+                            val wi = wavInfos[f]
+                            if (wi != null) PcmInput(f, wi.dataOffset, wi.dataSize) else {
+                                val pcm = File(context.cacheDir, "m4b_dec_${System.currentTimeMillis()}_${vi}_$i.pcm")
+                                tempPcm.add(pcm)
+                                // Decoded just before it is encoded and deleted right after, so cache use stays one chapter
+                                PcmInput(pcm, 0) {
+                                    _state.value = BuildState.Building("Decoding$partLabel", range.first + i + 1, wavFiles.size, (range.first + i).toFloat() / wavFiles.size)
+                                    decodeM4aToPcm(f, pcm, sampleRate)
+                                }
+                            }
                         }
+                        encodePcmToM4a(inputs, sampleRate, AAC_BITRATE, tempM4a) { index, startUs ->
+                            chapters.add(ChapterMark(extractChapterTitle(files[index]), startUs))
+                            _state.value = BuildState.Building(
+                                phase = "Encoding$partLabel",
+                                currentChapter = range.first + index + 1,
+                                totalChapters = wavFiles.size,
+                                progress = (range.first + index).toFloat() / wavFiles.size * 0.97f
+                            )
+                        }
+                        ensureActive()
+
+                        // 4. Inject chapter markers into the MP4 container
+                        _state.value = BuildState.Building("Adding chapter markers$partLabel", range.last + 1, wavFiles.size, (range.last + 1).toFloat() / wavFiles.size * 0.97f)
+                        injectChapterMarkers(tempM4a, chapters)
+                        ensureActive()
+
+                        // 5. Save to Music/${AudioExporter.SUBFOLDER}/ as .m4b
+                        _state.value = BuildState.Building("Saving audiobook$partLabel", range.last + 1, wavFiles.size, (range.last + 1).toFloat() / wavFiles.size * 0.97f)
+                        val outputName = if (volumes.size == 1) "$baseName.m4b" else "$baseName - Part ${vi + 1}.m4b"
+                        val out = saveToMusic(baseDir.name, outputName, tempM4a)
+                        if (out == null) {
+                            _state.value = BuildState.Error("Failed to save M4B file")
+                            saved.forEach { runCatching { it.discard() } }
+                            return@withContext
+                        }
+                        saved.add(out)
+                        totalBytes += tempM4a.length()
+                        totalMarks += chapters.size
+                    } finally {
+                        // Only one volume's temp exists at a time
+                        tempM4a.delete()
+                        tempPcm.forEach { it.delete() }
                     }
                 }
-                encodePcmToM4a(inputs, sampleRate, AAC_BITRATE, tempM4a) { index, startUs ->
-                    chapters.add(ChapterMark(extractChapterTitle(wavFiles[index]), startUs))
-                    _state.value = BuildState.Building(
-                        phase = "Encoding",
-                        currentChapter = index + 1,
-                        totalChapters = wavFiles.size,
-                        progress = index.toFloat() / wavFiles.size
-                    )
-                }
-
-                ensureActive()
-
-                // 4. Inject chapter markers into the MP4 container
-                _state.value = BuildState.Building(
-                    phase = "Adding chapter markers",
-                    currentChapter = wavFiles.size,
-                    totalChapters = wavFiles.size,
-                    progress = 0.95f
-                )
-                injectChapterMarkers(tempM4a, chapters)
-
-                ensureActive()
-
-                // 5. Save to Music/${AudioExporter.SUBFOLDER}/ as .m4b
-                _state.value = BuildState.Building(
-                    phase = "Saving audiobook",
-                    currentChapter = wavFiles.size,
-                    totalChapters = wavFiles.size,
-                    progress = 0.98f
-                )
-
-                val voiceSuffix = if (voiceFilter != null) "_${sanitizeFilename(voiceFilter)}" else ""
-                val outputName = "${sanitizeFilename(novelTitle)}${voiceSuffix}_audiobook.m4b"
-                val outputPath = saveToMusic(baseDir.name, outputName, tempM4a)
-
-                if (outputPath != null) {
-                    val fileSize = tempM4a.length()
-                    Logger.d(TAG, "M4B audiobook created: $outputPath (${fileSize / 1024}KB, ${chapters.size} chapters)")
-                    _state.value = BuildState.Complete(outputPath, fileSize)
-                } else {
-                    _state.value = BuildState.Error("Failed to save M4B file")
-                }
-
-            } finally {
-                tempM4a.delete()
-                tempPcm.forEach { it.delete() }
+            } catch (e: Throwable) {
+                // Cancelled or failed: do not leave a half-finished book behind
+                saved.forEach { runCatching { it.discard() } }
+                throw e
             }
+
+            Logger.d(TAG, "M4B audiobook created: ${saved.first().path} (${totalBytes / 1024}KB, $totalMarks chapters, ${saved.size} file(s))")
+            _state.value = BuildState.Complete(saved.first().path, totalBytes, saved.size)
 
         } catch (e: CancellationException) {
             Logger.d(TAG, "M4B build cancelled")
@@ -578,188 +777,9 @@ class M4BAudiobookBuilder(private val context: Context) {
         }
     }
 
-    // ── Chapter marker injection ────────────────────────────────
-
-    /**
-     * Inject Nero-format chapter markers (`chpl` atom) into the MP4 file.
-     *
-     * The `chpl` atom goes inside moov → udta. Since [MediaMuxer] puts
-     * `moov` at the end of the file, we can append `udta` + `chpl` to
-     * `moov` without shifting any data — just update the `moov` size.
-     *
-     * Nero `chpl` format (version 1):
-     *   - version: uint8 = 1
-     *   - flags: uint24 = 0
-     *   - reserved: uint8 = 0
-     *   - chapterCount: uint32
-     *   - per chapter:
-     *       timestamp: int64 (100-nanosecond units)
-     *       titleLength: uint8
-     *       title: UTF-8 bytes
-     */
     private fun injectChapterMarkers(file: File, chapters: List<ChapterMark>) {
-        if (chapters.isEmpty()) return
-
-        // Build the chpl atom content
-        val chplBody = buildChplAtom(chapters)
-
-        // Build udta atom: [size:4][type:4='udta'][chpl atom]
-        val udtaSize = 8 + chplBody.size
-        val udtaAtom = ByteBuffer.allocate(udtaSize).order(ByteOrder.BIG_ENDIAN)
-        udtaAtom.putInt(udtaSize)
-        udtaAtom.put("udta".toByteArray(Charsets.US_ASCII))
-        udtaAtom.put(chplBody)
-        udtaAtom.flip()
-
-        RandomAccessFile(file, "rw").use { raf ->
-            // Find moov atom
-            val moovPos = findAtom(raf, "moov")
-            if (moovPos < 0) {
-                Logger.e(TAG, "Cannot find moov atom in MP4 file")
-                return
-            }
-
-            // Read current moov size
-            raf.seek(moovPos)
-            val currentMoovSize = raf.readInt().toLong() and 0xFFFFFFFFL
-
-            // Check if udta already exists inside moov
-            val udtaPos = findAtomInside(raf, "udta", moovPos + 8, moovPos + currentMoovSize)
-
-            if (udtaPos >= 0) {
-                // udta exists — append chpl inside it
-                raf.seek(udtaPos)
-                val currentUdtaSize = raf.readInt().toLong() and 0xFFFFFFFFL
-                val newUdtaSize = currentUdtaSize + chplBody.size
-
-                // Update udta size
-                raf.seek(udtaPos)
-                raf.writeInt(newUdtaSize.toInt())
-
-                // Append chpl at end of udta content
-                raf.seek(udtaPos + currentUdtaSize)
-                raf.write(chplBody)
-
-                // Update moov size
-                val newMoovSize = currentMoovSize + chplBody.size
-                raf.seek(moovPos)
-                raf.writeInt(newMoovSize.toInt())
-            } else {
-                // No udta — append entire udta+chpl at end of moov
-                val moovEnd = moovPos + currentMoovSize
-                raf.seek(moovEnd)
-                raf.write(udtaAtom.array())
-
-                // Update moov size
-                val newMoovSize = currentMoovSize + udtaSize
-                raf.seek(moovPos)
-                raf.writeInt(newMoovSize.toInt())
-            }
-        }
-
+        injectChapterMarkersInto(file, chapters)
         Logger.d(TAG, "Injected ${chapters.size} chapter markers into M4B")
-    }
-
-    /**
-     * Build the raw bytes for a Nero `chpl` atom (without the atom header).
-     * Returns: [size:4][type:4='chpl'][version:1][flags:3][reserved:1][count:4]
-     */
-    internal fun buildChplAtom(chapters: List<ChapterMark>): ByteArray {
-        // Calculate total size
-        var chapterDataSize = 0
-        for (ch in chapters) {
-            val titleBytes = ch.title.toByteArray(Charsets.UTF_8)
-            chapterDataSize += 8 + 1 + titleBytes.size // timestamp(8) + titleLen(1) + title
-        }
-
-        // chpl atom: header(8) + version(1) + flags(3) + reserved(1) + count(4) + chapters
-        val totalSize = 8 + 1 + 3 + 1 + 4 + chapterDataSize
-        val buf = ByteBuffer.allocate(totalSize).order(ByteOrder.BIG_ENDIAN)
-
-        // Atom header
-        buf.putInt(totalSize)
-        buf.put("chpl".toByteArray(Charsets.US_ASCII))
-
-        // Version 1
-        buf.put(1.toByte())
-        // Flags (3 bytes of zeros)
-        buf.put(0); buf.put(0); buf.put(0)
-        // Reserved (version 1 only)
-        buf.put(0)
-        // Chapter count
-        buf.putInt(chapters.size)
-
-        // Each chapter
-        for (ch in chapters) {
-            // Timestamp in 100-nanosecond units (microseconds * 10)
-            val timestamp100ns = ch.timestampUs * 10L
-            buf.putLong(timestamp100ns)
-
-            val titleBytes = ch.title.toByteArray(Charsets.UTF_8)
-            val titleLen = titleBytes.size.coerceAtMost(255)
-            buf.put(titleLen.toByte())
-            buf.put(titleBytes, 0, titleLen)
-        }
-
-        return buf.array()
-    }
-
-    // ── MP4 atom scanning ───────────────────────────────────────
-
-    /**
-     * Find a top-level atom by its 4-char type name.
-     * Returns the file offset of the atom's size field, or -1 if not found.
-     */
-    private fun findAtom(raf: RandomAccessFile, atomType: String): Long {
-        raf.seek(0)
-        val typeBytes = atomType.toByteArray(Charsets.US_ASCII)
-        val headerBuf = ByteArray(8)
-
-        while (raf.filePointer < raf.length()) {
-            val atomPos = raf.filePointer
-            if (raf.read(headerBuf) != 8) break
-
-            var size = ByteBuffer.wrap(headerBuf, 0, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xFFFFFFFFL
-            val type = headerBuf.copyOfRange(4, 8)
-
-            if (type.contentEquals(typeBytes)) {
-                return atomPos
-            }
-
-            // size == 1: the real size follows as 64 bits (MediaMuxer writes mdat this way on newer Android)
-            if (size == 1L) size = raf.readLong()
-
-            // Move to next atom
-            if (size < 8) break // Invalid
-            raf.seek(atomPos + size)
-        }
-        return -1
-    }
-
-    /**
-     * Find a child atom inside a parent atom's content.
-     * Searches from [startPos] to [endPos] (exclusive).
-     */
-    private fun findAtomInside(raf: RandomAccessFile, atomType: String, startPos: Long, endPos: Long): Long {
-        raf.seek(startPos)
-        val typeBytes = atomType.toByteArray(Charsets.US_ASCII)
-        val headerBuf = ByteArray(8)
-
-        while (raf.filePointer < endPos) {
-            val atomPos = raf.filePointer
-            if (raf.read(headerBuf) != 8) break
-
-            val size = ByteBuffer.wrap(headerBuf, 0, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xFFFFFFFFL
-            val type = headerBuf.copyOfRange(4, 8)
-
-            if (type.contentEquals(typeBytes)) {
-                return atomPos
-            }
-
-            if (size < 8) break
-            raf.seek(atomPos + size)
-        }
-        return -1
     }
 
     // ── Chapter file helpers ────────────────────────────────────
@@ -794,7 +814,10 @@ class M4BAudiobookBuilder(private val context: Context) {
      * Save the M4B file to Music/${AudioExporter.SUBFOLDER}/{novelFolder}/.
      * Uses MediaStore on Android 10+, direct file I/O on older versions.
      */
-    private suspend fun saveToMusic(novelFolder: String, fileName: String, tempFile: File): String? {
+    /** A finished output, so a later failure or cancel can remove it. */
+    private class SavedOutput(val path: String, val discard: () -> Unit)
+
+    private suspend fun saveToMusic(novelFolder: String, fileName: String, tempFile: File): SavedOutput? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             saveViaMediaStore(novelFolder, fileName, tempFile)
         } else {
@@ -802,7 +825,7 @@ class M4BAudiobookBuilder(private val context: Context) {
         }
     }
 
-    private suspend fun saveViaMediaStore(novelFolder: String, fileName: String, tempFile: File): String? {
+    private suspend fun saveViaMediaStore(novelFolder: String, fileName: String, tempFile: File): SavedOutput? {
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
@@ -828,10 +851,12 @@ class M4BAudiobookBuilder(private val context: Context) {
         values.put(MediaStore.Audio.Media.IS_PENDING, 0)
         context.contentResolver.update(uri, values, null, null)
 
-        return "Music/${AudioExporter.SUBFOLDER}/$novelFolder/$fileName"
+        return SavedOutput("Music/${AudioExporter.SUBFOLDER}/$novelFolder/$fileName") {
+            context.contentResolver.delete(uri, null, null)
+        }
     }
 
-    private suspend fun saveDirectly(novelFolder: String, fileName: String, tempFile: File): String? {
+    private suspend fun saveDirectly(novelFolder: String, fileName: String, tempFile: File): SavedOutput? {
         val dir = AudioExporter.novelAudioDir(novelFolder)
         dir.mkdirs()
         val outputFile = File(dir, fileName)
@@ -847,7 +872,7 @@ class M4BAudiobookBuilder(private val context: Context) {
         } finally {
             partial.delete()
         }
-        return outputFile.absolutePath
+        return SavedOutput(outputFile.absolutePath) { outputFile.delete() }
     }
 
     private suspend fun copyCancellable(input: java.io.InputStream, out: java.io.OutputStream) {
