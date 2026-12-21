@@ -176,6 +176,30 @@ class CatalogsTest {
         assertEquals("/v1/series/15180124327", r.fake.requests[2].url.encodedPath)
     }
 
+    @Test fun corruptChartCacheIsRefetched() = runBlocking {
+        val cache = CatalogCache(tmp.newFolder())
+        val r = Rig(Fake { _, _ -> fixture("mu_chart_manhwa.json") }, true, cache)
+        cache.put("chart|MANGAUPDATES|MANHWA|WEEK", "{\"truncated")
+        val res = r.charts.chart(CatalogProvider.MANGAUPDATES, ChartType.MANHWA, ChartKind.WEEK)
+        assertFalse(res.stale); assertEquals(3, res.entries.size)
+        assertEquals(1, r.fake.requests.size)
+    }
+
+    @Test fun corruptAltCacheIsRefetched() = runBlocking {
+        val cache = CatalogCache(tmp.newFolder())
+        val r = Rig(Fake { _, _ -> fixture("anilist_alt_solo_leveling.json") }, true, cache)
+        cache.put("alt|MANGA|" + com.abhinavxt.novelforge.data.normalizeTitle("Solo Leveling"), "[\"cut")
+        assertTrue(r.alt.lookup("Solo Leveling", comic = true).isNotEmpty())
+        assertEquals(1, r.fake.requests.size)
+    }
+
+    @Test fun coverUrlsComeFromChartPayloadsOnly() {
+        val payload = com.google.gson.Gson().toJson(listOf(
+            CatalogEntry(CatalogProvider.ANILIST, "1", "A", coverUrl = "https://x/a.jpg"),
+            CatalogEntry(CatalogProvider.ANILIST, "2", "B")))
+        assertEquals(setOf("https://x/a.jpg"), Catalogs.coverUrls(listOf(payload, "[\"alt\"]", "{bad")))
+    }
+
     @Test fun staleChartServedWhenRefreshFails() = runBlocking {
         var fail = false
         val r = rig(on = true) { _, _ -> if (fail) throw IOException("down") else fixture("mu_chart_manhwa.json") }

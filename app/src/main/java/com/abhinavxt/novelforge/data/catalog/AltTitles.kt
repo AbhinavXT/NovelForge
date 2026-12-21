@@ -23,7 +23,11 @@ class AltTitles(
     suspend fun lookup(title: String, comic: Boolean): List<String> {
         if (!enabled()) throw CatalogDisabled()
         val key = "alt|${if (comic) "MANGA" else "NOVEL"}|${normalizeTitle(title)}"
-        cache.get(key, CatalogCache.ALT_TTL_MS)?.let { return gson.fromJson(it, LIST) }
+        cache.get(key, CatalogCache.ALT_TTL_MS)?.let { json ->
+            val cached = try { gson.fromJson<List<String>>(json, LIST) } catch (_: com.google.gson.JsonParseException) { null }
+            if (cached != null) return cached
+            cache.remove(key)
+        }
         val found = aniList.findTitles(title, comic)?.titles ?: mangaUpdates.findTitles(title, comic).orEmpty()
         val result = rank(found, title)
         if (!enabled()) throw CatalogDisabled()
