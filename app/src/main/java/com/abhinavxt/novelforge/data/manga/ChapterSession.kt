@@ -349,6 +349,11 @@ open class ChapterSession internal constructor(
         pump()
     }
 
+    /** Marks page fetches of a "Load through browser" plugin source, so images the app client cannot get may go through the browser. */
+    private fun browserMode(): kotlin.coroutines.CoroutineContext =
+        if ((d.sourceFor(novelId) as? com.abhinavxt.novelforge.data.source.plugin.JsPluginSource)?.browserFetchEnabled() == true) BrowserImageMode()
+        else kotlin.coroutines.EmptyCoroutineContext
+
     /** Downloads one page into the chapter directory; returns Ready, or Failed for a bad page. */
     private suspend fun fetchPage(request: PageRequest, index: Int): PageLoad {
         val dir = finalDir
@@ -364,13 +369,13 @@ open class ChapterSession internal constructor(
                     synchronized(lock) { if (!stopped && states[index] is PageLoad.Loading) { states[index] = PageLoad.Loading(f); _pages.value = states.toList() } }
                 }
             }
-            var result = withContext(progress) { d.http.fetch(request, part, d.maxPageBytes) }
+            var result = withContext(progress + browserMode()) { d.http.fetch(request, part, d.maxPageBytes) }
             if (result.status == 429) {
                 // Shared back-off: no new pages start while one waits.
                 last = -1f
                 synchronized(lock) { paused++ }
                 try { d.pause((result.retryAfterSeconds ?: 5).coerceIn(1, 30) * 1000) } finally { synchronized(lock) { paused-- } }
-                result = withContext(progress) { d.http.fetch(request, part, d.maxPageBytes) }
+                result = withContext(progress + browserMode()) { d.http.fetch(request, part, d.maxPageBytes) }
             }
             when (result.status) {
                 in 200..299 -> Unit

@@ -34,6 +34,9 @@ data class WebFetchResult(
     val headers: Map<String, String> = emptyMap(),
 )
 
+/** An image (or other binary) answer read out of the browser; [contentType] is lower-case or null. */
+class WebBytes(val status: Int, val contentType: String?, val bytes: ByteArray)
+
 /** What [WebViewPluginHttp] needs from a browser; a fake in tests. Blocking, off the main thread. */
 interface Fetcher {
     /** Runs the request with the page's fetch() from a page on [origin] (cookies included). */
@@ -43,6 +46,13 @@ interface Fetcher {
     /** Loads [url] as a page and returns its rendered HTML. */
     @Throws(IOException::class)
     fun navigate(url: String): WebFetchResult
+
+    /**
+     * Fetches [url] as bytes with the page's fetch() from a page on [origin] (which must be [url]'s own origin,
+     * so the read is same-origin), at most [maxBytes]. Cookies included.
+     */
+    @Throws(IOException::class)
+    fun fetchBinary(origin: String, url: String, maxBytes: Long): WebBytes = throw IOException("Binary browser fetch is not supported")
 }
 
 /**
@@ -159,6 +169,22 @@ class WebViewPluginHttp(
                 ".catch(function(e){w.__nf[$key]=JSON.stringify({error:String(e)})});return 1})()"
         }
 
+        /**
+         * Like [buildFetchScript] for a GET of a binary body: parks {status,url,headers,text} where text is the
+         * body base64-encoded, or {error} (too large, network). Same-origin only, since fetch() reads need CORS.
+         */
+        internal fun buildBinaryFetchScript(id: String, url: String, maxBytes: Long): String {
+            val key = jsString(id)
+            return "(function(){var w=window;w.__nf=w.__nf||{};" +
+                "fetch(${jsString(url)},{method:\"GET\",credentials:'include'})" +
+                ".then(function(r){var h={};r.headers.forEach(function(v,k){h[k]=v});" +
+                "return r.arrayBuffer().then(function(b){" +
+                "if(b.byteLength>$maxBytes){w.__nf[$key]=JSON.stringify({error:\"Response too large\"});return}" +
+                "var u=new Uint8Array(b),s='';for(var i=0;i<u.length;i+=32768){s+=String.fromCharCode.apply(null,u.subarray(i,i+32768))}" +
+                "w.__nf[$key]=JSON.stringify({status:r.status,url:r.url,headers:h,text:btoa(s)})})})" +
+                ".catch(function(e){w.__nf[$key]=JSON.stringify({error:String(e)})});return 1})()"
+        }
+
         /** Drops a parked result nobody will read (timeout, cancel). */
         internal fun buildCleanupScript(id: String): String =
             "(function(){if(window.__nf)delete window.__nf[${jsString(id)}]})()"
@@ -201,8 +227,23 @@ class AndroidFetcher(context: Context) : Fetcher {
     override fun fetch(origin: String, req: PluginRequest): WebFetchResult {
         val id = "r${ids.incrementAndGet()}"
         val call = Call<WebFetchResult>()
-        main.post { submit(call, origin) { startFetch(origin, id, req, call) } }
+        main.post { submit(call, origin) { startFetch(origin, id, req, call, WebViewPluginHttp.buildFetchScript(id, req)) } }
         return call.await(ANCHOR_MS + REQUEST_MS + 5_000)
+    }
+
+    override fun fetchBinary(origin: String, url: String, maxBytes: Long): WebBytes {
+        val id = "r${ids.incrementAndGet()}"
+        val call = Call<WebFetchResult>()
+        val req = PluginRequest(url = url, method = "GET", headers = emptyMap(), body = null)
+        main.post { submit(call, origin) { startFetch(origin, id, req, call, WebViewPluginHttp.buildBinaryFetchScript(id, url, maxBytes)) } }
+        val r = call.await(ANCHOR_MS + REQUEST_MS + 5_000)
+        val bytes = try {
+            android.util.Base64.decode(r.body, android.util.Base64.DEFAULT)
+        } catch (e: IllegalArgumentException) {
+            throw IOException("Unreadable browser response")
+        }
+        if (bytes.size > maxBytes) throw IOException("Response too large")
+        return WebBytes(r.status, r.headers["content-type"]?.substringBefore(';')?.trim()?.lowercase(), bytes)
     }
 
     override fun navigate(url: String): WebFetchResult {
@@ -271,7 +312,7 @@ class AndroidFetcher(context: Context) : Fetcher {
         return true
     }
 
-    private fun startFetch(origin: String, id: String, req: PluginRequest, call: Call<WebFetchResult>) {
+    private fun startFetch(origin: String, id: String, req: PluginRequest, call: Call<WebFetchResult>, script: String) {
         val e = pool[origin] ?: newView()?.let { Entry(origin, it).also { n -> pool[origin] = n } }
             ?: throw IllegalStateException("no WebView")
         e.busy++
@@ -305,7 +346,7 @@ class AndroidFetcher(context: Context) : Fetcher {
             if (!WebViewPluginHttp.sameOrigin(e.anchorUrl ?: e.origin, req.url)) {
                 return@ensureAnchor settle(null, IOException("Cross-origin request in browser mode"))
             }
-            e.view.evaluateJavascript(WebViewPluginHttp.buildFetchScript(id, req), null)
+            e.view.evaluateJavascript(script, null)
             poll(e, id, call, System.currentTimeMillis() + REQUEST_MS) { r, err2 -> settle(r, err2) }
         }
     }

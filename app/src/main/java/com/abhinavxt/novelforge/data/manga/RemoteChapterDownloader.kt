@@ -128,7 +128,7 @@ class RemoteChapterDownloader(
     private val filesDir: File,
     internal val database: AppDatabase,
     internal val sourceFor: (novelId: String) -> Source? = SourceManager::getSourceFromNovelId,
-    internal val http: ImageHttp = ShrinkingImageHttp(HostLimitedImageHttp(OkHttpImageHttp { PluginManager.imageClient })),
+    internal val http: ImageHttp = ShrinkingImageHttp(HostLimitedImageHttp(PluginManager.browserImageHttp(OkHttpImageHttp { PluginManager.imageClient }))),
     internal val imageSize: (File) -> Pair<Int, Int>? = ::decodeBounds,
     internal val maxPageBytes: Long = MAX_PAGE_BYTES,
     internal val maxChapterBytes: Long = MAX_CHAPTER_BYTES,
