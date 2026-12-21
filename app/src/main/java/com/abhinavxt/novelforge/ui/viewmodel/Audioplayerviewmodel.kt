@@ -128,7 +128,7 @@ class AudioPlayerViewModel(
                 ?.mapNotNull { novelDir ->
                     val chapters = novelDir.listFiles()
                         ?.filter { it.isFile && it.extension.lowercase() in AudiobookSource.AUDIO_EXTENSIONS }
-                        ?.sortedBy { it.name }
+                        ?.sortedWith { a, b -> com.abhinavxt.novelforge.data.tts.ChapterFileOrder.compare(a.nameWithoutExtension, b.nameWithoutExtension) }
                         ?.map { file ->
                             AudioFile(
                                 fileName = file.nameWithoutExtension,
