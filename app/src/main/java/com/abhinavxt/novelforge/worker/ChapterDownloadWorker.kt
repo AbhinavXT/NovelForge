@@ -68,7 +68,8 @@ class ChapterDownloadWorker(
         val done = AtomicInteger(0)
         val failed = AtomicInteger(0)
         val foreground = AtomicBoolean(false)
-        // Sources that asked for a browser check this run: their rows wait, other sources carry on.
+        // Sources that asked for a browser check this run, for the result notification only. The hold itself is
+        // stored on the rows (see DownloadQueue.holdSource), so it survives the run and nothing restarts it.
         val held: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
         try {
             // Rows added after the last lane left but before we return would wait until the next launch,
@@ -77,8 +78,9 @@ class ChapterDownloadWorker(
                 // No lane is running here, so anything still DOWNLOADING belongs to a run that never finished.
                 queue.requeueInterrupted()
                 runLanes(done, failed, foreground, held)
-                // Rows of a held source still count as pending, so look only at the rest or this would never end.
-                if (manager.isPaused || queue.nextExcluding(held) == null) break
+                // Held rows are never claimable, so this ends once only they are left; a Retry that landed meanwhile
+                // made its rows claimable again and is picked up here.
+                if (manager.isPaused || queue.next() == null) break
             }
             val needBrowser = queue.waitingFor(held)
             if (failed.get() > 0 || needBrowser > 0) notifyResult(done.get(), failed.get(), needBrowser)
@@ -108,10 +110,10 @@ class ChapterDownloadWorker(
                         var key: String? = null
                         var exit = false
                         val claimed = lock.withLock {
-                            val row = queue.claimNext(busy + held)
+                            val row = queue.claimNext(busy)
                             if (row == null) {
                                 // Leave only when nothing waits and no lane can add more by failing and retrying.
-                                exit = active == 0 && queue.nextExcluding(held) == null
+                                exit = active == 0 && queue.next() == null
                             } else {
                                 key = queue.sourceKeyOf(row)
                                 busy += key!!
@@ -276,9 +278,9 @@ class ChapterDownloadWorker(
         notify(
             RESULT_ID,
             NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_error)
-                .setContentTitle("Downloaded $done chapters")
-                .setContentText(downloadResultText(failed, needBrowser))
+                .setSmallIcon(if (failed > 0) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_warning)
+                .setContentTitle(downloadResultTitle(done, failed, needBrowser))
+                .setContentText(if (done == 0 && failed == 0) "Open Downloads to pass the check" else downloadResultText(failed, needBrowser))
                 .setContentIntent(openDownloadsIntent())
                 .setAutoCancel(true)
                 .build()
@@ -341,6 +343,12 @@ class DownloadActionReceiver : BroadcastReceiver() {
 
 /** Name shown in the download notification: blank (generic text) for a title in a hidden category. */
 fun downloadNotificationTitle(novelTitle: String, hidden: Boolean): String = if (hidden) "" else novelTitle
+
+/** The result notification's title: a run that only stopped on browser checks says so instead of "Downloaded 0 chapters". */
+fun downloadResultTitle(done: Int, failed: Int, needBrowser: Int): String =
+    if (done == 0 && failed == 0 && needBrowser > 0) {
+        "$needBrowser chapter${if (needBrowser == 1) "" else "s"} need${if (needBrowser == 1) "s" else ""} a browser check"
+    } else "Downloaded $done chapters"
 
 /** The result notification's second line: how many chapters failed and how many wait on a browser check. */
 fun downloadResultText(failed: Int, needBrowser: Int): String = listOfNotNull(

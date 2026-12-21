@@ -208,6 +208,12 @@ class CloudflareInterceptor(
         fun wasChallengedRecently(host: String?, withinMs: Long = 60_000L): Boolean =
             host != null && challengedAt[host]?.let { System.currentTimeMillis() - it < withinMs } == true
 
+        /** Whether a response to [url]'s host was a challenge at or after [sinceMs]: this attempt's own request, not an older one. */
+        fun wasChallengedSince(url: String, sinceMs: Long): Boolean {
+            val host = url.toHttpUrlOrNull()?.host ?: return false
+            return challengedAt[host]?.let { it >= sinceMs } == true
+        }
+
         /** [wasChallengedRecently] for the host of [url]. */
         fun wasChallengedRecentlyUrl(url: String): Boolean =
             wasChallengedRecently(url.toHttpUrlOrNull()?.host)

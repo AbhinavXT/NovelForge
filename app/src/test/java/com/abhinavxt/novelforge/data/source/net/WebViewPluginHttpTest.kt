@@ -64,9 +64,9 @@ class WebViewPluginHttpTest {
     }
 
     @Test fun challengePageServedAs200OnNavigateIsReported() {
-        val page = WebFetchResult(200, "https://a.test/x", "<html>Just a moment...</html>")
+        val page = WebFetchResult(200, "https://a.test/x", "<html><title>Just a moment...</title></html>")
         val f = Fake(fetchResult = { throw IOException("TypeError") }, navResult = { page })
-        assertEquals(page.body, http(f).execute(get()).body)
+        assertThrows(BrowserCheckRequiredException::class.java) { http(f).execute(get()) }
         assertEquals(listOf("a.test"), challenged)
     }
 
@@ -99,6 +99,21 @@ class WebViewPluginHttpTest {
         assertFalse(WebViewPluginHttp.isChallengeBody(403, "<html>Forbidden</html>"))
         assertFalse(WebViewPluginHttp.isChallengeBody(200, "Just a moment..."))
         assertTrue(WebViewPluginHttp.isChallengeBody(503, "x challenge-platform y"))
+    }
+
+    @Test fun serviceUnavailableWithOnlyThePassiveScriptIsNotHeld() {
+        val page = WebFetchResult(503, "https://a.test/x", "<html>Origin down <script src=\"/cdn-cgi/challenge-platform/scripts/jsd/main.js\"></script></html>")
+        assertFalse(WebViewPluginHttp.isStillChallenged(503, page.body))
+        val f = Fake(fetchResult = { page }, navResult = { page })
+        assertEquals(503, http(f).execute(get()).status)
+        assertTrue(challenged.isEmpty())
+    }
+
+    @Test fun realInterstitialIsStillChallengedOnAnyStatus() {
+        assertTrue(WebViewPluginHttp.isStillChallenged(503, "<title>Just a moment...</title>"))
+        assertTrue(WebViewPluginHttp.isStillChallenged(403, "window._cf_chl_opt={}"))
+        assertTrue(WebViewPluginHttp.isStillChallenged(200, "<title>Just a moment...</title>"))
+        assertFalse(WebViewPluginHttp.isStillChallenged(200, "challenge-platform"))
     }
 
     @Test fun oversizedBodyRejected() {
@@ -174,7 +189,7 @@ class WebViewPluginHttpTest {
 
     @Test fun stillChallengedDecision() {
         assertTrue(WebViewPluginHttp.isStillChallenged(403, "<html>Just a moment...</html>"))
-        assertTrue(WebViewPluginHttp.isStillChallenged(503, "x challenge-platform y"))
+        assertFalse(WebViewPluginHttp.isStillChallenged(503, "x challenge-platform y"))
         // A served interstitial is a challenge even with a 200.
         assertTrue(WebViewPluginHttp.isStillChallenged(200, "<html><title>Just a moment...</title>"))
         assertTrue(WebViewPluginHttp.isStillChallenged(200, "window._cf_chl_opt={}"))

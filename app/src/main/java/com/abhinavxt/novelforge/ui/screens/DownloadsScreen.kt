@@ -334,6 +334,7 @@ fun DownloadsScreen(
 private fun QueueSection(viewModel: DownloadsViewModel, onOpenWebView: (url: String, title: String) -> Unit) {
     val items by viewModel.queueItems.collectAsState()
     val summary by viewModel.queueSummary.collectAsState()
+    val heldRows by viewModel.heldRows.collectAsState()
     if (items.isEmpty()) return
     val eink = LocalEinkMode.current
 
@@ -384,7 +385,7 @@ private fun QueueSection(viewModel: DownloadsViewModel, onOpenWebView: (url: Str
                 OutlinedButton(onClick = { viewModel.cancelQueue() }) { Text("Cancel all") }
             }
 
-            BrowserCheckPanels(items, viewModel, onOpenWebView)
+            BrowserCheckPanels(heldRows, viewModel, onOpenWebView)
 
             Spacer(modifier = Modifier.height(8.dp))
             // Capped so a queue of hundreds of chapters can't push the rest of the screen away.
@@ -427,7 +428,8 @@ private fun QueueSection(viewModel: DownloadsViewModel, onOpenWebView: (url: Str
                             eink = eink,
                             onRemove = { viewModel.removeFromQueue(row.chapterId) },
                             onRetry = {
-                                if (isBrowserCheckMessage(row.error)) viewModel.retryBrowserCheck(row.novelId)
+                                val sourceNovelId = heldRows.firstOrNull { it.chapterId == row.chapterId }?.sourceNovelId
+                                if (isBrowserCheckMessage(row.error) && sourceNovelId != null) viewModel.retryBrowserCheck(sourceNovelId)
                                 else viewModel.retryOne(row.chapterId)
                             }
                         )
@@ -445,11 +447,12 @@ private fun QueueSection(viewModel: DownloadsViewModel, onOpenWebView: (url: Str
  */
 @Composable
 private fun BrowserCheckPanels(
-    items: List<com.abhinavxt.novelforge.data.database.DownloadQueueEntity>,
+    heldRows: List<com.abhinavxt.novelforge.data.database.HeldRow>,
     viewModel: DownloadsViewModel,
     onOpenWebView: (url: String, title: String) -> Unit
 ) {
-    val blocked = items.filter { isBrowserCheckMessage(it.error) }.groupBy { com.abhinavxt.novelforge.data.sourceKey(it.novelId) }
+    // Keyed by the source that serves each row (a merged row's origin novel), as the worker does.
+    val blocked = heldRows.groupBy { com.abhinavxt.novelforge.data.sourceKey(it.sourceNovelId) }
     if (blocked.isEmpty()) return
     // Back from Open site: put the source's chapters back in line; a site that still asks holds them again.
     var openedFor by rememberSaveable { mutableStateOf<String?>(null) }
@@ -467,7 +470,7 @@ private fun BrowserCheckPanels(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     blocked.forEach { (_, rows) ->
-        val novelId = rows.first().novelId
+        val novelId = rows.first().sourceNovelId
         val source = remember(novelId) { com.abhinavxt.novelforge.data.source.SourceManager.getSourceFromNovelId(novelId) }
         val siteUrl = remember(source) { com.abhinavxt.novelforge.data.source.net.WebCookies.siteUrlFor(source) }
         val offer = remember(source) { browserFetchOffer(source) }

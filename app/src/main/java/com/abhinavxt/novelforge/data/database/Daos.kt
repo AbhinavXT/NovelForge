@@ -1323,6 +1323,9 @@ data class DownloadQueueCounts(
     val failed: Int
 )
 
+/** A queue row held on a browser check, and the novel id whose source serves it (its merge origin, else its own novel). */
+data class HeldRow(val chapterId: String, val sourceNovelId: String)
+
 @Dao
 interface DownloadQueueDao {
 
@@ -1355,20 +1358,21 @@ interface DownloadQueueDao {
 
     /**
      * The first waiting row whose source (the id prefix before `_`, of the chapter's origin novel when it
-     * has one) is not in [busy], or null.
+     * has one) is not in [busy], or null. Rows carrying [hold] (the browser-check reason) wait for the user
+     * and are never returned.
      * One indexed-order query, so lanes never load the whole queue to pick a row.
      */
     @Query(
         """
         SELECT * FROM download_queue
-        WHERE status = 'QUEUED' AND substr(
+        WHERE status = 'QUEUED' AND (error IS NULL OR error != :hold) AND substr(
             COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId), 1,
             instr(COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) || '_', '_') - 1
         ) NOT IN (:busy)
         ORDER BY addedAt, chapterNumber LIMIT 1
         """
     )
-    suspend fun nextQueuedExcluding(busy: List<String>): DownloadQueueEntity?
+    suspend fun nextQueuedExcluding(busy: List<String>, hold: String): DownloadQueueEntity?
 
     /** Every waiting row in the order the worker takes them. */
     @Query("SELECT * FROM download_queue WHERE status = 'QUEUED' ORDER BY addedAt, chapterNumber")
@@ -1385,8 +1389,9 @@ interface DownloadQueueDao {
     @Query("UPDATE download_queue SET status = 'QUEUED', attempts = 0, error = NULL WHERE chapterId = :chapterId AND status = 'FAILED'")
     suspend fun retryOne(chapterId: String)
 
-    @Query("SELECT COUNT(*) FROM download_queue WHERE status = 'QUEUED' OR status = 'DOWNLOADING'")
-    suspend fun countPending(): Int
+    /** Rows the worker could take or is taking; rows held on [hold] wait for the user and do not count. */
+    @Query("SELECT COUNT(*) FROM download_queue WHERE (status = 'QUEUED' AND (error IS NULL OR error != :hold)) OR status = 'DOWNLOADING'")
+    suspend fun countPending(hold: String): Int
 
     @Query("UPDATE download_queue SET status = 'DOWNLOADING' WHERE chapterId = :chapterId")
     suspend fun markDownloading(chapterId: String)
@@ -1402,9 +1407,35 @@ interface DownloadQueueDao {
     @Query("UPDATE download_queue SET status = 'QUEUED', error = :error WHERE chapterId = :chapterId")
     suspend fun markHeld(chapterId: String, error: String?)
 
-    /** Rows whose last failure was [error] (the browser-check reason), waiting or given up. */
-    @Query("SELECT * FROM download_queue WHERE error = :error AND status != 'DOWNLOADING'")
-    suspend fun rowsWithError(error: String): List<DownloadQueueEntity>
+    /** Rows held on [error] (the browser-check reason), with the novel whose source serves each; waiting or given up. */
+    @Query(
+        """
+        SELECT chapterId, COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) AS sourceNovelId
+        FROM download_queue WHERE error = :error AND status != 'DOWNLOADING'
+        """
+    )
+    suspend fun heldRows(error: String): List<HeldRow>
+
+    /** [heldRows], live, for the Downloads screen. */
+    @Query(
+        """
+        SELECT chapterId, COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) AS sourceNovelId
+        FROM download_queue WHERE error = :error AND status != 'DOWNLOADING'
+        """
+    )
+    fun observeHeldRows(error: String): Flow<List<HeldRow>>
+
+    /** Holds every waiting row of source [sourceKey] on [error], so none of them restarts until the user acts. */
+    @Query(
+        """
+        UPDATE download_queue SET error = :error
+        WHERE status = 'QUEUED' AND substr(
+            COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId), 1,
+            instr(COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) || '_', '_') - 1
+        ) = :sourceKey
+        """
+    )
+    suspend fun holdSource(sourceKey: String, error: String)
 
     /** Back in line with a fresh set of attempts. */
     @Query("UPDATE download_queue SET status = 'QUEUED', attempts = 0, error = NULL WHERE chapterId IN (:chapterIds)")

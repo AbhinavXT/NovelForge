@@ -86,7 +86,8 @@ class WebViewPluginHttp(
             null
         }
         val challenged = result != null && isChallengeBody(result.status, result.body)
-        if (challenged) onChallenged(url.host)
+        var reported = false
+        if (result != null && isStillChallenged(result.status, result.body)) { onChallenged(url.host); reported = true }
         // A site's firewall can refuse fetch() yet serve the same URL as a page load (as the browser does).
         val refused = result != null && (result.status == 403 || result.status == 503)
         if ((result == null || challenged || refused) && request.method == "GET") {
@@ -101,12 +102,11 @@ class WebViewPluginHttp(
         val r = result ?: throw failure ?: IOException("no response")
         // shortcut: counts chars not UTF-8 bytes, so a multibyte body may pass a little over 10 MB.
         // A challenge page served as 200 (or via navigate) is still a challenge, not the site's answer.
-        if (!challenged && CloudflareInterceptor.CHALLENGE_MARKERS.any { it in r.body }) onChallenged(url.host)
+        // Only the interstitial's own markers count: the passive challenge-platform script is on ordinary pages.
+        val stillChallenged = isStillChallenged(r.status, r.body)
+        if (stillChallenged && !reported) onChallenged(url.host)
         // Still a challenge after the page-load retry: say so, rather than hand the challenge page to the plugin as content.
-        if (request.method == "GET" && isStillChallenged(r.status, r.body)) {
-            onChallenged(url.host)
-            throw BrowserCheckRequiredException()
-        }
+        if (stillChallenged && request.method == "GET") throw BrowserCheckRequiredException()
         if (r.body.length > MAX_BODY) throw IOException("Response too large")
         return PluginResponse(r.status, r.url, r.body, r.headers)
     }
@@ -131,15 +131,17 @@ class WebViewPluginHttp(
 
         /**
          * True when the final response of a browser fetch is a Cloudflare challenge page, not the site's answer.
-         * A 403/503 with any challenge marker is one. A 200 needs a marker only the interstitial carries, because
-         * ordinary Cloudflare pages also load the passive `challenge-platform` script and a chapter may say
-         * "Just a moment...".
+         * Only markers the interstitial itself carries count, for every status: ordinary Cloudflare pages (and
+         * origin error pages behind it) also load the passive `challenge-platform` script, and a chapter may
+         * say "Just a moment...".
          */
         fun isStillChallenged(status: Int, html: String): Boolean {
-            if (isChallengeBody(status, html)) return true
+            if ((status == 403 || status == 503) && STRICT_CHALLENGE_MARKERS.any { it in html }) return true
             return html.contains("_cf_chl_opt") || html.contains("cf-browser-verification") ||
                 Regex("<title>\\s*Just a moment", RegexOption.IGNORE_CASE).containsMatchIn(html)
         }
+
+        private val STRICT_CHALLENGE_MARKERS = listOf("cf_chl_", "cf-browser-verification", "Just a moment...")
 
         /** Quotes [s] as a JS string literal that is also safe inside an inline script. */
         internal fun jsString(s: String): String = buildString {
