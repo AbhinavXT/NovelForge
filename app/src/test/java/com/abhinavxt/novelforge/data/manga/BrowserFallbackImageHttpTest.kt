@@ -89,4 +89,43 @@ class BrowserFallbackImageHttpTest {
         val http = BrowserFallbackImageHttp(inner(403), { _, _ -> WebBytes(404, "text/plain", "no".toByteArray()) })
         assertEquals(404, withContext(BrowserImageMode()) { http.fetch(req, dest(), 1000) }.status)
     }
+
+    @Test fun browserIoErrorKeepsTheOriginalAnswer() = runBlocking {
+        val d = dest()
+        val http = BrowserFallbackImageHttp(inner(403), { _, _ -> throw java.io.IOException("Browser request timed out") })
+        // The 403 must come back so the session can refresh the page links.
+        assertEquals(403, withContext(BrowserImageMode()) { http.fetch(req, d, 1000) }.status)
+    }
+
+    @Test fun cancellationAndBrowserCheckAreNotSwallowed() = runBlocking {
+        val interrupted = BrowserFallbackImageHttp(inner(403), { _, _ -> throw java.io.InterruptedIOException("Canceled") })
+        try { withContext(BrowserImageMode()) { interrupted.fetch(req, dest(), 1000) }; fail("expected") } catch (e: java.io.InterruptedIOException) {}
+        val check = BrowserFallbackImageHttp(inner(403), { _, _ -> throw BrowserCheckRequiredException() })
+        try { withContext(BrowserImageMode()) { check.fetch(req, dest(), 1000) }; fail("expected") } catch (e: BrowserCheckRequiredException) {}
+    }
+
+    @Test fun browserReadIsCappedAtTenMegabytes() = runBlocking {
+        var asked = 0L
+        val http = BrowserFallbackImageHttp(inner(403), { _, max -> asked = max; WebBytes(200, "image/jpeg", jpeg) })
+        withContext(BrowserImageMode()) { http.fetch(req, dest(), 25L * 1024 * 1024) }
+        assertEquals(10L * 1024 * 1024, asked)
+        withContext(BrowserImageMode()) { http.fetch(req, dest(), 4096) }
+        assertEquals(4096L, asked)
+    }
+
+    @Test fun sniffsBmpHeicAndAvifBrands() {
+        fun ftyp(brand: String) = byteArrayOf(0, 0, 0, 24) + "ftyp".toByteArray() + brand.toByteArray() + byteArrayOf(0, 0)
+        assertEquals("avif", BrowserImageLogic.imageExtension(ftyp("avif")))
+        assertEquals("avif", BrowserImageLogic.imageExtension(ftyp("mif1")))
+        assertEquals("heic", BrowserImageLogic.imageExtension(ftyp("heic")))
+        assertNull(BrowserImageLogic.imageExtension(ftyp("mp42")))
+        val bmp = "BM".toByteArray() + byteArrayOf(10, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0)
+        assertEquals("bmp", BrowserImageLogic.imageExtension(bmp))
+        assertNull(BrowserImageLogic.imageExtension("BMxxxxxxxxxxxx".toByteArray()))
+        // the app's own file sniff agrees
+        val f = File.createTempFile("sniff", ".part").also { it.deleteOnExit(); it.writeBytes(ftyp("mif1")) }
+        assertEquals("avif", RemoteChapterDownloader.sniffExtension(f))
+        f.writeBytes(bmp)
+        assertEquals("bmp", RemoteChapterDownloader.sniffExtension(f))
+    }
 }

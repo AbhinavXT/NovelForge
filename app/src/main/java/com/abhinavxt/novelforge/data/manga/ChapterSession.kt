@@ -69,6 +69,9 @@ open class ChapterSession internal constructor(
     /** Short user-facing reason once [status] is INCOMPLETE or FAILED. */
     open val error: String? get() = errorText
     @Volatile private var errorText: String? = null
+    /** Some page failed with a browser check (by exception type); the chapter is held rather than counted as failed. */
+    @Volatile private var browserCheckFlag = false
+    internal open val browserCheck: Boolean get() = browserCheckFlag
 
     private val job = SupervisorJob()
     private val scope = CoroutineScope(job + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Logger.e(TAG, "Session task failed", e) })
@@ -131,7 +134,7 @@ open class ChapterSession internal constructor(
         synchronized(lock) {
             if (stopped || local) return
             when (_status.value) {
-                SessionStatus.FAILED -> { restart = true; fatal = null }
+                SessionStatus.FAILED -> { restart = true; fatal = null; browserCheckFlag = false }
                 SessionStatus.INCOMPLETE, SessionStatus.LOADING -> {
                     val targets = states.indices.filter { states[it] is PageLoad.Failed && (index == null || it == index) }
                     if (targets.isEmpty()) {
@@ -139,6 +142,7 @@ open class ChapterSession internal constructor(
                     } else {
                         targets.forEach { states[it] = PageLoad.Queued }
                         fatal = null
+                        browserCheckFlag = false
                         reResolved = false
                         publish()
                     }
@@ -330,6 +334,7 @@ open class ChapterSession internal constructor(
             fatalMessage = e.message
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
+            if (e is com.abhinavxt.novelforge.data.source.net.BrowserCheckRequiredException) browserCheckFlag = true
             Logger.e(TAG, "Page ${i + 1} failed", e)
             result = PageLoad.Failed(e.message ?: "Page ${i + 1} failed", true)
         }
@@ -409,7 +414,8 @@ open class ChapterSession internal constructor(
         val rows = synchronized(lock) {
             if (stopped || committed || committing || states.any { it is PageLoad.Queued || it is PageLoad.Loading }) return
             if (states.any { it !is PageLoad.Ready }) {
-                errorText = fatal ?: states.filterIsInstance<PageLoad.Failed>().firstOrNull()?.message ?: "Some pages failed"
+                errorText = if (browserCheck) com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE
+                else fatal ?: states.filterIsInstance<PageLoad.Failed>().firstOrNull()?.message ?: "Some pages failed"
                 _status.value = SessionStatus.INCOMPLETE
                 return
             }
@@ -458,6 +464,7 @@ open class ChapterSession internal constructor(
         override val pages get() = core.pages
         override val status get() = core.status
         override val error get() = core.error
+        override val browserCheck get() = core.browserCheck
         override suspend fun await() = core.await()
         override fun focus(index: Int) = core.focus(index)
         override fun retry(index: Int?) = core.retry(index)

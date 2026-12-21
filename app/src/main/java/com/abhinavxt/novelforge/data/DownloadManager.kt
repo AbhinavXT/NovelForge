@@ -250,7 +250,8 @@ class DownloadQueue(
         }
         if (!result.ok) {
             // A page image still behind a browser check holds the source like a novel chapter does.
-            val reason = failureReason(java.io.IOException(result.error), row.chapterUrl, started)
+            val reason = if (result.browserCheck) BROWSER_CHECK_MESSAGE
+            else failureReason(java.io.IOException(result.error), row.chapterUrl, started)
             if (isBrowserCheckMessage(reason)) {
                 hold(row, reason)
                 return Outcome.BrowserCheck

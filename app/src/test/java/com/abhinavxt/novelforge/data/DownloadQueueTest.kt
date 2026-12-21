@@ -154,6 +154,15 @@ class DownloadQueueTest {
         assertNull(queue.next())
     }
 
+    @Test
+    fun aMangaChapterWithABrowserCheckPageIsHeldWhateverTheMessageSays() = runBlocking {
+        seedNovel(1)
+        queue.enqueue("n", "Book", chapters(1))
+        val held = RemoteChapterDownloader.Outcome(false, "Page 2 failed (HTTP 500)", browserCheck = true)
+        assertEquals(DownloadQueue.Outcome.BrowserCheck, queue.attemptRemote(queue.next()!!) { held })
+        assertEquals(0, queue.pendingCount())
+    }
+
     /** What the update checker does for a MANGA book with auto-download on. */
     @Test
     fun newMangaChaptersAreQueuedForDownload() = runBlocking {

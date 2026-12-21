@@ -35,6 +35,13 @@ sealed interface BrowserImageVerdict {
 }
 
 internal object BrowserImageLogic {
+    /** Largest image taken through the browser: the whole body is held in the page and copied out, so it is kept small. */
+    const val MAX_BROWSER_BYTES = 10L * 1024 * 1024
+
+    // mif1/msf1 are the generic HEIF brands that AVIF files use; real HEIC files name heic/heix/... first.
+    private val AVIF_BRANDS = listOf("avif", "avis", "mif1", "msf1")
+    private val HEIC_BRANDS = listOf("heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs")
+
     /** The file extension for the image whose first bytes are [h] (at least 12), or null when it is not a supported image. */
     fun imageExtension(h: ByteArray): String? {
         if (h.size < 12) return null
@@ -44,7 +51,9 @@ internal object BrowserImageLogic {
             h[0] == 0x89.toByte() && at(1, "PNG") -> "png"
             at(0, "GIF8") -> "gif"
             at(0, "RIFF") && at(8, "WEBP") -> "webp"
-            at(4, "ftyp") && (at(8, "avif") || at(8, "avis")) -> "avif"
+            at(0, "BM") && h[6] == 0.toByte() && h[7] == 0.toByte() && h[8] == 0.toByte() && h[9] == 0.toByte() -> "bmp"
+            at(4, "ftyp") && AVIF_BRANDS.any { at(8, it) } -> "avif"
+            at(4, "ftyp") && HEIC_BRANDS.any { at(8, it) } -> "heic"
             else -> null
         }
     }
@@ -87,8 +96,18 @@ class BrowserFallbackImageHttp(
         if (!BrowserImageLogic.needsBrowser(first.status, head)) return first
 
         val url = request.url.toHttpUrlOrNull() ?: return first
-        val got = withContext(Dispatchers.IO) {
-            runInterruptible { browser.fetch(request.url, maxBytes) }
+        val got = try {
+            withContext(Dispatchers.IO) {
+                runInterruptible { browser.fetch(request.url, minOf(maxBytes, BrowserImageLogic.MAX_BROWSER_BYTES)) }
+            }
+        } catch (e: java.io.InterruptedIOException) {
+            throw e
+        } catch (e: BrowserCheckRequiredException) {
+            throw e
+        } catch (e: IOException) {
+            // Timeout, network error, cross-origin redirect: the browser could not help, so keep the app client's own
+            // answer (a 403 still reaches the link-refresh path).
+            return first
         }
         return when (BrowserImageLogic.classify(got.status, got.bytes)) {
             BrowserImageVerdict.Image -> {

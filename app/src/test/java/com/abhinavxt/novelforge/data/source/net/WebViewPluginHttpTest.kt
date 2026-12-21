@@ -166,7 +166,7 @@ class WebViewPluginHttpTest {
     }
 
     @Test fun cleanupScriptDeletesResult() {
-        assertEquals("(function(){if(window.__nf)delete window.__nf[\"r1\"]})()", WebViewPluginHttp.buildCleanupScript("r1"))
+        assertEquals("(function(){if(window.__nf)delete window.__nf[\"r1\"];if(window.__nfb)delete window.__nfb[\"r1\"]})()", WebViewPluginHttp.buildCleanupScript("r1"))
     }
 
     @Test fun sameOriginDecision() {
