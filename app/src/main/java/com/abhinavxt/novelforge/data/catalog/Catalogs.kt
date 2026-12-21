@@ -21,10 +21,17 @@ class ChartRepository(
     private val gson = Gson()
     private val listType = object : TypeToken<List<CatalogEntry>>() {}.type
 
+    /** Parsed cache entry, or null (and the bad file deleted) when it is corrupt. */
+    private fun parse(key: String, json: String): List<CatalogEntry>? = try {
+        gson.fromJson<List<CatalogEntry>>(json, listType)
+    } catch (_: com.google.gson.JsonParseException) {
+        null
+    }.also { if (it == null) cache.remove(key) }
+
     suspend fun chart(provider: CatalogProvider, type: ChartType, kind: ChartKind, refresh: Boolean = false): Result {
         if (!enabled()) throw CatalogDisabled()
         val key = "chart|${provider.name}|${type.name}|${kind.name}"
-        if (!refresh) cache.get(key, CatalogCache.CHART_TTL_MS)?.let { return Result(gson.fromJson(it, listType), false) }
+        if (!refresh) cache.get(key, CatalogCache.CHART_TTL_MS)?.let { json -> parse(key, json)?.let { return Result(it, false) } }
         return try {
             val entries = when (provider) {
                 CatalogProvider.ANILIST -> aniList.chart(type, kind, today())
@@ -37,8 +44,8 @@ class ChartRepository(
             throw e
         } catch (e: java.io.IOException) {
             if (!enabled()) throw CatalogDisabled()
-            val old = cache.get(key, CatalogCache.CHART_TTL_MS, allowStale = true) ?: throw e
-            Result(gson.fromJson(old, listType), true)
+            val old = cache.get(key, CatalogCache.CHART_TTL_MS, allowStale = true)?.let { parse(key, it) } ?: throw e
+            Result(old, true)
         }
     }
 }

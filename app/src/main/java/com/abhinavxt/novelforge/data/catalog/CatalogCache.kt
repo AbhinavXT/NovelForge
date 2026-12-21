@@ -39,6 +39,11 @@ class CatalogCache(
         }
     }
 
+    /** Deletes one entry, e.g. when its payload turned out to be unreadable. */
+    fun remove(key: String) {
+        try { file(key).delete() } catch (_: Exception) {}
+    }
+
     fun clear() {
         dir.listFiles()?.forEach { it.delete() }
     }
