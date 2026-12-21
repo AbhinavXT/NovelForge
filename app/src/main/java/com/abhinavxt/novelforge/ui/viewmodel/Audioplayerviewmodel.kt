@@ -77,7 +77,7 @@ class AudioPlayerViewModel(
 
         /** Position of [target] among the audio files [paths], in the player's track order; -1 when absent. */
         fun trackIndexOf(paths: List<String>, target: String): Int =
-            AudiobookSource.orderedAudioEntries(paths.map { File(it).name to it }) { it }
+            AudiobookSource.orderedAudioEntries(paths.map { File(it).name to it }, generated = true) { it }
                 .indexOfFirst { it.second == target }
 
         /** Start and length of the current chapter within its track, for the chapter-relative seek bar. */
@@ -127,8 +127,8 @@ class AudioPlayerViewModel(
                 ?.filter { it.isDirectory }
                 ?.mapNotNull { novelDir ->
                     val chapters = novelDir.listFiles()
-                        ?.filter { it.isFile && it.extension.lowercase() in AudiobookSource.AUDIO_EXTENSIONS }
-                        ?.sortedBy { it.name }
+                        ?.filter { it.isFile && it.extension.lowercase() in AudiobookSource.AUDIO_EXTENSIONS && !com.abhinavxt.novelforge.data.tts.MergedAudiobook.isOutputName(it.name) }
+                        ?.sortedWith { a, b -> com.abhinavxt.novelforge.data.tts.ChapterFileOrder.compare(a.nameWithoutExtension, b.nameWithoutExtension) }
                         ?.map { file ->
                             AudioFile(
                                 fileName = file.nameWithoutExtension,
@@ -179,7 +179,7 @@ class AudioPlayerViewModel(
             val s = player.state.value
             if (s.bookId != id || s.error != null) return@launch
             val paths = withContext(Dispatchers.IO) {
-                File(folder).listFiles()?.filter { it.isFile }?.map { it.absolutePath }.orEmpty()
+                File(folder).listFiles()?.filter { it.isFile && !com.abhinavxt.novelforge.data.tts.MergedAudiobook.isOutputName(it.name) }?.map { it.absolutePath }.orEmpty()
             }
             // Folder books have one chapter per track, in the same natural order. No match: start at the top, not the resume point.
             val track = trackIndexOf(paths, filePath).coerceAtLeast(0)

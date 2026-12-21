@@ -588,7 +588,7 @@ internal fun NovelDetailContent(
                         if (m4bBuildState is M4BAudiobookBuilder.BuildState.Complete) {
                             val completeState = m4bBuildState as M4BAudiobookBuilder.BuildState.Complete
                             Text(
-                                text = "Saved: ${completeState.filePath}",
+                                text = if (completeState.parts > 1) "Saved ${completeState.parts} parts in ${java.io.File(completeState.filePath).parent ?: completeState.filePath.substringBeforeLast('/')}" else "Saved: ${completeState.filePath}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)

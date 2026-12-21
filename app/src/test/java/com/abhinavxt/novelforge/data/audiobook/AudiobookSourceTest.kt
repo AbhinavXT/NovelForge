@@ -66,4 +66,13 @@ class AudiobookSourceTest {
         assertFalse(AudiobookSource.isMp4Family("Book", "audio/mpeg"))
         assertFalse(AudiobookSource.isMp4Family(null, null))
     }
+
+    @Test
+    fun generatedFoldersUseChapterOrderImportedKeepNaturalOrder() {
+        val names = listOf("Chapter_10.5_V.wav" to "a", "Chapter_10_V.wav" to "b", "Chapter_2_V.wav" to "c")
+        assertEquals(listOf("c", "b", "a"), AudiobookSource.orderedAudioEntries(names, generated = true) { it }.map { it.second })
+        assertEquals(listOf("c", "a", "b"), AudiobookSource.orderedAudioEntries(names) { it }.map { it.second })
+        assertTrue(AudiobookSource.isGeneratedFolder("/storage/emulated/0/Music/NovelForge/My_Novel"))
+        assertFalse(AudiobookSource.isGeneratedFolder("/storage/emulated/0/Audiobooks/NovelForge"))
+    }
 }
