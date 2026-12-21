@@ -50,6 +50,14 @@ class DownloadsViewModel(
     fun removeFromQueue(chapterId: String) = downloadManager.remove(chapterId)
     fun retryFailed() = downloadManager.retryFailed()
     fun retryOne(chapterId: String) = downloadManager.retryOne(chapterId)
+    /** Re-queues the chapters of [novelId]'s source that stopped on a browser check. */
+    fun retryBrowserCheck(novelId: String) = downloadManager.retryBrowserCheck(com.abhinavxt.novelforge.data.sourceKey(novelId))
+
+    /** Turns "Load through browser" on for [novelId]'s source (a plugin that has it off), then re-queues. */
+    fun loadThroughBrowserAndRetry(novelId: String) {
+        browserFetchOffer(com.abhinavxt.novelforge.data.source.SourceManager.getSourceFromNovelId(novelId))?.enableBrowserFetch()
+        retryBrowserCheck(novelId)
+    }
     fun moveToTop(novelId: String) = downloadManager.moveToTop(novelId)
     fun cancelSeries(novelId: String) = downloadManager.cancelNovel(novelId)
 

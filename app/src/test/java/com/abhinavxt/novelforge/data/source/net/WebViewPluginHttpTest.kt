@@ -161,6 +161,29 @@ class WebViewPluginHttpTest {
         assertFalse(WebViewPluginHttp.sameOrigin("not a url", "https://a.test/"))
     }
 
+    @Test fun challengeStillThereAfterPageLoadThrowsBrowserCheck() {
+        val f = Fake(fetchResult = { challenge }, navResult = { challenge })
+        assertThrows(BrowserCheckRequiredException::class.java) { http(f).execute(get()) }
+        assertTrue("a.test" in challenged)
+    }
+
+    @Test fun challengeClearedByPageLoadIsReturned() {
+        val f = Fake(fetchResult = { challenge }, navResult = { ok("chapter text") })
+        assertEquals("chapter text", http(f).execute(get()).body)
+    }
+
+    @Test fun stillChallengedDecision() {
+        assertTrue(WebViewPluginHttp.isStillChallenged(403, "<html>Just a moment...</html>"))
+        assertTrue(WebViewPluginHttp.isStillChallenged(503, "x challenge-platform y"))
+        // A served interstitial is a challenge even with a 200.
+        assertTrue(WebViewPluginHttp.isStillChallenged(200, "<html><title>Just a moment...</title>"))
+        assertTrue(WebViewPluginHttp.isStillChallenged(200, "window._cf_chl_opt={}"))
+        // Ordinary Cloudflare pages carry the passive script; a chapter may say the words.
+        assertFalse(WebViewPluginHttp.isStillChallenged(200, "<script src=\"/cdn-cgi/challenge-platform/scripts/jsd/main.js\">"))
+        assertFalse(WebViewPluginHttp.isStillChallenged(200, "He said, \"Just a moment...\" and left."))
+        assertFalse(WebViewPluginHttp.isStillChallenged(404, "not found"))
+    }
+
     private companion object {
         fun ok(body: String) = WebFetchResult(200, "https://a.test/x", body)
     }

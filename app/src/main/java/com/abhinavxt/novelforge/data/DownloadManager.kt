@@ -84,6 +84,8 @@ class DownloadQueue(
         data object Done : Outcome
         data object WillRetry : Outcome
         data class GaveUp(val error: String) : Outcome
+        /** The site wants a browser check: no attempt was used, and the caller should stop asking this source this run. */
+        data object BrowserCheck : Outcome
     }
 
     /**
@@ -125,6 +127,25 @@ class DownloadQueue(
     }
 
     suspend fun next(): DownloadQueueEntity? = queueDao.nextQueued()
+
+    /** The first waiting row whose source is not in [sources], or null. */
+    suspend fun nextExcluding(sources: Set<String>): DownloadQueueEntity? =
+        queueDao.nextQueuedExcluding(sources.toList())
+
+    /** How many waiting rows belong to the sources in [sources]. */
+    suspend fun waitingFor(sources: Set<String>): Int =
+        if (sources.isEmpty()) 0 else queueDao.queuedInOrder().count { sourceKeyOf(it) in sources }
+
+    /**
+     * Puts back in line every row of [sourceKey] that stopped on a browser check (waiting or given up), with fresh
+     * attempts. Rows that never got to ask the source are already waiting. Returns how many were reset.
+     */
+    suspend fun retryBrowserCheck(sourceKey: String): Int {
+        val ids = queueDao.rowsWithError(com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE)
+            .filter { sourceKeyOf(it) == sourceKey }.map { it.chapterId }
+        if (ids.isNotEmpty()) queueDao.requeue(ids)
+        return ids.size
+    }
 
     /** The novel whose source serves [row]'s chapter: its merge origin, else the row's own novel. */
     suspend fun sourceNovelId(row: DownloadQueueEntity): String =
@@ -174,7 +195,13 @@ class DownloadQueue(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return recordFailure(row, failureReason(e, row.chapterUrl))
+            val reason = failureReason(e, row.chapterUrl)
+            if (com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckMessage(reason)) {
+                // Not the chapter's fault and not fixed by trying again: keep the attempts and let the worker hold the source.
+                queueDao.markHeld(row.chapterId, reason)
+                return Outcome.BrowserCheck
+            }
+            return recordFailure(row, reason)
         } ?: return recordFailure(row, "The source returned no text")
         chapterDao.markChapterDownloaded(row.chapterId, content, System.currentTimeMillis())
         queueDao.delete(row.chapterId)
@@ -414,6 +441,16 @@ class DownloadManager(
                 schedule(ExistingWorkPolicy.KEEP)
                 signalWork()
             }
+        }
+    }
+
+    /** Re-queues a source's chapters that stopped on a browser check and starts the worker. */
+    fun retryBrowserCheck(sourceKey: String) {
+        scope.launch(Dispatchers.IO) {
+            queue.retryBrowserCheck(sourceKey)
+            setPaused(false)
+            schedule(ExistingWorkPolicy.KEEP)
+            signalWork()
         }
     }
 

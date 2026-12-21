@@ -59,6 +59,10 @@ import com.abhinavxt.novelforge.data.database.DownloadQueueStatus
 import com.abhinavxt.novelforge.ui.theme.LocalEinkMode
 import com.abhinavxt.novelforge.ui.components.OfflineBanner
 import com.abhinavxt.novelforge.ui.viewmodel.DownloadsViewModel
+import com.abhinavxt.novelforge.ui.viewmodel.browserFetchOffer
+import com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckMessage
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.abhinavxt.novelforge.util.NetworkMonitor
 
 data class NovelDownloadInfo(
@@ -78,6 +82,7 @@ fun DownloadsScreen(
     onBackClick: () -> Unit,
     onNovelClick: (novelId: String) -> Unit,
     networkMonitor: NetworkMonitor,
+    onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
     viewModel: DownloadsViewModel = viewModel(
         factory = DownloadsViewModel.provideFactory(repository, downloadManager)
     )
@@ -143,7 +148,7 @@ fun DownloadsScreen(
                     .fillMaxSize()
                     .padding(16.dp)
             ) {
-                QueueSection(viewModel)
+                QueueSection(viewModel, onOpenWebView)
 
                 // Storage info
                 Card(
@@ -326,7 +331,7 @@ fun DownloadsScreen(
 // The chapters waiting to download, with the controls for the queue as a whole.
 // Shown only while there is something in it.
 @Composable
-private fun QueueSection(viewModel: DownloadsViewModel) {
+private fun QueueSection(viewModel: DownloadsViewModel, onOpenWebView: (url: String, title: String) -> Unit) {
     val items by viewModel.queueItems.collectAsState()
     val summary by viewModel.queueSummary.collectAsState()
     if (items.isEmpty()) return
@@ -379,6 +384,8 @@ private fun QueueSection(viewModel: DownloadsViewModel) {
                 OutlinedButton(onClick = { viewModel.cancelQueue() }) { Text("Cancel all") }
             }
 
+            BrowserCheckPanels(items, viewModel, onOpenWebView)
+
             Spacer(modifier = Modifier.height(8.dp))
             // Capped so a queue of hundreds of chapters can't push the rest of the screen away.
             val grouped = items.groupBy { it.novelId }
@@ -419,7 +426,10 @@ private fun QueueSection(viewModel: DownloadsViewModel) {
                             row = row,
                             eink = eink,
                             onRemove = { viewModel.removeFromQueue(row.chapterId) },
-                            onRetry = { viewModel.retryOne(row.chapterId) }
+                            onRetry = {
+                                if (isBrowserCheckMessage(row.error)) viewModel.retryBrowserCheck(row.novelId)
+                                else viewModel.retryOne(row.chapterId)
+                            }
                         )
                     }
                 }
@@ -427,6 +437,57 @@ private fun QueueSection(viewModel: DownloadsViewModel) {
         }
     }
     Spacer(modifier = Modifier.height(16.dp))
+}
+
+/**
+ * One block per source that stopped on a browser check: open the site to pass it, or (for a plugin with
+ * Load through browser off) switch that on, then put the source's chapters back in line.
+ */
+@Composable
+private fun BrowserCheckPanels(
+    items: List<com.abhinavxt.novelforge.data.database.DownloadQueueEntity>,
+    viewModel: DownloadsViewModel,
+    onOpenWebView: (url: String, title: String) -> Unit
+) {
+    val blocked = items.filter { isBrowserCheckMessage(it.error) }.groupBy { com.abhinavxt.novelforge.data.sourceKey(it.novelId) }
+    if (blocked.isEmpty()) return
+    // Back from Open site: put the source's chapters back in line; a site that still asks holds them again.
+    var openedFor by rememberSaveable { mutableStateOf<String?>(null) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            val novelId = openedFor
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && novelId != null) {
+                openedFor = null
+                com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor.forgetFailures()
+                viewModel.retryBrowserCheck(novelId)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    blocked.forEach { (_, rows) ->
+        val novelId = rows.first().novelId
+        val source = remember(novelId) { com.abhinavxt.novelforge.data.source.SourceManager.getSourceFromNovelId(novelId) }
+        val siteUrl = remember(source) { com.abhinavxt.novelforge.data.source.net.WebCookies.siteUrlFor(source) }
+        val offer = remember(source) { browserFetchOffer(source) }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "${source?.name ?: "A source"} needs a browser check (${rows.size} chapter${if (rows.size == 1) "" else "s"})",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.error
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (siteUrl != null) OutlinedButton(onClick = {
+                openedFor = novelId
+                onOpenWebView(siteUrl, source?.name.orEmpty())
+            }) { Text("Open site") }
+            if (offer != null) OutlinedButton(onClick = { viewModel.loadThroughBrowserAndRetry(novelId) }) {
+                Text("Load through browser and retry")
+            }
+            OutlinedButton(onClick = { viewModel.retryBrowserCheck(novelId) }) { Text("Retry") }
+        }
+    }
 }
 
 @Composable
@@ -447,9 +508,10 @@ private fun QueueRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (row.status == DownloadQueueStatus.FAILED) {
+            if (row.status == DownloadQueueStatus.FAILED || isBrowserCheckMessage(row.error)) {
                 Text(
-                    text = "Failed: ${row.error ?: "unknown error"}",
+                    text = if (row.status == DownloadQueueStatus.FAILED) "Failed: ${row.error ?: "unknown error"}"
+                    else "Waiting: ${row.error}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                     maxLines = 1,
@@ -469,10 +531,16 @@ private fun QueueRow(
                 IconButton(onClick = onRetry) {
                     Icon(Icons.Default.Refresh, contentDescription = "Retry this chapter")
                 }
-            else ->
+            else -> {
+                if (isBrowserCheckMessage(row.error)) {
+                    IconButton(onClick = onRetry) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Retry this source")
+                    }
+                }
                 IconButton(onClick = onRemove) {
                     Icon(Icons.Default.Close, contentDescription = "Remove from queue")
                 }
+            }
         }
     }
 }

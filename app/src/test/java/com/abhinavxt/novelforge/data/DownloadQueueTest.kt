@@ -206,4 +206,60 @@ class DownloadQueueTest {
         assertEquals(27, AppDatabase.MIGRATION_27_28.startVersion)
         assertEquals(28, AppDatabase.MIGRATION_27_28.endVersion)
     }
+
+    private fun seedTwoSources() = runBlocking {
+        db.novelDao().insertNovel(NovelEntity("a_1", "A", "", null, "", "a", "", 2))
+        db.novelDao().insertNovel(NovelEntity("b_1", "B", "", null, "", "b", "", 1))
+        queue.enqueue("a_1", "A", listOf(Chapter("a1", 1, "A1", "u1"), Chapter("a2", 2, "A2", "u2")))
+        queue.enqueue("b_1", "B", listOf(Chapter("b1", 1, "B1", "u3")))
+    }
+
+    @Test
+    fun browserCheckKeepsAttemptsAndHoldsTheSource() = runBlocking {
+        seedTwoSources()
+        val dao = db.downloadQueueDao()
+        val first = queue.claimNext(emptySet())!!
+        assertEquals("a1", first.chapterId)
+        val outcome = queue.attempt(first) {
+            throw java.io.IOException(com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE)
+        }
+        assertEquals(DownloadQueue.Outcome.BrowserCheck, outcome)
+        val row = dao.observeAll().first().first { it.chapterId == "a1" }
+        assertEquals(DownloadQueueStatus.QUEUED, row.status)
+        assertEquals(0, row.attempts)
+        assertEquals(com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE, row.error)
+
+        // Source a is held for the run: its other chapter is not taken, source b still is.
+        val held = setOf("a")
+        assertEquals("b1", queue.claimNext(held)!!.chapterId)
+        assertNull(queue.claimNext(held))
+        assertNull(queue.nextExcluding(held + "b"))
+        assertEquals(2, queue.waitingFor(held))
+        // Nothing was marked failed.
+        assertEquals(0, dao.observeAll().first().count { it.status == DownloadQueueStatus.FAILED })
+    }
+
+    @Test
+    fun retryBrowserCheckRequeuesOnlyThatSourceWithFreshAttempts() = runBlocking {
+        seedTwoSources()
+        val dao = db.downloadQueueDao()
+        val msg = com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE
+        dao.markFailed("a1", 3, msg)
+        dao.markHeld("a2", msg)
+        dao.markFailed("b1", 3, msg)
+        assertEquals(2, queue.retryBrowserCheck("a"))
+        val rows = dao.observeAll().first().associateBy { it.chapterId }
+        assertEquals(DownloadQueueStatus.QUEUED, rows.getValue("a1").status)
+        assertEquals(0, rows.getValue("a1").attempts)
+        assertNull(rows.getValue("a2").error)
+        assertEquals(DownloadQueueStatus.FAILED, rows.getValue("b1").status)
+    }
+
+    @Test
+    fun ordinaryFailuresStillUseUpAttempts() = runBlocking {
+        seedTwoSources()
+        val row = queue.claimNext(emptySet())!!
+        assertEquals(DownloadQueue.Outcome.WillRetry, queue.attempt(row) { throw java.io.IOException("boom") })
+        assertEquals(1, db.downloadQueueDao().observeAll().first().first { it.chapterId == "a1" }.attempts)
+    }
 }

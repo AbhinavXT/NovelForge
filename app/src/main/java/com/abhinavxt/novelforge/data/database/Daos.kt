@@ -1398,6 +1398,18 @@ interface DownloadQueueDao {
     @Query("UPDATE download_queue SET status = 'QUEUED', attempts = :attempts, error = :error WHERE chapterId = :chapterId")
     suspend fun markRetry(chapterId: String, attempts: Int, error: String?)
 
+    /** Puts a row back in line without using up an attempt, remembering why it could not be fetched. */
+    @Query("UPDATE download_queue SET status = 'QUEUED', error = :error WHERE chapterId = :chapterId")
+    suspend fun markHeld(chapterId: String, error: String?)
+
+    /** Rows whose last failure was [error] (the browser-check reason), waiting or given up. */
+    @Query("SELECT * FROM download_queue WHERE error = :error AND status != 'DOWNLOADING'")
+    suspend fun rowsWithError(error: String): List<DownloadQueueEntity>
+
+    /** Back in line with a fresh set of attempts. */
+    @Query("UPDATE download_queue SET status = 'QUEUED', attempts = 0, error = NULL WHERE chapterId IN (:chapterIds)")
+    suspend fun requeue(chapterIds: List<String>)
+
     @Query("UPDATE download_queue SET status = 'FAILED', attempts = :attempts, error = :error WHERE chapterId = :chapterId")
     suspend fun markFailed(chapterId: String, attempts: Int, error: String?)
 

@@ -92,6 +92,11 @@ class WebViewPluginHttp(
         // shortcut: counts chars not UTF-8 bytes, so a multibyte body may pass a little over 10 MB.
         // A challenge page served as 200 (or via navigate) is still a challenge, not the site's answer.
         if (!challenged && CloudflareInterceptor.CHALLENGE_MARKERS.any { it in r.body }) onChallenged(url.host)
+        // Still a challenge after the page-load retry: say so, rather than hand the challenge page to the plugin as content.
+        if (request.method == "GET" && isStillChallenged(r.status, r.body)) {
+            onChallenged(url.host)
+            throw BrowserCheckRequiredException()
+        }
         if (r.body.length > MAX_BODY) throw IOException("Response too large")
         return PluginResponse(r.status, r.url, r.body, r.headers)
     }
@@ -113,6 +118,18 @@ class WebViewPluginHttp(
         /** A Cloudflare challenge page rather than the site's own answer. */
         fun isChallengeBody(status: Int, html: String): Boolean =
             (status == 403 || status == 503) && CloudflareInterceptor.CHALLENGE_MARKERS.any { it in html }
+
+        /**
+         * True when the final response of a browser fetch is a Cloudflare challenge page, not the site's answer.
+         * A 403/503 with any challenge marker is one. A 200 needs a marker only the interstitial carries, because
+         * ordinary Cloudflare pages also load the passive `challenge-platform` script and a chapter may say
+         * "Just a moment...".
+         */
+        fun isStillChallenged(status: Int, html: String): Boolean {
+            if (isChallengeBody(status, html)) return true
+            return html.contains("_cf_chl_opt") || html.contains("cf-browser-verification") ||
+                Regex("<title>\\s*Just a moment", RegexOption.IGNORE_CASE).containsMatchIn(html)
+        }
 
         /** Quotes [s] as a JS string literal that is also safe inside an inline script. */
         internal fun jsString(s: String): String = buildString {
@@ -435,3 +452,6 @@ class AndroidFetcher(context: Context) : Fetcher {
         const val POLL_MS = 200L
     }
 }
+
+/** The browser got a Cloudflare challenge it cannot pass on its own; the user has to open the site and pass it. */
+class BrowserCheckRequiredException : IOException("The site is asking for a browser check (Cloudflare)")
