@@ -440,7 +440,7 @@ One horizontal row of covers per source: your pinned sources, or with none pinne
 Both are **off by default**. Turn them on in Settings → Discovery → **Public catalogs (AniList, MangaUpdates)**. With the switch off, nothing is ever sent to either service and the buttons say so.
 
 - **Charts.** Open Charts from Search. Pick manga, manhwa, manhua or light novels, and trending, top, or new this season (AniList) or this week and month (MangaUpdates). **Find on my sources** on an entry searches your installed sources for it. Charts are cached for 6 hours.
-- **Try other titles.** In Search all sources, this looks up other names of the book you searched and searches your sources for up to three of them; the results fold into the same book groups. On the book page, **Find elsewhere** opens a search for the book. Lookups happen only on that tap and are cached for 30 days.
+- **Try other titles.** In Search all sources, this looks up other names of the book you searched and searches your sources for up to three of them; the results fold into the same book groups. On the book page, **Find elsewhere** opens a search for the book straight away; with public catalogs on it waits up to four seconds for other titles first, and ignores repeat taps meanwhile. Lookups happen only on that tap and are cached for 30 days.
 
 Requests are anonymous: no account, and only the chart type or the one title being looked up is sent. Nothing about your library, likes or reading history. Your recommendations still come only from your own sources.
 
