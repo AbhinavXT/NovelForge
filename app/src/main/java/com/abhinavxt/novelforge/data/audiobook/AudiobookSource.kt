@@ -42,11 +42,11 @@ object AudiobookSource {
     /** Audio entries in human order; equal names keep every entry, tie-broken by [key]. */
     fun <T> orderedAudioEntries(entries: List<Pair<String, T>>, key: (T) -> String): List<Pair<String, T>> =
         entries.filter { isAudioFile(it.first) }
-            .sortedWith(compareBy<Pair<String, T>, String>(NaturalOrder) { it.first }.thenBy { key(it.second) })
+            .sortedWith(compareBy<Pair<String, T>, String>(com.abhinavxt.novelforge.data.tts.ChapterFileOrder) { it.first }.thenBy { key(it.second) })
 
     /** Audio names only, in human order. */
     fun orderedAudioNames(names: List<String>): List<String> =
-        names.filter(::isAudioFile).sortedWith(NaturalOrder)
+        names.filter(::isAudioFile).sortedWith(com.abhinavxt.novelforge.data.tts.ChapterFileOrder)
 
     /** Folder book: one chapter per track, at 0 ms. */
     fun chaptersFromTracks(tracks: List<AudioTrack>): List<AudioChapter> =
@@ -117,7 +117,7 @@ object AudiobookSource {
         val tracks = if (root.startsWith("content:")) {
             listFolder(context, Uri.parse(root)).map { (name, uri) -> AudioTrack(uri.toString(), titleFromFileName(name)) }
         } else {
-            val files = File(root).listFiles()?.filter { it.isFile }.orEmpty().map { it.name to it.absolutePath }
+            val files = File(root).listFiles()?.filter { it.isFile && !com.abhinavxt.novelforge.data.tts.MergedAudiobook.isOutputName(it.name) }.orEmpty().map { it.name to it.absolutePath }
             orderedAudioEntries(files) { it }.map { (name, path) -> AudioTrack(path, titleFromFileName(name)) }
         }
         if (tracks.isEmpty()) throw UserFacingException("This folder has no audio files.")

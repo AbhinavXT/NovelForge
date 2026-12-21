@@ -15,13 +15,17 @@ object ChapterFileOrder : Comparator<String> {
 
     private class Key(val whole: String, val frac: String)
 
+    private val EXTENSION = Regex("\\.(?:wav|m4a|m4b|mp3|mp4|aac|ogg|opus|flac)$", RegexOption.IGNORE_CASE)
+
     private fun keyOf(name: String): Key? {
         val m = NUMBER.find(name) ?: return null
         return Key(m.groupValues[1].trimStart('0'), m.groupValues[2].trimEnd('0'))
     }
 
     /** Compares two file names (extension optional). Names without a number sort first. */
-    override fun compare(a: String, b: String): Int {
+    override fun compare(a0: String, b0: String): Int {
+        val a = a0.replace(EXTENSION, "")
+        val b = b0.replace(EXTENSION, "")
         val ka = keyOf(a)
         val kb = keyOf(b)
         if (ka == null || kb == null) {
@@ -34,8 +38,14 @@ object ChapterFileOrder : Comparator<String> {
             c = ka.frac.compareTo(kb.frac)
             if (c != 0) return c
         }
-        return com.abhinavxt.novelforge.data.manga.NaturalOrder.compare(a, b)
+        return com.abhinavxt.novelforge.data.manga.NaturalOrder.compare(a0, b0)
     }
+}
+
+/** Recognises the files this app writes as finished audiobooks, so they are never read back as chapters. */
+object MergedAudiobook {
+    private val PATTERN = Regex("_audiobook(?: - Part \\d+)?\\.(?:wav|m4b|m4a)$", RegexOption.IGNORE_CASE)
+    fun isOutputName(fileName: String): Boolean = PATTERN.containsMatchIn(fileName)
 }
 
 /** Format of a PCM WAV chapter and where its sample data sits. */
@@ -98,20 +108,39 @@ object WavFormat {
                     rate = f.int
                     f.int; f.short
                     bits = f.short.toInt() and 0xFFFF
+                    if (tag == 0xFFFE) {
+                        // WAVE_FORMAT_EXTENSIBLE: the real format is the first 2 bytes of the sub-format GUID
+                        if (size < 40) return null
+                        val ext = src.read(body + 24, 2)
+                        if (ext.size < 2 || ext[0].toInt() != 1 || ext[1].toInt() != 0) return null
+                    }
                     if ((tag != 1 && tag != 0xFFFE) || channels <= 0 || rate <= 0 || bits <= 0 || bits % 8 != 0) return null
                     haveFmt = true
                 }
                 "data" -> {
                     if (!haveFmt) return null
-                    // A streaming writer may leave 0 or 0xFFFFFFFF here; trust the file length then.
                     val avail = src.length - body
-                    val n = if (size == 0L || size == U32_MAX || size > avail) avail else size
+                    val n = when {
+                        size == U32_MAX -> avail                  // streaming writer: runs to EOF
+                        size == 0L -> if (avail > 0 && !looksLikeChunk(src, body)) avail else return null
+                        size > avail -> avail                     // truncated file
+                        else -> size
+                    }
                     return WavInfo(rate, channels, bits, body, n)
                 }
             }
             pos = body + size + (size and 1L)
         }
         return null
+    }
+
+    /** True when a RIFF chunk header (4 printable ASCII id + a size that fits the file) sits at [pos]. */
+    private fun looksLikeChunk(src: Source, pos: Long): Boolean {
+        val h = src.read(pos, 8)
+        if (h.size < 8) return false
+        if (h.take(4).any { it < 0x20 || it > 0x7E }) return false
+        val size = ByteBuffer.wrap(h, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and U32_MAX
+        return pos + 8 + size <= src.length
     }
 
     /** 44-byte canonical header for [dataSize] bytes of PCM; sizes are written as unsigned 32-bit. */

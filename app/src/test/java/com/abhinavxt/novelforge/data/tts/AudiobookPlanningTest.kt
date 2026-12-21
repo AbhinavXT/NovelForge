@@ -177,4 +177,49 @@ class AudiobookPlanningTest {
     @Test fun sameChapterDifferentVoiceIsStable() {
         assertEquals(listOf("Chapter_3_A", "Chapter_3_B", "Chapter_4_A"), sorted("Chapter_4_A", "Chapter_3_B", "Chapter_3_A"))
     }
+
+    // ── review follow-ups ──
+
+    @Test fun decimalChapterTitlesKeepTheDecimal() {
+        assertEquals("Chapter 12", M4BAudiobookBuilder.chapterTitle("Chapter_12_en-US"))
+        assertEquals("Chapter 12.5", M4BAudiobookBuilder.chapterTitle("Chapter_12.5_en-US"))
+        assertEquals("Chapter 7", M4BAudiobookBuilder.chapterTitle("7_Intro"))
+    }
+
+    @Test fun mergedOutputMatcherIsPrecise() {
+        for (n in listOf("Novel_audiobook.wav", "Novel_V_audiobook.m4b", "Novel_audiobook - Part 3.wav", "Novel_audiobook - Part 12.m4b"))
+            assertTrue(n, MergedAudiobook.isOutputName(n))
+        for (n in listOf("My_audiobook_story_Chapter_1_V.wav", "Chapter_1_V.wav", "Novel_audiobook - Part x.wav"))
+            assertTrue(n, !MergedAudiobook.isOutputName(n))
+    }
+
+    private fun fmtChunk(tag: Int, sub: Int?, size: Int = if (sub == null) 16 else 40): ByteArray {
+        val b = le(ByteBuffer.allocate(8 + size))
+        b.put("fmt ".toByteArray()); b.putInt(size); b.putShort(tag.toShort()); b.putShort(1); b.putInt(22050); b.putInt(44100); b.putShort(2); b.putShort(16)
+        if (sub != null) { b.putShort(22); b.putShort(16); b.putInt(4); b.putShort(sub.toShort()); b.put(ByteArray(14)) }
+        return b.array()
+    }
+
+    private fun riff(vararg chunks: ByteArray): ByteArray {
+        val body = "WAVE".toByteArray() + chunks.fold(ByteArray(0)) { a, c -> a + c }
+        return le(ByteBuffer.allocate(8)).apply { put("RIFF".toByteArray()); putInt(body.size) }.array() + body
+    }
+
+    private fun dataChunk(declared: Int, actual: Int) =
+        le(ByteBuffer.allocate(8 + actual)).apply { put("data".toByteArray()); putInt(declared) }.array()
+
+    @Test fun extensiblePcmAcceptedFloatRejected() {
+        assertNotNull(WavFormat.parse(WavFormat.BytesSource(riff(fmtChunk(0xFFFE, 1), dataChunk(8, 8)))))
+        assertNull(WavFormat.parse(WavFormat.BytesSource(riff(fmtChunk(0xFFFE, 3), dataChunk(8, 8)))))
+    }
+
+    @Test fun unsetDataSizeOnlyRunsToEofWhenLast() {
+        val streaming = riff(fmtChunk(1, null), dataChunk(-1, 8))
+        assertEquals(8L, WavFormat.parse(WavFormat.BytesSource(streaming))!!.dataSize)
+        val zeroLast = riff(fmtChunk(1, null), dataChunk(0, 8))
+        assertEquals(8L, WavFormat.parse(WavFormat.BytesSource(zeroLast))!!.dataSize)
+        val list = le(ByteBuffer.allocate(8 + 4)).apply { put("LIST".toByteArray()); putInt(4); put("INFO".toByteArray()) }.array()
+        val zeroThenChunk = riff(fmtChunk(1, null), dataChunk(0, 0), list)
+        assertNull(WavFormat.parse(WavFormat.BytesSource(zeroThenChunk)))
+    }
 }

@@ -127,7 +127,7 @@ class AudioPlayerViewModel(
                 ?.filter { it.isDirectory }
                 ?.mapNotNull { novelDir ->
                     val chapters = novelDir.listFiles()
-                        ?.filter { it.isFile && it.extension.lowercase() in AudiobookSource.AUDIO_EXTENSIONS }
+                        ?.filter { it.isFile && it.extension.lowercase() in AudiobookSource.AUDIO_EXTENSIONS && !com.abhinavxt.novelforge.data.tts.MergedAudiobook.isOutputName(it.name) }
                         ?.sortedWith { a, b -> com.abhinavxt.novelforge.data.tts.ChapterFileOrder.compare(a.nameWithoutExtension, b.nameWithoutExtension) }
                         ?.map { file ->
                             AudioFile(
@@ -179,7 +179,7 @@ class AudioPlayerViewModel(
             val s = player.state.value
             if (s.bookId != id || s.error != null) return@launch
             val paths = withContext(Dispatchers.IO) {
-                File(folder).listFiles()?.filter { it.isFile }?.map { it.absolutePath }.orEmpty()
+                File(folder).listFiles()?.filter { it.isFile && !com.abhinavxt.novelforge.data.tts.MergedAudiobook.isOutputName(it.name) }?.map { it.absolutePath }.orEmpty()
             }
             // Folder books have one chapter per track, in the same natural order. No match: start at the top, not the resume point.
             val track = trackIndexOf(paths, filePath).coerceAtLeast(0)
