@@ -655,7 +655,7 @@ class NovelDetailViewModel(
         viewModelScope.launch {
             withContext(kotlinx.coroutines.NonCancellable) {
                 prepareForDownload()
-                downloadManager.enqueue(novelId, title, chapters)
+                downloadManager.enqueue(novelId, title, chapters, explicit = true)
             }
         }
     }

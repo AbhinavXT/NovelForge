@@ -1324,7 +1324,7 @@ data class DownloadQueueCounts(
 )
 
 /** A queue row held on a browser check, and the novel id whose source serves it (its merge origin, else its own novel). */
-data class HeldRow(val chapterId: String, val sourceNovelId: String)
+data class HeldRow(val chapterId: String, val sourceNovelId: String, val novelId: String)
 
 @Dao
 interface DownloadQueueDao {
@@ -1337,13 +1337,17 @@ interface DownloadQueueDao {
 
     @Query(
         """
-        SELECT COALESCE(SUM(status = 'QUEUED'), 0) AS queued,
+        SELECT COALESCE(SUM(status = 'QUEUED' AND (error IS NULL OR error != :hold)), 0) AS queued,
                COALESCE(SUM(status = 'DOWNLOADING'), 0) AS downloading,
                COALESCE(SUM(status = 'FAILED'), 0) AS failed
         FROM download_queue
         """
     )
-    fun observeCounts(): Flow<DownloadQueueCounts>
+    fun observeCounts(hold: String): Flow<DownloadQueueCounts>
+
+    /** Lifts the hold on the rows of [chapterIds] held on [hold] (waiting or given up), with fresh attempts. */
+    @Query("UPDATE download_queue SET status = 'QUEUED', attempts = 0, error = NULL WHERE chapterId IN (:chapterIds) AND error = :hold AND status != 'DOWNLOADING'")
+    suspend fun releaseHeld(chapterIds: List<String>, hold: String): Int
 
     @Query("SELECT chapterId FROM download_queue")
     suspend fun getQueuedIds(): List<String>
@@ -1410,7 +1414,7 @@ interface DownloadQueueDao {
     /** Rows held on [error] (the browser-check reason), with the novel whose source serves each; waiting or given up. */
     @Query(
         """
-        SELECT chapterId, COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) AS sourceNovelId
+        SELECT chapterId, novelId, COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) AS sourceNovelId
         FROM download_queue WHERE error = :error AND status != 'DOWNLOADING'
         """
     )
@@ -1419,7 +1423,7 @@ interface DownloadQueueDao {
     /** [heldRows], live, for the Downloads screen. */
     @Query(
         """
-        SELECT chapterId, COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) AS sourceNovelId
+        SELECT chapterId, novelId, COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) AS sourceNovelId
         FROM download_queue WHERE error = :error AND status != 'DOWNLOADING'
         """
     )

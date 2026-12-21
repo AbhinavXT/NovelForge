@@ -99,14 +99,19 @@ class DownloadQueue(
         novelId: String,
         novelTitle: String,
         chapters: List<Chapter>,
-        now: Long = System.currentTimeMillis()
+        now: Long = System.currentTimeMillis(),
+        releaseHolds: Boolean = false
     ): Int {
+        // An explicit download lifts the browser-check hold on the rows it covers; automatic ones never do.
+        val released = if (releaseHolds) {
+            chapters.map { it.id }.distinct().chunked(500).sumOf { queueDao.releaseHeld(it, BROWSER_CHECK_MESSAGE) }
+        } else 0
         val downloaded = chapterDao.getDownloadedChapterIds(novelId).toSet()
         val queued = queueDao.getQueuedIds().toSet()
         val fresh = chapters
             .filter { !it.isDownloaded && it.id !in downloaded && it.id !in queued }
             .distinctBy { it.id }
-        if (fresh.isEmpty()) return 0
+        if (fresh.isEmpty()) return released
 
         // Saving the text is an UPDATE, so each chapter needs its row. Rows that exist are kept:
         // replacing one would throw away the text it already holds.
@@ -126,7 +131,7 @@ class DownloadQueue(
                     addedAt = now
                 )
             }
-        ).count { it != -1L }
+        ).count { it != -1L } + released
     }
 
     suspend fun next(): DownloadQueueEntity? = nextExcluding(emptySet())
@@ -371,7 +376,7 @@ class DownloadManager(
     val queueItems: Flow<List<DownloadQueueEntity>> = queueDao.observeAll()
 
     val summary: Flow<DownloadSummary> =
-        combine(queueDao.observeCounts(), _paused) { c, paused ->
+        combine(queueDao.observeCounts(BROWSER_CHECK_MESSAGE), _paused) { c, paused ->
             DownloadSummary(c.queued, c.downloading, c.failed, paused)
         }
 
@@ -389,7 +394,7 @@ class DownloadManager(
 
     private val novelStates: StateFlow<Map<String, NovelDownloadState>> =
         combine(queueDao.observeAll(), completed, _paused) { rows, done, paused ->
-            rows.filter { it.status != DownloadQueueStatus.FAILED }
+            rows.filter { it.status != DownloadQueueStatus.FAILED && !(it.status == DownloadQueueStatus.QUEUED && it.error == BROWSER_CHECK_MESSAGE) }
                 .groupBy { it.novelId }
                 .mapValues { (novelId, pending) ->
                     val finished = done[novelId] ?: 0
@@ -420,11 +425,12 @@ class DownloadManager(
 
     /**
      * Queues the chapters that aren't downloaded or queued yet and starts the worker.
-     * Asking for a download is an explicit act, so it also lifts a pause.
+     * Asking for a download is an explicit act, so it also lifts a pause; with [explicit] it also lifts the browser-check
+     * hold on the chapters asked for (automatic callers leave holds alone).
      */
-    suspend fun enqueue(novelId: String, novelTitle: String, chapters: List<Chapter>): Int {
+    suspend fun enqueue(novelId: String, novelTitle: String, chapters: List<Chapter>, explicit: Boolean = false): Int {
         val (added, pending) = withContext(Dispatchers.IO) {
-            queue.enqueue(novelId, novelTitle, chapters) to queue.pendingCount()
+            queue.enqueue(novelId, novelTitle, chapters, releaseHolds = explicit) to queue.pendingCount()
         }
         // Even when everything asked for was already queued, pressing Download should get a paused queue going.
         if (added > 0 || pending > 0) {

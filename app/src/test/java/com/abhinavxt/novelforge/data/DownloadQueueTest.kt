@@ -115,7 +115,7 @@ class DownloadQueueTest {
         assertEquals("offline", failed.error)
         // The queue moves on to the next chapter and the failed one stays put.
         assertEquals("c2", queue.next()!!.chapterId)
-        assertEquals(1, dao.observeCounts().first().failed)
+        assertEquals(1, dao.observeCounts(com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE).first().failed)
 
         queue.retryFailed()
         val retried = dao.observeAll().first().first()
@@ -349,5 +349,42 @@ class DownloadQueueTest {
         val row = queue.claimNext(emptySet())!!
         assertEquals(DownloadQueue.Outcome.WillRetry, queue.attempt(row) { throw java.io.IOException("boom") })
         assertEquals(1, db.downloadQueueDao().observeAll().first().first { it.chapterId == "a1" }.attempts)
+    }
+
+    @Test
+    fun heldRowsAreNotCountedAsQueued() = runBlocking {
+        seedTwoSources()
+        val dao = db.downloadQueueDao()
+        dao.markHeld("a1", msg)
+        dao.markHeld("a2", msg)
+        val c = dao.observeCounts(msg).first()
+        assertEquals(1, c.queued)
+    }
+
+    @Test
+    fun explicitEnqueueReleasesOnlyThatNovelsHolds() = runBlocking {
+        seedTwoSources()
+        val dao = db.downloadQueueDao()
+        dao.markHeld("a1", msg)
+        dao.markHeld("a2", msg)
+        dao.markHeld("b1", msg)
+        val a = listOf(Chapter("a1", 1, "A1", "u1"), Chapter("a2", 2, "A2", "u2"))
+        // Automatic path: nothing released.
+        assertEquals(0, queue.enqueue("a_1", "A", a))
+        assertEquals(0, queue.pendingCount())
+        // Explicit path: a's rows are released, b's stays held.
+        assertEquals(2, queue.enqueue("a_1", "A", a, releaseHolds = true))
+        assertEquals(2, queue.pendingCount())
+        assertEquals(listOf("b1"), queue.heldRows().map { it.chapterId })
+    }
+
+    @Test
+    fun heldRowsOfHiddenNovelsAreFiltered() {
+        val rows = listOf(
+            com.abhinavxt.novelforge.data.database.HeldRow("a1", "a_1", "a_1"),
+            com.abhinavxt.novelforge.data.database.HeldRow("h1", "h_1", "h_1")
+        )
+        assertEquals(listOf("a1"), com.abhinavxt.novelforge.ui.viewmodel.filterHeldRows(rows, setOf("h_1"), false).map { it.chapterId })
+        assertEquals(2, com.abhinavxt.novelforge.ui.viewmodel.filterHeldRows(rows, setOf("h_1"), true).size)
     }
 }
