@@ -32,7 +32,6 @@ If you just want a quick summary, see the [README](../README.md).
   - [Bookmarks and highlights](#bookmarks-and-highlights)
     - [Bookmarks](#bookmarks)
     - [Highlights](#highlights)
-    - [Chapter reactions](#chapter-reactions)
   - [The story so far](#the-story-so-far)
   - [Ask the book](#ask-the-book)
   - [Search](#search)
@@ -370,12 +369,6 @@ Highlights are included in backup/restore. To take them elsewhere, Library → l
 
 **Quote cards.** The share icon on a highlight in that list turns it into a picture: the line, the book and its author, in one of three looks (Paper, Night, or Accent, which takes the highlight's own colour). **Share** hands a 1080-pixel-wide PNG to any app. Long highlights get smaller type, and past about 600 characters the line is cut at a word with an ellipsis.
 
-
-### Chapter reactions
-
-At the end of every chapter in the reader (between one chapter and the next in the continuous scroll), five emoji (funny, surprised, sad, angry, love) let you react to it. Tap one to set it and a line appears to add a short note; tap the same emoji again to remove the reaction. One reaction per chapter.
-
-Reactions need **Scroll** mode; paged mode does not show them. They are not shown, and not saved, in [incognito mode](#incognito-mode). The book's page lists them under **Reactions** in chapter order; tap one to open that chapter. They are included in the highlights Markdown export and in [backups](#backup-and-restore), and they follow a chapter when you migrate a book to another source or merge books. They are not [synced](#sync) yet.
 
 ---
 

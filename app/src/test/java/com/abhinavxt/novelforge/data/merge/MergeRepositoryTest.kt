@@ -193,7 +193,6 @@ class MergeRepositoryTest {
         bookmark(M, cid(M, 2), 2, para = 9)
         bookmark(M, cid(M, 4), 4, para = 5)
         highlight(M, cid(M, 5), 5)
-        db.chapterReactionDao().upsert(com.abhinavxt.novelforge.data.database.ChapterReactionEntity(cid(M, 4), M, "😮", null, 1L))
         db.readingProgressDao().saveProgress(ReadingProgressEntity(E, cid(E, 3), 3, 1, 2, lastReadAt = 100))
         db.readingProgressDao().saveProgress(ReadingProgressEntity(M, cid(M, 4), 4, 7, 3, lastReadAt = 900))
         db.readingStatDao().insertEvent(ReadingStatEvent(novelId = M, chapterId = cid(M, 1), wordsRead = 10, readingTimeMs = 5))
@@ -230,8 +229,6 @@ class MergeRepositoryTest {
         val four = bms.single { it.chapterId == cid(M, 4) }
         assertEquals(4, four.chapterNumber); assertEquals(5, four.paragraphIndex)
         assertEquals(cid(M, 5), db.highlightDao().getHighlightsForNovelOnce(E).single().chapterId)
-        val rx = db.chapterReactionDao().getForNovel(E).single()
-        assertEquals(cid(M, 4), rx.chapterId); assertEquals(0, db.chapterReactionDao().getForNovel(M).size)
 
         // Progress: M's is more recent.
         val p = db.readingProgressDao().getProgress(E)!!

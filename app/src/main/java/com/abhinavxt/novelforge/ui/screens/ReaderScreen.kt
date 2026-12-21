@@ -330,8 +330,6 @@ fun ReaderScreen(
                 onPreviousChapter = { viewModel.goToPreviousOfActive() },
                 onNextChapter = { viewModel.goToNextOfActive() },
                 onNextChapterWithRetry = { viewModel.goToNextOfActiveWithRetry() },
-                reactionFor = if (incognitoNow) null else viewModel::reactionFor,
-                onReact = viewModel::react,
                 onIncreaseFontSize = { viewModel.increaseFontSize() },
                 onDecreaseFontSize = { viewModel.decreaseFontSize() },
                 onCycleTheme = { viewModel.cycleTheme() },

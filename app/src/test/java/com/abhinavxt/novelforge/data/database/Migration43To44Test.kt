@@ -5,7 +5,6 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -16,29 +15,21 @@ import org.robolectric.annotation.Config
 class Migration43To44Test {
 
     @Test
-    fun migration43To44CreatesChapterReactions() = runBlocking {
+    fun migration43To44CreatesChapterReactionsTable() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val name = "mig-43-44.db"
         context.deleteDatabase(name)
-        // No exported schemas exist: build a "v43" file from the current schema by dropping the v44 table.
-        Room.databaseBuilder(context, AppDatabase::class.java, name).allowMainThreadQueries().build().apply { openHelper.writableDatabase; close() }
-        android.database.sqlite.SQLiteDatabase.openDatabase(
-            context.getDatabasePath(name).path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE
-        ).use {
-            it.execSQL("DROP TABLE chapter_reactions")
-            it.version = 43
-        }
-        val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_43_44, AppDatabase.MIGRATION_44_45).allowMainThreadQueries().build()
+        // No exported schemas exist: open the current schema, drop the table, and run the v44 step on it with raw SQL.
+        val room = Room.databaseBuilder(context, AppDatabase::class.java, name).allowMainThreadQueries().build()
         try {
-            val dao = migrated.chapterReactionDao()
-            assertTrue(dao.getAll().isEmpty())
-            dao.upsert(ChapterReactionEntity("c1", "n1", "❤️", "nice", 1))
-            dao.upsert(ChapterReactionEntity("c1", "n1", "😂", null, 2))
-            assertEquals(listOf("😂"), dao.getAll().map { it.emoji })
+            val db = room.openHelper.writableDatabase
+            db.execSQL("DROP TABLE IF EXISTS chapter_reactions")
+            AppDatabase.MIGRATION_43_44.migrate(db)
+            db.query("SELECT name FROM sqlite_master WHERE name = 'chapter_reactions'").use { assertEquals(1, it.count) }
         } finally {
-            migrated.close()
-            context.deleteDatabase(name)
+            room.close()
         }
+        context.deleteDatabase(name)
+        Unit
     }
 }

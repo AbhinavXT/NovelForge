@@ -10,7 +10,6 @@ import com.abhinavxt.novelforge.data.database.ChapterEntity
 import com.abhinavxt.novelforge.data.database.HighlightEntity
 import com.abhinavxt.novelforge.util.ParagraphSplitter
 import com.abhinavxt.novelforge.data.database.NovelEntity
-import com.abhinavxt.novelforge.data.database.ChapterReactionEntity
 import com.abhinavxt.novelforge.data.database.LikedBookEntity
 import com.abhinavxt.novelforge.data.database.claimOutsideLike
 import com.abhinavxt.novelforge.data.sync.BookIdentity
@@ -73,7 +72,6 @@ class NovelRepository(
     private val novelDao = database.novelDao()
     private val recommendationDao = database.recommendationDao()
     private val likedBookDao = database.likedBookDao()
-    private val reactionDao = database.chapterReactionDao()
     private val chapterDao = database.chapterDao()
     private val progressDao = database.readingProgressDao()
     private val settingsDao = database.readerSettingsDao()
@@ -341,7 +339,6 @@ class NovelRepository(
             progressDao.deleteProgress(novelId)
             bookmarkDao.deleteBookmarksForNovel(novelId)
             highlightDao.deleteHighlightsForNovel(novelId)  // Clean up highlights too
-            reactionDao.deleteForNovel(novelId)
             categoryDao.clearNovelCategories(novelId)       // Phase 6: category links
             updateDao.deleteForNovel(novelId)               // Phase 6: updates feed rows
             database.translationDao().deleteOriginals(novelId)
@@ -592,12 +589,6 @@ class NovelRepository(
     /** Likes a recommendation card's book without adding it to the library. */
     suspend fun likeOutside(row: LikedBookEntity) = likedBookDao.put(row)
 
-    fun observeReaction(chapterId: String) = reactionDao.observe(chapterId)
-    fun observeReactionRows(novelId: String) = reactionDao.observeRows(novelId)
-    suspend fun getReactionRows(novelId: String) = reactionDao.getRows(novelId)
-    suspend fun getReactionsForBackup() = reactionDao.getAll()
-    suspend fun saveReaction(row: ChapterReactionEntity) = reactionDao.upsert(row)
-    suspend fun clearReaction(chapterId: String) = reactionDao.delete(chapterId)
 
     suspend fun getLikedBooksForBackup(): List<LikedBookEntity> = likedBookDao.getAll()
 
@@ -1143,7 +1134,7 @@ class NovelRepository(
     /**
      * Moves a library book onto another source's copy of it ([target], with
      * its chapter list). Chapters are matched by number. Progress, bookmarks,
-     * highlights, reactions, categories, stats, status, per-book look and text
+     * highlights, categories, stats, status, per-book look and text
      * replacements follow; downloaded text does not, because the new source's
      * text is different. The codex is cleared so the next scan rebuilds it
      * from the new text. Bookmarks and highlights in chapters the new source
@@ -1225,12 +1216,6 @@ class NovelRepository(
                 if (c != null) highlightsMoved++
                 highlightDao.insertHighlightReplace(h.copy(novelId = target.id, chapterId = c?.id ?: h.chapterId))
             }
-            // A reaction belongs to a chapter: it follows its number, or goes with the old chapter row.
-            for (r in reactionDao.getForNovel(oldId)) {
-                val c = byNumber[oldNumbers[r.chapterId]] ?: continue
-                reactionDao.upsert(r.copy(chapterId = c.id, novelId = target.id))
-            }
-            reactionDao.deleteForNovel(oldId)
             novelDao.moveReadingStats(oldId, target.id)
             novelDao.moveTextReplacements(oldId, target.id)
             novelDao.moveCategories(oldId, target.id)
