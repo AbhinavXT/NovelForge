@@ -174,6 +174,18 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.40.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Reader: Chapter reactions are removed, along with their emoji row between chapters; saved reactions are deleted and older backups still restore",
+            "Audiobooks: Merge as Audiobook writes straight to the output instead of first copying the whole book into the cache, checks free space before starting, and splits books over 3.8 GB into parts",
+            "Audiobooks: M4B export of books with more than 255 chapters makes volumes of up to 255 chapters, and every chapter marker now shows (long books showed only some)",
+            "Audio: Chapters are listed and played in reading order (1, 2, 10, 1000 instead of 1, 1000, 2), and merged audiobooks no longer appear as chapters",
+            "Book page: Find elsewhere shows a notice while it looks for other titles and waits at most 4 seconds",
+            "Discovery: A damaged saved chart is fetched again instead of failing, and chart covers leave the image cache when Public catalogs is turned off"
+        )
+    ),
+    VersionEntry(
         version = "v2.39.0",
         date = "Dec 2026",
         changes = listOf(

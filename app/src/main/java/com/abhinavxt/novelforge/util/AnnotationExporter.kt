@@ -40,13 +40,11 @@ object AnnotationExporter {
             val bookmarks = repository.getBookmarksForNovelOnce(novelId)
                 .filter { !it.note.isNullOrBlank() || it.paragraphIndex == CHAPTER_BOOKMARK }
 
-            val reactions = repository.getReactionRows(novelId)
-
-            if (highlights.isEmpty() && bookmarks.isEmpty() && reactions.isEmpty()) {
+            if (highlights.isEmpty() && bookmarks.isEmpty()) {
                 return@withContext ExportResult.Empty
             }
 
-            val markdown = buildMarkdown(novelTitle, highlights, bookmarks, reactions)
+            val markdown = buildMarkdown(novelTitle, highlights, bookmarks)
 
             val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
             val safeTitle = novelTitle
@@ -86,8 +84,7 @@ object AnnotationExporter {
     internal fun buildMarkdown(
         novelTitle: String,
         highlights: List<HighlightEntity>,
-        bookmarks: List<BookmarkEntity>,
-        reactions: List<com.abhinavxt.novelforge.data.database.ChapterReactionRow> = emptyList()
+        bookmarks: List<BookmarkEntity>
     ): String {
         val dateFormat = SimpleDateFormat("MMM d, yyyy", Locale.getDefault())
         val sb = StringBuilder()
@@ -142,18 +139,6 @@ object AnnotationExporter {
                         sb.appendLine()
                     }
                 }
-        }
-
-        if (reactions.isNotEmpty()) {
-            sb.appendLine("## Reactions")
-            sb.appendLine()
-            reactions.forEach { r ->
-                sb.appendLine("### ${r.chapterTitle}")
-                sb.appendLine()
-                sb.appendLine(quote(r.emoji))
-                if (!r.note.isNullOrBlank()) sb.appendLine(quote(r.note.trim()))
-                sb.appendLine()
-            }
         }
 
         return sb.toString()

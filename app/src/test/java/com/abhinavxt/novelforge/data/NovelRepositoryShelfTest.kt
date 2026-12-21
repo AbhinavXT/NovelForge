@@ -145,14 +145,11 @@ class NovelRepositoryShelfTest {
         )
         val cat = db.categoryDao().insertCategory(CategoryEntity(name = "Cultivation"))
         db.categoryDao().insertCrossRefs(listOf(NovelCategoryCrossRef("old_1", cat)))
-        db.chapterReactionDao().upsert(com.abhinavxt.novelforge.data.database.ChapterReactionEntity("old_1_c3", "old_1", "😂", "ha", 5L))
 
         // The new source is missing chapters 8-10.
         val result = repo.migrateNovel("old_1", novel("new_1", 1..7))
 
         assertEquals(7, result.matchedChapters)
-        val rx = db.chapterReactionDao().getAll().single()
-        assertEquals("new_1_c3", rx.chapterId); assertEquals("new_1", rx.novelId); assertEquals("ha", rx.note)
         assertFalse(repo.isInLibrary("old_1"))
         assertTrue(repo.isInLibrary("new_1"))
         assertEquals(ReadingStatus.ON_HOLD, repo.getReadingStatuses().first()["new_1"])

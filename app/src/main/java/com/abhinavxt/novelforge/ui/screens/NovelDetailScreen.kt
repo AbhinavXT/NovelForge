@@ -294,7 +294,6 @@ fun NovelDetailScreen(
             .filter { it.value.status == DownloadStatus.DOWNLOADING }
             .keys
     }
-    val reactions by remember(novelId) { repository.observeReactionRows(novelId) }.collectAsState(initial = emptyList())
     val bookmarks by viewModel.bookmarks.collectAsState()
     val bookmarkCount by viewModel.bookmarkCount.collectAsState()
     val highlights by viewModel.highlights.collectAsState()
@@ -558,6 +557,7 @@ fun NovelDetailScreen(
                 val canChangeCover = detailState?.isInLibrary == true
                 if (detailState != null && (!isLocalBook || showCbzExport || canChangeCover)) {
                     var menuOpen by remember { mutableStateOf(false) }
+                    var findingElsewhere by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
                             Icon(
@@ -580,13 +580,27 @@ fun NovelDetailScreen(
                                 text = { Text("Find elsewhere") },
                                 onClick = {
                                     menuOpen = false
+                                    if (findingElsewhere) return@DropdownMenuItem
                                     val title = detailState!!.novel.title
                                     scope.launch {
+                                        findingElsewhere = true
+                                        val catalogsOn = com.abhinavxt.novelforge.data.catalog.CatalogPrefs(screenContext).enabled
+                                        val notice = if (catalogsOn) launch {
+                                            snackbarHostState.showSnackbar("Looking for other titles...")
+                                        } else null
                                         // Other titles come from the public catalogs only when the user turned them on in Settings.
-                                        val alts = com.abhinavxt.novelforge.ui.viewmodel.AltTitleLookup(
-                                            enabled = { com.abhinavxt.novelforge.data.catalog.CatalogPrefs(screenContext).enabled },
-                                            lookup = { t, c -> com.abhinavxt.novelforge.data.catalog.Catalogs.altTitles(screenContext).lookup(t, c) },
-                                        ).titles(title, isComic)
+                                        // Wait a few seconds at most; on a slow network search with the plain title.
+                                        val alts = try {
+                                            kotlinx.coroutines.withTimeoutOrNull(4_000L) {
+                                                com.abhinavxt.novelforge.ui.viewmodel.AltTitleLookup(
+                                                    enabled = { catalogsOn },
+                                                    lookup = { t, c -> com.abhinavxt.novelforge.data.catalog.Catalogs.altTitles(screenContext).lookup(t, c) },
+                                                ).titles(title, isComic)
+                                            } ?: emptyList()
+                                        } finally {
+                                            findingElsewhere = false
+                                            notice?.cancel()
+                                        }
                                         com.abhinavxt.novelforge.ui.viewmodel.SearchRequests.pending.value =
                                             com.abhinavxt.novelforge.ui.viewmodel.SearchRequest(
                                                 title, alts,
@@ -806,7 +820,6 @@ fun NovelDetailScreen(
                         exportingChapters = exportingChapters,
                         audioExportedChapters = audioExportedChapters,
                         exportState = exportState,
-                        reactions = reactions,
                         bookmarks = bookmarks,
                         bookmarkCount = bookmarkCount,
                         highlights = highlights,

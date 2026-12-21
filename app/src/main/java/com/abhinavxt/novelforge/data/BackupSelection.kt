@@ -28,7 +28,6 @@ fun applySelection(data: BackupData, selection: BackupSelection): BackupData = d
     categories = data.categories.takeIf { BackupSection.CATEGORIES in selection },
     categoryLinks = data.categoryLinks.takeIf { BackupSection.CATEGORIES in selection },
     bookmarks = data.bookmarks.takeIf { BackupSection.BOOKMARKS in selection },
-    reactions = data.reactions.takeIf { BackupSection.BOOKMARKS in selection },
     readingStats = data.readingStats.takeIf { BackupSection.READING_STATS in selection },
     readerSettings = data.readerSettings.takeIf { BackupSection.SETTINGS in selection },
     ttsSettings = data.ttsSettings.takeIf { BackupSection.SETTINGS in selection },

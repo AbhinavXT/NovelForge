@@ -704,27 +704,6 @@ data class AudiobookEntity(
     val lastPlayedAt: Long? = null
 )
 
-/** One emoji reaction (and optional one-line note) per chapter (v44); key = chapterId, so a new reaction replaces the old. */
-@Entity(tableName = "chapter_reactions", indices = [Index("novelId")])
-data class ChapterReactionEntity(
-    @PrimaryKey
-    val chapterId: String,
-    val novelId: String,
-    val emoji: String,
-    val note: String?,
-    val createdAt: Long
-)
-
-/** A reaction joined with its chapter, for the book page and the export. */
-data class ChapterReactionRow(
-    val chapterId: String,
-    val chapterNumber: Int,
-    val chapterTitle: String,
-    val emoji: String,
-    val note: String?,
-    val createdAt: Long
-)
-
 /**
  * A saved search or watched tag (v45). [kind] is "QUERY" (text + search type) or "TAG". [seededSources] lists the sources whose
  * first answer was recorded silently (a source's first answer never notifies); matches with firstSeenAt after [lastViewedAt] count as new.

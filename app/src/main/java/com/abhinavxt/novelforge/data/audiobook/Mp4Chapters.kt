@@ -53,9 +53,9 @@ object Mp4Chapters {
         val version = b.get().toInt() and 0xFF
         if (version > 1) return emptyList()
         b.position(b.position() + 3) // flags
-        if (version == 1) b.get()    // reserved
-        if (b.remaining() < 4) return emptyList()
-        val count = b.int
+        if (version == 1) b.position(b.position() + 4) // reserved
+        if (b.remaining() < 1) return emptyList()
+        val count = b.get().toInt() and 0xFF // one byte, as ffmpeg reads it
         val out = ArrayList<ChapterMark>()
         var i = 0
         while (i < count && b.remaining() >= 9) {

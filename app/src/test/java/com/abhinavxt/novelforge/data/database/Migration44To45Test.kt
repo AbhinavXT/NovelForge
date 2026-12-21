@@ -30,7 +30,7 @@ class Migration44To45Test {
             it.version = 44
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_44_45).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_44_45, AppDatabase.MIGRATION_45_46).allowMainThreadQueries().build()
         try {
             val dao = migrated.savedSearchDao()
             assertTrue(dao.getAll().isEmpty())

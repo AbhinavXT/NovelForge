@@ -32,7 +32,6 @@ If you just want a quick summary, see the [README](../README.md).
   - [Bookmarks and highlights](#bookmarks-and-highlights)
     - [Bookmarks](#bookmarks)
     - [Highlights](#highlights)
-    - [Chapter reactions](#chapter-reactions)
   - [The story so far](#the-story-so-far)
   - [Ask the book](#ask-the-book)
   - [Search](#search)
@@ -371,12 +370,6 @@ Highlights are included in backup/restore. To take them elsewhere, Library → l
 **Quote cards.** The share icon on a highlight in that list turns it into a picture: the line, the book and its author, in one of three looks (Paper, Night, or Accent, which takes the highlight's own colour). **Share** hands a 1080-pixel-wide PNG to any app. Long highlights get smaller type, and past about 600 characters the line is cut at a word with an ellipsis.
 
 
-### Chapter reactions
-
-At the end of every chapter in the reader (between one chapter and the next in the continuous scroll), five emoji (funny, surprised, sad, angry, love) let you react to it. Tap one to set it and a line appears to add a short note; tap the same emoji again to remove the reaction. One reaction per chapter.
-
-Reactions need **Scroll** mode; paged mode does not show them. They are not shown, and not saved, in [incognito mode](#incognito-mode). The book's page lists them under **Reactions** in chapter order; tap one to open that chapter. They are included in the highlights Markdown export and in [backups](#backup-and-restore), and they follow a chapter when you migrate a book to another source or merge books. They are not [synced](#sync) yet.
-
 ---
 
 ## The story so far
@@ -447,7 +440,7 @@ One horizontal row of covers per source: your pinned sources, or with none pinne
 Both are **off by default**. Turn them on in Settings → Discovery → **Public catalogs (AniList, MangaUpdates)**. With the switch off, nothing is ever sent to either service and the buttons say so.
 
 - **Charts.** Open Charts from Search. Pick manga, manhwa, manhua or light novels, and trending, top, or new this season (AniList) or this week and month (MangaUpdates). **Find on my sources** on an entry searches your installed sources for it. Charts are cached for 6 hours.
-- **Try other titles.** In Search all sources, this looks up other names of the book you searched and searches your sources for up to three of them; the results fold into the same book groups. On the book page, **Find elsewhere** opens a search for the book. Lookups happen only on that tap and are cached for 30 days.
+- **Try other titles.** In Search all sources, this looks up other names of the book you searched and searches your sources for up to three of them; the results fold into the same book groups. On the book page, **Find elsewhere** opens a search for the book straight away; with public catalogs on it waits up to four seconds for other titles first, and ignores repeat taps meanwhile. Lookups happen only on that tap and are cached for 30 days.
 
 Requests are anonymous: no account, and only the chart type or the one title being looked up is sent. Nothing about your library, likes or reading history. Your recommendations still come only from your own sources.
 
@@ -1046,6 +1039,8 @@ You'll be asked:
 - **Speed and pitch** - same controls as the reader's TTS
 
 The export runs in the background and keeps going if you leave the app: a notification shows progress and has a **Cancel** button. Cancelling an M4B build stops at once and leaves any existing audiobook of the same name untouched. When done, the M4B lands in `Music/NovelForge/<novel>/`, next to the chapter files.
+
+**Big books.** An M4B holds at most 255 chapter markers, so a longer book is written as several volumes (`<novel>_audiobook - Part 1.m4b`, `Part 2`, ...) of up to 255 chapters each, every one with its own chapter list. **Merge as Audiobook** (Audio tab, WAV) writes straight to the destination with no temporary copy, and splits a book into `... - Part N.wav` files of under 4 GB each, since a WAV cannot be larger; a book that fits stays one file with the usual name. Chapters are always taken in reading order (1, 2, ... 10, 10.5, 11, ... 1000), also in the Audio list. Before either build starts, NovelForge checks free space and, if it will not fit, says how much is needed and how much is free. Cancelling or a failure removes the unfinished files.
 
 **M4B specifics:**
 

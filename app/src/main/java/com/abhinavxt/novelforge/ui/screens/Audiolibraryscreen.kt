@@ -532,7 +532,7 @@ fun AudioChapterListScreen(
                 Column {
                     when (currentMergeState) {
                         is com.abhinavxt.novelforge.data.tts.AudioMerger.MergeState.Idle -> {
-                            Text("Combine ${novel?.chapters?.size ?: 0} chapter files into a single audiobook WAV.")
+                            Text("Combine ${novel?.chapters?.size ?: 0} chapter files into an audiobook WAV. Very large books are split into parts of under 4 GB.")
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 "Saved alongside the chapter files in Music/NovelForge/.",
@@ -547,12 +547,16 @@ fun AudioChapterListScreen(
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
-                                Text("Chapter ${currentMergeState.currentChapter}/${currentMergeState.totalChapters}")
+                                Text(
+                                    if (currentMergeState.totalParts > 1)
+                                        "Part ${currentMergeState.part} of ${currentMergeState.totalParts} · Chapter ${currentMergeState.currentChapter}/${currentMergeState.totalChapters}"
+                                    else "Chapter ${currentMergeState.currentChapter}/${currentMergeState.totalChapters}"
+                                )
                             }
                         }
                         is com.abhinavxt.novelforge.data.tts.AudioMerger.MergeState.Complete -> {
                             val mins = currentMergeState.totalDurationMs / 60_000
-                            Text("Audiobook saved successfully.")
+                            Text(if (currentMergeState.parts > 1) "Audiobook saved as ${currentMergeState.parts} parts (a WAV file cannot exceed 4 GB)." else "Audiobook saved successfully.")
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 "Duration: ${mins}min",
