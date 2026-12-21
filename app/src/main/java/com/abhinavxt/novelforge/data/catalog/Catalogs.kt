@@ -74,12 +74,40 @@ object Catalogs {
     fun charts(context: Context): ChartRepository { init(context); return charts!! }
     fun altTitles(context: Context): AltTitles { init(context); return alt!! }
 
-    fun clearCache(context: Context) = CatalogCache(cacheDir(context.applicationContext)).clear()
+    fun clearCache(context: Context) {
+        val cache = CatalogCache(cacheDir(context.applicationContext))
+        val covers = coverUrls(cache.allPayloads())
+        cache.clear()
+        evictCovers(context.applicationContext, covers)
+    }
+
+    /** Cover URLs found in cached chart payloads (alt-title payloads and corrupt ones yield none). */
+    internal fun coverUrls(payloads: List<String>): Set<String> {
+        val gson = Gson()
+        val type = object : TypeToken<List<CatalogEntry>>() {}.type
+        return payloads.flatMap { p ->
+            try { gson.fromJson<List<CatalogEntry>>(p, type).orEmpty().mapNotNull { it?.coverUrl } }
+            catch (_: Exception) { emptyList() }
+        }.toSet()
+    }
+
+    /** Removes only these URLs from Coil's disk and memory caches, leaving library covers alone. */
+    private fun evictCovers(context: Context, urls: Set<String>) {
+        if (urls.isEmpty()) return
+        try {
+            val loader = coil.Coil.imageLoader(context)
+            loader.diskCache?.let { d -> urls.forEach { d.remove(it) } }
+            loader.memoryCache?.let { m ->
+                m.keys.filter { it.key in urls }.forEach { m.remove(it) }
+            }
+        } catch (_: Exception) {
+        }
+    }
 
     /** Turns the catalogs on or off; turning them off also deletes everything cached from them. */
     fun setEnabled(context: Context, on: Boolean) {
         CatalogPrefs(context).enabled = on
-        if (!on) clearCache(context)
+        if (!on) clearCache(context.applicationContext)
     }
 
     private fun cacheDir(context: Context) = File(context.cacheDir, "catalog")

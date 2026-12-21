@@ -44,6 +44,11 @@ class CatalogCache(
         try { file(key).delete() } catch (_: Exception) {}
     }
 
+    /** Every stored payload, whatever its age; unreadable files are skipped. */
+    fun allPayloads(): List<String> = dir.listFiles()?.filter { it.isFile }?.mapNotNull {
+        try { gson.fromJson(it.readText(), Stored::class.java)?.payload } catch (_: Exception) { null }
+    }.orEmpty()
+
     fun clear() {
         dir.listFiles()?.forEach { it.delete() }
     }

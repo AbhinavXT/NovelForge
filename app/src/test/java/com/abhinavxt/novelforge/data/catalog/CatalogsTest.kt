@@ -193,6 +193,13 @@ class CatalogsTest {
         assertEquals(1, r.fake.requests.size)
     }
 
+    @Test fun coverUrlsComeFromChartPayloadsOnly() {
+        val payload = com.google.gson.Gson().toJson(listOf(
+            CatalogEntry(CatalogProvider.ANILIST, "1", "A", coverUrl = "https://x/a.jpg"),
+            CatalogEntry(CatalogProvider.ANILIST, "2", "B")))
+        assertEquals(setOf("https://x/a.jpg"), Catalogs.coverUrls(listOf(payload, "[\"alt\"]", "{bad")))
+    }
+
     @Test fun staleChartServedWhenRefreshFails() = runBlocking {
         var fail = false
         val r = rig(on = true) { _, _ -> if (fail) throw IOException("down") else fixture("mu_chart_manhwa.json") }
