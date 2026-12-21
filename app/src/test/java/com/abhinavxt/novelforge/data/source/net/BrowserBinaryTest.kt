@@ -37,6 +37,11 @@ class BrowserBinaryTest {
         assertTrue(WebViewPluginHttp.buildSliceScript("r1", 0, 100).contains("btoa"))
     }
 
+    @Test fun lateBinaryFetchDropsItsBytesWhenCleanedUpFirst() {
+        val js = WebViewPluginHttp.buildBinaryFetchScript("r1", "https://a/b.jpg", 1000)
+        assertTrue(js.contains("function park(u){if(w.__nft&&w.__nft[\"r1\"]){delete w.__nft[\"r1\"];return}w.__nfb[\"r1\"]=u;"))
+    }
+
     @Test fun imageReadsLeaveOneViewForPages() {
         fun pick(image: Boolean, exists: Boolean = false, views: Int, imageViews: Int, idleImage: Boolean = false, idle: Boolean = false) =
             ViewPolicy.choose(image, exists, views, 2, imageViews, idleImage, idle)

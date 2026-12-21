@@ -70,8 +70,8 @@ open class ChapterSession internal constructor(
     open val error: String? get() = errorText
     @Volatile private var errorText: String? = null
     /** Some page failed with a browser check (by exception type); the chapter is held rather than counted as failed. */
-    @Volatile private var browserCheckFlag = false
-    internal open val browserCheck: Boolean get() = browserCheckFlag
+    private val browserCheckPages: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    internal open val browserCheck: Boolean get() = browserCheckPages.isNotEmpty()
 
     private val job = SupervisorJob()
     private val scope = CoroutineScope(job + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Logger.e(TAG, "Session task failed", e) })
@@ -134,7 +134,7 @@ open class ChapterSession internal constructor(
         synchronized(lock) {
             if (stopped || local) return
             when (_status.value) {
-                SessionStatus.FAILED -> { restart = true; fatal = null; browserCheckFlag = false }
+                SessionStatus.FAILED -> { restart = true; fatal = null; browserCheckPages.clear() }
                 SessionStatus.INCOMPLETE, SessionStatus.LOADING -> {
                     val targets = states.indices.filter { states[it] is PageLoad.Failed && (index == null || it == index) }
                     if (targets.isEmpty()) {
@@ -142,7 +142,8 @@ open class ChapterSession internal constructor(
                     } else {
                         targets.forEach { states[it] = PageLoad.Queued }
                         fatal = null
-                        browserCheckFlag = false
+                        // Only the retried pages stop counting; others may still be held on a browser check.
+                        browserCheckPages.removeAll(targets.toSet())
                         reResolved = false
                         publish()
                     }
@@ -334,7 +335,7 @@ open class ChapterSession internal constructor(
             fatalMessage = e.message
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            if (e is com.abhinavxt.novelforge.data.source.net.BrowserCheckRequiredException) browserCheckFlag = true
+            if (e is com.abhinavxt.novelforge.data.source.net.BrowserCheckRequiredException) browserCheckPages.add(i)
             Logger.e(TAG, "Page ${i + 1} failed", e)
             result = PageLoad.Failed(e.message ?: "Page ${i + 1} failed", true)
         }

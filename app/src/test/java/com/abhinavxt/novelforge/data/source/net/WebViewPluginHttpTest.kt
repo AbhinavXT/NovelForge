@@ -165,8 +165,11 @@ class WebViewPluginHttpTest {
         assertTrue("Response too large" in script)
     }
 
-    @Test fun cleanupScriptDeletesResult() {
-        assertEquals("(function(){if(window.__nf)delete window.__nf[\"r1\"];if(window.__nfb)delete window.__nfb[\"r1\"]})()", WebViewPluginHttp.buildCleanupScript("r1"))
+    @Test fun cleanupScriptDeletesResultAndTombstonesAnUnparkedFetch() {
+        val js = WebViewPluginHttp.buildCleanupScript("r1")
+        assertTrue(js.contains("delete w.__nf[k]"))
+        assertTrue(js.contains("delete w.__nfb[k]"))
+        assertTrue(js.contains("if(!parked)w.__nft[k]=1"))
     }
 
     @Test fun sameOriginDecision() {

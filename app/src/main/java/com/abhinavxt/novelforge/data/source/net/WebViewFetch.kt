@@ -184,10 +184,10 @@ class WebViewPluginHttp(
         internal fun buildBinaryFetchScript(id: String, url: String, maxBytes: Long): String {
             val key = jsString(id)
             return "(function(){var w=window;w.__nf=w.__nf||{};w.__nfb=w.__nfb||{};" +
-                "function err(m){w.__nf[$key]=JSON.stringify({error:m})}" +
+                "function err(m){if(w.__nft&&w.__nft[$key]){delete w.__nft[$key];return}w.__nf[$key]=JSON.stringify({error:m})}" +
                 "fetch(${jsString(url)},{method:\"GET\",credentials:'include'})" +
                 ".then(function(r){var h={};r.headers.forEach(function(v,k){h[k]=v});" +
-                "function park(u){w.__nfb[$key]=u;w.__nf[$key]=JSON.stringify({status:r.status,url:r.url,headers:h,length:u.length})}" +
+                "function park(u){if(w.__nft&&w.__nft[$key]){delete w.__nft[$key];return}w.__nfb[$key]=u;w.__nf[$key]=JSON.stringify({status:r.status,url:r.url,headers:h,length:u.length})}" +
                 "var cl=parseInt(r.headers.get('content-length'),10);" +
                 "if(cl>$maxBytes){if(r.body&&r.body.cancel)r.body.cancel();return err(\"Response too large\")}" +
                 "if(!r.body||!r.body.getReader){return r.arrayBuffer().then(function(b){if(b.byteLength>$maxBytes)return err(\"Response too large\");park(new Uint8Array(b))})}" +
@@ -209,7 +209,9 @@ class WebViewPluginHttp(
 
         /** Drops a parked result nobody will read (timeout, cancel). */
         internal fun buildCleanupScript(id: String): String =
-            "(function(){if(window.__nf)delete window.__nf[${jsString(id)}];if(window.__nfb)delete window.__nfb[${jsString(id)}]})()"
+            "(function(){var w=window,k=${jsString(id)};w.__nft=w.__nft||{};" +
+                "var parked=w.__nfb&&w.__nfb[k]!==undefined;if(w.__nf)delete w.__nf[k];if(w.__nfb)delete w.__nfb[k];" +
+                "if(!parked)w.__nft[k]=1})()"
 
         /** Reads and clears the parked result; null while the request is still running. */
         internal fun buildPollScript(id: String): String =
@@ -414,19 +416,19 @@ class AndroidFetcher(context: Context) : Fetcher {
             e.view.evaluateJavascript(script, null)
             poll(e, id, call, System.currentTimeMillis() + REQUEST_MS) { r, err2 ->
                 if (r == null || !image) settle(r, err2)
-                else readSlices(e, id, r, call, maxBytes) { full, err3 -> settle(full, err3) }
+                else readSlices(e, id, r, call, maxBytes, { settled }) { full, err3 -> settle(full, err3) }
             }
         }
     }
 
     /** Reads the parked body out in [BrowserBinary.SLICE_BYTES] slices, one at a time, into one preallocated buffer. */
-    private fun readSlices(e: Entry, id: String, r: WebFetchResult, call: Call<WebFetchResult>, maxBytes: Long, done: (WebFetchResult?, IOException?) -> Unit) {
+    private fun readSlices(e: Entry, id: String, r: WebFetchResult, call: Call<WebFetchResult>, maxBytes: Long, settled: () -> Boolean, done: (WebFetchResult?, IOException?) -> Unit) {
         if (!BrowserBinary.withinCap(r.length.toLong(), maxBytes)) return done(null, IOException("Response too large"))
         val buf = ByteArray(r.length)
         val plan = BrowserBinary.plan(r.length)
         fun next(i: Int) {
             if (e.dead) return
-            if (call.cancelled.get()) return done(null, IOException("Canceled"))
+            if (settled() || call.cancelled.get()) return done(null, IOException("Canceled"))
             if (i >= plan.size) {
                 e.view.evaluateJavascript(WebViewPluginHttp.buildCleanupScript(id), null)
                 return done(WebFetchResult(r.status, r.url, "", r.headers, r.length, buf), null)
