@@ -70,7 +70,7 @@ class AudioMerger(private val context: Context) {
             }
 
             val wavFiles = baseDir.listFiles()
-                ?.filter { it.isFile && it.extension == "wav" && !it.name.contains("_audiobook") }
+                ?.filter { it.isFile && it.extension == "wav" && !MergedAudiobook.isOutputName(it.name) }
                 ?.filter { file ->
                     voiceFilter == null || file.nameWithoutExtension.endsWith("_$voiceFilter", ignoreCase = true)
                 }
@@ -215,11 +215,20 @@ class AudioMerger(private val context: Context) {
 
     private fun openDirect(novelDir: File, fileName: String): Target {
         val outputFile = File(novelDir, fileName)
+        // Write beside the target and rename on success so a cancel never destroys an existing audiobook.
+        val partial = File(novelDir, "$fileName.part")
+        var finished = false
         return Target(
-            stream = FileOutputStream(outputFile).buffered(COPY_BUFFER),
+            stream = FileOutputStream(partial).buffered(COPY_BUFFER),
             path = outputFile.absolutePath,
-            finish = {},
-            discard = { outputFile.delete() }
+            finish = {
+                if (!partial.renameTo(outputFile)) {
+                    partial.copyTo(outputFile, overwrite = true)
+                    partial.delete()
+                }
+                finished = true
+            },
+            discard = { partial.delete(); if (finished) outputFile.delete() }
         )
     }
 
