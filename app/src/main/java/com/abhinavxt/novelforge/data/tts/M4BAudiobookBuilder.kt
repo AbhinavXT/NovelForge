@@ -80,7 +80,7 @@ class M4BAudiobookBuilder(private val context: Context) {
          * one voice, in chapter order. When a chapter exists in both formats the WAV is used.
          */
         internal fun pickChapterFiles(files: List<File>, sanitizedVoice: String?): List<File> =
-            files.filter { it.isFile && it.extension in CHAPTER_AUDIO_EXTENSIONS && !it.name.contains("_audiobook") }
+            files.filter { it.isFile && it.extension in CHAPTER_AUDIO_EXTENSIONS && !MergedAudiobook.isOutputName(it.name) }
                 .filter { sanitizedVoice == null || it.nameWithoutExtension.endsWith("_$sanitizedVoice", ignoreCase = true) }
                 .sortedBy { if (it.extension == "wav") 0 else 1 }
                 .distinctBy { it.nameWithoutExtension }
@@ -221,10 +221,7 @@ class M4BAudiobookBuilder(private val context: Context) {
             format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
 
             val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            encoder.start()
-
-            val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            var createdMuxer: MediaMuxer? = null
             var trackIndex = -1
             var muxerStarted = false
 
@@ -237,6 +234,10 @@ class M4BAudiobookBuilder(private val context: Context) {
             val silenceBytes = ByteArray(silenceSamples * 2) // 16-bit = 2 bytes per sample
 
             try {
+                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                encoder.start()
+                val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                createdMuxer = muxer
                 for ((fileIndex, input) in inputs.withIndex()) {
                     currentCoroutineContext().ensureActive()
                     // Record chapter start timestamp
@@ -349,8 +350,8 @@ class M4BAudiobookBuilder(private val context: Context) {
                 // Each step guarded so a failing stop() can't skip the releases or mask a cancel.
                 runCatching { encoder.stop() }
                 runCatching { encoder.release() }
-                if (muxerStarted) runCatching { muxer.stop() }
-                runCatching { muxer.release() }
+                if (muxerStarted) runCatching { createdMuxer?.stop() }
+                runCatching { createdMuxer?.release() }
             }
 
             Logger.d(TAG, "Encoded ${inputs.size} inputs, total ${totalSamplesWritten} samples")
@@ -429,6 +430,13 @@ class M4BAudiobookBuilder(private val context: Context) {
             }
             return Triple(ti, ms, samplesWritten)
         }
+        /** "Chapter_3_Voice" -> "Chapter 3"; "Chapter_12.5_Voice" -> "Chapter 12.5". */
+        internal fun chapterTitle(name: String): String {
+            val num = Regex("(?i)chapter[_\\s]*(\\d+(?:\\.\\d+)?)").find(name)?.groupValues?.get(1)
+                ?: Regex("(\\d+(?:\\.\\d+)?)").find(name)?.value
+            return if (num != null) "Chapter $num" else name.replace("_", " ")
+        }
+
         // ── Chapter marker injection ────────────────────────────
 
         /**
@@ -788,18 +796,7 @@ class M4BAudiobookBuilder(private val context: Context) {
      * Extract a readable chapter title from the WAV filename.
      * "Chapter_3_en-US-Journey-Neural2-F.wav" → "Chapter 3"
      */
-    private fun extractChapterTitle(wavFile: File): String {
-        val name = wavFile.nameWithoutExtension
-        // Try to find "Chapter_N" pattern
-        val match = Regex("(?i)(chapter)[_\\s]*(\\d+)", RegexOption.IGNORE_CASE).find(name)
-        return if (match != null) {
-            "Chapter ${match.groupValues[2]}"
-        } else {
-            // Fallback: use the number found in the filename
-            val num = Regex("(\\d+)").find(name)?.value
-            if (num != null) "Chapter $num" else name.replace("_", " ")
-        }
-    }
+    private fun extractChapterTitle(wavFile: File): String = chapterTitle(wavFile.nameWithoutExtension)
 
     /**
      * Sanitize a string for use as a filename/folder name.
@@ -838,9 +835,9 @@ class M4BAudiobookBuilder(private val context: Context) {
         ) ?: return null
 
         try {
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                FileInputStream(tempFile).use { input -> copyCancellable(input, out) }
-            }
+            val out = context.contentResolver.openOutputStream(uri)
+                ?: throw java.io.IOException("Could not open $fileName for writing")
+            out.use { FileInputStream(tempFile).use { input -> copyCancellable(input, it) } }
         } catch (e: Throwable) {
             // Cancelled or failed mid-copy: drop the half-written pending row.
             runCatching { context.contentResolver.delete(uri, null, null) }
