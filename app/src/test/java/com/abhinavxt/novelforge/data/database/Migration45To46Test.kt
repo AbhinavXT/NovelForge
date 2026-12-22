@@ -33,7 +33,7 @@ class Migration45To46Test {
             it.version = 45
         }
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_45_46).allowMainThreadQueries().build()
+            .addMigrations(AppDatabase.MIGRATION_45_46, AppDatabase.MIGRATION_46_47).allowMainThreadQueries().build()
         try {
             migrated.openHelper.writableDatabase.query(
                 "SELECT name FROM sqlite_master WHERE name LIKE '%chapter_reactions%'"
