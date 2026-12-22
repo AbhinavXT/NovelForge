@@ -51,9 +51,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecImpressionEntity::class,      // NEW in v41 — recently shown recommendation cards
         LikedBookEntity::class,          // NEW in v43 — liked books that are not in the library
         SavedSearchEntity::class,        // NEW in v45 — saved searches / watched tags
-        SavedSearchSeenEntity::class     // NEW in v45 — books a saved search has already shown
+        SavedSearchSeenEntity::class,    // NEW in v45 — books a saved search has already shown
+        AudioExportJobEntity::class,     // NEW in v47 — audiobook export queue
+        AudioExportChapterEntity::class, // NEW in v47 — per-chapter export checkpoints
+        AudioBookSettingsEntity::class   // NEW in v47 — per-book audiobook settings
     ],
-    version = 46,
+    version = 47,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -82,6 +85,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun audiobookDao(): AudiobookDao            // NEW in v39
     abstract fun likedBookDao(): LikedBookDao            // NEW in v43
     abstract fun savedSearchDao(): SavedSearchDao        // NEW in v45
+    abstract fun audioExportDao(): AudioExportDao        // NEW in v47
 
     companion object {
         @Volatile
@@ -678,6 +682,36 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v47: audiobook export queue, per-chapter checkpoints and per-book settings. New tables only. */
+        internal val MIGRATION_46_47 = object : Migration(46, 47) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `audio_export_jobs` (`id` TEXT NOT NULL, `novelId` TEXT NOT NULL, " +
+                        "`title` TEXT NOT NULL, `kind` TEXT NOT NULL, `status` TEXT NOT NULL, `waitReason` TEXT, " +
+                        "`position` INTEGER NOT NULL, `specJson` TEXT NOT NULL, `totalChapters` INTEGER NOT NULL, " +
+                        "`doneChapters` INTEGER NOT NULL, `totalChars` INTEGER NOT NULL, `doneChars` INTEGER NOT NULL, " +
+                        "`audioMsDone` INTEGER NOT NULL, `synthMsSpent` INTEGER NOT NULL, `outputsJson` TEXT, " +
+                        "`error` TEXT, `createdAt` INTEGER NOT NULL, `startedAt` INTEGER, `finishedAt` INTEGER, " +
+                        "PRIMARY KEY(`id`))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_audio_export_jobs_status_position` ON `audio_export_jobs` (`status`, `position`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_audio_export_jobs_novelId` ON `audio_export_jobs` (`novelId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `audio_export_chapters` (`jobId` TEXT NOT NULL, `chapterId` TEXT NOT NULL, " +
+                        "`ord` INTEGER NOT NULL, `title` TEXT NOT NULL, `status` TEXT NOT NULL, `fileUri` TEXT, " +
+                        "`durationMs` INTEGER, `sampleRate` INTEGER, `bytes` INTEGER, `specHash` TEXT, `error` TEXT, " +
+                        "PRIMARY KEY(`jobId`, `chapterId`), " +
+                        "FOREIGN KEY(`jobId`) REFERENCES `audio_export_jobs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_audio_export_chapters_jobId_ord` ON `audio_export_chapters` (`jobId`, `ord`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `audio_book_settings` (`novelId` TEXT NOT NULL, `specJson` TEXT NOT NULL, " +
+                        "`autoExport` INTEGER NOT NULL DEFAULT 0, `lastOutputsJson` TEXT, `updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`novelId`))"
+                )
+            }
+        }
+
         /** Must match what Room generates for [MangaPageEntity]; a test compares the two. */
         internal fun createMangaPagesTable(db: SupportSQLiteDatabase) {
             db.execSQL(
@@ -761,7 +795,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42, MIGRATION_42_43, MIGRATION_43_44, MIGRATION_44_45, MIGRATION_45_46)
+                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42, MIGRATION_42_43, MIGRATION_43_44, MIGRATION_44_45, MIGRATION_45_46, MIGRATION_46_47)
                     // No fallbackToDestructiveMigration() — if a migration is missing,
                     // the app crashes instead of silently wiping the user's library,
                     // bookmarks, reading progress, and stats. Always write migrations.
