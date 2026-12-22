@@ -384,9 +384,13 @@ interface ChapterDao {
     @Query("SELECT number, content FROM chapters WHERE novelId = :novelId AND number BETWEEN :from AND :to AND content IS NOT NULL ORDER BY number")
     suspend fun getStoredTexts(novelId: String, from: Int, to: Int): List<ChapterText>
 
-    /** Numbers of the latest chapters up to [to] whose text contains [word] (letters and digits only, so no LIKE wildcards). */
-    @Query("SELECT number FROM chapters WHERE novelId = :novelId AND number <= :to AND content LIKE '%' || :word || '%' ORDER BY number DESC LIMIT :limit")
-    suspend fun getNumbersContaining(novelId: String, word: String, to: Int, limit: Int): List<Int>
+    /**
+     * Numbers of the latest chapters up to [to] whose text contains [lower], [capitalised] or [upper]
+     * (a word's case forms: letters and digits only, so no LIKE wildcards). SQLite's LIKE folds case
+     * for ASCII only, so the non-ASCII case forms are passed in explicitly.
+     */
+    @Query("SELECT number FROM chapters WHERE novelId = :novelId AND number <= :to AND (content LIKE '%' || :lower || '%' OR content LIKE '%' || :capitalised || '%' OR content LIKE '%' || :upper || '%') ORDER BY number DESC LIMIT :limit")
+    suspend fun getNumbersContaining(novelId: String, lower: String, capitalised: String, upper: String, to: Int, limit: Int): List<Int>
 
     @Query("""
         SELECT id, novelId, number, title, url, isDownloaded, downloadedAt, chapterNumber, uploadDate

@@ -74,7 +74,10 @@ class ReaderAssistant(
         // Recent chapters plus older ones that mention the question's words: never the whole book.
         val recentFrom = (upToChapterNumber - RECENT_CHAPTERS + 1).coerceAtLeast(1)
         val older = AssistantContext.keywords(question).sortedByDescending { it.length }.take(5)
-            .flatMap { chapters.getNumbersContaining(novelId, it, recentFrom - 1, MATCH_CHAPTERS) }
+            .flatMap {
+                val (lower, capitalised, upper) = AssistantContext.caseForms(it)
+                chapters.getNumbersContaining(novelId, lower, capitalised, upper, recentFrom - 1, MATCH_CHAPTERS)
+            }
             .distinct().sortedDescending().take(MATCH_CHAPTERS)
         val texts = (older.sorted().flatMap { chapters.getStoredTexts(novelId, it, it) }) +
             chapters.getStoredTexts(novelId, recentFrom, upToChapterNumber)
@@ -146,6 +149,20 @@ object AssistantContext {
     /** Lower-case words of [question] worth matching on: 3+ letters, not a stop word. */
     fun keywords(question: String): Set<String> = Regex("[\\p{L}\\p{N}]+").findAll(question.lowercase())
         .map { it.value }.filter { it.length >= 3 && it !in STOP_WORDS }.toSet()
+
+    /** Lower, Capitalised and UPPER forms of [word], so a non-ASCII word matches whatever its case in the text. */
+    fun caseForms(word: String): Triple<String, String, String> {
+        val lower = word.lowercase()
+        val capitalised = lower.replaceFirstChar { it.titlecase() }
+        return Triple(lower, capitalised, lower.uppercase())
+    }
+
+    /**
+     * How far the reader may be answered from: (chapter number, paragraph index or null for the whole chapter).
+     * A finished book (shelf says Completed) allows every chapter; otherwise it is the saved position.
+     */
+    fun readLimit(position: Pair<Int, Int?>?, completed: Boolean, lastChapterNumber: Int?): Pair<Int, Int?>? =
+        if (completed && lastChapterNumber != null) lastChapterNumber to null else position
 
     /**
      * Paragraphs up to the reader's position for answering [question]. A third of [budget] goes to the

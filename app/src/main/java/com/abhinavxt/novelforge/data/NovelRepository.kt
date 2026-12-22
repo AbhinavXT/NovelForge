@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.data
 
+import com.abhinavxt.novelforge.data.ai.AssistantContext
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ContentType
 import com.abhinavxt.novelforge.data.database.NovelLibraryCounts
@@ -694,6 +695,17 @@ class NovelRepository(
 
     suspend fun getReadingProgress(novelId: String): ReadingProgressEntity? {
         return progressDao.getProgress(novelId)
+    }
+
+    /** The position "Ask the book" may read up to; a Completed book is not cut off at its saved position. */
+    suspend fun getAskLimit(novelId: String): Pair<Int, Int?>? {
+        val progress = progressDao.getProgress(novelId)
+        val completed = novelDao.getNovelById(novelId)?.readingStatus == ReadingStatus.COMPLETED.name
+        return AssistantContext.readLimit(
+            progress?.let { it.currentChapterNumber to it.paragraphIndex },
+            completed,
+            if (completed) chapterDao.getMaxChapterNumber(novelId) else null
+        )
     }
 
     suspend fun getMostRecentProgress(): ReadingProgressEntity? {

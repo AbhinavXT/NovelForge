@@ -279,7 +279,7 @@ fun NovelDetailScreen(
             title = (uiState as? NovelDetailUiState.Success)?.novel?.title.orEmpty(),
             novelId = novelId,
             assistant = app.readerAssistant,
-            position = { repository.getReadingProgress(novelId)?.let { it.currentChapterNumber to it.paragraphIndex } },
+            position = { repository.getAskLimit(novelId) },
             onDismiss = { showAsk = false }
         )
     }

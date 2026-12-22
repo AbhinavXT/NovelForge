@@ -98,4 +98,19 @@ class AssistantContextTest {
     fun askWithNoTextIsEmpty() {
         assertTrue(AssistantContext.askPassages(emptyList(), "who?", 3, null).isEmpty())
     }
+
+    @Test
+    fun caseFormsCoverNonAsciiCase() {
+        assertEquals(Triple("élodie", "Élodie", "ÉLODIE"), AssistantContext.caseForms("Élodie"))
+        assertEquals(Triple("москва", "Москва", "МОСКВА"), AssistantContext.caseForms("москва"))
+    }
+
+    @Test
+    fun completedBookIsNotCutOffAtSavedPosition() {
+        assertEquals(50 to null, AssistantContext.readLimit(10 to 3, completed = true, lastChapterNumber = 50))
+        assertEquals(10 to 3, AssistantContext.readLimit(10 to 3, completed = false, lastChapterNumber = null))
+        assertEquals(null, AssistantContext.readLimit(null, completed = false, lastChapterNumber = null))
+        // Completed but no chapters stored: fall back to the saved position.
+        assertEquals(10 to 3, AssistantContext.readLimit(10 to 3, completed = true, lastChapterNumber = null))
+    }
 }
