@@ -73,18 +73,30 @@ class ReaderAssistant(
         if (!isAvailable(config)) return AssistantResult.NotConfigured
         // Recent chapters plus older ones that mention the question's words: never the whole book.
         val recentFrom = (upToChapterNumber - RECENT_CHAPTERS + 1).coerceAtLeast(1)
-        val older = AssistantContext.keywords(question).sortedByDescending { it.length }.take(5)
-            .flatMap {
-                val (lower, capitalised, upper) = AssistantContext.caseForms(it)
-                chapters.getNumbersContaining(novelId, lower, capitalised, upper, recentFrom - 1, MATCH_CHAPTERS)
-            }
-            .distinct().sortedDescending().take(MATCH_CHAPTERS)
+        val older = olderMatches(novelId, AssistantContext.keywords(question), recentFrom - 1)
         val texts = (older.sorted().flatMap { chapters.getStoredTexts(novelId, it, it) }) +
             chapters.getStoredTexts(novelId, recentFrom, upToChapterNumber)
         val passages = AssistantContext.askPassages(texts, question, upToChapterNumber, upToParagraphIndex)
         if (passages.isEmpty()) return AssistantResult.NoText
         val user = "Passages:\n" + AssistantContext.render(passages) + "\n\nQuestion: ${question.trim()}"
         return ask(config, AssistantContext.BOOK_SYSTEM, user)
+    }
+
+    /**
+     * Numbers (newest first, at most [MATCH_CHAPTERS]) of chapters up to [to] whose text mentions any of
+     * [words]. SQLite LIKE only folds ASCII case, so chapters are read in batches of [SCAN_BATCH] and
+     * matched in Kotlin, which keeps memory bounded on very long books.
+     */
+    private suspend fun olderMatches(novelId: String, words: Set<String>, to: Int): List<Int> {
+        if (words.isEmpty()) return emptyList()
+        val found = mutableListOf<Int>()
+        var hi = to
+        while (hi >= 1 && found.size < MATCH_CHAPTERS) {
+            val lo = (hi - SCAN_BATCH + 1).coerceAtLeast(1)
+            found += AssistantContext.matchingChapters(chapters.getStoredTexts(novelId, lo, hi), words)
+            hi = lo - 1
+        }
+        return found.take(MATCH_CHAPTERS)
     }
 
     private suspend fun ask(config: TranslationConfig, system: String, user: String): AssistantResult = try {
@@ -106,6 +118,7 @@ class ReaderAssistant(
         private const val STORY_CHAPTERS = 30
         private const val RECENT_CHAPTERS = 60
         private const val MATCH_CHAPTERS = 40
+        private const val SCAN_BATCH = 50
 
         /** An AI engine with a key is set up. Offline translation doesn't count: it can't write. */
         fun isAvailable(config: TranslationConfig): Boolean = AiCompletions.isConfigured(config)
@@ -150,12 +163,14 @@ object AssistantContext {
     fun keywords(question: String): Set<String> = Regex("[\\p{L}\\p{N}]+").findAll(question.lowercase())
         .map { it.value }.filter { it.length >= 3 && it !in STOP_WORDS }.toSet()
 
-    /** Lower, Capitalised and UPPER forms of [word], so a non-ASCII word matches whatever its case in the text. */
-    fun caseForms(word: String): Triple<String, String, String> {
-        val lower = word.lowercase()
-        val capitalised = lower.replaceFirstChar { it.titlecase() }
-        return Triple(lower, capitalised, lower.uppercase())
-    }
+    /**
+     * Numbers of [texts] (newest first) that contain any of [words] (already lower-case), ignoring case.
+     * Uses Kotlin's locale-independent lowercase(), which folds all of Unicode, not just ASCII. Limitation:
+     * Turkish dotted/dotless i do not fold to each other.
+     */
+    fun matchingChapters(texts: List<ChapterText>, words: Set<String>): List<Int> =
+        texts.filter { t -> val c = t.content.lowercase(); words.any { it in c } }
+            .map { it.number }.sortedDescending()
 
     /**
      * How far the reader may be answered from: (chapter number, paragraph index or null for the whole chapter).

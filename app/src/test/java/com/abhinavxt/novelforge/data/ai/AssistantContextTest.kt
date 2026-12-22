@@ -100,9 +100,17 @@ class AssistantContextTest {
     }
 
     @Test
-    fun caseFormsCoverNonAsciiCase() {
-        assertEquals(Triple("élodie", "Élodie", "ÉLODIE"), AssistantContext.caseForms("Élodie"))
-        assertEquals(Triple("москва", "Москва", "МОСКВА"), AssistantContext.caseForms("москва"))
+    fun matchingIgnoresCaseBeyondAscii() {
+        val texts = listOf(
+            ChapterText(1, "Then McÉmile arrived."),
+            ChapterText(2, "Мы приехали в МОСКВА рано."),
+            ChapterText(3, "Nothing here."),
+            ChapterText(4, "Dragons. The Dragon King spoke.")
+        )
+        assertEquals(listOf(1), AssistantContext.matchingChapters(texts, AssistantContext.keywords("Who is mcémile?")))
+        assertEquals(listOf(2), AssistantContext.matchingChapters(texts, AssistantContext.keywords("Что в Москва")))
+        // Capitalised in the text, lower-case in the question.
+        assertEquals(listOf(4), AssistantContext.matchingChapters(texts, AssistantContext.keywords("what did the dragon king say")))
     }
 
     @Test
