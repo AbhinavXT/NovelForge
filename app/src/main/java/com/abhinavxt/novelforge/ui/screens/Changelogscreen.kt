@@ -174,6 +174,21 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.41.1",
+        date = "Dec 2026",
+        changes = listOf(
+            "Covers: Covers from sources that load through the browser now load through the browser when the site blocks the normal request, such as Cloudflare-protected manhwa sites",
+            "Widgets: The Continue reading widget no longer shows \"Can't show content\" (cover images were too large)",
+            "Widgets: Widgets refresh at midnight, so Highlight of the day changes on time",
+            "Ask the book: Finds words in any case in non-English text, and finished books use all chapters",
+            "Finish forecast: The date follows your phone's date format",
+            "Library: A book marked Completed by hand counts as finished only once you've reached its last chapter",
+            "Ambient sound: Stops cleanly if audio output fails",
+            "Sources: Royal Road lists no longer show \"Unknown\" as the author",
+            "Stability fixes for Android 7, including read-aloud audio focus"
+        )
+    ),
+    VersionEntry(
         version = "v2.41.0",
         date = "Dec 2026",
         changes = listOf(
