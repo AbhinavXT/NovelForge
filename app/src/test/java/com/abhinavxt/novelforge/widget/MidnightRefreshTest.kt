@@ -23,4 +23,9 @@ class MidnightRefreshTest {
         val now = ZonedDateTime.of(2026, 3, 8, 0, 30, 0, 0, ZoneId.of("America/New_York"))
         assertEquals(22 * 3_600_000L + 1_800_000L + margin, MidnightRefreshWorker.delayUntilNextMidnightMs(now))
     }
+
+    @Test fun workerRescheduleDoesNotCancelItself() {
+        assertEquals(androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, MidnightRefreshWorker.policyFor(fromWorker = true))
+        assertEquals(androidx.work.ExistingWorkPolicy.REPLACE, MidnightRefreshWorker.policyFor(fromWorker = false))
+    }
 }

@@ -22,7 +22,7 @@ class MidnightRefreshWorker(context: Context, params: WorkerParameters) : Corout
 
     override suspend fun doWork(): Result {
         WidgetUpdater.updateAllNow(applicationContext)
-        schedule(applicationContext)
+        schedule(applicationContext, policyFor(fromWorker = true))
         return Result.success()
     }
 
@@ -35,14 +35,21 @@ class MidnightRefreshWorker(context: Context, params: WorkerParameters) : Corout
             return (next.toInstant().toEpochMilli() - now.toInstant().toEpochMilli()).coerceAtLeast(0L) + 5_000L
         }
 
-        /** Enqueues (replacing any pending run) a refresh at the next local midnight. */
-        fun schedule(context: Context) {
+        /**
+         * Policy for a re-schedule: REPLACE from the app or a time change (drop the stale run), but
+         * APPEND_OR_REPLACE from the worker itself, since REPLACE would cancel the run that is executing.
+         */
+        fun policyFor(fromWorker: Boolean): ExistingWorkPolicy =
+            if (fromWorker) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE
+
+        /** Enqueues a refresh at the next local midnight. */
+        fun schedule(context: Context, policy: ExistingWorkPolicy = policyFor(fromWorker = false)) {
             val delay = delayUntilNextMidnightMs(ZonedDateTime.now(ZoneId.systemDefault()))
             val request = OneTimeWorkRequestBuilder<MidnightRefreshWorker>()
                 .setInitialDelay(delay, TimeUnit.MILLISECONDS)
                 .build()
             WorkManager.getInstance(context.applicationContext)
-                .enqueueUniqueWork(UNIQUE_NAME, ExistingWorkPolicy.REPLACE, request)
+                .enqueueUniqueWork(UNIQUE_NAME, policy, request)
         }
     }
 }
