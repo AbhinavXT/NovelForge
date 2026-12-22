@@ -93,7 +93,8 @@ data class ExportMeta(
 
 /**
  * Everything a job needs, serialised into `audio_export_jobs.specJson` / `audio_book_settings.specJson`.
- * [v] is the schema version; [fromJson] refuses newer versions.
+ * [v] is the schema version; [fromJson] refuses other versions and invalid content.
+ * Output sizes: M4B uses MIME audio/mp4 with a .m4b file name (to be confirmed on device).
  */
 data class ExportSpec(
     val v: Int = CURRENT_VERSION,
@@ -121,17 +122,73 @@ data class ExportSpec(
         private val GSON = Gson()
 
         /**
-         * Parses [json]; returns null for blank/malformed input or a version newer than [CURRENT_VERSION].
-         * [toJson] always writes every field, so absent fields only occur in hand-edited JSON (undefined).
+         * Parses and validates [json]. Returns null for blank/malformed input, a version outside 1..[CURRENT_VERSION],
+         * or content that cannot be made valid: explicit nulls in objects (absent fields take defaults), enums or lists, unknown enum names
+         * (Gson yields null), null list items, RANGE with from > to (or from < 1), SAF without a tree URI.
+         * Numbers are coerced: bitrate 8..320, speed/pitch finite and 0.25..4, pauses >= 0, year/genre untouched.
+         * Null *strings* are coerced to "". The result never contains a null in a non-null field.
          */
         fun fromJson(json: String?): ExportSpec? {
             if (json.isNullOrBlank()) return null
-            val spec = try {
+            val raw = try {
                 GSON.fromJson(json, ExportSpec::class.java)
             } catch (_: Exception) {
                 null
             } ?: return null
-            return if (spec.v in 1..CURRENT_VERSION) spec else null
+            return try { validate(raw) } catch (_: Exception) { null }
+        }
+
+        private fun f(x: Float, def: Float) = if (x.isFinite()) x.coerceIn(0.25f, 4f) else def
+
+        // Gson bypasses constructors, so every "non-null" field may be null at runtime: read through nullable views.
+        private fun validate(raw: ExportSpec): ExportSpec? {
+            if (raw.v !in 1..CURRENT_VERSION) return null
+            val voice: VoiceSpec? = raw.voice
+            val sel: ChapterSelection? = raw.chapters
+            val format: ExportFormat? = raw.format
+            val cleanup: CleanupOptions? = raw.cleanup
+            val polish: PolishOptions? = raw.polish
+            val out: OutputSpec? = raw.output
+            val naming: NamingSpec? = raw.naming
+            val meta: ExportMeta? = raw.meta
+            if (voice == null || sel == null || format == null || cleanup == null || polish == null ||
+                out == null || naming == null || meta == null
+            ) return null
+            val engine: ExportEngine? = voice.engine
+            val mode: SelectionMode? = sel.mode
+            val kind: OutputKind? = out.kind
+            val cover: CoverSource? = meta.coverSource
+            if (engine == null || mode == null || kind == null || cover == null) return null
+            val ids: List<String?>? = sel.ids
+            if (ids == null || ids.any { it == null }) return null
+            if (mode == SelectionMode.RANGE && (sel.from < 1 || sel.from > sel.to)) return null
+            if (kind == OutputKind.SAF && out.treeUri.isNullOrBlank()) return null
+            val s = { x: String? -> x ?: "" }
+            return ExportSpec(
+                v = raw.v,
+                voice = VoiceSpec(
+                    engine, voice.modelId, voice.speakerId.coerceAtLeast(0), voice.systemVoiceName, voice.castKey,
+                    voice.castJson, f(voice.speed, 1f), f(voice.pitch, 1f),
+                    voice.sentencePauseMs.coerceAtLeast(0), voice.paragraphPauseMs.coerceAtLeast(0), s(voice.label),
+                ),
+                chapters = ChapterSelection(mode, sel.from, sel.to, ids.filterNotNull()),
+                format = format,
+                keepChapterFiles = raw.keepChapterFiles,
+                mergeWav = raw.mergeWav,
+                bitrateKbps = raw.bitrateKbps.coerceIn(8, 320),
+                cleanup = cleanup,
+                polish = PolishOptions(
+                    polish.trimSilence, polish.maxInternalSilenceMs.coerceAtLeast(0),
+                    polish.normalizeLoudness, polish.peakLimiter,
+                ),
+                output = OutputSpec(kind, out.treeUri),
+                naming = NamingSpec(
+                    (naming.bookPattern as String?)?.takeIf { it.isNotBlank() } ?: NamingPattern.DEFAULT_BOOK,
+                    (naming.chapterPattern as String?)?.takeIf { it.isNotBlank() } ?: NamingPattern.DEFAULT_CHAPTER,
+                ),
+                meta = ExportMeta(s(meta.title), s(meta.author), s(meta.narrator), meta.year, meta.genre, cover),
+                addToLibrary = raw.addToLibrary,
+            )
         }
     }
 }

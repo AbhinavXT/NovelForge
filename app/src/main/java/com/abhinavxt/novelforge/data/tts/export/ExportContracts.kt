@@ -1,10 +1,19 @@
 package com.abhinavxt.novelforge.data.tts.export
 
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import java.io.Closeable
+import java.io.File
 import java.io.OutputStream
 
 // Contracts between the parallel export tasks. No Android types: locations are opaque URI strings
 // (content:// or file://) so every implementation is unit-testable with fakes. Keep these stable.
+//
+// Staging rule: encoders and the book assembler always work on LOCAL Files (MediaMuxer/MediaExtractor and WAV/MP4
+// header patching need seekable files). Only the finished file is streamed into a [TempOutput] and committed.
+// Free-space preflight must therefore count local staging (segments + one volume) AND the destination.
+// Durations: ChapterEntity/row durationMs EXCLUDES the 500 ms chapter gap; chapter-marker math adds the gap itself.
+// M4B is written with MIME audio/mp4 and a .m4b name (MediaStore acceptance still to be checked on a device).
 
 /** Why a job is parked. Persisted as the enum name in `audio_export_jobs.waitReason`. */
 enum class ExportWaitReason { USER, TIME_LIMIT, STORAGE_FULL, LOW_MEMORY, CONTENT, CONSTRAINTS, VOICE_MISSING }
@@ -18,7 +27,26 @@ data class ExportOutput(
     val firstOrd: Int,
     val lastOrd: Int,
     val bytes: Long,
-)
+) {
+    companion object {
+        private val GSON = Gson()
+        private val LIST = object : TypeToken<List<ExportOutput>>() {}.type
+
+        /** `outputsJson` column format. */
+        fun listToJson(outputs: List<ExportOutput>): String = GSON.toJson(outputs, LIST)
+
+        /** Tolerant: blank/malformed input gives an empty list; entries with a null uri are dropped. */
+        fun listFromJson(json: String?): List<ExportOutput> {
+            if (json.isNullOrBlank()) return emptyList()
+            return try {
+                (GSON.fromJson<List<ExportOutput?>>(json, LIST) ?: emptyList()).filterNotNull()
+                    .filter { (it.uri as String?) != null }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+}
 
 /** Metadata written into the output container (M4A `ilst`, WAV `LIST/INFO`, ID3, M4B tags). */
 data class AudioTags(
@@ -31,7 +59,18 @@ data class AudioTags(
     val genre: String? = null,
     /** JPEG bytes, already scaled (<= 1000 px); null = no cover. */
     val coverJpeg: ByteArray? = null,
-)
+) {
+    override fun equals(other: Any?): Boolean = other is AudioTags && title == other.title && album == other.album &&
+        artist == other.artist && narrator == other.narrator && trackNumber == other.trackNumber &&
+        year == other.year && genre == other.genre && coverJpeg.contentEquals(other.coverJpeg)
+
+    override fun hashCode(): Int {
+        var h = title.hashCode()
+        h = 31 * h + album.hashCode(); h = 31 * h + artist.hashCode(); h = 31 * h + narrator.hashCode()
+        h = 31 * h + (trackNumber ?: 0); h = 31 * h + (year ?: 0); h = 31 * h + (genre?.hashCode() ?: 0)
+        return 31 * h + coverJpeg.contentHashCode()
+    }
+}
 
 /**
  * A voice opened from a [VoiceSpec]. Owns its own model instance; never touches the reader's engines.
@@ -43,7 +82,9 @@ interface ExportSynth : Closeable {
 
     /**
      * Synthesises [text] to mono 16-bit PCM at [sampleRate]. Speed/pitch/pauses come from the [VoiceSpec]; pauses
-     * between sentences are included in the result. [castKey] selects a character voice from the snapshotted cast;
+     * between sentences are included in the result. [text] is at most ONE paragraph, <= [MAX_SYNTH_CHARS] chars; the
+     * caller splits longer text. The result is ALWAYS at [sampleRate], also for cast voices whose model uses another
+     * rate (implementations resample). [castKey] selects a character voice from the snapshotted cast;
      * null/unknown = the narrator voice. Suspends cooperatively and throws [kotlin.coroutines.cancellation.CancellationException]
      * on cancellation. Returns an empty array for text with nothing speakable. Throws [ExportSynthException] on engine failure.
      */
@@ -51,9 +92,29 @@ interface ExportSynth : Closeable {
 
     /** Releases the model. Idempotent. */
     override fun close()
+
+    companion object {
+        /** Upper bound for one [synthesize] call. */
+        const val MAX_SYNTH_CHARS = 4000
+    }
 }
 
-class ExportSynthException(message: String, cause: Throwable? = null) : Exception(message, cause)
+/** Opens a synthesiser from a voice spec (own model instance). Throws [VoiceMissingException] if the voice is gone. */
+fun interface SynthFactory {
+    suspend fun open(voice: VoiceSpec): ExportSynth
+}
+
+open class ExportSynthException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** The model/voice named by the spec is not installed. The runner parks the job as WAITING(VOICE_MISSING). */
+class VoiceMissingException(message: String, cause: Throwable? = null) : ExportSynthException(message, cause)
+
+/** Wait reason a thrown error maps to, or null if it is not a parkable condition. No string matching of messages. */
+fun Throwable.toWaitReason(): ExportWaitReason? = when {
+    this is VoiceMissingException -> ExportWaitReason.VOICE_MISSING
+    isNoSpace(this) -> ExportWaitReason.STORAGE_FULL
+    else -> null
+}
 
 /** Handle to a not-yet-visible output. Nothing is visible to other apps until [OutputTarget.commit]. */
 interface TempOutput {
@@ -69,8 +130,24 @@ interface OutputTarget {
     /** Free bytes at the destination, or null if unknown (callers warn but do not block). */
     fun freeBytes(): Long?
 
-    /** Creates a hidden temporary output for a file that will be named [displayName] (with extension) of type [mime]. */
-    fun createTemp(displayName: String, mime: String): TempOutput
+    /**
+     * Creates a hidden temporary output for a file that will be named [displayName] (with extension) of type [mime].
+     * Temp names are deterministic and start with "[jobId]-" (e.g. "<jobId>-<n>.part") so [sweepTemps] can find
+     * leftovers of a killed run.
+     */
+    fun createTemp(jobId: String, displayName: String, mime: String): TempOutput
+
+    /** Deletes every temp created for [jobId] that was never committed. Idempotent. */
+    fun sweepTemps(jobId: String)
+
+    /**
+     * File names (without extension, lower-case compared by callers) already present in [folder] (the book's folder
+     * for MediaStore, the tree for SAF), so [NamingPattern.uniqueName] sees real collisions.
+     */
+    fun existingNames(folder: String): Set<String>
+
+    /** Copies the file behind [uri] into the local [dest] (append/remux needs a seekable file). Overwrites [dest]. */
+    fun copyToLocal(uri: String, dest: File)
 
     /**
      * Makes [temp] visible as [finalName] (with extension) and returns its URI. Atomic: readers never see a partial file.
@@ -111,10 +188,11 @@ interface AudioEncoder {
     val format: ExportFormat
 
     /**
-     * Starts a file. [out] receives the complete container (header, tags, data). The returned session is used by one
-     * thread; [Session.finish] must be called exactly once, and flushes but does not close [out].
+     * Starts a LOCAL staging [file] (seekable; created/overwritten) that will hold the complete container (header,
+     * tags, data). The caller later streams it into a [TempOutput]. The returned session is used by one thread;
+     * [Session.finish] must be called exactly once.
      */
-    fun open(sampleRate: Int, bitrateKbps: Int, tags: AudioTags, out: OutputStream): Session
+    fun open(sampleRate: Int, bitrateKbps: Int, tags: AudioTags, file: File): Session
 
     interface Session : Closeable {
         /** Appends [length] samples of mono 16-bit PCM from [pcm] starting at [offset]. */
@@ -126,6 +204,45 @@ interface AudioEncoder {
         /** Releases codec resources without finalising; safe after [finish]. */
         override fun close()
     }
+}
+
+/** One encoder per output format (MP3 arrives with T14). Throws IllegalArgumentException for M4B_BOOK (assembler). */
+fun interface EncoderFactory {
+    fun forFormat(f: ExportFormat): AudioEncoder
+}
+
+/**
+ * Per-job local directory for staged files (M4B segments, encoded chapters before upload). Must live in app storage
+ * that the system does not purge (not cacheDir).
+ */
+interface SegmentStore {
+    /** Local file for [chapterId]'s segment of [jobId]; parent directory is created. Not guaranteed to exist yet. */
+    fun segmentFile(jobId: String, chapterId: String): File
+
+    /** Removes everything staged for [jobId]. Idempotent. */
+    fun delete(jobId: String)
+
+    /** Removes staged directories of jobs not in [activeJobIds] (call at queue start). */
+    fun sweepOrphans(activeJobIds: Set<String>)
+}
+
+/** [SegmentStore] backed by `<root>/<jobId>/<sanitised chapterId>.m4a`. */
+class FileSegmentStore(private val root: File) : SegmentStore {
+    override fun segmentFile(jobId: String, chapterId: String): File {
+        val dir = File(root, safe(jobId)).apply { mkdirs() }
+        return File(dir, safe(chapterId) + ".m4a")
+    }
+
+    override fun delete(jobId: String) {
+        File(root, safe(jobId)).deleteRecursively()
+    }
+
+    override fun sweepOrphans(activeJobIds: Set<String>) {
+        val keep = activeJobIds.mapTo(HashSet()) { safe(it) }
+        root.listFiles()?.filter { it.isDirectory && it.name !in keep }?.forEach { it.deleteRecursively() }
+    }
+
+    private fun safe(s: String) = s.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "_" }.let { if (it == "." || it == "..") "_" else it }
 }
 
 /** Cooperative stop signal from the worker (WorkManager stop reasons, user pause). */

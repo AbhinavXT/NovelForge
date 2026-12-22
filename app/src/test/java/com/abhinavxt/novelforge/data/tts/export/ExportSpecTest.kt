@@ -44,4 +44,50 @@ class ExportSpecTest {
         assertTrue(ExportFormat.MP3_CHAPTERS.perChapter)
         assertFalse(ExportFormat.M4B_BOOK.perChapter)
     }
+
+    private fun json(mut: (com.google.gson.JsonObject) -> Unit): String {
+        val o = com.google.gson.JsonParser.parseString(ExportSpec().toJson()).asJsonObject
+        mut(o); return o.toString()
+    }
+
+    @Test fun nullsAndUnknownEnumsRejected() {
+        assertNull(ExportSpec.fromJson(json { it.add("voice", com.google.gson.JsonNull.INSTANCE) }))
+        assertNull(ExportSpec.fromJson(json { it.addProperty("format", "FLAC") }))
+        assertEquals(ExportFormat.M4B_BOOK, ExportSpec.fromJson(json { it.remove("format") })!!.format) // absent = default
+        assertNull(ExportSpec.fromJson(json { it.getAsJsonObject("voice").addProperty("engine", "BOGUS") }))
+        assertNull(ExportSpec.fromJson(json { it.getAsJsonObject("chapters").addProperty("mode", "NOPE") }))
+        assertNull(ExportSpec.fromJson(json { it.getAsJsonObject("output").addProperty("kind", "NOPE") }))
+        assertNull(ExportSpec.fromJson(json {
+            val c = it.getAsJsonObject("chapters"); c.addProperty("mode", "IDS")
+            val a = com.google.gson.JsonArray(); a.add("x"); a.add(com.google.gson.JsonNull.INSTANCE); c.add("ids", a)
+        }))
+    }
+
+    @Test fun numbersCoerced() {
+        val s = ExportSpec.fromJson(json {
+            it.addProperty("bitrateKbps", 9999)
+            val v = it.getAsJsonObject("voice"); v.addProperty("speed", 100); v.addProperty("pitch", 0)
+            v.addProperty("sentencePauseMs", -5); v.addProperty("paragraphPauseMs", -1)
+        })!!
+        assertEquals(320, s.bitrateKbps); assertEquals(4f, s.voice.speed); assertEquals(0.25f, s.voice.pitch)
+        assertEquals(0, s.voice.sentencePauseMs); assertEquals(0, s.voice.paragraphPauseMs)
+        assertEquals(8, ExportSpec.fromJson(json { it.addProperty("bitrateKbps", 1) })!!.bitrateKbps)
+    }
+
+    @Test fun nullStringsCoerced() {
+        val s = ExportSpec.fromJson(json {
+            it.getAsJsonObject("meta").add("title", com.google.gson.JsonNull.INSTANCE)
+            it.getAsJsonObject("naming").add("bookPattern", com.google.gson.JsonNull.INSTANCE)
+        })!!
+        assertEquals("", s.meta.title); assertEquals(NamingPattern.DEFAULT_BOOK, s.naming.bookPattern)
+    }
+
+    @Test fun rangeAndSafValidated() {
+        fun range(f: Int, t: Int) = json { val c = it.getAsJsonObject("chapters"); c.addProperty("mode", "RANGE"); c.addProperty("from", f); c.addProperty("to", t) }
+        assertNull(ExportSpec.fromJson(range(5, 3)))
+        assertNull(ExportSpec.fromJson(range(0, 3)))
+        assertNotNull(ExportSpec.fromJson(range(3, 3)))
+        assertNull(ExportSpec.fromJson(json { it.getAsJsonObject("output").addProperty("kind", "SAF") }))
+        assertNotNull(ExportSpec.fromJson(json { val o = it.getAsJsonObject("output"); o.addProperty("kind", "SAF"); o.addProperty("treeUri", "content://t") }))
+    }
 }

@@ -41,4 +41,23 @@ class NamingPatternTest {
         assertEquals("a (2)", NamingPattern.uniqueName("a", setOf("A")))
         assertEquals("a (3)", NamingPattern.uniqueName("a", setOf("a", "a (2)")))
     }
+
+    @Test fun dotsAndTrailingGuarded() {
+        assertEquals("audio", NamingPattern.render("..", NamingPattern.Values()))
+        assertEquals("audio", NamingPattern.render(".", NamingPattern.Values()))
+        assertEquals("abc", NamingPattern.render("abc. . ", NamingPattern.Values()))
+    }
+
+    @Test fun nonAsciiCappedInBytesWithoutSplittingCodePoints() {
+        val long = "漢".repeat(200) + "😀".repeat(50)
+        val r = NamingPattern.render("{chapter}x", NamingPattern.Values(chapter = "é"))
+        assertEquals("_x", NamingPattern.render("{chapter}x", NamingPattern.Values(chapter = "漢")).takeLast(2))
+        assertTrue(r.isNotEmpty())
+        val lit = NamingPattern.render(long, NamingPattern.Values())
+        assertTrue(lit.toByteArray().size <= NamingPattern.MAX_BASE_BYTES)
+        assertEquals(lit, String(lit.toByteArray(), Charsets.UTF_8))
+        val u = NamingPattern.uniqueName(lit, setOf(lit))
+        assertTrue(u.endsWith(" (2)")); assertTrue(u.toByteArray().size <= NamingPattern.MAX_BASE_BYTES)
+        assertTrue(u.toByteArray().size + 5 <= 255)
+    }
 }

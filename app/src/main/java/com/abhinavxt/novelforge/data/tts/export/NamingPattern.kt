@@ -52,7 +52,30 @@ object NamingPattern {
             last = m.range.last + 1
         }
         out.append(literal(withGroups.substring(last)))
-        return out.toString().trim().ifEmpty { sanitize(values.book).ifEmpty { "audio" } }
+        return clean(out.toString()).ifEmpty { clean(sanitize(values.book)).ifEmpty { "audio" } }
+    }
+
+    /** Max UTF-8 bytes of a base name; leaves room for ".ext" and " (nn)" inside the 255-byte file-name limit. */
+    const val MAX_BASE_BYTES = 240
+
+    /** Trims, strips trailing dots/spaces, guards "."/"..", caps at [maxBytes] UTF-8 bytes. */
+    private fun clean(raw: String, maxBytes: Int = MAX_BASE_BYTES): String {
+        val t = truncateUtf8(raw.trim(), maxBytes).trimEnd('.', ' ')
+        return if (t.isEmpty() || t.all { it == '.' }) "" else t
+    }
+
+    /** Truncates to at most [maxBytes] UTF-8 bytes without splitting a code point. */
+    fun truncateUtf8(s: String, maxBytes: Int): String {
+        var bytes = 0
+        var i = 0
+        while (i < s.length) {
+            val cp = s.codePointAt(i)
+            val len = if (cp < 0x80) 1 else if (cp < 0x800) 2 else if (cp < 0x10000) 3 else 4
+            if (bytes + len > maxBytes) break
+            bytes += len
+            i += Character.charCount(cp)
+        }
+        return s.substring(0, i)
     }
 
     private fun literal(s: String) = ILLEGAL_LITERAL.replace(s, "_")
@@ -73,13 +96,19 @@ object NamingPattern {
 
     /**
      * Returns [name] if not in [taken] (compared case-insensitively), else `name (2)`, `name (3)`, ...
-     * [taken] holds names without extension.
+     * [taken] holds names without extension (see [OutputTarget.existingNames]). The result stays within
+     * [MAX_BASE_BYTES] bytes including the suffix (the base is truncated).
      */
     fun uniqueName(name: String, taken: Set<String>): String {
         val lower = taken.mapTo(HashSet()) { it.lowercase() }
         if (name.lowercase() !in lower) return name
         var i = 2
-        while ("$name ($i)".lowercase() in lower) i++
-        return "$name ($i)"
+        while (true) {
+            val suffix = " ($i)"
+            val base = clean(truncateUtf8(name, MAX_BASE_BYTES - suffix.length)).ifEmpty { "audio" }
+            val candidate = base + suffix
+            if (candidate.lowercase() !in lower) return candidate
+            i++
+        }
     }
 }
