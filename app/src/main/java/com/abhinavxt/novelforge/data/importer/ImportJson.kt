@@ -6,7 +6,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
 internal fun parseJson(bytes: ByteArray, what: String): JsonElement = try {
-    JsonParser.parseString(String(bytes, Charsets.UTF_8).removePrefix("﻿"))
+    JsonParser.parseString(String(bytes, Charsets.UTF_8).removePrefix("\uFEFF"))
 } catch (e: Exception) {
     throw ImportFormatException("The backup file is damaged ($what)", e)
 }

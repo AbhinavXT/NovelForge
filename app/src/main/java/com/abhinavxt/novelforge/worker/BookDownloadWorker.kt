@@ -139,7 +139,7 @@ abstract class BookDownloadWorker(
                 .setProgress(100, ((bytes * 100) / total).toInt().coerceIn(0, 100), false)
             else -> builder.setContentText("Downloading").setProgress(0, 0, true)
         }
-        runCatching { NotificationManagerCompat.from(applicationContext).notify(notificationId, builder.build()) }
+        try { NotificationManagerCompat.from(applicationContext).notify(notificationId, builder.build()) } catch (_: SecurityException) { }
     }
 
     private fun notifyDone(heading: String, text: String, novelId: String?, ok: Boolean) {
@@ -161,7 +161,7 @@ abstract class BookDownloadWorker(
             .setContentIntent(pending)
             .setAutoCancel(true)
             .build()
-        runCatching { NotificationManagerCompat.from(applicationContext).notify(notificationId, notification) }
+        try { NotificationManagerCompat.from(applicationContext).notify(notificationId, notification) } catch (_: SecurityException) { }
     }
 
     companion object {

@@ -288,7 +288,7 @@ fun MangaReaderScreen(
             }
             is MangaReaderUiState.Ready -> {
                 val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-                val hostActivity = LocalContext.current as? android.app.Activity
+                val hostActivity = androidx.activity.compose.LocalActivity.current
                 DisposableEffect(lifecycleOwner) {
                     val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                         when (event) {

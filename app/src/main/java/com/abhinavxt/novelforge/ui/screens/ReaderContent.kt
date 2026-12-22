@@ -307,7 +307,7 @@ internal fun ReaderContent(
 
     // Activity handle for the left-edge brightness gesture (null-safe:
     // no-ops in previews or non-activity hosts)
-    val readerActivity = LocalContext.current as? android.app.Activity
+    val readerActivity = androidx.activity.compose.LocalActivity.current
 
     // Edge gestures, warm light and progress options (app-wide, SharedPreferences).
     val comfortPrefs = LocalContext.current.applicationContext.let { ctx -> remember { ReaderComfortPrefs(ctx) } }

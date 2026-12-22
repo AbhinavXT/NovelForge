@@ -266,7 +266,7 @@ class StarDict(val dir: File) {
         }
 
         internal fun parseInfo(text: String): Info {
-            val lines = text.removePrefix("﻿").lines()
+            val lines = text.removePrefix("\uFEFF").lines()
             if (lines.first().trim() != "StarDict's dict ifo file") throw StarDictException(DAMAGED)
             val fields = lines.drop(1).filter { '=' in it }.associate {
                 it.substringBefore('=').trim() to it.substringAfter('=').trim()

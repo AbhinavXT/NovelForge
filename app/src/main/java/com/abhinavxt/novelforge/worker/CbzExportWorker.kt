@@ -233,7 +233,7 @@ class CbzExportWorker(
     private fun notifyDone(title: String, text: String) {
         ensureChannel(applicationContext)
         if (!canNotify()) return
-        runCatching {
+        try {
             NotificationManagerCompat.from(applicationContext).notify(
                 RESULT_ID,
                 NotificationCompat.Builder(applicationContext, CHANNEL_ID)
@@ -243,6 +243,7 @@ class CbzExportWorker(
                     .setAutoCancel(true)
                     .build()
             )
+        } catch (_: SecurityException) {
         }
     }
 
