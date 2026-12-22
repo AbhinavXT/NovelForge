@@ -16,6 +16,7 @@ import com.abhinavxt.novelforge.data.tts.VoiceCasting
 import com.abhinavxt.novelforge.data.tts.SherpaOnnxEngine
 import com.abhinavxt.novelforge.data.tts.SpokenOffsetMap
 import com.abhinavxt.novelforge.data.tts.TTSEngine
+import com.abhinavxt.novelforge.R
 import com.abhinavxt.novelforge.data.tts.TTSModelManager
 import com.abhinavxt.novelforge.data.tts.VoiceInfo
 import com.abhinavxt.novelforge.util.Logger
@@ -101,6 +102,14 @@ private data class TextSegment(
 /** Whether a finished startup Sherpa load should still take over: only if the saved choice is still Sherpa. */
 internal fun shouldActivateStartupSherpa(currentEngineId: String): Boolean =
     currentEngineId == SherpaOnnxEngine.ENGINE_ID
+
+/** Settings after the chosen engine failed to load and Google speech takes over: the choice must follow what actually speaks. */
+internal fun settingsAfterEngineFailure(s: TTSSettings): TTSSettings =
+    s.copy(engineId = GoogleTTSEngine.ENGINE_ID, voiceName = null)
+
+/** Settings after the user picks [voice] (or a system voice, which has a blank engine id): the engine is persisted with it. */
+internal fun settingsAfterVoicePick(s: TTSSettings, voiceId: String, voiceEngineId: String, activeEngineId: String): TTSSettings =
+    s.copy(voiceName = voiceId, engineId = voiceEngineId.ifBlank { activeEngineId })
 
 class TTSManager(private val context: Context) : FocusTarget {
 
@@ -372,13 +381,31 @@ class TTSManager(private val context: Context) : FocusTarget {
                     onError = { error ->
                         Logger.w("TTSManager", "Sherpa-ONNX init failed: $error, falling back to Google")
                         // Fall back to Google, unless the user already picked something else
-                        if (shouldActivateStartupSherpa(_settings.value.engineId)) activateEngine(googleEngine)
+                        if (shouldActivateStartupSherpa(_settings.value.engineId)) fallBackToGoogle()
                     }
                 )
                 // shutdown() may have run while the model was loading and found nothing to release.
                 if (isShutDown) sherpaEngine.shutdown()
             }
         }
+    }
+
+    /** Set when a chosen voice could not be loaded and another one took over; shown once, then cleared. */
+    private val _voiceNotice = MutableStateFlow<String?>(null)
+    val voiceNotice: StateFlow<String?> = _voiceNotice.asStateFlow()
+    fun clearVoiceNotice() { _voiceNotice.value = null }
+
+    /** True while an engine is loading (startup model load or a switch), so an export can wait instead of failing. */
+    val engineLoading: Boolean get() = startupLoad?.isActive == true || _state.value == TTSState.LOADING
+
+    private fun fallBackToGoogle() {
+        val failedId = _settings.value.voiceName
+        val failedName = _availableVoices.value.find { it.id == failedId }?.displayName ?: failedId ?: "The chosen voice"
+        _settings.value = settingsAfterEngineFailure(_settings.value)
+        saveSettings()
+        activateEngine(googleEngine)
+        val fallbackName = _currentVoice.value?.displayName ?: googleEngine.getCurrentVoiceId() ?: "the system voice"
+        _voiceNotice.value = context.getString(R.string.voice_fallback_notice, failedName, fallbackName)
     }
 
     // ── Engine switching ─────────────────────────────────────────
@@ -1272,7 +1299,7 @@ class TTSManager(private val context: Context) : FocusTarget {
     private fun applyVoice(voiceInfo: VoiceInfo) {
         activeEngine.setVoice(voiceInfo.id)
         _currentVoice.value = voiceInfo
-        _settings.value = _settings.value.copy(voiceName = voiceInfo.id)
+        _settings.value = settingsAfterVoicePick(_settings.value, voiceInfo.id, voiceInfo.engineId, _activeEngineId.value)
         saveSettings()
         Logger.d("TTSManager", "Voice set to: ${voiceInfo.displayName}")
 
@@ -1289,7 +1316,7 @@ class TTSManager(private val context: Context) : FocusTarget {
     fun setVoice(voice: Voice) {
         if (activeEngine is GoogleTTSEngine) {
             (activeEngine as GoogleTTSEngine).setAndroidVoice(voice)
-            _settings.value = _settings.value.copy(voiceName = voice.name)
+            _settings.value = settingsAfterVoicePick(_settings.value, voice.name, GoogleTTSEngine.ENGINE_ID, _activeEngineId.value)
             saveSettings()
 
             val displayName = (activeEngine as GoogleTTSEngine).getVoiceDisplayName(voice)

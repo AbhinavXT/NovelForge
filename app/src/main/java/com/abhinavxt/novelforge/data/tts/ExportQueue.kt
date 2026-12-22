@@ -150,5 +150,11 @@ fun resolveCurrentVoice(
     return all.find { it.id == activeCurrentId }
 }
 
-/** True when the engine the user chose is not the one that would synthesize, so an export must not silently use another voice. */
-fun exportVoiceMismatch(savedEngineId: String, activeEngineId: String): Boolean = savedEngineId != activeEngineId
+enum class ExportVoiceStatus { READY, LOADING, MISMATCH }
+
+/** Whether the voice the user chose is the one that would speak: READY, still LOADING (wait), or MISMATCH (should not persist). */
+fun exportVoiceStatus(savedEngineId: String, activeEngineId: String, engineLoading: Boolean): ExportVoiceStatus = when {
+    savedEngineId == activeEngineId -> ExportVoiceStatus.READY
+    engineLoading -> ExportVoiceStatus.LOADING
+    else -> ExportVoiceStatus.MISMATCH
+}

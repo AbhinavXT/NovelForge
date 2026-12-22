@@ -192,8 +192,32 @@ class BulkExportOfflineAndVoiceTest {
         assertNull(resolveCurrentVoice(listOf(freya), null, "sherpa_onnx", "sherpa_onnx", ryan.id))
     }
 
-    @Test fun `export refuses when the chosen engine is not the active one`() {
-        assertEquals(true, exportVoiceMismatch("sherpa_onnx", "google_tts"))
-        assertEquals(false, exportVoiceMismatch("sherpa_onnx", "sherpa_onnx"))
+    @Test fun `voice status distinguishes ready, loading and mismatch`() {
+        assertEquals(ExportVoiceStatus.READY, exportVoiceStatus("sherpa_onnx", "sherpa_onnx", false))
+        assertEquals(ExportVoiceStatus.READY, exportVoiceStatus("sherpa_onnx", "sherpa_onnx", true))
+        assertEquals(ExportVoiceStatus.LOADING, exportVoiceStatus("sherpa_onnx", "google_tts", true))
+        assertEquals(ExportVoiceStatus.MISMATCH, exportVoiceStatus("sherpa_onnx", "google_tts", false))
+    }
+
+    @Test fun `a failed startup load falls back to google and ends the mismatch`() {
+        val saved = com.abhinavxt.novelforge.data.TTSSettings(engineId = "sherpa_onnx", voiceName = ryan.id)
+        val after = com.abhinavxt.novelforge.data.settingsAfterEngineFailure(saved)
+        assertEquals("google_tts", after.engineId)
+        assertNull(after.voiceName)
+        assertEquals(ExportVoiceStatus.READY, exportVoiceStatus(after.engineId, "google_tts", false))
+    }
+
+    @Test fun `picking a voice of the active engine persists its engine`() {
+        val saved = com.abhinavxt.novelforge.data.TTSSettings(engineId = "sherpa_onnx", voiceName = ryan.id)
+        val after = com.abhinavxt.novelforge.data.settingsAfterVoicePick(saved, freya.id, "google_tts", "google_tts")
+        assertEquals("google_tts", after.engineId)
+        assertEquals(freya.id, after.voiceName)
+        assertEquals(ExportVoiceStatus.READY, exportVoiceStatus(after.engineId, "google_tts", false))
+    }
+
+    @Test fun `a legacy system voice with a blank engine id uses the active engine`() {
+        val after = com.abhinavxt.novelforge.data.settingsAfterVoicePick(
+            com.abhinavxt.novelforge.data.TTSSettings(engineId = "sherpa_onnx"), freya.id, "", "google_tts")
+        assertEquals("google_tts", after.engineId)
     }
 }

@@ -47,4 +47,6 @@
         <item quantity="other">%d chapters couldn\'t be converted to audio.</item>
     </plurals>
     <string name="audio_export_voice_unavailable">The voice \"%1$s\" isn\'t ready, so nothing was exported. Wait a moment or pick another voice.</string>
+    <string name="audio_export_voice_loading">The voice \"%1$s\" is still loading. Try again in a moment.</string>
+    <string name="voice_fallback_notice">%1$s couldn\'t be loaded; using %2$s. Choose a voice in Settings.</string>
 </resources>

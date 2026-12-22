@@ -188,6 +188,9 @@ class AudioExporter(
     val exportState: StateFlow<ExportState> = _exportState.asStateFlow()
 
     // Track which chapters are currently exporting
+    /** Chapters saved by the bulk export in progress; reported if it is cancelled. */
+    private val bulkSaved = java.util.concurrent.atomic.AtomicInteger(0)
+
     private val _exportingChapters = MutableStateFlow<Set<String>>(emptySet())
     val exportingChapters: StateFlow<Set<String>> = _exportingChapters.asStateFlow()
 
@@ -293,9 +296,8 @@ class AudioExporter(
         val useGoogle = activeEngineId == GoogleTTSEngine.ENGINE_ID
                 && googleEngine.isReady
 
-        if (exportVoiceMismatch(ttsManager.settings.value.engineId, activeEngineId)) {
-            _exportState.value = ExportState.Error(chapterId, context.getString(
-                R.string.audio_export_voice_unavailable, ttsManager.currentVoice.value?.displayName ?: voiceName))
+        voiceProblem(activeEngineId, voiceName)?.let { msg ->
+            _exportState.value = ExportState.Error(chapterId, msg)
             return@withContext false
         }
 
@@ -518,6 +520,7 @@ class AudioExporter(
         cast: VoiceCast? = null,
         onComplete: ((Boolean) -> Unit)? = null
     ) {
+        bulkSaved.set(0)
         exportScope.launch {
             val success = withFastSynthesis {
                 exportChapter(chapterId, novelTitle, chapterTitle, voiceName, text, speakerId, speed, cast)
@@ -543,8 +546,8 @@ class AudioExporter(
         onEachComplete: ((String) -> Unit)? = null,
         onAllDone: (() -> Unit)? = null
     ) {
-        if (exportVoiceMismatch(ttsManager.settings.value.engineId, ttsManager.activeEngineId.value)) {
-            reportError(R.string.audio_export_voice_unavailable, ttsManager.currentVoice.value?.displayName ?: voiceName)
+        voiceProblem(ttsManager.activeEngineId.value, voiceName)?.let { msg ->
+            _exportState.value = ExportState.Error("", msg)
             return
         }
         bulkSaved.set(0)
@@ -601,12 +604,21 @@ class AudioExporter(
         _exportState.value = ExportState.Error("", context.getString(messageRes, *args))
     }
 
-    private val bulkSaved = java.util.concurrent.atomic.AtomicInteger(0)
+    /** Why the chosen voice cannot speak right now, or null when it can. */
+    private fun voiceProblem(activeEngineId: String, voiceName: String): String? {
+        val name = ttsManager.currentVoice.value?.displayName ?: voiceName
+        return when (exportVoiceStatus(ttsManager.settings.value.engineId, activeEngineId, ttsManager.engineLoading)) {
+            ExportVoiceStatus.READY -> null
+            ExportVoiceStatus.LOADING -> context.getString(R.string.audio_export_voice_loading, name)
+            ExportVoiceStatus.MISMATCH -> context.getString(R.string.audio_export_voice_unavailable, name)
+        }
+    }
 
     private fun isOnline(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return true
         val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
-        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     private fun summaryText(r: BulkExportResult): String {

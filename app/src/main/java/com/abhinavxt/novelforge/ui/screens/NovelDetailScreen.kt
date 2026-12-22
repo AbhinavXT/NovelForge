@@ -417,6 +417,15 @@ fun NovelDetailScreen(
         cbzEligible = viewModel.cbzEligibleCount()
     }
 
+    // One-time notice when the chosen voice could not be loaded and another took over.
+    val voiceNotice by ttsManager.voiceNotice.collectAsState()
+    LaunchedEffect(voiceNotice) {
+        voiceNotice?.let {
+            snackbarHostState.showSnackbar(it)
+            ttsManager.clearVoiceNotice()
+        }
+    }
+
     // Show snackbar for export completion/error
     LaunchedEffect(exportState) {
         when (val state = exportState) {
