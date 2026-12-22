@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -13,7 +14,8 @@ interface AudioExportDao {
 
     // ---- jobs ----
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /** Insert or update in place. Not REPLACE: that would delete the row and cascade away its chapter checkpoints. */
+    @Upsert
     suspend fun upsertJob(job: AudioExportJobEntity)
 
     @Update
@@ -28,7 +30,10 @@ interface AudioExportDao {
     @Query("SELECT * FROM audio_export_jobs WHERE novelId = :novelId ORDER BY createdAt DESC")
     suspend fun getJobsForNovel(novelId: String): List<AudioExportJobEntity>
 
-    /** The next job the runner should pick up: the lowest queue position among QUEUED jobs. */
+    /**
+     * The next job the runner should pick up: the lowest queue position among QUEUED jobs only.
+     * RUNNING/ASSEMBLING jobs are never returned, so after a process kill the queue owner must reset them to QUEUED.
+     */
     @Query("SELECT * FROM audio_export_jobs WHERE status = 'QUEUED' ORDER BY position ASC, createdAt ASC LIMIT 1")
     suspend fun nextRunnable(): AudioExportJobEntity?
 
@@ -41,10 +46,17 @@ interface AudioExportDao {
     @Query("UPDATE audio_export_jobs SET position = :position WHERE id = :id")
     suspend fun setPosition(id: String, position: Int)
 
-    /** Rewrites queue positions to match [orderedIds] (0, 1, 2, ...) in a single transaction. */
+    @Query("SELECT id FROM audio_export_jobs ORDER BY position ASC, createdAt ASC")
+    suspend fun allJobIdsInOrder(): List<String>
+
+    /**
+     * Rewrites queue positions to match [orderedIds] (0, 1, 2, ...) in a single transaction.
+     * Jobs not listed keep their relative order and are placed after the listed ones, so positions stay unique.
+     */
     @Transaction
     suspend fun reorder(orderedIds: List<String>) {
-        orderedIds.forEachIndexed { index, id -> setPosition(id, index) }
+        val rest = allJobIdsInOrder().filter { it !in orderedIds.toSet() }
+        (orderedIds + rest).forEachIndexed { index, id -> setPosition(id, index) }
     }
 
     @Query("DELETE FROM audio_export_jobs WHERE id = :id")

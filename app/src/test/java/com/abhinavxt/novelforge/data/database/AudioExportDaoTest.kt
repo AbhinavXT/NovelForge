@@ -67,17 +67,43 @@ class AudioExportDaoTest {
     }
 
     @Test
-    fun reorderIsAtomicWhenAnUpdateFails() = runBlocking {
+    fun reorderRollsBackWhenAnUpdateFailsPartway() = runBlocking {
         dao.upsertJob(job("a", 10))
         dao.upsertJob(job("b", 20))
+        dao.upsertJob(job("c", 30))
+        // Make the second position write (to position 1) fail.
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_pos BEFORE UPDATE OF position ON audio_export_jobs WHEN NEW.position = 1 " +
+                "BEGIN SELECT RAISE(ABORT, 'boom'); END"
+        )
+        var failed = false
         try {
-            db.runInTransaction<Unit> {
-                runBlocking { dao.setPosition("a", 99) }
-                throw IllegalStateException("boom")
-            }
-        } catch (_: IllegalStateException) {
+            dao.reorder(listOf("c", "a", "b"))
+        } catch (_: Exception) {
+            failed = true
         }
-        assertEquals(10, dao.getJob("a")!!.position)
+        assertEquals(true, failed)
+        assertEquals(listOf(10, 20, 30), listOf("a", "b", "c").map { dao.getJob(it)!!.position })
+    }
+
+    @Test
+    fun reorderPlacesUnlistedJobsAfterWithUniquePositions() = runBlocking {
+        dao.upsertJob(job("a", 1))
+        dao.upsertJob(job("b", 2))
+        dao.upsertJob(job("c", 3))
+        dao.upsertJob(job("d", 4))
+        dao.reorder(listOf("d", "b"))
+        assertEquals(listOf("d", "b", "a", "c"), dao.allJobIdsInOrder())
+        assertEquals(listOf(0, 1, 2, 3), dao.allJobIdsInOrder().map { dao.getJob(it)!!.position })
+    }
+
+    @Test
+    fun upsertingExistingJobKeepsItsChapterRows() = runBlocking {
+        dao.upsertJob(job("a", 0))
+        dao.upsertChapters(listOf(chapter("a", "c1", 1), chapter("a", "c2", 2)))
+        dao.upsertJob(job("a", 0, AudioExportJobEntity.STATUS_RUNNING))
+        assertEquals(AudioExportJobEntity.STATUS_RUNNING, dao.getJob("a")!!.status)
+        assertEquals(2, dao.getChapters("a").size)
     }
 
     @Test
