@@ -110,6 +110,13 @@ class AmbientSound {
         current = null
     }
 
+    /** The playback thread ended on its own (error): forget it so the next start() begins afresh. */
+    @Synchronized
+    private fun endRun(r: Run) {
+        r.stopped = true
+        if (current === r) current = null
+    }
+
     private fun run(r: Run) {
         val type = r.type
         val rate = AmbientNoise.SAMPLE_RATE
@@ -150,14 +157,21 @@ class AmbientSound {
                     gain = if (out) maxOf(0f, gain - step) else minOf(1f, gain + step)
                     pcm[i] = (f[i] * gain * 32767f).toInt().toShort()
                 }
-                t.write(pcm, 0, pcm.size)
+                // A negative result is an error code (dead object, bad value, ...): stop instead of writing again.
+                if (writeFailed(t.write(pcm, 0, pcm.size))) break
                 if (out && gain <= 0f) break
             }
         } catch (_: Exception) {
         } finally {
+            endRun(r)
             r.track = null
             runCatching { t.stop() }
             t.release()
         }
+    }
+
+    companion object {
+        /** True when an AudioTrack.write result is an error code rather than a count of samples written. */
+        fun writeFailed(result: Int): Boolean = result < 0
     }
 }

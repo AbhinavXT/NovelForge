@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.data
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -23,5 +24,14 @@ class AmbientNoiseTest {
         val s = NoiseState(AmbientType.BROWN, 3)
         val white = FloatArray(44100) { AmbientNoise.white(s) }
         assertTrue(meanDiff(gen(AmbientType.BROWN)) < meanDiff(white) * 0.5)
+    }
+
+    @Test
+    fun writeErrorsStopPlayback() {
+        assertTrue(AmbientSound.writeFailed(android.media.AudioTrack.ERROR_DEAD_OBJECT))
+        assertTrue(AmbientSound.writeFailed(android.media.AudioTrack.ERROR_INVALID_OPERATION))
+        assertTrue(AmbientSound.writeFailed(android.media.AudioTrack.ERROR))
+        assertFalse(AmbientSound.writeFailed(0))
+        assertFalse(AmbientSound.writeFailed(2205))
     }
 }
