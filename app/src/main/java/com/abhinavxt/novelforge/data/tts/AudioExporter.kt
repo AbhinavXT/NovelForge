@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import com.abhinavxt.novelforge.MainActivity
 import com.abhinavxt.novelforge.R
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -178,6 +180,8 @@ class AudioExporter(
         ) : ExportState
         data class Completed(val chapterId: String, val filePath: String) : ExportState
         data class Error(val chapterId: String, val message: String) : ExportState
+        /** Final summary of a bulk export; one state so it cannot overwrite or be overwritten by per-chapter ones. */
+        data class Message(val text: String, val isError: Boolean) : ExportState
     }
 
     private val _exportState = MutableStateFlow<ExportState>(ExportState.Idle)
@@ -271,7 +275,9 @@ class AudioExporter(
         speakerId: Int = 0,
         speed: Float = 1.0f,
         /** Character voices; when set it decides each line's voice instead of [speakerId]. */
-        cast: VoiceCast? = null
+        cast: VoiceCast? = null,
+        /** A bulk export owns the "exporting" marker for this chapter (it is set before the text loads). */
+        bulk: Boolean = false
     ): Boolean = withContext(Dispatchers.Default) {
 
         // The startup model load may still be running; the engine choice is only settled after it.
@@ -293,7 +299,7 @@ class AudioExporter(
             return@withContext false
         }
 
-        _exportingChapters.value = _exportingChapters.value + chapterId
+        _exportingChapters.update { it + chapterId }
 
         var googleCastUsed = false
         try {
@@ -481,7 +487,7 @@ class AudioExporter(
             dismissExportNotification()
             return@withContext false
         } finally {
-            _exportingChapters.value = _exportingChapters.value - chapterId
+            if (!bulk) _exportingChapters.update { it - chapterId }
         }
     }
 
@@ -531,47 +537,31 @@ class AudioExporter(
         onAllDone: (() -> Unit)? = null
     ) {
         exportScope.launch {
-            var unavailable = 0
-            var firstUnavailable: String? = null
-            withFastSynthesis { for (info in chapters) {
-                if (info.chapterId in alreadyExported) continue
-
-                // Show "Exporting..." and the Cancel button at once; loading a chapter can take a while.
-                _exportingChapters.value = _exportingChapters.value + info.chapterId
-                try {
-                    val text = loadExportText(info.content, loadContent?.let { load -> { load(info.chapterId) } })
-                    if (text == null) {
-                        Logger.w(TAG, "No text for ${info.chapterTitle}; skipping")
-                        unavailable++
-                        if (firstUnavailable == null) firstUnavailable = info.chapterTitle
-                        continue
-                    }
-                    val success = exportChapter(
-                        chapterId = info.chapterId,
-                        novelTitle = novelTitle,
-                        chapterTitle = info.chapterTitle,
-                        voiceName = voiceName,
-                        text = text,
-                        speakerId = speakerId,
-                        speed = speed,
-                        cast = cast
-                    )
-                    if (success) {
-                        onEachComplete?.invoke(info.chapterId)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Logger.e(TAG, "Export failed for ${info.chapterTitle}", e)
-                } finally {
-                    _exportingChapters.value = _exportingChapters.value - info.chapterId
-                }
-            } }
-            if (unavailable > 0) {
-                _exportState.value = ExportState.Error("",
-                    "Couldn't get the text of $unavailable chapter(s), starting with \"$firstUnavailable\". " +
-                        "Check your connection and try again.")
+            val result = withFastSynthesis {
+                runBulkExport(
+                    chapters = chapters,
+                    alreadyExported = alreadyExported,
+                    loadContent = loadContent,
+                    setExporting = { id, on ->
+                        _exportingChapters.update { if (on) it + id else it - id }
+                    },
+                    export = { info, text ->
+                        exportChapter(
+                            chapterId = info.chapterId,
+                            novelTitle = novelTitle,
+                            chapterTitle = info.chapterTitle,
+                            voiceName = voiceName,
+                            text = text,
+                            speakerId = speakerId,
+                            speed = speed,
+                            cast = cast,
+                            bulk = true
+                        )
+                    },
+                    onEachComplete = onEachComplete
+                )
             }
+            _exportState.value = ExportState.Message(summaryText(result), isError = result.unavailable > 0)
             onAllDone?.invoke()
         }.also(::trackForeground)
     }
@@ -594,8 +584,21 @@ class AudioExporter(
     )
 
     /** Tells the user why an export did not start; shown as a message on the novel screen. */
-    fun reportError(message: String) {
-        _exportState.value = ExportState.Error("", message)
+    fun reportError(@StringRes messageRes: Int, vararg args: Any) {
+        _exportState.value = ExportState.Error("", context.getString(messageRes, *args))
+    }
+
+    private fun summaryText(r: BulkExportResult): String {
+        val res = context.resources
+        if (r.unavailable == 0) return res.getQuantityString(R.plurals.audio_export_saved, r.saved, r.saved)
+        val reason = context.getString(when (r.failure) {
+            ExportFailure.OFFLINE -> R.string.audio_export_reason_offline
+            ExportFailure.SOURCE_ERROR -> R.string.audio_export_reason_source
+            else -> R.string.audio_export_reason_no_text
+        })
+        val head = if (r.aborted) context.getString(R.string.audio_export_stopped, reason)
+        else res.getQuantityString(R.plurals.audio_export_unavailable, r.unavailable, r.unavailable, r.firstUnavailable.orEmpty(), reason)
+        return if (r.saved > 0) res.getQuantityString(R.plurals.audio_export_saved, r.saved, r.saved) + " " + head else head
     }
 
     /**

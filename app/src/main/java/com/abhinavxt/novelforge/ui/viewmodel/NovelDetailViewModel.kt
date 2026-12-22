@@ -21,6 +21,7 @@ import com.abhinavxt.novelforge.data.recs.RecCandidate
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.data.model.Novel
+import com.abhinavxt.novelforge.R
 import com.abhinavxt.novelforge.data.tts.AudioExporter
 import com.abhinavxt.novelforge.data.tts.selectChaptersToExport
 import com.abhinavxt.novelforge.data.tts.M4BAudiobookBuilder
@@ -1021,7 +1022,7 @@ class NovelDetailViewModel(
                 val content = repository.getChapterContent(novelId, chapter.id, chapter.url)
                 if (content.isNullOrBlank()) {
                     Logger.e("NovelDetailVM", "No content for chapter: ${chapter.title}")
-                    audioExporter.reportError("Couldn't get the text of \"${chapter.title}\". Check your connection and try again.")
+                    audioExporter.reportError(R.string.audio_export_chapter_text, chapter.title)
                     return@launch
                 }
 
@@ -1044,7 +1045,7 @@ class NovelDetailViewModel(
                 throw e
             } catch (e: Exception) {
                 Logger.e("NovelDetailVM", "Audio export failed", e)
-                audioExporter.reportError("Audio export failed: ${e.message ?: "unknown error"}")
+                audioExporter.reportError(R.string.audio_export_failed, e.message ?: "")
             }
         }
     }
@@ -1081,7 +1082,10 @@ class NovelDetailViewModel(
             range = range
         )
         if (queue.isEmpty()) {
-            audioExporter.reportError("Nothing to export: those chapters already have audio for this voice.")
+            val inRange = if (range == null) novel.chapters else novel.chapters.filter { it.number in range }
+            audioExporter.reportError(
+                if (inRange.isEmpty()) R.string.audio_export_none_in_range else R.string.audio_export_all_done
+            )
             return
         }
         val byId = queue.associateBy { it.id }

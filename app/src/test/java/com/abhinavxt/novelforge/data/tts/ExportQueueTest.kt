@@ -45,3 +45,96 @@ class ExportQueueTest {
         }
     }
 }
+
+class RunBulkExportTest {
+    private fun infos(n: Int) = (1..n).map { AudioExporter.ExportChapterInfo("c$it", "Chapter $it") }
+
+    private class Marks {
+        val events = mutableListOf<String>()
+        val set: (String, Boolean) -> Unit = { id, on -> events += (if (on) "+" else "-") + id }
+    }
+
+    @Test fun `chapter is marked exporting before its text loads and unmarked after`() = runBlocking {
+        val m = Marks()
+        val order = mutableListOf<String>()
+        runBulkExport(
+            infos(1), emptySet(),
+            loadContent = { order += "load"; "text" },
+            setExporting = { id, on -> m.set(id, on); order += if (on) "mark" else "unmark" },
+            export = { _, _ -> order += "export"; true }
+        )
+        assertEquals(listOf("mark", "load", "export", "unmark"), order)
+    }
+
+    @Test fun `unavailable chapters are counted and the rest still export`() = runBlocking {
+        val exported = mutableListOf<String>()
+        val r = runBulkExport(
+            infos(4), setOf("c4"),
+            loadContent = { id -> if (id == "c2") null else "t" },
+            setExporting = { _, _ -> },
+            export = { i, _ -> exported += i.chapterId; true }
+        )
+        assertEquals(listOf("c1", "c3"), exported)
+        assertEquals(2, r.saved)
+        assertEquals(1, r.unavailable)
+        assertEquals("Chapter 2", r.firstUnavailable)
+        assertEquals(false, r.aborted)
+    }
+
+    @Test fun `aborts after three consecutive failures and names an offline reason`() = runBlocking {
+        val loaded = mutableListOf<String>()
+        val r = runBulkExport(
+            infos(10), emptySet(),
+            loadContent = { id -> loaded += id; throw java.net.UnknownHostException("x") },
+            setExporting = { _, _ -> },
+            export = { _, _ -> true }
+        )
+        assertEquals(listOf("c1", "c2", "c3"), loaded)
+        assertEquals(true, r.aborted)
+        assertEquals(ExportFailure.OFFLINE, r.failure)
+        assertEquals(3, r.unavailable)
+    }
+
+    @Test fun `a success resets the consecutive failure count`() = runBlocking {
+        val r = runBulkExport(
+            infos(6), emptySet(),
+            loadContent = { id -> if (id in setOf("c1", "c2", "c4", "c5")) null else "t" },
+            setExporting = { _, _ -> },
+            export = { _, _ -> true }
+        )
+        assertEquals(false, r.aborted)
+        assertEquals(4, r.unavailable)
+        assertEquals(2, r.saved)
+    }
+
+    @Test fun `non network load error is a source error`() = runBlocking {
+        val r = runBulkExport(
+            infos(1), emptySet(),
+            loadContent = { error("HTTP 500") },
+            setExporting = { _, _ -> },
+            export = { _, _ -> true }
+        )
+        assertEquals(ExportFailure.SOURCE_ERROR, r.failure)
+    }
+
+    @Test fun `cancelling mid load stops further loads and clears the marker`() {
+        val m = Marks()
+        val loaded = mutableListOf<String>()
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                runBulkExport(
+                    infos(5), emptySet(),
+                    loadContent = { id ->
+                        loaded += id
+                        if (id == "c2") throw CancellationException("cancel")
+                        "t"
+                    },
+                    setExporting = m.set,
+                    export = { _, _ -> true }
+                )
+            }
+        }
+        assertEquals(listOf("c1", "c2"), loaded)
+        assertEquals("-c2", m.events.last())
+    }
+}

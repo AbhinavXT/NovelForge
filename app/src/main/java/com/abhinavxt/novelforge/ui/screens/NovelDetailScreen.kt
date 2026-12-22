@@ -428,6 +428,10 @@ fun NovelDetailScreen(
                 snackbarHostState.showSnackbar(state.message)
                 viewModel.audioExporter.resetState()
             }
+            is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Message -> {
+                snackbarHostState.showSnackbar(state.text)
+                viewModel.audioExporter.resetState()
+            }
             else -> {}
         }
     }
