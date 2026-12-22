@@ -39,8 +39,32 @@ class SpokenTextCleanerTest {
         assertEquals(listOf("Text."), texts(r))
     }
 
-    @Test fun wrongChapterNumberKept() {
-        assertEquals(listOf("Chapter 13", "x"), texts(spoken("Chapter 13", "x", title = "T", number = 12)))
+    @Test fun firstHeadingDroppedEvenWithDifferentNumber() {
+        assertEquals(listOf("x"), texts(spoken("Chapter 12 – Title", "x", title = "Title", number = 11)))
+        assertEquals(listOf("x"), texts(spoken("Chapter 13", "x", title = "T", number = 12)))
+    }
+
+    @Test fun laterHeadingWithDifferentNumberKept() {
+        assertEquals(listOf("x", "Chapter 13"), texts(spoken("x", "Chapter 13", title = "T", number = 12)))
+    }
+
+    @Test fun numberOnlyTitleNotRepeated() {
+        assertEquals("Chapter 12.", SpokenTextCleaner.announcement("12", 12))
+    }
+
+    @Test fun shortTitleDoesNotEatQuotedDialogue() {
+        assertEquals(listOf("\"Run!\"", "He ran."), texts(spoken("\"Run!\"", "He ran.", title = "Run", number = 1)))
+        assertEquals(listOf("Run!", "He ran."), texts(spoken("Run!", "He ran.", title = "Run", number = 1)))
+        assertEquals(listOf("He ran."), texts(spoken("Run", "He ran.", title = "Run", number = 1)))
+    }
+
+    @Test fun localisedChapterWord() {
+        val r = SpokenTextCleaner.clean(listOf("Body."), "Foo", 3, null, SpokenTextCleaner.Options(chapterWord = "Capítulo"))
+        assertEquals("Capítulo 3. Foo.", r.spokenParagraphs[0].text)
+    }
+
+    @Test fun healthBarIsNotSeparator() {
+        assertKept("■■■□□", "●●○○○")
     }
 
     @Test fun titleWordsInsideProseKept() {
@@ -88,7 +112,7 @@ class SpokenTextCleanerTest {
         val notes = listOf(
             "TL Note: this is a pun in Korean.", "TL note - means 'sword'.", "T/N: honorific.", "T/N honorific.",
             "TN: see glossary.", "Translator's note: edited lightly.", "Translator’s Note – thanks!",
-            "A/N: thanks for reading!", "Author's note: no chapter Friday.", "ED: fixed typo", "PR: checked",
+            "A/N: thanks for reading!", "Author's note: no chapter Friday.",
             "Editor: Mike", "*A/N: italic style*",
         )
         for (n in notes) {
@@ -103,7 +127,7 @@ class SpokenTextCleanerTest {
         assertEquals(listOf("He drew the blade and charged toward them."), texts(r))
         assertEquals(3, r.removed.size)
         val s = r.removed[0]
-        assertEquals("[TL: a katana]", s.text)
+        assertEquals("[TL: a katana] ", s.text)
         assertEquals(0, s.paragraphIndex)
     }
 
@@ -137,6 +161,8 @@ class SpokenTextCleanerTest {
             "(Ed was late again.)",
             "(Tn the wind howled.)",
             "\"ED: come in!\" the radio crackled.",
+            "ED: I told you not to go.",
+            "PR: checked and approved by the board, he said.",
             "TN was the initials on the crate.",
         )
     }
@@ -149,6 +175,50 @@ class SpokenTextCleanerTest {
         assertTrue(r.removed.all { it.rule == Rule.URL })
     }
 
+    @Test fun bracketedEdAndPrNotesRemoved() {
+        assertEquals(listOf("Fine."), texts(spoken("Fine. [ED: typo fixed] (PR: ok)")))
+    }
+
+    @Test fun urlStopsAtCjkAndDashes() {
+        assertEquals(listOf("详见，然后他走进了房间，故事继续。"), texts(spoken("详见 www.example.com，然后他走进了房间，故事继续。")))
+        assertEquals(listOf("—he said"), texts(spoken("https://x.com/page—he said")))
+    }
+
+    @Test fun storyDomainMentionsKept() {
+        assertKept("I know.Net was slow.", "She ordered it from Amazon.com yesterday.", "He opened Example.com and sighed.")
+    }
+
+    @Test fun promoLookalikesKept() {
+        assertKept(
+            "Join the Discord call, Kai muttered, and waited for the invite.",
+            "Follow the money trail to PayPal, Mia thought.",
+            "Discord: hey guys, anyone online?",
+        )
+    }
+
+    @Test fun hugeInputsAreFast() {
+        for (input in listOf("a.".repeat(10_000), "a-".repeat(10_000), "http://" + "a".repeat(20_000), "visit " + "a.b.".repeat(5_000))) {
+            val t0 = System.nanoTime()
+            spoken(input)
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            assertTrue("took $ms ms", ms < 200)
+        }
+    }
+
+    @Test fun spansRebuildOriginal() {
+        val p = "Go to www.example.com , read  (T/N: lit.) now . Visit foo.com."
+        val r = spoken(p)
+        // Rebuild by walking spans in order against the original.
+        val sb = StringBuilder(); var pos = 0; var spoken = r.spokenParagraphs.single().text; var si = 0
+        for (s in r.removed.sortedBy { it.start }) {
+            val keep = s.start - pos
+            sb.append(spoken, si, si + keep); si += keep
+            sb.append(s.text); pos = s.end
+        }
+        sb.append(spoken.substring(si))
+        assertEquals(p, sb.toString())
+    }
+
     @Test fun urlOnlyParagraphDropped() {
         val r = spoken("https://novel-site.com/chapter-5", "Text.")
         assertEquals(listOf("Text."), texts(r))
@@ -158,7 +228,7 @@ class SpokenTextCleanerTest {
         val p = "Go to www.example.com today."
         val r = spoken(p)
         val s = r.removed.single()
-        assertEquals("www.example.com", p.substring(s.start, s.end))
+        assertEquals("www.example.com ", p.substring(s.start, s.end))
         assertEquals("Go to today.", texts(r).single())
     }
 

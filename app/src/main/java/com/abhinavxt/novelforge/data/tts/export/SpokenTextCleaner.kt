@@ -8,6 +8,7 @@ package com.abhinavxt.novelforge.data.tts.export
  * keeps its [SpokenParagraph.sourceIndex], so a caller can map spoken text back to the original
  * (for resume / highlight) by re-inserting the removed spans.
  *
+ * Bracketed notes are matched by bracket depth, so an emoticon like `:)` inside a note closes it early.
  * Rules are deliberately conservative: a false positive deletes story text.
  */
 object SpokenTextCleaner {
@@ -31,6 +32,8 @@ object SpokenTextCleaner {
         val dropNotes: Boolean = true,
         val dropUrls: Boolean = true,
         val dropWatermarks: Boolean = true,
+        /** Word spoken before the number in the announcement; the caller passes a localised value. */
+        val chapterWord: String = "Chapter",
     )
 
     fun clean(
@@ -44,7 +47,7 @@ object SpokenTextCleaner {
         val removed = ArrayList<Span>()
 
         if (options.announceTitle) {
-            announcement(chapterTitle, chapterNumber)?.let { out += SpokenParagraph(it, -1, Kind.ANNOUNCEMENT) }
+            announcement(chapterTitle, chapterNumber, options.chapterWord)?.let { out += SpokenParagraph(it, -1, Kind.ANNOUNCEMENT) }
         }
 
         var leading = options.dropRepeatedTitle
@@ -54,7 +57,7 @@ object SpokenTextCleaner {
 
             if (leading) {
                 leadingSeen++
-                if (leadingSeen <= MAX_LEADING_TITLE_PARAGRAPHS && isTitleRepeat(raw, chapterTitle, chapterNumber, novelTitle)) {
+                if (leadingSeen <= MAX_LEADING_TITLE_PARAGRAPHS && isTitleRepeat(raw, chapterTitle, chapterNumber, novelTitle, firstParagraph = leadingSeen == 1)) {
                     removed += Span(i, 0, raw.length, Rule.TITLE_REPEAT, raw)
                     continue
                 }
@@ -87,7 +90,7 @@ object SpokenTextCleaner {
                 out += SpokenParagraph(raw, i)
                 continue
             }
-            val merged = merge(ranges)
+            val merged = widenFully(raw, merge(ranges))
             val text = deleteRanges(raw, merged.map { it.first })
             for ((r, rule) in merged) removed += Span(i, r.first, r.last + 1, rule, raw.substring(r.first, r.last + 1))
             if (text.any { it.isLetterOrDigit() }) {
@@ -103,14 +106,17 @@ object SpokenTextCleaner {
 
     private const val MAX_LEADING_TITLE_PARAGRAPHS = 3
 
-    internal fun announcement(title: String?, number: Int?): String? {
+    internal fun announcement(title: String?, number: Int?, chapterWord: String = "Chapter"): String? {
         val t = title?.trim().orEmpty()
         val n = number
+        fun sentence(x: String) = if (x.last() in ".!?") x else "$x."
         return when {
             t.isEmpty() && n == null -> null
-            t.isEmpty() -> "Chapter $n."
-            n == null || norm(t).startsWith("chapter") -> if (t.last() in ".!?") t else "$t."
-            else -> "Chapter $n. ${if (t.last() in ".!?") t else "$t."}"
+            t.isEmpty() -> "$chapterWord $n."
+            // A number-only title ("12") is just the chapter number; don't read it twice.
+            t.all { it.isDigit() } -> "$chapterWord ${n ?: t}."
+            n == null || norm(t).startsWith(norm(chapterWord)) || norm(t).startsWith("chapter") -> sentence(t)
+            else -> "$chapterWord $n. ${sentence(t)}"
         }
     }
 
@@ -126,40 +132,55 @@ object SpokenTextCleaner {
         return sb.toString().trim()
     }
 
-    internal fun isTitleRepeat(paragraph: String, title: String?, number: Int?, novelTitle: String?): Boolean {
+    private val QUOTE_START = setOf('"', '“', '”', '‘', '’', '\'', '「', '『', '«', '„')
+
+    /** Titles shorter than this many words must match exactly (not fuzzily): "Run" must not eat `"Run!"`. */
+    private const val FUZZY_MIN_WORDS = 3
+
+    internal fun isTitleRepeat(
+        paragraph: String, title: String?, number: Int?, novelTitle: String?, firstParagraph: Boolean = false,
+    ): Boolean {
         if (paragraph.length > 200) return false
-        val p = norm(paragraph)
+        val raw = paragraph.trim()
+        if (raw.isEmpty() || raw.first() in QUOTE_START) return false
+        val p = norm(raw)
         if (p.isEmpty()) return false
         val t = title?.let(::norm).orEmpty()
         val nt = novelTitle?.let(::norm).orEmpty()
-        if (t.isNotEmpty() && p == t) return true
-        if (nt.isNotEmpty() && p == nt) return true
+        fun same(candidateRaw: String?, candidateNorm: String): Boolean {
+            if (candidateNorm.isEmpty() || p != candidateNorm) return false
+            val words = candidateNorm.split(' ').size
+            return words >= FUZZY_MIN_WORDS || raw.equals(candidateRaw?.trim(), ignoreCase = true)
+        }
+        if (same(title, t) || same(novelTitle, nt)) return true
         val m = CHAPTER_HEAD.find(p) ?: return false
         val n = m.groupValues[1].toIntOrNull() ?: return false
-        if (number != null && n != number) return false
+        // The first paragraph is the heading even when its number disagrees with the stored one.
+        if (number != null && n != number && !firstParagraph) return false
         val rest = m.groupValues[2].trim()
         if (rest.isEmpty()) return true
-        if (t.isNotEmpty() && rest == t) return true
-        if (nt.isNotEmpty() && rest == nt) return true
-        return false
+        return (t.isNotEmpty() && rest == t) || (nt.isNotEmpty() && rest == nt)
     }
 
     // ------------------------------------------------------------ separators
 
     private const val SEPARATOR_CHARS = "*-—–_=~#◇◆◈◊•·●○■□★☆♦❖✦✧+"
+    private const val LINE_CHARS = "-—–_=~"
     private val HR_TAG = Regex("""^<\s*/?\s*hr\s*/?\s*>$""", RegexOption.IGNORE_CASE)
 
     internal fun isSeparator(paragraph: String): Boolean {
         val s = paragraph.trim()
         if (HR_TAG.matches(s)) return true
-        var symbols = 0
+        val symbols = ArrayList<Char>()
         for (c in s) {
             if (c.isWhitespace()) continue
             if (c !in SEPARATOR_CHARS) return false
-            symbols++
+            symbols += c
         }
         // A lone dash or "..." is a character's silence, not a scene break.
-        return symbols >= 3
+        if (symbols.size < 3) return false
+        // One repeated symbol, or a mix of line characters. Mixed marks ("■■■□□", a health bar) stay speech.
+        return symbols.toSet().size == 1 || symbols.all { it in LINE_CHARS }
     }
 
     // ----------------------------------------------------------------- notes
@@ -173,7 +194,6 @@ object SpokenTextCleaner {
             "(?i:t\\s?/\\s?n|a\\s?/\\s?n)(?=[\\s:：\\-–—]|$)" +
             "|(?i:tl\\s*note|t/l\\s*note|tn\\s*note|${longNote("translator")}|${longNote("author")}|${longNote("editor")})\\s*[:：\\-–—]" +
             "|(?i:tn|editor)\\s*[:：]" +
-            "|(?:ED|PR)\\s*[:：]" +
             ")",
     )
 
@@ -216,22 +236,55 @@ object SpokenTextCleaner {
 
     // ------------------------------------------------------------- URLs etc.
 
-    private val URL = Regex("""(?i)\b(?:https?://|www\.)[^\s<>"'“”）)\]]+""")
-    private const val TLDS = "com|net|org|info|xyz|site|club"
-    private val DOMAIN = Regex("""(?i)\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:$TLDS)\b(?:/[^\s<>"'“”）)\]]*)?""")
-    private val TRAILING_PUNCT = charArrayOf('.', ',', ';', ':', '!', '?')
+    // URL bodies are ASCII only, so a link never swallows CJK/fullwidth text or an em-dash that follows it.
+    private const val URL_CHARS = "A-Za-z0-9._~:/?#@!\\$&'*+,;=%-"
+    private val URL = Regex("""(?i)\b(?:https?://|www\.)[$URL_CHARS]+""")
+    private val TLDS = setOf("com", "net", "org", "info", "xyz", "site", "club")
+    private const val MAX_DOMAIN_TOKEN = 253
+    private const val TRAILING_PUNCT = ".,;:!?'*)]\"-，。；：！？"
+    private val DOMAIN_CHARS = Regex("""[A-Za-z0-9.-]+""")
+    private val PROMO_CUE = Regex("""(?i)\b(?:read|visit|find|support|join|follow|check|go to|translated|source|latest|more)\b""")
 
-    private fun findUrls(s: String, into: MutableList<Pair<IntRange, Rule>>) {
-        for (re in listOf(URL, DOMAIN)) {
-            for (m in re.findAll(s)) {
-                var end = m.range.last + 1
-                while (end > m.range.first && s[end - 1] in TRAILING_PUNCT) end--
-                if (end > m.range.first) into += (m.range.first until end) to Rule.URL
+    private fun isUrlChar(c: Char) = c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c in "._~:/?#@!$&'*+,;=%-"
+
+    /**
+     * Linear scan for bare domains (`site.com`, optional ASCII path). Tokens longer than 253 chars are never
+     * domains. [lowercaseOnly] keeps story mentions such as "Amazon.com" or "I know.Net".
+     */
+    private fun findDomains(s: String, lowercaseOnly: Boolean): List<IntRange> {
+        val found = ArrayList<IntRange>()
+        for (m in DOMAIN_CHARS.findAll(s)) {
+            if (m.value.length > MAX_DOMAIN_TOKEN) continue
+            var start = m.range.first
+            var end = m.range.last + 1
+            while (start < end && s[start] in ".-") start++
+            while (end > start && s[end - 1] in ".-") end--
+            val tok = s.substring(start, end)
+            if (tok.isEmpty() || (lowercaseOnly && tok.any { it.isUpperCase() })) continue
+            val labels = tok.split('.')
+            if (labels.size < 2 || labels.any { it.isEmpty() || it.startsWith("-") || it.endsWith("-") }) continue
+            if (labels.last().lowercase() !in TLDS || (lowercaseOnly && labels.last() != labels.last().lowercase())) continue
+            var stop = end
+            if (stop < s.length && s[stop] == '/') {
+                while (stop < s.length && isUrlChar(s[stop])) stop++
+                while (stop > end && s[stop - 1] in TRAILING_PUNCT) stop--
             }
+            found += start until stop
         }
+        return found
     }
 
-    private fun hasDomainLike(s: String) = URL.containsMatchIn(s) || DOMAIN.containsMatchIn(s)
+    private fun findUrls(s: String, into: MutableList<Pair<IntRange, Rule>>) {
+        for (m in URL.findAll(s)) {
+            var end = m.range.last + 1
+            while (end > m.range.first && s[end - 1] in TRAILING_PUNCT) end--
+            if (end > m.range.first) into += (m.range.first until end) to Rule.URL
+        }
+        // Bare domains only when lowercase and the paragraph reads like a promo ("visit site.com").
+        if (PROMO_CUE.containsMatchIn(s)) for (r in findDomains(s, lowercaseOnly = true)) into += r to Rule.URL
+    }
+
+    private fun hasDomainLike(s: String) = URL.containsMatchIn(s) || findDomains(s, lowercaseOnly = false).isNotEmpty()
 
     // ------------------------------------------------------------ watermarks
 
@@ -255,8 +308,9 @@ object SpokenTextCleaner {
         WatermarkRule("find-novels", """^\W*find\s+(?:this|more)\b.*\b(?:novels?|stories)\b.*\b(?:on|at)\b""", true),
         WatermarkRule("visit-for-best", """^\W*(?:please\s+)?visit\b.*\bfor\s+the\s+(?:best|latest|fastest|newest)\b""", true),
         WatermarkRule("report-errors", """if you find any errors.*(?:broken links|non-standard content).*let us know""", false),
-        WatermarkRule("promo-start", """^\W*(?:support|join|follow|visit|donate|subscribe|check out|like|love)\b.*\b(?:$PROMO_SITES)\b""", false, 200),
-        WatermarkRule("promo-label", """^\W*(?:$PROMO_SITES)\s*[:\-–—]""", false, 200),
+        // Promos need an explicit "on/at <site>" phrase or a real URL/domain; "Join the Discord call" is prose.
+        WatermarkRule("promo-start", """^\W*(?:support|join|follow|visit|donate to|subscribe|check out)\b.*\b(?:on|at)\s+(?:my\s+|our\s+|the\s+)?(?:$PROMO_SITES)\b""", false, 200),
+        WatermarkRule("promo-label", """^\W*(?:$PROMO_SITES)\s*[:\-–—]""", true, 200),
         WatermarkRule("promo-url", """\b(?:$PROMO_SITES)\b""", true, 200),
     )
 
@@ -274,24 +328,38 @@ object SpokenTextCleaner {
         return out
     }
 
-    /** Deletes [ranges] and tidies the joints (no double spaces, no space before punctuation, trimmed ends). */
+    private const val CLOSING_PUNCT = ".,;:!?，。；：！？"
+
+    /**
+     * Widens each range so deleting it leaves no double space, no space before punctuation and no dangling
+     * edge space. The widened ranges are what [Span] reports, so spoken text + spans always rebuild the original.
+     */
+    private fun widen(s: String, merged: List<Pair<IntRange, Rule>>): List<Pair<IntRange, Rule>> {
+        val widened = merged.map { (r, rule) ->
+            var a = r.first
+            var b = r.last + 1
+            val beforeSpace = a == 0 || s[a - 1].isWhitespace()
+            if (beforeSpace) {
+                while (b < s.length && s[b].isWhitespace()) b++
+            }
+            if (b >= s.length || s[b] in CLOSING_PUNCT) {
+                while (a > 0 && s[a - 1].isWhitespace()) a--
+            }
+            (a until b) to rule
+        }
+        return merge(widened)
+    }
+
+    private fun widenFully(s: String, merged: List<Pair<IntRange, Rule>>) = widen(s, widen(s, merged))
+
     private fun deleteRanges(s: String, ranges: List<IntRange>): String {
         val sb = StringBuilder()
         var pos = 0
         for (r in ranges) {
             sb.append(s, pos, r.first)
-            val next = r.last + 1
-            val before = sb.lastOrNull()
-            val after = s.getOrNull(next)
-            if (before != null && before.isWhitespace() && after != null && (after.isWhitespace() || after in ".,;:!?")) {
-                sb.setLength(sb.length - 1)
-            } else if (after != null && after.isWhitespace() && (before == null || before.isWhitespace())) {
-                pos = next + 1
-                continue
-            }
-            pos = next
+            pos = r.last + 1
         }
         sb.append(s, pos, s.length)
-        return sb.toString().trim()
+        return sb.toString()
     }
 }
