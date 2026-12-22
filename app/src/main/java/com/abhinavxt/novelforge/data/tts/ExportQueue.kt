@@ -42,6 +42,8 @@ data class BulkExportResult(
     val unavailable: Int,
     val firstUnavailable: String?,
     val failure: ExportFailure?,
+    /** Chapters whose text loaded but that could not be turned into audio. */
+    val failedExports: Int = 0,
     /** True when the run stopped early after repeated load failures. */
     val aborted: Boolean
 )
@@ -63,8 +65,11 @@ suspend fun runBulkExport(
     setExporting: (chapterId: String, exporting: Boolean) -> Unit,
     export: suspend (info: AudioExporter.ExportChapterInfo, text: String) -> Boolean,
     onEachComplete: ((String) -> Unit)? = null,
-    maxConsecutiveFailures: Int = MAX_CONSECUTIVE_LOAD_FAILURES
+    maxConsecutiveFailures: Int = MAX_CONSECUTIVE_LOAD_FAILURES,
+    /** Asked when a load returns nothing without an error: sources often swallow network errors and return null. */
+    isOnline: () -> Boolean = { true }
 ): BulkExportResult {
+    var failedExports = 0
     var saved = 0
     var unavailable = 0
     var firstUnavailable: String? = null
@@ -97,6 +102,7 @@ suspend fun runBulkExport(
                 failure = when {
                     err is java.io.IOException -> ExportFailure.OFFLINE
                     err != null -> ExportFailure.SOURCE_ERROR
+                    !isOnline() -> ExportFailure.OFFLINE
                     else -> failure ?: ExportFailure.NO_TEXT
                 }
                 if (consecutive >= maxConsecutiveFailures) {
@@ -110,15 +116,39 @@ suspend fun runBulkExport(
                 if (export(info, text)) {
                     saved++
                     onEachComplete?.invoke(info.chapterId)
+                } else {
+                    failedExports++
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // One chapter failing to synthesize must not stop the rest; the exporter has already logged it.
+                failedExports++
             }
         } finally {
             setExporting(info.chapterId, false)
         }
     }
-    return BulkExportResult(saved, unavailable, firstUnavailable, failure, aborted)
+    return BulkExportResult(saved, unavailable, firstUnavailable, failure, failedExports, aborted)
 }
+
+/**
+ * The voice shown as current. While the saved engine has not finished loading (a Piper model takes a moment,
+ * and Google's engine is ready first), the active engine is still the default one; showing its voice made the
+ * chosen Piper voice look replaced, and exports used it. The saved choice wins until its engine is active.
+ */
+fun resolveCurrentVoice(
+    all: List<VoiceInfo>,
+    activeCurrentId: String?,
+    activeEngineId: String,
+    savedEngineId: String,
+    savedVoiceId: String?
+): VoiceInfo? {
+    if (activeEngineId != savedEngineId && savedVoiceId != null) {
+        all.find { it.id == savedVoiceId && (it.engineId.isBlank() || it.engineId == savedEngineId) }?.let { return it }
+    }
+    return all.find { it.id == activeCurrentId }
+}
+
+/** True when the engine the user chose is not the one that would synthesize, so an export must not silently use another voice. */
+fun exportVoiceMismatch(savedEngineId: String, activeEngineId: String): Boolean = savedEngineId != activeEngineId

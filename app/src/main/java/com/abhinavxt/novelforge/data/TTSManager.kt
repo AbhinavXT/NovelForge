@@ -482,8 +482,13 @@ class TTSManager(private val context: Context) : FocusTarget {
         _availableVoices.value = allVoices
 
         // Update current voice
-        val currentId = activeEngine.getCurrentVoiceId()
-        _currentVoice.value = allVoices.find { it.id == currentId }
+        _currentVoice.value = com.abhinavxt.novelforge.data.tts.resolveCurrentVoice(
+            all = allVoices,
+            activeCurrentId = activeEngine.getCurrentVoiceId(),
+            activeEngineId = _activeEngineId.value,
+            savedEngineId = _settings.value.engineId,
+            savedVoiceId = _settings.value.voiceName
+        )
 
         // Legacy Android Voice support
         if (activeEngine is GoogleTTSEngine) {

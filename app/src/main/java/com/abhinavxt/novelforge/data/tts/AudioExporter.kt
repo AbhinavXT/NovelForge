@@ -293,6 +293,12 @@ class AudioExporter(
         val useGoogle = activeEngineId == GoogleTTSEngine.ENGINE_ID
                 && googleEngine.isReady
 
+        if (exportVoiceMismatch(ttsManager.settings.value.engineId, activeEngineId)) {
+            _exportState.value = ExportState.Error(chapterId, context.getString(
+                R.string.audio_export_voice_unavailable, ttsManager.currentVoice.value?.displayName ?: voiceName))
+            return@withContext false
+        }
+
         if (!useSherpa && !useGoogle) {
             _exportState.value = ExportState.Error(chapterId,
                 "No TTS engine ready. Please select a voice first.")
@@ -462,7 +468,8 @@ class AudioExporter(
                 if (filePath != null) {
                     Logger.d(TAG, "Export complete: $filePath (${totalPcmBytes / 1024}KB PCM)")
                     Logger.d(TAG, "Export timing: ${System.currentTimeMillis() - startedAt} ms for ${totalPcmBytes / 2.0 / sampleRate} s of audio")
-                    _exportState.value = ExportState.Completed(chapterId, filePath)
+                    // A bulk export ends with its own summary; a per-chapter "saved" would race with it.
+                    if (!bulk) _exportState.value = ExportState.Completed(chapterId, filePath)
                     showExportCompleteNotification(chapterTitle)
                     return@withContext true
                 } else {
@@ -478,7 +485,7 @@ class AudioExporter(
 
         } catch (e: CancellationException) {
             Logger.d(TAG, "Export cancelled for: $chapterTitle")
-            _exportState.value = ExportState.Idle
+            // cancel() has already published the "cancelled" message; resetting here would erase it.
             dismissExportNotification()
             throw e
         } catch (e: Exception) {
@@ -536,6 +543,11 @@ class AudioExporter(
         onEachComplete: ((String) -> Unit)? = null,
         onAllDone: (() -> Unit)? = null
     ) {
+        if (exportVoiceMismatch(ttsManager.settings.value.engineId, ttsManager.activeEngineId.value)) {
+            reportError(R.string.audio_export_voice_unavailable, ttsManager.currentVoice.value?.displayName ?: voiceName)
+            return
+        }
+        bulkSaved.set(0)
         exportScope.launch {
             val result = withFastSynthesis {
                 runBulkExport(
@@ -558,10 +570,11 @@ class AudioExporter(
                             bulk = true
                         )
                     },
-                    onEachComplete = onEachComplete
+                    onEachComplete = { id -> bulkSaved.incrementAndGet(); onEachComplete?.invoke(id) },
+                    isOnline = ::isOnline
                 )
             }
-            _exportState.value = ExportState.Message(summaryText(result), isError = result.unavailable > 0)
+            _exportState.value = ExportState.Message(summaryText(result), isError = result.unavailable > 0 || result.failedExports > 0)
             onAllDone?.invoke()
         }.also(::trackForeground)
     }
@@ -588,9 +601,20 @@ class AudioExporter(
         _exportState.value = ExportState.Error("", context.getString(messageRes, *args))
     }
 
+    private val bulkSaved = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private fun isOnline(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
     private fun summaryText(r: BulkExportResult): String {
         val res = context.resources
-        if (r.unavailable == 0) return res.getQuantityString(R.plurals.audio_export_saved, r.saved, r.saved)
+        if (r.unavailable == 0) {
+            val saved = res.getQuantityString(R.plurals.audio_export_saved, r.saved, r.saved)
+            return if (r.failedExports > 0) saved + " " + res.getQuantityString(R.plurals.audio_export_convert_failed, r.failedExports, r.failedExports) else saved
+        }
         val reason = context.getString(when (r.failure) {
             ExportFailure.OFFLINE -> R.string.audio_export_reason_offline
             ExportFailure.SOURCE_ERROR -> R.string.audio_export_reason_source
@@ -605,8 +629,14 @@ class AudioExporter(
      * Cancel any in-progress export.
      */
     fun cancel() {
+        val wasRunning = synchronized(exportJobs) { exportJobs.isNotEmpty() }
         synchronized(exportJobs) { exportJobs.toList() }.forEach { it.cancel() }
-        _exportState.value = ExportState.Idle
+        val saved = bulkSaved.get()
+        _exportState.value = if (!wasRunning) ExportState.Idle else ExportState.Message(
+            if (saved > 0) context.resources.getQuantityString(R.plurals.audio_export_cancelled_saved, saved, saved)
+            else context.getString(R.string.audio_export_cancelled),
+            isError = false
+        )
         _exportingChapters.value = emptySet()
         dismissExportNotification()
     }

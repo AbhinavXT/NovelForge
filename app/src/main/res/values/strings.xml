@@ -37,4 +37,14 @@
         <item quantity="one">%1$d chapter couldn\'t be loaded (\"%2$s\"): %3$s.</item>
         <item quantity="other">%1$d chapters couldn\'t be loaded, starting with \"%2$s\": %3$s.</item>
     </plurals>
+    <string name="audio_export_cancelled">Export cancelled.</string>
+    <plurals name="audio_export_cancelled_saved">
+        <item quantity="one">Export cancelled. %d chapter was saved.</item>
+        <item quantity="other">Export cancelled. %d chapters were saved.</item>
+    </plurals>
+    <plurals name="audio_export_convert_failed">
+        <item quantity="one">%d chapter couldn\'t be converted to audio.</item>
+        <item quantity="other">%d chapters couldn\'t be converted to audio.</item>
+    </plurals>
+    <string name="audio_export_voice_unavailable">The voice \"%1$s\" isn\'t ready, so nothing was exported. Wait a moment or pick another voice.</string>
 </resources>

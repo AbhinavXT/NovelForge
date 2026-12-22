@@ -138,3 +138,62 @@ class RunBulkExportTest {
         assertEquals("-c2", m.events.last())
     }
 }
+
+class BulkExportOfflineAndVoiceTest {
+    private fun infos(n: Int) = (1..n).map { AudioExporter.ExportChapterInfo("c$it", "Chapter $it") }
+
+    @Test fun `a null load while offline is classified as no connection`() = runBlocking {
+        val r = runBulkExport(
+            infos(5), emptySet(),
+            loadContent = { null },
+            setExporting = { _, _ -> },
+            export = { _, _ -> true },
+            isOnline = { false }
+        )
+        assertEquals(ExportFailure.OFFLINE, r.failure)
+        assertEquals(true, r.aborted)
+    }
+
+    @Test fun `a null load while online stays no text`() = runBlocking {
+        val r = runBulkExport(
+            infos(1), emptySet(),
+            loadContent = { null },
+            setExporting = { _, _ -> },
+            export = { _, _ -> true },
+            isOnline = { true }
+        )
+        assertEquals(ExportFailure.NO_TEXT, r.failure)
+    }
+
+    @Test fun `chapters that load but fail to convert are counted`() = runBlocking {
+        val r = runBulkExport(
+            infos(3), emptySet(),
+            loadContent = { "t" },
+            setExporting = { _, _ -> },
+            export = { i, _ -> i.chapterId != "c2" }
+        )
+        assertEquals(2, r.saved)
+        assertEquals(1, r.failedExports)
+    }
+
+    private val ryan = VoiceInfo("vits-piper-en_US-ryan-medium", "Piper: Ryan", engineId = "sherpa_onnx")
+    private val freya = VoiceInfo("en-au-x-aud-local", "Australia - Freya", engineId = "google_tts")
+    private val all = listOf(freya, ryan)
+
+    @Test fun `saved voice stays current while its engine is still loading`() {
+        assertEquals(ryan, resolveCurrentVoice(all, freya.id, "google_tts", "sherpa_onnx", ryan.id))
+    }
+
+    @Test fun `active engine voice is used once the saved engine is active`() {
+        assertEquals(ryan, resolveCurrentVoice(all, ryan.id, "sherpa_onnx", "sherpa_onnx", ryan.id))
+    }
+
+    @Test fun `a voice missing from the list is not replaced by another`() {
+        assertNull(resolveCurrentVoice(listOf(freya), null, "sherpa_onnx", "sherpa_onnx", ryan.id))
+    }
+
+    @Test fun `export refuses when the chosen engine is not the active one`() {
+        assertEquals(true, exportVoiceMismatch("sherpa_onnx", "google_tts"))
+        assertEquals(false, exportVoiceMismatch("sherpa_onnx", "sherpa_onnx"))
+    }
+}
