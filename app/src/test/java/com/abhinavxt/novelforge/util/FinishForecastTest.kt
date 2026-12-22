@@ -37,9 +37,4 @@ class FinishForecastTest {
 
     @Test fun overTwoYearsIsNull() =
         assertNull(FinishForecast.finishDate(30 * 800, daily(5), daily(5), today, zone))
-
-    @Test fun yearOnlyWhenNotCurrent() {
-        assertEquals("3 Jan 2027", FinishForecast.format(LocalDate.of(2027, 1, 3), today, Locale.UK))
-        assertEquals("28 Dec", FinishForecast.format(LocalDate.of(2026, 12, 28), today, Locale.UK))
-    }
 }

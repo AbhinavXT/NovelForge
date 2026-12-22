@@ -44,7 +44,8 @@ class MoreLikeFetchTest {
         assertTrue(isOver(novel(source = "local")))
         assertTrue(isOver(novel(status = "Completed")))
         assertTrue(isOver(novel(status = "COMPLETE")))
-        assertTrue(isOver(novel(reading = "COMPLETED")))
+        assertTrue(isOver(novel(reading = "COMPLETED"), readToEnd = true))
+        assertFalse(isOver(novel(reading = "COMPLETED")))
         assertFalse(isOver(novel(status = "Ongoing")))
         assertFalse(isOver(novel(status = "", reading = "READING")))
     }
