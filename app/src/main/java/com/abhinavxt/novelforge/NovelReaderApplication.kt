@@ -348,6 +348,9 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         // could be stale for days until the user next reads something.
         // Cheap: reads one row from Room + one pref write if state
         // actually changed.
+        // Keep the "of the day" widgets fresh across midnight.
+        com.abhinavxt.novelforge.widget.MidnightRefreshWorker.schedule(this)
+
         appScope.launch {
             try {
                 widgetStateRepository.rebuildFromRepository(repository)

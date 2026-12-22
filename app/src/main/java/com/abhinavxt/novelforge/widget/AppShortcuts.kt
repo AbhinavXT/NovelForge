@@ -54,12 +54,17 @@ object AppShortcuts {
         isValidExtra(chapterId) && isValidExtra(chapterUrl)
 
     /** Short label for the dynamic shortcut. */
-    fun continueLabel(title: String, locked: Boolean = false): String {
+    fun continueLabel(
+        title: String,
+        locked: Boolean = false,
+        lockedLabel: String = "Continue reading",
+        labelFormat: String = "Continue: %s",
+    ): String {
         // With the app lock on, a launcher must not show what is being read.
-        if (locked) return "Continue reading"
+        if (locked) return lockedLabel
         val t = title.trim().replace(Regex("\\s+"), " ")
         val clipped = if (t.length > MAX_LABEL_LENGTH) t.take(MAX_LABEL_LENGTH - 1) + "…" else t
-        return "Continue: $clipped"
+        return labelFormat.format(clipped)
     }
 
     /** Rebuilds the dynamic shortcut and nudges the tile. Safe to call from any thread. */
@@ -72,7 +77,11 @@ object AppShortcuts {
                 areReaderExtrasValid(state.novelId, state.novelUrl, state.chapterId, state.chapterUrl)
             ) {
                 val info = ShortcutInfoCompat.Builder(context, CONTINUE_ID)
-                    .setShortLabel(continueLabel(state.novelTitle, locked))
+                    .setShortLabel(continueLabel(
+                        state.novelTitle, locked,
+                        context.getString(R.string.tile_continue_reading),
+                        context.getString(R.string.shortcut_continue_format, "%s"),
+                    ))
                     .setLongLabel(
                         context.getString(R.string.shortcut_continue_long) +
                             if (locked) "" else ": " + state.novelTitle.trim().take(60)

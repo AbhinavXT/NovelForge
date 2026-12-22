@@ -136,6 +136,15 @@
                 android:resource="@xml/highlight_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".widget.MidnightRefreshReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+        </receiver>
+
         <!-- Quick Settings tile. exported=true is required for the system to
              bind it; BIND_QUICK_SETTINGS_TILE restricts binding to the system. -->
         <service

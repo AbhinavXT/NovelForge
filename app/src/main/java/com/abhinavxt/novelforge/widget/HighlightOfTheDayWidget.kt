@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.widget
 
+import com.abhinavxt.novelforge.R
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -71,12 +72,12 @@ class HighlightOfTheDayWidget : GlanceAppWidget() {
                         .clickable(actionStartActivity(intent ?: ContinueReadingWidget.launchAppIntent(LocalContext.current)))
                 ) {
                     Text(
-                        text = "HIGHLIGHT OF THE DAY",
+                        text = context.getString(R.string.widget_highlight_caps),
                         style = TextStyle(color = GlanceTheme.colors.primary, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                     )
                     Spacer(GlanceModifier.height(4.dp))
                     Text(
-                        text = if (quote != null) "“$quote”" else "Highlight passages while you read and one comes back here each day.",
+                        text = if (quote != null) "“$quote”" else context.getString(R.string.widget_highlight_empty),
                         style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 13.sp, fontStyle = FontStyle.Italic),
                         maxLines = 5
                     )
