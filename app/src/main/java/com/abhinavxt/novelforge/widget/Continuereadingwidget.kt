@@ -2,7 +2,6 @@ package com.abhinavxt.novelforge.widget
 
 import com.abhinavxt.novelforge.R
 import android.content.Context
-import android.graphics.BitmapFactory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.glance.GlanceId
@@ -351,12 +350,7 @@ class ContinueReadingWidget : GlanceAppWidget() {
     ) {
         val bitmap = remember(state.coverPath) {
             state.coverPath?.let { path ->
-                try {
-                    val f = File(path)
-                    if (f.exists()) BitmapFactory.decodeFile(path) else null
-                } catch (e: Exception) {
-                    null
-                }
+                WidgetBitmaps.decodeCover(File(path))
             }
         }
 

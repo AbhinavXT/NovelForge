@@ -4,8 +4,8 @@ import com.abhinavxt.novelforge.data.source.net.BrowserCheckRequiredException
 import com.abhinavxt.novelforge.data.source.net.WebBytes
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -18,16 +18,16 @@ class BrowserCoverInterceptorTest {
         browser: BrowserImageSource = BrowserImageSource { _, _ -> calls[0]++; WebBytes(200, "image/jpeg", jpeg) },
         onChallenged: (String) -> Unit = {},
     ): okhttp3.Response {
-        val server = MockWebServer()
-        server.enqueue(MockResponse().setResponseCode(status).setBody(body))
-        server.start()
-        try {
-            val client = OkHttpClient.Builder()
-                .addInterceptor(BrowserCoverInterceptor({ browserMode }, browser, onChallenged)).build()
-            val r = client.newCall(Request.Builder().url(server.url("/c.jpg")).build()).execute()
-            // read the body while the server is alive
-            return r.newBuilder().body(okhttp3.ResponseBody.create(r.body!!.contentType(), r.body!!.bytes())).build()
-        } finally { server.shutdown() }
+        val canned = okhttp3.Interceptor { chain ->
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(status).message("m")
+                .body(body.toResponseBody("text/html".toMediaTypeOrNull())).build()
+        }
+        val client = OkHttpClient.Builder()
+            .addInterceptor(BrowserCoverInterceptor({ browserMode }, browser, onChallenged))
+            .addInterceptor(canned).build()
+        val r = client.newCall(Request.Builder().url("https://cdn.example/c.jpg").build()).execute()
+        return r.newBuilder().body(r.body!!.bytes().toResponseBody(r.body!!.contentType())).build()
     }
 
     @Test fun forbiddenCoverComesFromBrowser() {
