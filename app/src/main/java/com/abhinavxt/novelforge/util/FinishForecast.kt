@@ -44,10 +44,13 @@ object FinishForecast {
         return if (days > MAX_DAYS_AHEAD) null else now.plusDays(days)
     }
 
-    /** "3 Jan" in the device locale; the year is added only when it differs from [today]'s. */
+    /**
+     * The date as the locale writes day and short month ("3 Jan", "Jan 3"); the year is added only when it
+     * differs from [today]'s.
+     */
     fun format(date: LocalDate, today: LocalDate, locale: Locale): String {
-        val pattern = if (date.year == today.year) "d MMM" else "d MMM yyyy"
-        // shortcut: day-before-month order and localized month name only; use a skeleton pattern if US order matters.
+        val skeleton = if (date.year == today.year) "dMMM" else "dMMMyyyy"
+        val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton)
         return DateTimeFormatter.ofPattern(pattern, locale).format(date)
     }
 }

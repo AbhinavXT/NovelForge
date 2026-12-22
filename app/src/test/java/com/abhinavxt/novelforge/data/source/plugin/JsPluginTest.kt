@@ -480,4 +480,25 @@ class JsPluginTest {
         assertEquals(listOf("ok"), plugin.capabilities.preferences.map { it.key })
         assertTrue(logs.any { "reserved" in it })
     }
+
+    @Test
+    fun `royal road list leaves the author empty when the list page has none`() {
+        val rr = mapOf(
+            "https://www.royalroad.com/fictions/best-rated?page=1" to """
+                <div class="fiction-list-item"><h2 class="fiction-title"><a href="/fiction/11/with-author">With</a></h2>
+                  <span class="author">by Jane Doe</span></div>
+                <div class="fiction-list-item"><h2 class="fiction-title"><a href="/fiction/22/no-author">Without</a></h2></div>
+            """
+        )
+        val rrHttp = PluginHttp { req ->
+            val body = rr[req.url] ?: return@PluginHttp PluginResponse(404, req.url, "nope", emptyMap())
+            PluginResponse(200, req.url, body, mapOf("content-type" to "text/html"))
+        }
+        val file = listOf(File("src/main/assets/plugins/royalroad.js"), File("app/src/main/assets/plugins/royalroad.js"))
+            .first { it.exists() }
+        val plugin = JsPlugin.load(file.readText(), file.name, rrHttp)
+        @Suppress("UNCHECKED_CAST")
+        val list = plugin.call("popularNovels", 1) as List<Map<String, Any?>>
+        assertEquals(listOf("Jane Doe", ""), list.map { it["author"] })
+    }
 }

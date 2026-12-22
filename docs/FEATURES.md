@@ -696,7 +696,7 @@ Some sources sit behind a browser check or a login. Where a source fails with a 
 
 When a source hits a Cloudflare check, the app first tries to clear it in the background with a hidden browser (up to 20 seconds, once per site at a time). If that fails, the site is not tried again for 5 minutes, and Browse, a source's search, a book's page and the reader show the browser-check message with a button to open the site: pass the check in the WebView and go back. A book's page and the reader retry by themselves; in Browse tap **Retry**. In Search all sources, **Retry** on a blocked source runs the check for that source. Checks that need a click or a CAPTCHA are always left to you.
 
-**Load through browser.** A source's settings have a **Load through browser** switch (off by default) that fetches that site's pages with the built-in browser instead of the app's own HTTP client: slower, but it works for sites that block the app yet open in a browser. A browser-check error in Browse, a source's search, a book's page or the reader also offers **Load through browser**, which turns it on for that source and retries. A plugin can ask for it to start on. Cover images are still loaded directly.
+**Load through browser.** A source's settings have a **Load through browser** switch (off by default) that fetches that site's pages with the built-in browser instead of the app's own HTTP client: slower, but it works for sites that block the app yet open in a browser. A browser-check error in Browse, a source's search, a book's page or the reader also offers **Load through browser**, which turns it on for that source and retries. A plugin can ask for it to start on. Cover images are loaded directly first; when the site blocks that, they load through the browser.
 
 ### Komga and Kavita servers
 
@@ -1131,7 +1131,7 @@ The card is rendered with a fixed density so it looks identical on every device.
 
 ### Finish forecast
 
-On a library book's page, under the time-to-finish estimate, **At your pace, done around 3 Jan** projects a finish date. The pace is the minutes you read per calendar day over the last 30 days, and it needs at least 3 different reading days. It uses your reading of that book, and falls back to your overall pace across all books if the book alone has too little. The line is hidden when there is no usable pace, when nothing is left to read, or when the date would be over two years away. It is an estimate: a few big days followed by none will push the date out.
+On a library book's page, under the time-to-finish estimate, **At your pace, done around 3 Jan** projects a finish date, written in your phone's date format. The pace is the minutes you read per calendar day over the last 30 days, and it needs at least 3 different reading days. It uses your reading of that book, and falls back to your overall pace across all books if the book alone has too little. The line is hidden when there is no usable pace, when nothing is left to read, or when the date would be over two years away. It is an estimate: a few big days followed by none will push the date out.
 
 ### Privacy
 

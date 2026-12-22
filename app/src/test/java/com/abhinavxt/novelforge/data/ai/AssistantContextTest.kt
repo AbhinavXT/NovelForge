@@ -98,4 +98,27 @@ class AssistantContextTest {
     fun askWithNoTextIsEmpty() {
         assertTrue(AssistantContext.askPassages(emptyList(), "who?", 3, null).isEmpty())
     }
+
+    @Test
+    fun matchingIgnoresCaseBeyondAscii() {
+        val texts = listOf(
+            ChapterText(1, "Then McÉmile arrived."),
+            ChapterText(2, "Мы приехали в МОСКВА рано."),
+            ChapterText(3, "Nothing here."),
+            ChapterText(4, "Dragons. The Dragon King spoke.")
+        )
+        assertEquals(listOf(1), AssistantContext.matchingChapters(texts, AssistantContext.keywords("Who is mcémile?")))
+        assertEquals(listOf(2), AssistantContext.matchingChapters(texts, AssistantContext.keywords("Что в Москва")))
+        // Capitalised in the text, lower-case in the question.
+        assertEquals(listOf(4), AssistantContext.matchingChapters(texts, AssistantContext.keywords("what did the dragon king say")))
+    }
+
+    @Test
+    fun completedBookIsNotCutOffAtSavedPosition() {
+        assertEquals(50 to null, AssistantContext.readLimit(10 to 3, completed = true, lastChapterNumber = 50))
+        assertEquals(10 to 3, AssistantContext.readLimit(10 to 3, completed = false, lastChapterNumber = null))
+        assertEquals(null, AssistantContext.readLimit(null, completed = false, lastChapterNumber = null))
+        // Completed but no chapters stored: fall back to the saved position.
+        assertEquals(10 to 3, AssistantContext.readLimit(10 to 3, completed = true, lastChapterNumber = null))
+    }
 }

@@ -112,7 +112,7 @@ class ForeignImportWorker(context: Context, params: WorkerParameters) : Coroutin
         PackageManager.PERMISSION_GRANTED
 
     private fun notify(n: android.app.Notification, id: Int = PROGRESS_ID) {
-        if (canNotify()) runCatching { NotificationManagerCompat.from(applicationContext).notify(id, n) }
+        if (canNotify()) try { NotificationManagerCompat.from(applicationContext).notify(id, n) } catch (_: SecurityException) { }
     }
 
     private fun progress(done: Int, total: Int, title: String): android.app.Notification {

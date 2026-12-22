@@ -209,6 +209,7 @@ class AudioFocusHelper(
 
     // ─── Modern (Oreo+) focus request ──────────────────────────────
 
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
     private fun requestModern(): Boolean {
         // AudioAttributes tell the system what KIND of audio we're playing.
         // USAGE_MEDIA + CONTENT_TYPE_SPEECH is the correct combo for an

@@ -341,6 +341,9 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         // A queue left over from before the app was killed carries on unless it was paused.
         downloadManager.resumeIfPending()
 
+        // Keep the "of the day" widgets fresh across midnight.
+        com.abhinavxt.novelforge.widget.MidnightRefreshWorker.schedule(this)
+
         // ── Widget cache refresh on process start ───────────────
         // Handles the case where the app was killed, the user hadn't
         // opened the reader since, and a new chapter was pulled by the
@@ -398,6 +401,7 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
                     chain.proceed(request)
                 }
             }
+            .addInterceptor(com.abhinavxt.novelforge.data.source.plugin.PluginManager.browserCoverInterceptor())
             .build()
 
         return ImageLoader.Builder(this)

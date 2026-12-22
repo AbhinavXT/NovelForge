@@ -384,10 +384,6 @@ interface ChapterDao {
     @Query("SELECT number, content FROM chapters WHERE novelId = :novelId AND number BETWEEN :from AND :to AND content IS NOT NULL ORDER BY number")
     suspend fun getStoredTexts(novelId: String, from: Int, to: Int): List<ChapterText>
 
-    /** Numbers of the latest chapters up to [to] whose text contains [word] (letters and digits only, so no LIKE wildcards). */
-    @Query("SELECT number FROM chapters WHERE novelId = :novelId AND number <= :to AND content LIKE '%' || :word || '%' ORDER BY number DESC LIMIT :limit")
-    suspend fun getNumbersContaining(novelId: String, word: String, to: Int, limit: Int): List<Int>
-
     @Query("""
         SELECT id, novelId, number, title, url, isDownloaded, downloadedAt, chapterNumber, uploadDate
         FROM chapters WHERE novelId = :novelId ORDER BY number ASC

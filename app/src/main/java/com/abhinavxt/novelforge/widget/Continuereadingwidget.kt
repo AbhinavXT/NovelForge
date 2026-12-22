@@ -1,7 +1,7 @@
 package com.abhinavxt.novelforge.widget
 
+import com.abhinavxt.novelforge.R
 import android.content.Context
-import android.graphics.BitmapFactory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.glance.GlanceId
@@ -106,7 +106,7 @@ class ContinueReadingWidget : GlanceAppWidget() {
         val goal = app.themePreferences.dailyGoalMinutes.value
         if (goal <= 0) return@runCatching null
         val today = (app.readingStatsTracker.getStatsForToday().readingTimeMs / 60_000).toInt()
-        if (today >= goal) "Daily goal met · $today min today" else "$today / $goal min today"
+        if (today >= goal) context.getString(R.string.widget_goal_met, today) else context.getString(R.string.widget_goal_progress, today, goal)
     }.getOrNull()
 
     @Composable
@@ -142,7 +142,7 @@ class ContinueReadingWidget : GlanceAppWidget() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "NOVELFORGE",
+                    text = androidx.glance.LocalContext.current.getString(R.string.widget_brand),
                     style = TextStyle(
                         color = GlanceTheme.colors.primary,
                         fontWeight = FontWeight.Bold,
@@ -151,7 +151,7 @@ class ContinueReadingWidget : GlanceAppWidget() {
                 )
                 Spacer(GlanceModifier.height(6.dp))
                 Text(
-                    text = "Tap to start reading",
+                    text = androidx.glance.LocalContext.current.getString(R.string.widget_tap_to_start),
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurface,
                         fontWeight = FontWeight.Medium,
@@ -206,7 +206,7 @@ class ContinueReadingWidget : GlanceAppWidget() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "CONTINUE",
+                    text = androidx.glance.LocalContext.current.getString(R.string.widget_continue_caps),
                     style = TextStyle(
                         color = GlanceTheme.colors.primary,
                         fontWeight = FontWeight.Bold,
@@ -214,7 +214,7 @@ class ContinueReadingWidget : GlanceAppWidget() {
                     )
                 )
                 Text(
-                    text = "Ch. ${state.chapterNumber}",
+                    text = androidx.glance.LocalContext.current.getString(R.string.widget_chapter_short, state.chapterNumber),
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurface,
                         fontWeight = FontWeight.Bold,
@@ -241,7 +241,7 @@ class ContinueReadingWidget : GlanceAppWidget() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "CONTINUE READING",
+                    text = androidx.glance.LocalContext.current.getString(R.string.widget_continue_reading_caps),
                     style = TextStyle(
                         color = GlanceTheme.colors.primary,
                         fontWeight = FontWeight.Bold,
@@ -259,7 +259,7 @@ class ContinueReadingWidget : GlanceAppWidget() {
                     maxLines = 1
                 )
                 Text(
-                    text = "Ch. ${state.chapterNumber} · ${state.chapterTitle}",
+                    text = androidx.glance.LocalContext.current.getString(R.string.widget_chapter_with_title, state.chapterNumber, state.chapterTitle),
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurfaceVariant,
                         fontSize = 12.sp
@@ -287,7 +287,7 @@ class ContinueReadingWidget : GlanceAppWidget() {
                 Spacer(GlanceModifier.width(12.dp))
                 Column(modifier = GlanceModifier.defaultWeight()) {
                     Text(
-                        text = "CONTINUE READING",
+                        text = androidx.glance.LocalContext.current.getString(R.string.widget_continue_reading_caps),
                         style = TextStyle(
                             color = GlanceTheme.colors.primary,
                             fontWeight = FontWeight.Bold,
@@ -306,7 +306,7 @@ class ContinueReadingWidget : GlanceAppWidget() {
                     )
                     Spacer(GlanceModifier.height(2.dp))
                     Text(
-                        text = "Ch. ${state.chapterNumber} · ${state.chapterTitle}",
+                        text = androidx.glance.LocalContext.current.getString(R.string.widget_chapter_with_title, state.chapterNumber, state.chapterTitle),
                         style = TextStyle(
                             color = GlanceTheme.colors.onSurfaceVariant,
                             fontSize = 12.sp
@@ -329,7 +329,7 @@ class ContinueReadingWidget : GlanceAppWidget() {
             )
             Spacer(GlanceModifier.height(4.dp))
             Text(
-                text = "${state.chapterNumber} / ${state.totalChapters} chapters",
+                text = androidx.glance.LocalContext.current.getString(R.string.widget_chapter_progress, state.chapterNumber, state.totalChapters),
                 style = TextStyle(
                     color = GlanceTheme.colors.onSurfaceVariant,
                     fontSize = 11.sp
@@ -350,12 +350,7 @@ class ContinueReadingWidget : GlanceAppWidget() {
     ) {
         val bitmap = remember(state.coverPath) {
             state.coverPath?.let { path ->
-                try {
-                    val f = File(path)
-                    if (f.exists()) BitmapFactory.decodeFile(path) else null
-                } catch (e: Exception) {
-                    null
-                }
+                WidgetBitmaps.decodeCover(File(path))
             }
         }
 

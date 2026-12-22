@@ -74,7 +74,8 @@ object PluginCoverHeaders {
         }
     }
 
-    private fun refererForUrl(url: String): String? {
+    /** The site referer a registered cover URL belongs to, or null. */
+    internal fun refererForUrl(url: String): String? {
         val host = hostOf(url) ?: return null
         return synchronized(lock) {
             refererByUrl[url.trim()] ?: refererSetByHost[host]?.singleOrNull()

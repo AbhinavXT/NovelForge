@@ -223,7 +223,7 @@ class ChapterDownloadWorker(
 
     private fun notify(id: Int, notification: android.app.Notification) {
         if (!canNotify()) return
-        runCatching { NotificationManagerCompat.from(applicationContext).notify(id, notification) }
+        try { NotificationManagerCompat.from(applicationContext).notify(id, notification) } catch (_: SecurityException) { }
     }
 
     private fun actionIntent(action: String, requestCode: Int): PendingIntent =

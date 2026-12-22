@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.data
 
+import com.abhinavxt.novelforge.data.ai.AssistantContext
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.ContentType
 import com.abhinavxt.novelforge.data.database.NovelLibraryCounts
@@ -696,6 +697,17 @@ class NovelRepository(
         return progressDao.getProgress(novelId)
     }
 
+    /** The position "Ask the book" may read up to; a Completed book is not cut off at its saved position. */
+    suspend fun getAskLimit(novelId: String): Pair<Int, Int?>? {
+        val progress = progressDao.getProgress(novelId)
+        val completed = novelDao.getNovelById(novelId)?.readingStatus == ReadingStatus.COMPLETED.name
+        return AssistantContext.readLimit(
+            progress?.let { it.currentChapterNumber to it.paragraphIndex },
+            completed,
+            if (completed) chapterDao.getMaxChapterNumber(novelId) else null
+        )
+    }
+
     suspend fun getMostRecentProgress(): ReadingProgressEntity? {
         return progressDao.getMostRecentProgress()
     }
@@ -1035,7 +1047,16 @@ class NovelRepository(
         novelDao.setReadingStatus(novelId, status?.name)
 
     /** True when the book is over (see [isOver] for a loaded book). */
-    suspend fun isOver(novelId: String): Boolean = novelDao.getNovelById(novelId)?.let { isOver(it) } ?: false
+    suspend fun isOver(novelId: String): Boolean {
+        val novel = novelDao.getNovelById(novelId) ?: return false
+        // A manual Completed only counts once the reader is actually at the end of the book.
+        val atEnd = novel.readingStatus == ReadingStatus.COMPLETED.name && run {
+            val last = chapterDao.getMaxChapterNumber(novelId)
+            val at = progressDao.getProgress(novelId)?.currentChapterNumber
+            last != null && at != null && at >= last
+        }
+        return isOver(novel, readToEnd = atEnd)
+    }
 
     /**
      * The reader reached the end of the last chapter. Only a book that is
@@ -1784,7 +1805,11 @@ internal fun closestChapter(chapters: List<Chapter>, number: Int): Chapter? =
         ?: chapters.filter { it.number < number }.maxByOrNull { it.number }
         ?: chapters.minByOrNull { it.number }
 
-/** A book is over when it is an imported file, the reader marked it Completed, or its source says it is complete. */
-internal fun isOver(novel: NovelEntity): Boolean =
+/**
+ * A book is over when it is an imported file, its source says it is complete, or the reader marked it
+ * Completed and has actually read to the end ([readToEnd]). A shelf status set by hand, with chapters
+ * unread, does not make the book over.
+ */
+internal fun isOver(novel: NovelEntity, readToEnd: Boolean = false): Boolean =
     novel.source == "local" || novel.status.contains("complet", ignoreCase = true) ||
-        novel.readingStatus == ReadingStatus.COMPLETED.name
+        (novel.readingStatus == ReadingStatus.COMPLETED.name && readToEnd)

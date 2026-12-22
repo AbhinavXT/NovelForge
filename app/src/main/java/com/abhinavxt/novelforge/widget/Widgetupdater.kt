@@ -44,19 +44,23 @@ object WidgetUpdater {
      * re-render. Idempotent, cheap, safe to spam-call.
      */
     fun requestUpdate(context: Context) {
-        updateScope.launch {
-            try {
-                ContinueReadingWidget().updateAll(context.applicationContext)
-            } catch (e: Exception) {
-                Logger.e(TAG, "updateAll failed", e)
-            }
-            try {
-                HighlightOfTheDayWidget().updateAll(context.applicationContext)
-            } catch (e: Exception) {
-                Logger.e(TAG, "highlight widget updateAll failed", e)
-            }
-            // Shortcut and tile follow the same state as the widget.
-            AppShortcuts.refresh(context.applicationContext)
+        updateScope.launch { updateAllNow(context) }
+    }
+
+    /** Suspending form of [requestUpdate], for callers already on a background thread (e.g. a worker). */
+    suspend fun updateAllNow(context: Context) {
+        val app = context.applicationContext
+        try {
+            ContinueReadingWidget().updateAll(app)
+        } catch (e: Exception) {
+            Logger.e(TAG, "updateAll failed", e)
         }
+        try {
+            HighlightOfTheDayWidget().updateAll(app)
+        } catch (e: Exception) {
+            Logger.e(TAG, "highlight widget updateAll failed", e)
+        }
+        // Shortcut and tile follow the same state as the widget.
+        AppShortcuts.refresh(app)
     }
 }
