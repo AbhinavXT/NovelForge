@@ -55,8 +55,9 @@ function parseNovelList(doc) {
     var url = titleEl.absUrl("href") || "";
     var id = fictionId(url);
     if (!id) return;
-    var authorEl = item.selectFirst(".author");
-    var author = authorEl ? authorEl.text().replace(/^by /, "").trim() : "Unknown";
+    // List pages often carry no author; leave it empty then rather than showing "Unknown".
+    var authorEl = item.selectFirst(".author") || item.selectFirst("a[href*=/profile/]");
+    var author = authorEl ? authorEl.text().replace(/^\s*by\s+/i, "").trim() : "";
     var img = item.selectFirst("img");
     novels.push({
       id: "rr_" + id,
