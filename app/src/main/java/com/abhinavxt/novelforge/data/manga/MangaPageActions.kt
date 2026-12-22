@@ -24,6 +24,8 @@ object MangaPageActions {
         "webp" -> "image/webp"
         "gif" -> "image/gif"
         "avif" -> "image/avif"
+        "heic" -> "image/heic"
+        "bmp" -> "image/bmp"
         else -> "image/*"
     }
 

@@ -1064,7 +1064,7 @@ class LibraryViewModel(
                 val wanted = nextUnreadToDownload(chapters, current, null)
                 if (wanted.isEmpty()) continue
                 val title = _allNovels.value.firstOrNull { it.id == id }?.title ?: id
-                queued += app.downloadManager.enqueue(id, title, wanted)
+                queued += app.downloadManager.enqueue(id, title, wanted, explicit = true)
             }
             val note = if (skipped > 0) " ($skipped skipped: imported or archived)" else ""
             say(if (queued == 0) "Nothing new to download$note" else "Queued $queued chapters$note")

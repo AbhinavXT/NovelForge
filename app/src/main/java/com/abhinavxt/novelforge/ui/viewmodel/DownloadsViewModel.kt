@@ -41,6 +41,11 @@ class DownloadsViewModel(
         downloadManager.queueItems, hiddenIds, HiddenLibrary.revealed
     ) { items, hidden, shown -> filterHidden(items, { it.novelId }, hidden, shown) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** Rows held on a browser check, with the novel whose source serves each (the merge origin for a merged row). */
+    val heldRows: StateFlow<List<com.abhinavxt.novelforge.data.database.HeldRow>> = combine(
+        downloadManager.heldRows, hiddenIds, HiddenLibrary.revealed
+    ) { rows, hidden, shown -> filterHeldRows(rows, hidden, shown) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val queueSummary: StateFlow<DownloadSummary> = downloadManager.summary
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadSummary(0, 0, 0, false))
 
@@ -50,6 +55,14 @@ class DownloadsViewModel(
     fun removeFromQueue(chapterId: String) = downloadManager.remove(chapterId)
     fun retryFailed() = downloadManager.retryFailed()
     fun retryOne(chapterId: String) = downloadManager.retryOne(chapterId)
+    /** Re-queues the held chapters of the source serving [novelId], which must be a source novel id (a held row's `sourceNovelId`). */
+    fun retryBrowserCheck(novelId: String) = downloadManager.retryBrowserCheck(com.abhinavxt.novelforge.data.sourceKey(novelId))
+
+    /** Turns "Load through browser" on for [novelId]'s source (a plugin that has it off), then re-queues. */
+    fun loadThroughBrowserAndRetry(novelId: String) {
+        browserFetchOffer(com.abhinavxt.novelforge.data.source.SourceManager.getSourceFromNovelId(novelId))?.enableBrowserFetch()
+        retryBrowserCheck(novelId)
+    }
     fun moveToTop(novelId: String) = downloadManager.moveToTop(novelId)
     fun cancelSeries(novelId: String) = downloadManager.cancelNovel(novelId)
 
@@ -160,3 +173,9 @@ class DownloadsViewModel(
         }
     }
 }
+/** Held rows minus those of hidden-category novels (judged by the row's own novel, as the queue is). */
+internal fun filterHeldRows(
+    rows: List<com.abhinavxt.novelforge.data.database.HeldRow>,
+    hidden: Set<String>,
+    revealed: Boolean
+) = filterHidden(rows, { it.novelId }, hidden, revealed)

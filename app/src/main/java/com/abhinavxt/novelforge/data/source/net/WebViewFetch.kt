@@ -32,7 +32,14 @@ data class WebFetchResult(
     val url: String,
     val body: String,
     val headers: Map<String, String> = emptyMap(),
+    /** Parked binary body length (browser binary fetch only); the bytes are read in slices. */
+    val length: Int = 0,
+    /** The assembled binary body (browser binary fetch only). */
+    val bytes: ByteArray? = null,
 )
+
+/** An image (or other binary) answer read out of the browser; [contentType] is lower-case or null. */
+class WebBytes(val status: Int, val contentType: String?, val bytes: ByteArray)
 
 /** What [WebViewPluginHttp] needs from a browser; a fake in tests. Blocking, off the main thread. */
 interface Fetcher {
@@ -43,6 +50,13 @@ interface Fetcher {
     /** Loads [url] as a page and returns its rendered HTML. */
     @Throws(IOException::class)
     fun navigate(url: String): WebFetchResult
+
+    /**
+     * Fetches [url] as bytes with the page's fetch() from a page on [origin] (which must be [url]'s own origin,
+     * so the read is same-origin), at most [maxBytes]. Cookies included.
+     */
+    @Throws(IOException::class)
+    fun fetchBinary(origin: String, url: String, maxBytes: Long): WebBytes = throw IOException("Binary browser fetch is not supported")
 }
 
 /**
@@ -76,7 +90,8 @@ class WebViewPluginHttp(
             null
         }
         val challenged = result != null && isChallengeBody(result.status, result.body)
-        if (challenged) onChallenged(url.host)
+        var reported = false
+        if (result != null && isStillChallenged(result.status, result.body)) { onChallenged(url.host); reported = true }
         // A site's firewall can refuse fetch() yet serve the same URL as a page load (as the browser does).
         val refused = result != null && (result.status == 403 || result.status == 503)
         if ((result == null || challenged || refused) && request.method == "GET") {
@@ -91,7 +106,11 @@ class WebViewPluginHttp(
         val r = result ?: throw failure ?: IOException("no response")
         // shortcut: counts chars not UTF-8 bytes, so a multibyte body may pass a little over 10 MB.
         // A challenge page served as 200 (or via navigate) is still a challenge, not the site's answer.
-        if (!challenged && CloudflareInterceptor.CHALLENGE_MARKERS.any { it in r.body }) onChallenged(url.host)
+        // Only the interstitial's own markers count: the passive challenge-platform script is on ordinary pages.
+        val stillChallenged = isStillChallenged(r.status, r.body)
+        if (stillChallenged && !reported) onChallenged(url.host)
+        // Still a challenge after the page-load retry: say so, rather than hand the challenge page to the plugin as content.
+        if (stillChallenged && request.method == "GET") throw BrowserCheckRequiredException()
         if (r.body.length > MAX_BODY) throw IOException("Response too large")
         return PluginResponse(r.status, r.url, r.body, r.headers)
     }
@@ -113,6 +132,20 @@ class WebViewPluginHttp(
         /** A Cloudflare challenge page rather than the site's own answer. */
         fun isChallengeBody(status: Int, html: String): Boolean =
             (status == 403 || status == 503) && CloudflareInterceptor.CHALLENGE_MARKERS.any { it in html }
+
+        /**
+         * True when the final response of a browser fetch is a Cloudflare challenge page, not the site's answer.
+         * Only markers the interstitial itself carries count, for every status: ordinary Cloudflare pages (and
+         * origin error pages behind it) also load the passive `challenge-platform` script, and a chapter may
+         * say "Just a moment...".
+         */
+        fun isStillChallenged(status: Int, html: String): Boolean {
+            if ((status == 403 || status == 503) && STRICT_CHALLENGE_MARKERS.any { it in html }) return true
+            return html.contains("_cf_chl_opt") || html.contains("cf-browser-verification") ||
+                Regex("<title>\\s*Just a moment", RegexOption.IGNORE_CASE).containsMatchIn(html)
+        }
+
+        private val STRICT_CHALLENGE_MARKERS = listOf("cf_chl_", "cf-browser-verification", "Just a moment...")
 
         /** Quotes [s] as a JS string literal that is also safe inside an inline script. */
         internal fun jsString(s: String): String = buildString {
@@ -142,14 +175,84 @@ class WebViewPluginHttp(
                 ".catch(function(e){w.__nf[$key]=JSON.stringify({error:String(e)})});return 1})()"
         }
 
+        /**
+         * Like [buildFetchScript] for a GET of a binary body: streams the body with getReader(), giving up on a
+         * Content-Length or a running byte count over [maxBytes], and parks the bytes (a Uint8Array) in window.__nfb[id]
+         * and {status,url,headers,length} (or {error}) in window.__nf[id]. The bytes are then read out in slices
+         * ([buildSliceScript]) so no single string handed to the app is large. Same-origin only (fetch() reads need CORS).
+         */
+        internal fun buildBinaryFetchScript(id: String, url: String, maxBytes: Long): String {
+            val key = jsString(id)
+            return "(function(){var w=window;w.__nf=w.__nf||{};w.__nfb=w.__nfb||{};" +
+                "function err(m){if(w.__nft&&w.__nft[$key]){delete w.__nft[$key];return}w.__nf[$key]=JSON.stringify({error:m})}" +
+                "fetch(${jsString(url)},{method:\"GET\",credentials:'include'})" +
+                ".then(function(r){var h={};r.headers.forEach(function(v,k){h[k]=v});" +
+                "function park(u){if(w.__nft&&w.__nft[$key]){delete w.__nft[$key];return}w.__nfb[$key]=u;w.__nf[$key]=JSON.stringify({status:r.status,url:r.url,headers:h,length:u.length})}" +
+                "var cl=parseInt(r.headers.get('content-length'),10);" +
+                "if(cl>$maxBytes){if(r.body&&r.body.cancel)r.body.cancel();return err(\"Response too large\")}" +
+                "if(!r.body||!r.body.getReader){return r.arrayBuffer().then(function(b){if(b.byteLength>$maxBytes)return err(\"Response too large\");park(new Uint8Array(b))})}" +
+                "var rd=r.body.getReader(),ch=[],n=0;" +
+                "function step(){return rd.read().then(function(x){" +
+                "if(x.done){var u=new Uint8Array(n),o=0;for(var i=0;i<ch.length;i++){u.set(ch[i],o);o+=ch[i].length}park(u);return}" +
+                "n+=x.value.length;if(n>$maxBytes){rd.cancel();return err(\"Response too large\")}" +
+                "ch.push(x.value);return step()})}" +
+                "return step()})" +
+                ".catch(function(e){err(String(e))});return 1})()"
+        }
+
+        /** Base64 of bytes [offset, offset+length) of the parked binary body, or null when it is gone. */
+        internal fun buildSliceScript(id: String, offset: Int, length: Int): String =
+            "(function(){var u=window.__nfb&&window.__nfb[${jsString(id)}];if(!u)return null;" +
+                "var e=Math.min(u.length,$offset+$length),s='';" +
+                "for(var i=$offset;i<e;i+=32768){s+=String.fromCharCode.apply(null,u.subarray(i,Math.min(e,i+32768)))}" +
+                "return btoa(s)})()"
+
         /** Drops a parked result nobody will read (timeout, cancel). */
         internal fun buildCleanupScript(id: String): String =
-            "(function(){if(window.__nf)delete window.__nf[${jsString(id)}]})()"
+            "(function(){var w=window,k=${jsString(id)};w.__nft=w.__nft||{};" +
+                "var parked=w.__nfb&&w.__nfb[k]!==undefined;if(w.__nf)delete w.__nf[k];if(w.__nfb)delete w.__nfb[k];" +
+                "if(!parked)w.__nft[k]=1})()"
 
         /** Reads and clears the parked result; null while the request is still running. */
         internal fun buildPollScript(id: String): String =
             "(function(){var v=window.__nf&&window.__nf[${jsString(id)}];" +
                 "if(v===undefined)return null;delete window.__nf[${jsString(id)}];return v})()"
+    }
+}
+
+/** Pure rules for binary reads out of the browser (testable without a WebView). */
+object BrowserBinary {
+    /** Raw bytes per slice: a multiple of 3, so each slice's base64 is 512 KB of text and slices concatenate cleanly. */
+    const val SLICE_BYTES = 393_216
+
+    /** (offset, length) of each slice of a body of [length] bytes. */
+    fun plan(length: Int, slice: Int = SLICE_BYTES): List<Pair<Int, Int>> {
+        require(slice > 0)
+        val out = ArrayList<Pair<Int, Int>>()
+        var off = 0
+        while (off < length) { val n = minOf(slice, length - off); out += off to n; off += n }
+        return out
+    }
+
+    /** Whether a parked body of [length] bytes is acceptable under [maxBytes]. */
+    fun withinCap(length: Long, maxBytes: Long): Boolean = length in 0..maxBytes
+}
+
+/** Which view an incoming request may use; the pool keeps one view free for page loads when images are fetched. */
+enum class ViewChoice { Reuse, Create, EvictIdleImage, EvictIdle, Wait }
+
+object ViewPolicy {
+    /** At most this many views may be held for image reads at once. */
+    const val MAX_IMAGE_VIEWS = 1
+
+    fun choose(
+        image: Boolean, originExists: Boolean, views: Int, maxViews: Int,
+        imageViews: Int, hasIdleImageView: Boolean, hasIdleView: Boolean,
+    ): ViewChoice {
+        if (originExists) return ViewChoice.Reuse
+        if (image && imageViews >= MAX_IMAGE_VIEWS) return if (hasIdleImageView) ViewChoice.EvictIdleImage else ViewChoice.Wait
+        if (views < maxViews) return ViewChoice.Create
+        return if (hasIdleView) ViewChoice.EvictIdle else ViewChoice.Wait
     }
 }
 
@@ -168,6 +271,8 @@ class AndroidFetcher(context: Context) : Fetcher {
     private val ids = AtomicLong()
 
     private class Entry(val origin: String, val view: WebView) {
+        /** Created for an image read and not used by a page fetch since; counts against [ViewPolicy.MAX_IMAGE_VIEWS]. */
+        var imageOnly = false
         var anchored = false
         var anchoring = false
         var dead = false
@@ -179,18 +284,28 @@ class AndroidFetcher(context: Context) : Fetcher {
         var anchorTimeout: Runnable? = null
     }
 
-    private class Waiter(val call: Call<WebFetchResult>, val origin: String?, val run: () -> Unit)
+    private class Waiter(val call: Call<WebFetchResult>, val origin: String?, val image: Boolean, val run: () -> Unit)
 
     override fun fetch(origin: String, req: PluginRequest): WebFetchResult {
         val id = "r${ids.incrementAndGet()}"
         val call = Call<WebFetchResult>()
-        main.post { submit(call, origin) { startFetch(origin, id, req, call) } }
+        main.post { submit(call, origin, false) { startFetch(origin, id, req, call, WebViewPluginHttp.buildFetchScript(id, req), false) } }
         return call.await(ANCHOR_MS + REQUEST_MS + 5_000)
+    }
+
+    override fun fetchBinary(origin: String, url: String, maxBytes: Long): WebBytes {
+        val id = "r${ids.incrementAndGet()}"
+        val call = Call<WebFetchResult>()
+        val req = PluginRequest(url = url, method = "GET", headers = emptyMap(), body = null)
+        main.post { submit(call, origin, true) { startFetch(origin, id, req, call, WebViewPluginHttp.buildBinaryFetchScript(id, url, maxBytes), true, maxBytes) } }
+        val r = call.await(ANCHOR_MS + REQUEST_MS + 5_000)
+        val bytes = r.bytes ?: throw IOException("Unreadable browser response")
+        return WebBytes(r.status, r.headers["content-type"]?.substringBefore(';')?.trim()?.lowercase(), bytes)
     }
 
     override fun navigate(url: String): WebFetchResult {
         val call = Call<WebFetchResult>()
-        main.post { submit(call, null) { startNavigate(url, call) } }
+        main.post { submit(call, null, false) { startNavigate(url, call) } }
         return call.await(REQUEST_MS + 5_000)
     }
 
@@ -226,14 +341,14 @@ class AndroidFetcher(context: Context) : Fetcher {
     // ---- main thread from here ----
 
     /** Runs [run] now if a view slot is free (or [origin]'s view exists), else when one frees up. */
-    private fun submit(call: Call<WebFetchResult>, origin: String?, run: () -> Unit) {
-        val w = Waiter(call, origin, run)
+    private fun submit(call: Call<WebFetchResult>, origin: String?, image: Boolean, run: () -> Unit) {
+        val w = Waiter(call, origin, image, run)
         if (!tryStart(w)) waiting += w
     }
 
     private fun tryStart(w: Waiter): Boolean {
         if (w.call.cancelled.get()) return true // gave up while waiting
-        if (!(w.origin != null && pool.containsKey(w.origin)) && !makeRoom()) return false
+        if (!makeRoom(w)) return false
         try {
             w.run()
         } catch (e: RuntimeException) {
@@ -246,17 +361,27 @@ class AndroidFetcher(context: Context) : Fetcher {
         for (w in waiting.toList()) if (tryStart(w)) waiting.remove(w)
     }
 
-    /** True when a new view may be created, evicting an idle pooled one if need be. */
-    private fun makeRoom(): Boolean {
-        if (pool.size + navViews < MAX_VIEWS) return true
-        val idle = pool.values.firstOrNull { it.busy == 0 } ?: return false
-        destroy(idle)
-        return true
+    /** True when [w] may run now: its origin's view exists, or a new view may be created (evicting an idle one if need be). */
+    private fun makeRoom(w: Waiter): Boolean {
+        val imageViews = pool.values.count { it.imageOnly }
+        return when (ViewPolicy.choose(
+            w.image, w.origin != null && pool.containsKey(w.origin), pool.size + navViews, MAX_VIEWS,
+            imageViews, pool.values.any { it.imageOnly && it.busy == 0 }, pool.values.any { it.busy == 0 },
+        )) {
+            ViewChoice.Reuse, ViewChoice.Create -> true
+            ViewChoice.EvictIdleImage -> { destroy(pool.values.first { it.imageOnly && it.busy == 0 }); true }
+            ViewChoice.EvictIdle -> { destroy(pool.values.first { it.busy == 0 }); true }
+            ViewChoice.Wait -> false
+        }
     }
 
-    private fun startFetch(origin: String, id: String, req: PluginRequest, call: Call<WebFetchResult>) {
-        val e = pool[origin] ?: newView()?.let { Entry(origin, it).also { n -> pool[origin] = n } }
+    private fun startFetch(
+        origin: String, id: String, req: PluginRequest, call: Call<WebFetchResult>, script: String,
+        image: Boolean, maxBytes: Long = 0,
+    ) {
+        val e = pool[origin] ?: newView()?.let { Entry(origin, it).also { n -> n.imageOnly = image; pool[origin] = n } }
             ?: throw IllegalStateException("no WebView")
+        if (!image) e.imageOnly = false
         e.busy++
         var settled = false
         var watchdog: Runnable? = null
@@ -288,9 +413,36 @@ class AndroidFetcher(context: Context) : Fetcher {
             if (!WebViewPluginHttp.sameOrigin(e.anchorUrl ?: e.origin, req.url)) {
                 return@ensureAnchor settle(null, IOException("Cross-origin request in browser mode"))
             }
-            e.view.evaluateJavascript(WebViewPluginHttp.buildFetchScript(id, req), null)
-            poll(e, id, call, System.currentTimeMillis() + REQUEST_MS) { r, err2 -> settle(r, err2) }
+            e.view.evaluateJavascript(script, null)
+            poll(e, id, call, System.currentTimeMillis() + REQUEST_MS) { r, err2 ->
+                if (r == null || !image) settle(r, err2)
+                else readSlices(e, id, r, call, maxBytes, { settled }) { full, err3 -> settle(full, err3) }
+            }
         }
+    }
+
+    /** Reads the parked body out in [BrowserBinary.SLICE_BYTES] slices, one at a time, into one preallocated buffer. */
+    private fun readSlices(e: Entry, id: String, r: WebFetchResult, call: Call<WebFetchResult>, maxBytes: Long, settled: () -> Boolean, done: (WebFetchResult?, IOException?) -> Unit) {
+        if (!BrowserBinary.withinCap(r.length.toLong(), maxBytes)) return done(null, IOException("Response too large"))
+        val buf = ByteArray(r.length)
+        val plan = BrowserBinary.plan(r.length)
+        fun next(i: Int) {
+            if (e.dead) return
+            if (settled() || call.cancelled.get()) return done(null, IOException("Canceled"))
+            if (i >= plan.size) {
+                e.view.evaluateJavascript(WebViewPluginHttp.buildCleanupScript(id), null)
+                return done(WebFetchResult(r.status, r.url, "", r.headers, r.length, buf), null)
+            }
+            val (off, n) = plan[i]
+            e.view.evaluateJavascript(WebViewPluginHttp.buildSliceScript(id, off, n)) { raw ->
+                val b64 = decode(raw)
+                val chunk = b64?.let { runCatching { android.util.Base64.decode(it, android.util.Base64.NO_WRAP) }.getOrNull() }
+                if (chunk == null || chunk.size != n) return@evaluateJavascript done(null, IOException("Unreadable browser response"))
+                System.arraycopy(chunk, 0, buf, off, n)
+                main.post { next(i + 1) }
+            }
+        }
+        next(0)
     }
 
     private fun poll(e: Entry, id: String, call: Call<WebFetchResult>, deadline: Long, done: (WebFetchResult?, IOException?) -> Unit) {
@@ -310,7 +462,7 @@ class AndroidFetcher(context: Context) : Fetcher {
                 else -> {
                     val h = o.optJSONObject("headers")
                     val headers = h?.keys()?.asSequence()?.associate { it.lowercase() to h.optString(it) }.orEmpty()
-                    done(WebFetchResult(o.optInt("status"), o.optString("url"), o.optString("text"), headers), null)
+                    done(WebFetchResult(o.optInt("status"), o.optString("url"), o.optString("text"), headers, o.optInt("length")), null)
                 }
             }
         }
@@ -435,3 +587,6 @@ class AndroidFetcher(context: Context) : Fetcher {
         const val POLL_MS = 200L
     }
 }
+
+/** The browser got a Cloudflare challenge it cannot pass on its own; the user has to open the site and pass it. */
+class BrowserCheckRequiredException : IOException("The site is asking for a browser check (Cloudflare)")

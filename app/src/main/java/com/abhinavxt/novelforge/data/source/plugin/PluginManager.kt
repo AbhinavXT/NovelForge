@@ -264,10 +264,24 @@ object PluginManager {
     /** Shared transport for every plugin's fetch(). */
     val http: PluginHttp = PluginHttp { (httpForTests ?: realHttp).execute(it) }
 
+    /** One browser (and view pool) for both page loads and images, so the two share the view cap. */
+    private val browserFetcher by lazy { com.abhinavxt.novelforge.data.source.net.AndroidFetcher(appContext) }
+
+    /** Wraps [inner] so pages of "Load through browser" sources can fall back to the browser for images. */
+    internal fun browserImageHttp(inner: com.abhinavxt.novelforge.data.manga.ImageHttp): com.abhinavxt.novelforge.data.manga.ImageHttp =
+        com.abhinavxt.novelforge.data.manga.BrowserFallbackImageHttp(
+            inner,
+            browser = { url, max ->
+                val parsed = url.toHttpUrlOrNull() ?: throw java.io.IOException("invalid URL: $url")
+                browserFetcher.fetchBinary(com.abhinavxt.novelforge.data.source.net.WebViewPluginHttp.originOf(parsed), url, max)
+            },
+            onChallenged = { host -> CloudflareInterceptor.markChallenged(host) }
+        )
+
     /** Transport behind "Load through browser". */
     private val browserHttp: PluginHttp by lazy {
         com.abhinavxt.novelforge.data.source.net.WebViewPluginHttp(
-            com.abhinavxt.novelforge.data.source.net.AndroidFetcher(appContext),
+            browserFetcher,
             onChallenged = { host -> CloudflareInterceptor.markChallenged(host) }
         )
     }

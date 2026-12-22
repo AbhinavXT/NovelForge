@@ -174,6 +174,18 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.41.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Downloads: A chapter that hits a Cloudflare or browser check is held with its tries kept instead of failing, and the rest of that source waits while other sources keep downloading. Held chapters aren't restarted automatically",
+            "Downloads: The Downloads screen names the source and offers Open site, Load through browser and retry, and Retry; tapping Download on the book also releases held chapters",
+            "Downloads: The finished-downloads notification counts chapters that need a browser check and opens Downloads",
+            "Sources: Sources that load through the browser now detect a check page instead of saving it as the chapter",
+            "Comics: Sources that load through the browser fetch page images through the browser when the normal request is refused, in the downloader and the online reader. The normal request is tried first, images through the browser are limited to 10 MB, and hosts that require the site as Referer or redirect to another host may still refuse",
+            "Nothing is solved or bypassed in the background; you pass the check yourself"
+        )
+    ),
+    VersionEntry(
         version = "v2.40.0",
         date = "Dec 2026",
         changes = listOf(

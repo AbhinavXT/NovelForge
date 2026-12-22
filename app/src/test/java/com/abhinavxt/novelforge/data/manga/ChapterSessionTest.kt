@@ -128,6 +128,42 @@ class ChapterSessionTest {
     }
 
     @Test
+    fun aBrowserCheckOnAnyPageIsReportedByTypeEvenWhenAnotherPageFailedFirst() = runBlocking {
+        val s = d { req, dest, _ ->
+            when (pageNo(req)) {
+                2 -> ImageResult(500)
+                5 -> throw com.abhinavxt.novelforge.data.source.net.BrowserCheckRequiredException()
+                else -> { dest.writeBytes(jpeg); ImageResult(200) }
+            }
+        }.open("n", "c1", "ch/1")
+        assertEquals(SessionStatus.INCOMPLETE, s.await())
+        assertTrue(s.browserCheck)
+        assertEquals(com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE, s.error)
+        s.release()
+    }
+
+    @Test
+    fun retryingOnePageKeepsTheBrowserCheckWhileAnotherPageStillHoldsIt() = runBlocking {
+        var fixed2 = false
+        val s = d { req, dest, _ ->
+            when {
+                pageNo(req) == 5 -> throw com.abhinavxt.novelforge.data.source.net.BrowserCheckRequiredException()
+                pageNo(req) == 2 && !fixed2 -> throw com.abhinavxt.novelforge.data.source.net.BrowserCheckRequiredException()
+                else -> { dest.writeBytes(jpeg); ImageResult(200) }
+            }
+        }.open("n", "c1", "ch/1")
+        assertEquals(SessionStatus.INCOMPLETE, s.await())
+        assertTrue(s.browserCheck)
+        fixed2 = true
+        s.retry(1)
+        until("page 2 ready") { s.pages.value[1] is PageLoad.Ready }
+        until("settled") { s.status.value == SessionStatus.INCOMPLETE }
+        assertTrue(s.pages.value[4] is PageLoad.Failed)
+        assertTrue(s.browserCheck)
+        s.release()
+    }
+
+    @Test
     fun failedPageDoesNotFailOthersAndRetryCompletes() = runBlocking {
         var broken = true
         val s = d { req, dest, _ ->

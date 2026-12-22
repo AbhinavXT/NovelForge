@@ -12,6 +12,9 @@ import com.abhinavxt.novelforge.data.manga.isRemoteComic
 import com.abhinavxt.novelforge.data.database.DownloadQueueDao
 import com.abhinavxt.novelforge.data.database.DownloadQueueEntity
 import com.abhinavxt.novelforge.data.database.DownloadQueueStatus
+import com.abhinavxt.novelforge.data.database.HeldRow
+import com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE
+import com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckMessage
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.util.Logger
 import com.abhinavxt.novelforge.worker.ChapterDownloadWorker
@@ -84,6 +87,8 @@ class DownloadQueue(
         data object Done : Outcome
         data object WillRetry : Outcome
         data class GaveUp(val error: String) : Outcome
+        /** The site wants a browser check: no attempt was used, and the caller should stop asking this source this run. */
+        data object BrowserCheck : Outcome
     }
 
     /**
@@ -94,14 +99,19 @@ class DownloadQueue(
         novelId: String,
         novelTitle: String,
         chapters: List<Chapter>,
-        now: Long = System.currentTimeMillis()
+        now: Long = System.currentTimeMillis(),
+        releaseHolds: Boolean = false
     ): Int {
+        // An explicit download lifts the browser-check hold on the rows it covers; automatic ones never do.
+        val released = if (releaseHolds) {
+            chapters.map { it.id }.distinct().chunked(500).sumOf { queueDao.releaseHeld(it, BROWSER_CHECK_MESSAGE) }
+        } else 0
         val downloaded = chapterDao.getDownloadedChapterIds(novelId).toSet()
         val queued = queueDao.getQueuedIds().toSet()
         val fresh = chapters
             .filter { !it.isDownloaded && it.id !in downloaded && it.id !in queued }
             .distinctBy { it.id }
-        if (fresh.isEmpty()) return 0
+        if (fresh.isEmpty()) return released
 
         // Saving the text is an UPDATE, so each chapter needs its row. Rows that exist are kept:
         // replacing one would throw away the text it already holds.
@@ -121,10 +131,34 @@ class DownloadQueue(
                     addedAt = now
                 )
             }
-        ).count { it != -1L }
+        ).count { it != -1L } + released
     }
 
-    suspend fun next(): DownloadQueueEntity? = queueDao.nextQueued()
+    suspend fun next(): DownloadQueueEntity? = nextExcluding(emptySet())
+
+    /** The first waiting row whose source is not in [sources]; rows held on a browser check are never returned. */
+    suspend fun nextExcluding(sources: Set<String>): DownloadQueueEntity? =
+        queueDao.nextQueuedExcluding(sources.toList(), BROWSER_CHECK_MESSAGE)
+
+    /** Every row held on a browser check, with the novel whose source serves it (one query). */
+    suspend fun heldRows(): List<HeldRow> = queueDao.heldRows(BROWSER_CHECK_MESSAGE)
+
+    /** How many rows held on a browser check belong to the sources in [sources]. */
+    suspend fun waitingFor(sources: Set<String>): Int =
+        if (sources.isEmpty()) 0 else heldRows().count { sourceKey(it.sourceNovelId) in sources }
+
+    /** Holds every waiting row of [sourceKey] on the browser check; only [retryBrowserCheck] lets them go. */
+    suspend fun holdSource(sourceKey: String) = queueDao.holdSource(sourceKey, BROWSER_CHECK_MESSAGE)
+
+    /**
+     * Puts back in line every row of [sourceKey] that is held on a browser check (waiting or given up), with fresh
+     * attempts. Returns how many were reset.
+     */
+    suspend fun retryBrowserCheck(sourceKey: String): Int {
+        val ids = heldRows().filter { sourceKey(it.sourceNovelId) == sourceKey }.map { it.chapterId }
+        if (ids.isNotEmpty()) queueDao.requeue(ids)
+        return ids.size
+    }
 
     /** The novel whose source serves [row]'s chapter: its merge origin, else the row's own novel. */
     suspend fun sourceNovelId(row: DownloadQueueEntity): String =
@@ -145,7 +179,7 @@ class DownloadQueue(
      * two lanes can never take the same row.
      */
     suspend fun claimNext(busySources: Set<String>): DownloadQueueEntity? {
-        val row = queueDao.nextQueuedExcluding(busySources.toList()) ?: return null
+        val row = nextExcluding(busySources) ?: return null
         queueDao.markDownloading(row.chapterId)
         return row
     }
@@ -158,23 +192,44 @@ class DownloadQueue(
 
     suspend fun retryOne(chapterId: String) = queueDao.retryOne(chapterId)
 
-    suspend fun pendingCount(): Int = queueDao.countPending()
+    /** Rows the worker can act on: waiting rows held on a browser check do not count. */
+    suspend fun pendingCount(): Int = queueDao.countPending(BROWSER_CHECK_MESSAGE)
 
     suspend fun requeueInterrupted() = queueDao.requeueInterrupted()
 
-    internal fun failureReason(e: Exception, url: String): String =
-        if (com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckError(e, url)) com.abhinavxt.novelforge.ui.viewmodel.BROWSER_CHECK_MESSAGE
+    /**
+     * The reason stored for a failed attempt. Only a browser-check error, or a Cloudflare challenge that arrived
+     * for a request since [attemptStart], is the browser-check reason (and holds the source); any other failure
+     * keeps its own message and counts as an attempt, even if the host was challenged a moment earlier.
+     */
+    internal fun failureReason(e: Exception, url: String, attemptStart: Long = Long.MAX_VALUE): String =
+        if (com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckError(e) ||
+            com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor.wasChallengedSince(url, attemptStart)
+        ) BROWSER_CHECK_MESSAGE
         else e.message ?: e.javaClass.simpleName
+
+    /** Holds [row] and every other waiting row of its source on [reason]; no attempt is used. */
+    private suspend fun hold(row: DownloadQueueEntity, reason: String) {
+        queueDao.markHeld(row.chapterId, reason)
+        queueDao.holdSource(sourceKeyOf(row), reason)
+    }
 
     /** Fetches one row's chapter with [fetch], saves it and drops the row, or records the failure. */
     suspend fun attempt(row: DownloadQueueEntity, fetch: suspend (DownloadQueueEntity) -> String?): Outcome {
         queueDao.markDownloading(row.chapterId)
+        val started = System.currentTimeMillis()
         val content = try {
             fetch(row)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return recordFailure(row, failureReason(e, row.chapterUrl))
+            val reason = failureReason(e, row.chapterUrl, started)
+            if (isBrowserCheckMessage(reason)) {
+                // Not the chapter's fault and not fixed by trying again: keep the attempts and let the worker hold the source.
+                hold(row, reason)
+                return Outcome.BrowserCheck
+            }
+            return recordFailure(row, reason)
         } ?: return recordFailure(row, "The source returned no text")
         chapterDao.markChapterDownloaded(row.chapterId, content, System.currentTimeMillis())
         queueDao.delete(row.chapterId)
@@ -190,6 +245,7 @@ class DownloadQueue(
         download: suspend (DownloadQueueEntity) -> RemoteChapterDownloader.Outcome
     ): Outcome {
         queueDao.markDownloading(row.chapterId)
+        val started = System.currentTimeMillis()
         val result = try {
             download(row)
         } catch (e: CancellationException) {
@@ -197,7 +253,16 @@ class DownloadQueue(
         } catch (e: Exception) {
             return recordFailure(row, e.message ?: e.javaClass.simpleName)
         }
-        if (!result.ok) return recordFailure(row, result.error ?: "Download failed")
+        if (!result.ok) {
+            // A page image still behind a browser check holds the source like a novel chapter does.
+            val reason = if (result.browserCheck) BROWSER_CHECK_MESSAGE
+            else failureReason(java.io.IOException(result.error), row.chapterUrl, started)
+            if (isBrowserCheckMessage(reason)) {
+                hold(row, reason)
+                return Outcome.BrowserCheck
+            }
+            return recordFailure(row, result.error ?: "Download failed")
+        }
         queueDao.delete(row.chapterId)
         return Outcome.Done
     }
@@ -304,11 +369,14 @@ class DownloadManager(
     private val _wifiOnly = MutableStateFlow(prefs.getBoolean(PREF_WIFI_ONLY, false))
     val wifiOnly: StateFlow<Boolean> = _wifiOnly.asStateFlow()
 
+    /** Rows held on a browser check and the novel whose source serves each, live. */
+    val heldRows: Flow<List<HeldRow>> = queueDao.observeHeldRows(BROWSER_CHECK_MESSAGE)
+
     /** Every queued row, oldest first. */
     val queueItems: Flow<List<DownloadQueueEntity>> = queueDao.observeAll()
 
     val summary: Flow<DownloadSummary> =
-        combine(queueDao.observeCounts(), _paused) { c, paused ->
+        combine(queueDao.observeCounts(BROWSER_CHECK_MESSAGE), _paused) { c, paused ->
             DownloadSummary(c.queued, c.downloading, c.failed, paused)
         }
 
@@ -326,7 +394,7 @@ class DownloadManager(
 
     private val novelStates: StateFlow<Map<String, NovelDownloadState>> =
         combine(queueDao.observeAll(), completed, _paused) { rows, done, paused ->
-            rows.filter { it.status != DownloadQueueStatus.FAILED }
+            rows.filter { it.status != DownloadQueueStatus.FAILED && !(it.status == DownloadQueueStatus.QUEUED && it.error == BROWSER_CHECK_MESSAGE) }
                 .groupBy { it.novelId }
                 .mapValues { (novelId, pending) ->
                     val finished = done[novelId] ?: 0
@@ -357,11 +425,12 @@ class DownloadManager(
 
     /**
      * Queues the chapters that aren't downloaded or queued yet and starts the worker.
-     * Asking for a download is an explicit act, so it also lifts a pause.
+     * Asking for a download is an explicit act, so it also lifts a pause; with [explicit] it also lifts the browser-check
+     * hold on the chapters asked for (automatic callers leave holds alone).
      */
-    suspend fun enqueue(novelId: String, novelTitle: String, chapters: List<Chapter>): Int {
+    suspend fun enqueue(novelId: String, novelTitle: String, chapters: List<Chapter>, explicit: Boolean = false): Int {
         val (added, pending) = withContext(Dispatchers.IO) {
-            queue.enqueue(novelId, novelTitle, chapters) to queue.pendingCount()
+            queue.enqueue(novelId, novelTitle, chapters, releaseHolds = explicit) to queue.pendingCount()
         }
         // Even when everything asked for was already queued, pressing Download should get a paused queue going.
         if (added > 0 || pending > 0) {
@@ -414,6 +483,17 @@ class DownloadManager(
                 schedule(ExistingWorkPolicy.KEEP)
                 signalWork()
             }
+        }
+    }
+
+    /** Re-queues a source's chapters that stopped on a browser check and starts the worker. */
+    fun retryBrowserCheck(sourceKey: String) {
+        scope.launch(Dispatchers.IO) {
+            queue.retryBrowserCheck(sourceKey)
+            setPaused(false)
+            // Not KEEP: a run already finishing would swallow this. APPEND_OR_REPLACE runs after it if one is active.
+            schedule(ExistingWorkPolicy.APPEND_OR_REPLACE)
+            signalWork()
         }
     }
 

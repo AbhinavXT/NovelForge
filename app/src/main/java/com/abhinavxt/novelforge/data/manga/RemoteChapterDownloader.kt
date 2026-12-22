@@ -128,7 +128,7 @@ class RemoteChapterDownloader(
     private val filesDir: File,
     internal val database: AppDatabase,
     internal val sourceFor: (novelId: String) -> Source? = SourceManager::getSourceFromNovelId,
-    internal val http: ImageHttp = ShrinkingImageHttp(HostLimitedImageHttp(OkHttpImageHttp { PluginManager.imageClient })),
+    internal val http: ImageHttp = ShrinkingImageHttp(HostLimitedImageHttp(PluginManager.browserImageHttp(OkHttpImageHttp { PluginManager.imageClient }))),
     internal val imageSize: (File) -> Pair<Int, Int>? = ::decodeBounds,
     internal val maxPageBytes: Long = MAX_PAGE_BYTES,
     internal val maxChapterBytes: Long = MAX_CHAPTER_BYTES,
@@ -143,7 +143,7 @@ class RemoteChapterDownloader(
     )
 
     /** [error] is a short user-facing reason when [ok] is false. */
-    class Outcome(val ok: Boolean, val error: String? = null)
+    class Outcome(val ok: Boolean, val error: String? = null, val browserCheck: Boolean = false)
 
     internal val pageDao = database.mangaPageDao()
     internal val chapterDao = database.chapterDao()
@@ -218,7 +218,7 @@ class RemoteChapterDownloader(
                 if (session.status.value == SessionStatus.INCOMPLETE || session.status.value == SessionStatus.FAILED) session.retry()
                 listener?.let { session.addListener(it) }
                 val status = session.await()
-                if (status == SessionStatus.COMPLETE) { promote(chapterId); Outcome(true) } else Outcome(false, session.error ?: "Download failed")
+                if (status == SessionStatus.COMPLETE) { promote(chapterId); Outcome(true) } else Outcome(false, session.error ?: "Download failed", session.browserCheck)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -591,15 +591,7 @@ class RemoteChapterDownloader(
             val h = ByteArray(12)
             val n = file.inputStream().use { it.read(h) }
             if (n < 12) return null
-            fun at(off: Int, s: String) = s.indices.all { h[off + it] == s[it].code.toByte() }
-            return when {
-                h[0] == 0xFF.toByte() && h[1] == 0xD8.toByte() && h[2] == 0xFF.toByte() -> "jpg"
-                h[0] == 0x89.toByte() && at(1, "PNG") -> "png"
-                at(0, "GIF8") -> "gif"
-                at(0, "RIFF") && at(8, "WEBP") -> "webp"
-                at(4, "ftyp") && (at(8, "avif") || at(8, "avis")) -> "avif"
-                else -> null
-            }
+            return BrowserImageLogic.imageExtension(h)
         }
 
         internal fun decodeBounds(file: File): Pair<Int, Int>? {

@@ -64,9 +64,9 @@ class WebViewPluginHttpTest {
     }
 
     @Test fun challengePageServedAs200OnNavigateIsReported() {
-        val page = WebFetchResult(200, "https://a.test/x", "<html>Just a moment...</html>")
+        val page = WebFetchResult(200, "https://a.test/x", "<html><title>Just a moment...</title></html>")
         val f = Fake(fetchResult = { throw IOException("TypeError") }, navResult = { page })
-        assertEquals(page.body, http(f).execute(get()).body)
+        assertThrows(BrowserCheckRequiredException::class.java) { http(f).execute(get()) }
         assertEquals(listOf("a.test"), challenged)
     }
 
@@ -99,6 +99,21 @@ class WebViewPluginHttpTest {
         assertFalse(WebViewPluginHttp.isChallengeBody(403, "<html>Forbidden</html>"))
         assertFalse(WebViewPluginHttp.isChallengeBody(200, "Just a moment..."))
         assertTrue(WebViewPluginHttp.isChallengeBody(503, "x challenge-platform y"))
+    }
+
+    @Test fun serviceUnavailableWithOnlyThePassiveScriptIsNotHeld() {
+        val page = WebFetchResult(503, "https://a.test/x", "<html>Origin down <script src=\"/cdn-cgi/challenge-platform/scripts/jsd/main.js\"></script></html>")
+        assertFalse(WebViewPluginHttp.isStillChallenged(503, page.body))
+        val f = Fake(fetchResult = { page }, navResult = { page })
+        assertEquals(503, http(f).execute(get()).status)
+        assertTrue(challenged.isEmpty())
+    }
+
+    @Test fun realInterstitialIsStillChallengedOnAnyStatus() {
+        assertTrue(WebViewPluginHttp.isStillChallenged(503, "<title>Just a moment...</title>"))
+        assertTrue(WebViewPluginHttp.isStillChallenged(403, "window._cf_chl_opt={}"))
+        assertTrue(WebViewPluginHttp.isStillChallenged(200, "<title>Just a moment...</title>"))
+        assertFalse(WebViewPluginHttp.isStillChallenged(200, "challenge-platform"))
     }
 
     @Test fun oversizedBodyRejected() {
@@ -150,8 +165,11 @@ class WebViewPluginHttpTest {
         assertTrue("Response too large" in script)
     }
 
-    @Test fun cleanupScriptDeletesResult() {
-        assertEquals("(function(){if(window.__nf)delete window.__nf[\"r1\"]})()", WebViewPluginHttp.buildCleanupScript("r1"))
+    @Test fun cleanupScriptDeletesResultAndTombstonesAnUnparkedFetch() {
+        val js = WebViewPluginHttp.buildCleanupScript("r1")
+        assertTrue(js.contains("delete w.__nf[k]"))
+        assertTrue(js.contains("delete w.__nfb[k]"))
+        assertTrue(js.contains("if(!parked)w.__nft[k]=1"))
     }
 
     @Test fun sameOriginDecision() {
@@ -159,6 +177,29 @@ class WebViewPluginHttpTest {
         assertFalse(WebViewPluginHttp.sameOrigin("https://www.a.test/robots.txt", "https://a.test/x"))
         assertFalse(WebViewPluginHttp.sameOrigin("https://a.test/", "http://a.test/"))
         assertFalse(WebViewPluginHttp.sameOrigin("not a url", "https://a.test/"))
+    }
+
+    @Test fun challengeStillThereAfterPageLoadThrowsBrowserCheck() {
+        val f = Fake(fetchResult = { challenge }, navResult = { challenge })
+        assertThrows(BrowserCheckRequiredException::class.java) { http(f).execute(get()) }
+        assertTrue("a.test" in challenged)
+    }
+
+    @Test fun challengeClearedByPageLoadIsReturned() {
+        val f = Fake(fetchResult = { challenge }, navResult = { ok("chapter text") })
+        assertEquals("chapter text", http(f).execute(get()).body)
+    }
+
+    @Test fun stillChallengedDecision() {
+        assertTrue(WebViewPluginHttp.isStillChallenged(403, "<html>Just a moment...</html>"))
+        assertFalse(WebViewPluginHttp.isStillChallenged(503, "x challenge-platform y"))
+        // A served interstitial is a challenge even with a 200.
+        assertTrue(WebViewPluginHttp.isStillChallenged(200, "<html><title>Just a moment...</title>"))
+        assertTrue(WebViewPluginHttp.isStillChallenged(200, "window._cf_chl_opt={}"))
+        // Ordinary Cloudflare pages carry the passive script; a chapter may say the words.
+        assertFalse(WebViewPluginHttp.isStillChallenged(200, "<script src=\"/cdn-cgi/challenge-platform/scripts/jsd/main.js\">"))
+        assertFalse(WebViewPluginHttp.isStillChallenged(200, "He said, \"Just a moment...\" and left."))
+        assertFalse(WebViewPluginHttp.isStillChallenged(404, "not found"))
     }
 
     private companion object {

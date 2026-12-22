@@ -68,16 +68,22 @@ class ChapterDownloadWorker(
         val done = AtomicInteger(0)
         val failed = AtomicInteger(0)
         val foreground = AtomicBoolean(false)
+        // Sources that asked for a browser check this run, for the result notification only. The hold itself is
+        // stored on the rows (see DownloadQueue.holdSource), so it survives the run and nothing restarts it.
+        val held: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
         try {
             // Rows added after the last lane left but before we return would wait until the next launch,
             // so look again before finishing.
             while (true) {
                 // No lane is running here, so anything still DOWNLOADING belongs to a run that never finished.
                 queue.requeueInterrupted()
-                runLanes(done, failed, foreground)
-                if (manager.isPaused || queue.pendingCount() == 0) break
+                runLanes(done, failed, foreground, held)
+                // Held rows are never claimable, so this ends once only they are left; a Retry that landed meanwhile
+                // made its rows claimable again and is picked up here.
+                if (manager.isPaused || queue.next() == null) break
             }
-            if (failed.get() > 0) notifyResult(done.get(), failed.get())
+            val needBrowser = queue.waitingFor(held)
+            if (failed.get() > 0 || needBrowser > 0) notifyResult(done.get(), failed.get(), needBrowser)
             return Result.success()
         } finally {
             // Paused, cancelled, the network went or a lane crashed: every chapter in flight goes back in line.
@@ -88,7 +94,9 @@ class ChapterDownloadWorker(
         }
     }
 
-    private suspend fun runLanes(done: AtomicInteger, failed: AtomicInteger, foreground: AtomicBoolean) {
+    private suspend fun runLanes(
+        done: AtomicInteger, failed: AtomicInteger, foreground: AtomicBoolean, held: MutableSet<String>
+    ) {
         // Guards row claiming and the busy set, so no row is taken twice and no source runs two at once.
         val lock = Mutex()
         val busy = HashSet<String>()
@@ -129,7 +137,7 @@ class ChapterDownloadWorker(
                                 if (!promote(notification)) foreground.set(false)
                             } else notify(PROGRESS_ID, notification)
                             try {
-                                process(claimed, done, failed)
+                                process(claimed, done, failed, held, key!!)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -153,7 +161,9 @@ class ChapterDownloadWorker(
     }
 
     /** Downloads one claimed row and holds its source for the retry and politeness delays. */
-    private suspend fun process(row: DownloadQueueEntity, done: AtomicInteger, failed: AtomicInteger) {
+    private suspend fun process(
+        row: DownloadQueueEntity, done: AtomicInteger, failed: AtomicInteger, held: MutableSet<String>, key: String
+    ) {
         val isManga = com.abhinavxt.novelforge.data.manga.contentTypeFor(
             row.novelId, database.novelDao().getNovelById(row.novelId)?.contentType
         ) == ContentType.MANGA
@@ -168,6 +178,12 @@ class ChapterDownloadWorker(
                 manager.noteCompleted(row.novelId)
             }
             DownloadQueue.Outcome.WillRetry -> delay(RETRY_DELAY_MS * (row.attempts + 1))
+            DownloadQueue.Outcome.BrowserCheck -> {
+                // The rest of this source waits for the user to pass the check; no point asking again now.
+                held += key
+                Logger.d(TAG, "Browser check needed for source $key")
+                return
+            }
             is DownloadQueue.Outcome.GaveUp -> {
                 failed.incrementAndGet()
                 Logger.d(TAG, "Gave up on ${row.chapterTitle}: ${outcome.error}")
@@ -217,6 +233,16 @@ class ChapterDownloadWorker(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+    private fun openDownloadsIntent(): PendingIntent =
+        PendingIntent.getActivity(
+            applicationContext, 1,
+            Intent(applicationContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_DOWNLOADS, true)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
     private fun openAppIntent(): PendingIntent =
         PendingIntent.getActivity(
             applicationContext, 0,
@@ -247,15 +273,15 @@ class ChapterDownloadWorker(
             .build()
     }
 
-    private fun notifyResult(done: Int, failed: Int) {
+    private fun notifyResult(done: Int, failed: Int, needBrowser: Int) {
         ensureChannel(applicationContext)
         notify(
             RESULT_ID,
             NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_error)
-                .setContentTitle("Downloaded $done chapters")
-                .setContentText("$failed failed")
-                .setContentIntent(openAppIntent())
+                .setSmallIcon(if (failed > 0) android.R.drawable.stat_notify_error else android.R.drawable.stat_sys_warning)
+                .setContentTitle(downloadResultTitle(done, failed, needBrowser))
+                .setContentText(if (done == 0 && failed == 0) "Open Downloads to pass the check" else downloadResultText(failed, needBrowser))
+                .setContentIntent(openDownloadsIntent())
                 .setAutoCancel(true)
                 .build()
         )
@@ -264,6 +290,9 @@ class ChapterDownloadWorker(
     companion object {
         private const val TAG = "ChapterDownloadWorker"
         const val WORK_NAME = "chapter_downloads"
+
+        /** Intent extra on the result notification: open the Downloads screen. */
+        const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
 
         /** Retry after the minimum backoff, not minutes: a stopped user-started download should resume promptly. */
         const val RETRY_DELAY_SECONDS = 10L
@@ -314,3 +343,15 @@ class DownloadActionReceiver : BroadcastReceiver() {
 
 /** Name shown in the download notification: blank (generic text) for a title in a hidden category. */
 fun downloadNotificationTitle(novelTitle: String, hidden: Boolean): String = if (hidden) "" else novelTitle
+
+/** The result notification's title: a run that only stopped on browser checks says so instead of "Downloaded 0 chapters". */
+fun downloadResultTitle(done: Int, failed: Int, needBrowser: Int): String =
+    if (done == 0 && failed == 0 && needBrowser > 0) {
+        "$needBrowser chapter${if (needBrowser == 1) "" else "s"} need${if (needBrowser == 1) "s" else ""} a browser check"
+    } else "Downloaded $done chapters"
+
+/** The result notification's second line: how many chapters failed and how many wait on a browser check. */
+fun downloadResultText(failed: Int, needBrowser: Int): String = listOfNotNull(
+    "$failed failed".takeIf { failed > 0 },
+    "$needBrowser need a browser check".takeIf { needBrowser > 0 }
+).joinToString(", ")

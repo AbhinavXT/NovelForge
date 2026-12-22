@@ -347,6 +347,13 @@ private fun handleDeepLink(intent: Intent, navController: NavHostController): Bo
         return true
     }
 
+    // ── 1a'. Download result notification ───────────────────────
+    if (intent.getBooleanExtra(com.abhinavxt.novelforge.worker.ChapterDownloadWorker.EXTRA_OPEN_DOWNLOADS, false)) {
+        intent.removeExtra(com.abhinavxt.novelforge.worker.ChapterDownloadWorker.EXTRA_OPEN_DOWNLOADS)
+        navController.navigate(com.abhinavxt.novelforge.ui.Screen.Downloads.route)
+        return true
+    }
+
     // ── 1b. Launcher shortcut (Search / Library / Updates) ──────
     AppShortcuts.targetForAction(intent.action)?.let { target ->
         val route = AppShortcuts

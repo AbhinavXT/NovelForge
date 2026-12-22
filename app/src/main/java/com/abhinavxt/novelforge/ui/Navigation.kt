@@ -592,7 +592,10 @@ fun NavigationHost(
                                 val url = constructNovelUrl(novelId)
                                 navController.navigate(Screen.Detail.createRoute(novelId, url))
                             },
-                            networkMonitor = networkMonitor
+                            networkMonitor = networkMonitor,
+                            onOpenWebView = { url, title ->
+                                navController.navigate(Screen.WebView.createRoute(url, title))
+                            }
                         )
                     }
                 }
