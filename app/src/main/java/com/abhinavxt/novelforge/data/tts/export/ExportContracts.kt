@@ -198,8 +198,12 @@ interface AudioEncoder {
         /** Appends [length] samples of mono 16-bit PCM from [pcm] starting at [offset]. */
         fun write(pcm: ShortArray, offset: Int = 0, length: Int = pcm.size - offset)
 
-        /** Finalises the container (patch headers, write trailers). Returns total duration in ms. */
-        fun finish(): Long
+        /**
+         * Finalises the container (patch headers, write trailers). Returns total duration in ms. Suspends: callers run it
+         * on Dispatchers.IO and cancellation must stop encoding. On failure or cancellation the half-written staging
+         * file is deleted and [finish] may be retried only by re-opening a session.
+         */
+        suspend fun finish(): Long
 
         /** Releases codec resources without finalising; safe after [finish]. */
         override fun close()

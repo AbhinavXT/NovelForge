@@ -1,7 +1,6 @@
 package com.abhinavxt.novelforge.data.tts.export
 
 import com.abhinavxt.novelforge.data.tts.M4BAudiobookBuilder
-import kotlinx.coroutines.runBlocking
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.IOException
@@ -10,6 +9,7 @@ import java.io.RandomAccessFile
 // Per-chapter encoders (design D8). Both stage into a LOCAL seekable file; the caller streams it to the target.
 // TAGS: not written here. T5 (tagging) post-processes the finished staged file (M4A ilst / WAV LIST-INFO), so
 // `open(..., tags, ...)` accepts the tags for the contract's sake and the sessions ignore them.
+// TAGS for T5: a WAV LIST/INFO chunk must be even-padded and the RIFF size re-patched after appending it.
 // POLISH: not applied here. The runner calls [PcmPolish] on the chapter PCM before feeding [AudioEncoder.Session.write].
 
 /** WAV (16-bit mono PCM). 44-byte header with placeholder sizes, patched in [Session.finish]. */
@@ -56,33 +56,62 @@ class WavEncoder : AudioEncoder {
             dataBytes += length.toLong() * 2
         }
 
-        override fun finish(): Long {
+        override suspend fun finish(): Long {
             if (!finished) {
+                try {
+                    out.flush()
+                    raf.seek(0); raf.write(header(sampleRate, dataBytes))
+                    raf.close()
+                } catch (e: Throwable) {
+                    runCatching { raf.close() }
+                    file.delete()
+                    throw e
+                }
                 finished = true
-                out.flush()
-                raf.seek(0); raf.write(header(sampleRate, dataBytes))
-                raf.close()
             }
             return dataBytes / 2 * 1000 / sampleRate
         }
 
         override fun close() {
-            runCatching { if (!finished) out.flush() }
-            runCatching { raf.close() }
+            if (!finished) runCatching { raf.close() }
         }
     }
 }
 
 /**
- * AAC-LC in an .m4a container. PCM is spooled to a sibling `.pcm` file (disk, not memory, so an hour of audio is fine)
- * and [finish] encodes it through the existing [M4BAudiobookBuilder.encodePcmFileToM4a] (MediaCodec + MediaMuxer).
- * Device only: MediaCodec is not available in JVM tests. [finish] blocks the calling thread (run it off the main thread).
+ * AAC-LC in an .m4a container via the existing [M4BAudiobookBuilder.encodePcmFileToM4a] (MediaCodec + MediaMuxer).
+ * Device only: MediaCodec is not available in JVM tests.
+ *
+ * Two entry points. Preferred for the runner: [encodePcmFile], which takes the already-polished raw PCM file directly
+ * (no extra copy; staging = that PCM file + the output). Via [open]/Session, PCM is spooled to `<file>.pcm`, so
+ * preflight must count an extra 2 bytes per sample; spools of killed runs are removed by [sweepSpools].
+ * Zero samples: no MediaCodec; the staging file is not created and the result is 0 ms (callers skip empty chapters).
  */
 class AacEncoder : AudioEncoder {
     override val format = ExportFormat.M4A_CHAPTERS
 
     override fun open(sampleRate: Int, bitrateKbps: Int, tags: AudioTags, file: File): AudioEncoder.Session =
         AacSession(sampleRate, bitrateKbps, file)
+
+    /** Encodes raw little-endian mono 16-bit [pcm] into [file]; returns duration ms. Deletes [file] on failure/cancel. */
+    suspend fun encodePcmFile(pcm: File, sampleRate: Int, bitrateKbps: Int, file: File): Long {
+        val samples = pcm.length() / 2
+        if (samples == 0L) { file.delete(); return 0L }
+        file.delete()
+        try {
+            M4BAudiobookBuilder.encodePcmFileToM4a(pcm, sampleRate, bitrateKbps * 1000, file)
+        } catch (e: Throwable) {
+            file.delete()
+            throw e
+        }
+        return samples * 1000 / sampleRate
+    }
+
+    companion object {
+        /** Deletes leftover `*.pcm` spools directly inside [dir] (runner/T9 call this at queue start). Returns count. */
+        fun sweepSpools(dir: File): Int =
+            dir.walkTopDown().filter { it.isFile && it.name.endsWith(".pcm") }.count { it.delete() }
+    }
 
     private class AacSession(private val sampleRate: Int, private val kbps: Int, private val file: File) : AudioEncoder.Session {
         private val spool = File(file.path + ".pcm").apply { parentFile?.mkdirs() }
@@ -104,17 +133,16 @@ class AacEncoder : AudioEncoder {
             samples += length
         }
 
-        override fun finish(): Long {
+        override suspend fun finish(): Long {
             if (finished) return samples * 1000 / sampleRate
-            finished = true
             try {
                 out.close()
-                file.delete()
-                runBlocking { M4BAudiobookBuilder.encodePcmFileToM4a(spool, sampleRate, kbps * 1000, file) }
+                val ms = AacEncoder().encodePcmFile(spool, sampleRate, kbps, file)
+                finished = true
+                return ms
             } finally {
                 spool.delete()
             }
-            return samples * 1000 / sampleRate
         }
 
         override fun close() {
