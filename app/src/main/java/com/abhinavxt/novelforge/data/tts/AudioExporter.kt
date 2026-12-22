@@ -525,21 +525,33 @@ class AudioExporter(
         speed: Float = 1.0f,
         cast: VoiceCast? = null,
         alreadyExported: Set<String> = emptySet(),
+        /** Fetches the text of a chapter whose [ExportChapterInfo.content] is empty; runs just before that chapter. */
+        loadContent: (suspend (chapterId: String) -> String?)? = null,
         onEachComplete: ((String) -> Unit)? = null,
         onAllDone: (() -> Unit)? = null
     ) {
         exportScope.launch {
+            var unavailable = 0
+            var firstUnavailable: String? = null
             withFastSynthesis { for (info in chapters) {
                 if (info.chapterId in alreadyExported) continue
-                if (info.content.isBlank()) continue
 
+                // Show "Exporting..." and the Cancel button at once; loading a chapter can take a while.
+                _exportingChapters.value = _exportingChapters.value + info.chapterId
                 try {
+                    val text = loadExportText(info.content, loadContent?.let { load -> { load(info.chapterId) } })
+                    if (text == null) {
+                        Logger.w(TAG, "No text for ${info.chapterTitle}; skipping")
+                        unavailable++
+                        if (firstUnavailable == null) firstUnavailable = info.chapterTitle
+                        continue
+                    }
                     val success = exportChapter(
                         chapterId = info.chapterId,
                         novelTitle = novelTitle,
                         chapterTitle = info.chapterTitle,
                         voiceName = voiceName,
-                        text = info.content,
+                        text = text,
                         speakerId = speakerId,
                         speed = speed,
                         cast = cast
@@ -551,8 +563,15 @@ class AudioExporter(
                     throw e
                 } catch (e: Exception) {
                     Logger.e(TAG, "Export failed for ${info.chapterTitle}", e)
+                } finally {
+                    _exportingChapters.value = _exportingChapters.value - info.chapterId
                 }
             } }
+            if (unavailable > 0) {
+                _exportState.value = ExportState.Error("",
+                    "Couldn't get the text of $unavailable chapter(s), starting with \"$firstUnavailable\". " +
+                        "Check your connection and try again.")
+            }
             onAllDone?.invoke()
         }.also(::trackForeground)
     }
@@ -567,12 +586,17 @@ class AudioExporter(
         }
     }
 
-    /** Data class for batch export */
+    /** Data class for batch export. Leave [content] empty to have it loaded just before the chapter is exported. */
     data class ExportChapterInfo(
         val chapterId: String,
         val chapterTitle: String,
-        val content: String
+        val content: String = ""
     )
+
+    /** Tells the user why an export did not start; shown as a message on the novel screen. */
+    fun reportError(message: String) {
+        _exportState.value = ExportState.Error("", message)
+    }
 
     /**
      * Cancel any in-progress export.
