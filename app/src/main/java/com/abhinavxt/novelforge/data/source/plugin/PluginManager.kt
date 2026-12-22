@@ -278,6 +278,22 @@ object PluginManager {
             onChallenged = { host -> CloudflareInterceptor.markChallenged(host) }
         )
 
+    /** Covers for Coil: a cover of a "Load through browser" source falls back to the browser when fetched directly fails. */
+    fun browserCoverInterceptor(): okhttp3.Interceptor =
+        com.abhinavxt.novelforge.data.manga.BrowserCoverInterceptor(
+            isBrowserCover = { url ->
+                val referer = PluginCoverHeaders.refererForUrl(url)
+                referer != null && SourceManager.getAllSources().any {
+                    it is JsPluginSource && PluginCoverHeaders.refererFor(it.plugin.site) == referer && it.browserFetchEnabled()
+                }
+            },
+            browser = { url, max ->
+                val parsed = url.toHttpUrlOrNull() ?: throw java.io.IOException("invalid URL: $url")
+                browserFetcher.fetchBinary(com.abhinavxt.novelforge.data.source.net.WebViewPluginHttp.originOf(parsed), url, max)
+            },
+            onChallenged = { host -> CloudflareInterceptor.markChallenged(host) }
+        )
+
     /** Transport behind "Load through browser". */
     private val browserHttp: PluginHttp by lazy {
         com.abhinavxt.novelforge.data.source.net.WebViewPluginHttp(

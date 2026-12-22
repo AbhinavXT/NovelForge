@@ -401,6 +401,7 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
                     chain.proceed(request)
                 }
             }
+            .addInterceptor(com.abhinavxt.novelforge.data.source.plugin.PluginManager.browserCoverInterceptor())
             .build()
 
         return ImageLoader.Builder(this)
