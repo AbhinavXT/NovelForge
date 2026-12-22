@@ -291,7 +291,8 @@ object PluginManager {
                 val parsed = url.toHttpUrlOrNull() ?: throw java.io.IOException("invalid URL: $url")
                 browserFetcher.fetchBinary(com.abhinavxt.novelforge.data.source.net.WebViewPluginHttp.originOf(parsed), url, max)
             },
-            onChallenged = { host -> CloudflareInterceptor.markChallenged(host) }
+            onChallenged = { host -> CloudflareInterceptor.markChallenged(host) },
+            recentlyChallenged = { host -> CloudflareInterceptor.wasChallengedRecently(host) }
         )
 
     /** Transport behind "Load through browser". */
