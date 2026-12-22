@@ -369,11 +369,14 @@ private fun QueueSection(viewModel: DownloadsViewModel, onOpenWebView: (url: Str
                 if (summary.queued > 0) add("${summary.queued} queued")
                 if (summary.failed > 0) add("${summary.failed} failed")
             }
-            Text(
-                text = parts.joinToString(", ") + if (summary.paused) " (paused)" else "",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.outline
-            )
+            val statusLine = parts.joinToString(", ") + if (summary.paused) " (paused)" else ""
+            if (statusLine.isNotEmpty()) {
+                Text(
+                    text = statusLine,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.outline
+                )
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -390,7 +393,7 @@ private fun QueueSection(viewModel: DownloadsViewModel, onOpenWebView: (url: Str
             Spacer(modifier = Modifier.height(8.dp))
             // Capped so a queue of hundreds of chapters can't push the rest of the screen away.
             val grouped = items.groupBy { it.novelId }
-            LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
+            LazyColumn(modifier = Modifier.heightIn(max = 340.dp)) {
                 grouped.forEach { (novelId, rows) ->
                     item(key = "novel_$novelId") {
                         var seriesMenu by remember { mutableStateOf(false) }
@@ -480,10 +483,14 @@ private fun BrowserCheckPanels(
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.error
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (siteUrl != null) OutlinedButton(onClick = {
                 openedFor = novelId
-                onOpenWebView(siteUrl, source?.name.orEmpty())
+                // The page where the check fires: a held chapter, else the site root.
+                val chapterUrl = rows.firstNotNullOfOrNull { r ->
+                    r.chapterUrl?.takeIf { com.abhinavxt.novelforge.data.source.net.WebCookies.isHttps(it) }
+                }
+                onOpenWebView(chapterUrl ?: siteUrl, source?.name.orEmpty())
             }) { Text("Open site") }
             if (offer != null) OutlinedButton(onClick = { viewModel.loadThroughBrowserAndRetry(novelId) }) {
                 Text("Load through browser and retry")

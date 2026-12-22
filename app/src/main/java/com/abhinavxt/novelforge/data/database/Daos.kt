@@ -1324,7 +1324,7 @@ data class DownloadQueueCounts(
 )
 
 /** A queue row held on a browser check, and the novel id whose source serves it (its merge origin, else its own novel). */
-data class HeldRow(val chapterId: String, val sourceNovelId: String, val novelId: String)
+data class HeldRow(val chapterId: String, val sourceNovelId: String, val novelId: String, val chapterUrl: String? = null)
 
 @Dao
 interface DownloadQueueDao {
@@ -1414,7 +1414,8 @@ interface DownloadQueueDao {
     /** Rows held on [error] (the browser-check reason), with the novel whose source serves each; waiting or given up. */
     @Query(
         """
-        SELECT chapterId, novelId, COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) AS sourceNovelId
+        SELECT chapterId, novelId, COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) AS sourceNovelId,
+            (SELECT url FROM chapters WHERE chapters.id = download_queue.chapterId) AS chapterUrl
         FROM download_queue WHERE error = :error AND status != 'DOWNLOADING'
         """
     )
@@ -1423,7 +1424,8 @@ interface DownloadQueueDao {
     /** [heldRows], live, for the Downloads screen. */
     @Query(
         """
-        SELECT chapterId, novelId, COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) AS sourceNovelId
+        SELECT chapterId, novelId, COALESCE((SELECT originNovelId FROM chapters WHERE chapters.id = download_queue.chapterId), novelId) AS sourceNovelId,
+            (SELECT url FROM chapters WHERE chapters.id = download_queue.chapterId) AS chapterUrl
         FROM download_queue WHERE error = :error AND status != 'DOWNLOADING'
         """
     )
