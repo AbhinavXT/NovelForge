@@ -927,6 +927,7 @@ internal fun NovelDetailContent(
                 onDownloadRange(from, to)
                 showDownloadRangeDialog = false
             },
+            chapterTitleAt = { novel.chapters.getOrNull(it - 1)?.title },
             onDismiss = { showDownloadRangeDialog = false }
         )
     }
@@ -939,6 +940,7 @@ internal fun NovelDetailContent(
             title = "Export Chapters as Audio",
             confirmLabel = "Export",
             description = "Export a range of chapters as audio files. Already exported chapters are skipped.",
+            chapterTitleAt = { novel.chapters.getOrNull(it - 1)?.title },
             initialFrom = com.abhinavxt.novelforge.data.tts.positionOfChapterNumber(
                 novel.chapters, { it.number }, currentChapterNumber, hasProgress
             ) ?: 1,

@@ -36,10 +36,14 @@ internal fun DownloadRangeDialog(
     /** List position the From field starts at; the default is the first chapter. */
     initialFrom: Int = 1,
     /** Replaces the "N chapters selected" line, e.g. to leave out chapters that need no work. */
-    selectionSummary: ((from: Int, to: Int) -> String)? = null
+    selectionSummary: ((from: Int, to: Int) -> String)? = null,
+    /** Title of the chapter at a 1-based list position; shown under each field so the choice is unambiguous. */
+    chapterTitleAt: ((position: Int) -> String?)? = null
 ) {
-    var fromText by remember { mutableStateOf(initialFrom.coerceIn(1, totalChapters.coerceAtLeast(1)).toString()) }
-    var toText by remember { mutableStateOf(totalChapters.toString()) }
+    // An empty list must not make coerceIn throw (its range would be 1..0).
+    val last = totalChapters.coerceAtLeast(1)
+    var fromText by remember { mutableStateOf(initialFrom.coerceIn(1, last).toString()) }
+    var toText by remember { mutableStateOf(last.toString()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -49,6 +53,11 @@ internal fun DownloadRangeDialog(
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.range_position_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
@@ -71,9 +80,24 @@ internal fun DownloadRangeDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                val from = (fromText.toIntOrNull() ?: 1).coerceIn(1, totalChapters)
-                val to = (toText.toIntOrNull() ?: totalChapters).coerceIn(from, totalChapters)
+                val from = (fromText.toIntOrNull() ?: 1).coerceIn(1, last)
+                val to = (toText.toIntOrNull() ?: last).coerceIn(from, last)
                 val count = to - from + 1
+                if (chapterTitleAt != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (position in listOf(from, to)) {
+                            Text(
+                                text = chapterTitleAt(position)?.let { "$position. $it" } ?: "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = selectionSummary?.invoke(from, to) ?: "$count chapter${if (count != 1) "s" else ""} selected",
@@ -85,8 +109,8 @@ internal fun DownloadRangeDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val from = (fromText.toIntOrNull() ?: 1).coerceIn(1, totalChapters)
-                    val to = (toText.toIntOrNull() ?: totalChapters).coerceIn(from, totalChapters)
+                    val from = (fromText.toIntOrNull() ?: 1).coerceIn(1, last)
+                    val to = (toText.toIntOrNull() ?: last).coerceIn(from, last)
                     onConfirm(from, to)
                 }
             ) { Text(confirmLabel) }

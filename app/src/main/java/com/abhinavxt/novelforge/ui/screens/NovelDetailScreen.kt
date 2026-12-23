@@ -717,6 +717,7 @@ fun NovelDetailScreen(
                 title = "Export as CBZ",
                 confirmLabel = "Choose folder",
                 description = "Export a range of chapters. Chapters that are not downloaded are skipped.",
+                chapterTitleAt = { (uiState as? NovelDetailUiState.Success)?.novel?.chapters?.getOrNull(it - 1)?.title },
                 onConfirm = { from, to ->
                     showCbzRange = false
                     cbzRange = from to to
