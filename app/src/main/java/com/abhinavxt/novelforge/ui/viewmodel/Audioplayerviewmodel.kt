@@ -126,20 +126,19 @@ class AudioPlayerViewModel(
             val novelList = novelReaderDir.listFiles()
                 ?.filter { it.isDirectory }
                 ?.mapNotNull { novelDir ->
-                    val chapters = novelDir.listFiles()
+                    val files = novelDir.listFiles()
                         ?.filter { it.isFile && it.extension.lowercase() in AudiobookSource.AUDIO_EXTENSIONS && !com.abhinavxt.novelforge.data.tts.MergedAudiobook.isOutputName(it.name) }
                         ?.sortedWith { a, b -> com.abhinavxt.novelforge.data.tts.ChapterFileOrder.compare(a.nameWithoutExtension, b.nameWithoutExtension) }
-                        ?.map { file ->
-                            AudioFile(
-                                fileName = file.nameWithoutExtension,
-                                displayName = file.nameWithoutExtension
-                                    .replace("_", " ")
-                                    .replaceFirstChar { it.uppercase() },
-                                filePath = file.absolutePath,
-                                fileSizeBytes = file.length()
-                            )
-                        }
                         ?: emptyList()
+                    val titles = LegacyChapterTitles.fromFileNames(files.map { it.nameWithoutExtension })
+                    val chapters = files.mapIndexed { i, file ->
+                        AudioFile(
+                            fileName = file.nameWithoutExtension,
+                            displayName = titles[i].replaceFirstChar { it.uppercase() },
+                            filePath = file.absolutePath,
+                            fileSizeBytes = file.length()
+                        )
+                    }
 
                     if (chapters.isNotEmpty()) {
                         AudioNovel(
