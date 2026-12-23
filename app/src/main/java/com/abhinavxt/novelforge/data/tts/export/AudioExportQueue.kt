@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.AudioExportChapterEntity
@@ -118,12 +117,12 @@ class AudioExportQueue(
     suspend fun remove(id: String) {
         val job = dao.getJob(id) ?: return
         if (ExportRunState.currentJobId == id) {
+            // The worker is the single writer of the running job's row: it stops the runner and writes CANCELLED.
             ExportRunState.requestCancel(id)
-            dao.setStatus(id, AudioExportJobEntity.STATUS_CANCELLED) // worker keeps CANCELLED when the runner stops
             return
         }
         if (job.status in AudioExportJobEntity.ACTIVE_STATUSES) {
-            dao.setStatus(id, AudioExportJobEntity.STATUS_CANCELLED)
+            dao.updateJob(job.copy(status = AudioExportJobEntity.STATUS_CANCELLED, waitReason = null, finishedAt = clock()))
         }
         segments.delete(id)
     }
@@ -143,7 +142,9 @@ class AudioExportQueue(
 
     /**
      * Makes sure a worker is scheduled when something is runnable. Safe to call from anywhere, any number of times.
-     * A running worker is left alone (it re-checks the queue); an enqueued one is replaced so changed constraints apply.
+     * Never cancels running work: APPEND_OR_REPLACE queues a follow-up worker behind a running one, so a job that is
+     * enqueued just as the running worker finishes is still picked up (the follow-up finds nothing and exits if the
+     * running worker already took it). Workers of this unique name therefore never run concurrently. Does not block.
      */
     suspend fun kick() {
         val jobs = dao.observeJobs().first()
@@ -155,14 +156,12 @@ class AudioExportQueue(
         }
         if (!runnable) return
         val wm = WorkManager.getInstance(context)
-        val running = wm.getWorkInfosForUniqueWork(AudioExportWorker.UNIQUE_WORK).get()
-            .any { it.state == WorkInfo.State.RUNNING }
         val request = OneTimeWorkRequestBuilder<AudioExportWorker>()
             .setConstraints(constraints(prefs.onlyWhileCharging, prefs.batteryNotLow))
             .build()
         wm.enqueueUniqueWork(
             AudioExportWorker.UNIQUE_WORK,
-            if (running) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             request
         )
     }
@@ -181,8 +180,9 @@ class AudioExportQueue(
 }
 
 /**
- * Run by the worker at start. At most one worker exists (unique work), so any RUNNING/ASSEMBLING row is left over from
- * a killed process; checkpoints are intact, so it simply goes back to QUEUED. WAITING(CONSTRAINTS) is runnable because
+ * Run by the worker at start. Workers of the unique name are chained (APPEND_OR_REPLACE), never concurrent, so any
+ * RUNNING/ASSEMBLING row seen at worker start is left over from a killed process (no ownership column needed;
+ * [AudioExportDao.claimJob] still guarantees one runner per job); checkpoints are intact, so it simply goes back to QUEUED. WAITING(CONSTRAINTS) is runnable because
  * WorkManager only starts us when the constraints hold.
  */
 suspend fun AudioExportDao.resetStaleForWorkerStart(): Int {

@@ -45,7 +45,6 @@ fun formatEta(etaSeconds: Long?): String? {
     val minutes = (etaSeconds + 59) / 60
     return when {
         etaSeconds <= 0 -> "almost done"
-        minutes < 1 -> "less than a minute left"
         minutes < 60 -> "about $minutes min left"
         else -> {
             val h = minutes / 60

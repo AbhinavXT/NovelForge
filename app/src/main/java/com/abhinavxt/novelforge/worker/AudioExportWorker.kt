@@ -2,6 +2,7 @@ package com.abhinavxt.novelforge.worker
 
 import android.content.Context
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.WorkInfo
 import androidx.work.WorkerParameters
 import com.abhinavxt.novelforge.data.database.AppDatabase
@@ -40,7 +41,7 @@ fun decideStop(stopReason: Int): StopDecision = when (stopReason) {
     WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT -> StopDecision.Park(ExportWaitReason.TIME_LIMIT)
     WorkInfo.STOP_REASON_CONSTRAINT_CHARGING,
     WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> StopDecision.Park(ExportWaitReason.CONSTRAINTS)
-    WorkInfo.STOP_REASON_CANCELLED_BY_APP -> StopDecision.Park(ExportWaitReason.USER)
+    // User pause/remove never uses a WorkManager cancel (they signal the runner), so an app cancel is just a stop.
     else -> StopDecision.Requeue
 }
 
@@ -54,6 +55,8 @@ class AudioExportDeps(
     val extraHooks: ExportHooks? = null,
     val clock: () -> Long = System::currentTimeMillis,
     val stopReasonOf: (AudioExportWorker) -> Int = { it.stopReason },
+    /** Promotes the worker to the foreground; may throw when Android refuses a background start. */
+    val promote: suspend (AudioExportWorker, ForegroundInfo) -> Unit = { w, info -> w.setForeground(info) },
 )
 
 /**
@@ -70,6 +73,7 @@ class AudioExportWorker(
         val deps = depsProvider(applicationContext)
         val runner = deps.runner
         if (runner == null) {
+            // Jobs stay QUEUED. failure() (not retry) so there is no retry storm; the next kick (app start) tries again.
             Logger.w(TAG, "No export runner wired; jobs stay queued")
             return Result.failure()
         }
@@ -90,20 +94,23 @@ class AudioExportWorker(
     /** Runs [job]. Returns true when the system stopped us and WorkManager should retry. */
     private suspend fun runOne(deps: AudioExportDeps, runner: JobRunner, job: AudioExportJobEntity): Boolean {
         val dao = deps.dao
+        // Atomic claim: a job removed or paused since nextRunnable() (or taken by another worker) is skipped.
+        if (dao.claimJob(job.id) == 0) return false
         ExportRunState.currentJobId = job.id
         try {
             try {
-                setForeground(deps.notifier.foregroundInfo(job.id, job.title))
+                deps.promote(this, deps.notifier.foregroundInfo(job.id, job.title))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Android 12+ can refuse a foreground start from the background; run as a plain job, checkpoints make a stop harmless.
+                // Android 12+ refuses foreground starts from the background (ForegroundServiceStartNotAllowedException).
+                // Continue as a plain job: JobScheduler gives it about 10 minutes, then stops it with TIMEOUT, which
+                // requeues the job (checkpoints keep the work) and retries; it is promoted next time the app is open.
+                // Show an ordinary progress notification instead.
                 Logger.e(TAG, "Could not run in the foreground", e)
+                deps.notifier.progress(job.id, job.title, JobProgress(job.id, job.title, job.doneChapters, job.totalChapters, null, null))
             }
-            val running = (dao.getJob(job.id) ?: return false).copy(
-                status = AudioExportJobEntity.STATUS_RUNNING, waitReason = null, error = null,
-                startedAt = job.startedAt ?: deps.clock(),
-            )
+            val running = (dao.getJob(job.id) ?: return false).copy(startedAt = job.startedAt ?: deps.clock())
             dao.updateJob(running)
 
             val outcome: JobOutcome = try {
@@ -137,7 +144,7 @@ class AudioExportWorker(
         val dao = deps.dao
         val current = dao.getJob(job.id) ?: return false
         if (ExportRunState.cancelRequested(job.id) || current.status == AudioExportJobEntity.STATUS_CANCELLED) {
-            dao.setStatus(job.id, AudioExportJobEntity.STATUS_CANCELLED)
+            dao.updateJob(current.copy(status = AudioExportJobEntity.STATUS_CANCELLED, waitReason = null, finishedAt = deps.clock()))
             deps.segments.delete(job.id)
             deps.notifier.clearProgress()
             return false
@@ -149,12 +156,8 @@ class AudioExportWorker(
         }
         return when (val d = decideStop(stopReason)) {
             is StopDecision.Park -> {
-                if (d.reason == ExportWaitReason.USER) {
-                    dao.setStatus(job.id, AudioExportJobEntity.STATUS_PAUSED, AudioExportJobEntity.WAIT_USER)
-                } else {
-                    dao.setStatus(job.id, AudioExportJobEntity.STATUS_WAITING, d.reason.name)
-                    deps.notifier.paused(job.id, job.title, d.reason)
-                }
+                dao.setStatus(job.id, AudioExportJobEntity.STATUS_WAITING, d.reason.name)
+                deps.notifier.paused(job.id, job.title, d.reason)
                 false
             }
             StopDecision.Requeue -> {
@@ -168,7 +171,7 @@ class AudioExportWorker(
         val dao = deps.dao
         val current = dao.getJob(job.id) ?: return
         if (ExportRunState.cancelRequested(job.id) || current.status == AudioExportJobEntity.STATUS_CANCELLED) {
-            dao.setStatus(job.id, AudioExportJobEntity.STATUS_CANCELLED)
+            dao.updateJob(current.copy(status = AudioExportJobEntity.STATUS_CANCELLED, waitReason = null, finishedAt = deps.clock()))
             deps.segments.delete(job.id)
             deps.notifier.clearProgress()
             return

@@ -81,6 +81,8 @@ class AudioExportWorkerTest {
         ExportRunState.reset()
     }
 
+    private var promoteFails = false
+
     private fun install(runner: JobRunner?) {
         AudioExportWorker.depsProvider = {
             AudioExportDeps(
@@ -88,6 +90,7 @@ class AudioExportWorkerTest {
                 segments = FileSegmentStore(File(context.cacheDir, "seg")),
                 clock = { 1_000L },
                 stopReasonOf = { stopReason },
+                promote = { _, _ -> if (promoteFails) throw IllegalStateException("ForegroundServiceStartNotAllowed") },
             )
         }
     }
@@ -252,6 +255,51 @@ class AudioExportWorkerTest {
         })
         runWorker()
         assertEquals("CANCELLED", status("a"))
+        assertEquals(1_000L, dao.getJob("a")!!.finishedAt)
+    }
+
+    @Test fun `claim is atomic, only QUEUED jobs and only once`() = runBlocking {
+        dao.upsertJob(job("a", 1)); dao.upsertJob(job("p", 2, AudioExportJobEntity.STATUS_PAUSED, "USER"))
+        assertEquals(1, dao.claimJob("a")); assertEquals(0, dao.claimJob("a"))
+        assertEquals(0, dao.claimJob("p")); assertEquals(0, dao.claimJob("missing"))
+        assertEquals("RUNNING", status("a"))
+    }
+
+    @Test fun `a job removed before the worker picks it is not run`() = runBlocking {
+        dao.upsertJob(job("a", 1)); dao.upsertJob(job("b", 2))
+        var ran = mutableListOf<String>()
+        install(JobRunner { id, _, _ -> ran += id; JobOutcome.Done })
+        AudioExportQueue(context, dao).remove("a")
+        runWorker()
+        assertEquals(listOf("b"), ran); assertEquals("CANCELLED", status("a"))
+        assertTrue(dao.getJob("a")!!.finishedAt != null)
+    }
+
+    @Test fun `refused foreground start runs as a plain job with an ordinary notification`() = runBlocking {
+        dao.upsertJob(job("a", 1))
+        promoteFails = true
+        install(doneRunner)
+        assertEquals(ListenableWorker.Result.success(), runWorker())
+        assertEquals("DONE", status("a"))
+        assertTrue("progress:a" in notifier.events)
+    }
+
+    @Test fun `plain job stopped by the 10 minute timeout is requeued and retried`() = runBlocking {
+        dao.upsertJob(job("a", 1))
+        stopReason = WorkInfo.STOP_REASON_TIMEOUT
+        install(JobRunner { _, _, _ -> throw CancellationException() })
+        try { runWorker() } catch (_: CancellationException) {}
+        assertEquals("QUEUED", status("a"))
+    }
+
+    @Test fun `kicks never cancel existing work and append behind it`() = runBlocking {
+        context.getSharedPreferences(ExportQueuePrefs.PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(ExportQueuePrefs.KEY_CHARGING, true).commit()
+        val q = AudioExportQueue(context, dao)
+        q.enqueue(job("a", 0), emptyList()); q.enqueue(job("b", 0), emptyList()); q.kick()
+        val infos = WorkManager.getInstance(context).getWorkInfosForUniqueWork(AudioExportWorker.UNIQUE_WORK).get()
+        assertEquals(3, infos.size)
+        assertTrue(infos.none { it.state == WorkInfo.State.CANCELLED })
     }
 
     // ---- queue operations and constraints ----
@@ -291,7 +339,7 @@ class AudioExportWorkerTest {
     @Test fun `stop reasons map to park or requeue`() {
         assertEquals(StopDecision.Park(ExportWaitReason.TIME_LIMIT), decideStop(WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT))
         assertEquals(StopDecision.Park(ExportWaitReason.CONSTRAINTS), decideStop(WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW))
-        assertEquals(StopDecision.Park(ExportWaitReason.USER), decideStop(WorkInfo.STOP_REASON_CANCELLED_BY_APP))
+        assertEquals(StopDecision.Requeue, decideStop(WorkInfo.STOP_REASON_CANCELLED_BY_APP))
         assertEquals(StopDecision.Requeue, decideStop(WorkInfo.STOP_REASON_PREEMPT))
         assertEquals(StopDecision.Requeue, decideStop(WorkInfo.STOP_REASON_TIMEOUT))
         assertEquals(StopDecision.Requeue, decideStop(WorkInfo.STOP_REASON_UNKNOWN))

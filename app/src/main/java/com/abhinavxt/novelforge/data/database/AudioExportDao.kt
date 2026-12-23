@@ -43,6 +43,10 @@ interface AudioExportDao {
     @Query("UPDATE audio_export_jobs SET status = :status, waitReason = :waitReason, error = :error WHERE id = :id")
     suspend fun setStatus(id: String, status: String, waitReason: String? = null, error: String? = null)
 
+    /** Atomically takes a QUEUED job for running. Returns rows changed: 1 = claimed, 0 = someone else won (or it was removed). */
+    @Query("UPDATE audio_export_jobs SET status = 'RUNNING', waitReason = NULL, error = NULL WHERE id = :id AND status = 'QUEUED'")
+    suspend fun claimJob(id: String): Int
+
     @Query("UPDATE audio_export_jobs SET position = :position WHERE id = :id")
     suspend fun setPosition(id: String, position: Int)
 
