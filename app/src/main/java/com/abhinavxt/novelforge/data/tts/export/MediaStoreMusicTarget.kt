@@ -34,13 +34,15 @@ class MediaStoreMusicTarget(
     private val audioUri: Uri get() = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
     private val relPath get() = "${Environment.DIRECTORY_MUSIC}/$SUBFOLDER/$bookFolder/"
     private val legacyDir get() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "$SUBFOLDER/$bookFolder")
-    private val scoped get() = sdk >= 29
+    /** True on API 29+ (MediaStore rows); below that the legacy file path is used. Lint reads this as an SDK check. */
+    @androidx.annotation.ChecksSdkIntAtLeast(api = 29)
+    private fun isScoped(): Boolean = sdk >= 29
 
     override fun freeBytes(): Long? = FreeSpace.primaryStorage()
 
     override fun createTemp(jobId: String, displayName: String, mime: String): TempOutput {
         val name = OutputTargetSupport.tempName(jobId, counter.incrementAndGet(), displayName)
-        if (!scoped) {
+        if (!isScoped()) {
             if (androidx.core.content.ContextCompat.checkSelfPermission(
                     context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
                 ) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -63,7 +65,7 @@ class MediaStoreMusicTarget(
     }
 
     override fun sweepTemps(jobId: String) {
-        if (!scoped) {
+        if (!isScoped()) {
             val root = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), SUBFOLDER)
             root.listFiles()?.filter { it.isDirectory }?.forEach { d ->
                 d.listFiles()?.filter { OutputTargetSupport.isTempOf(jobId, it.name) }?.forEach { it.delete() }
@@ -79,7 +81,7 @@ class MediaStoreMusicTarget(
     }
 
     override fun existingNames(folder: String): Set<String> {
-        if (!scoped) {
+        if (!isScoped()) {
             val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "$SUBFOLDER/$folder")
             return dir.listFiles()?.filter { it.isFile && !it.name.contains(PART_MARK) }
                 ?.map { OutputTargetSupport.stripExtension(it.name) }?.toSet() ?: emptySet()
@@ -93,7 +95,7 @@ class MediaStoreMusicTarget(
     override fun commit(temp: TempOutput, finalName: String): String = finish(temp, finalName)
 
     private fun finish(temp: TempOutput, wantedName: String): String {
-        if (!scoped) {
+        if (!isScoped()) {
             val src = File(temp.id)
             val taken = legacyDir.list()?.map { it.lowercase() }?.toSet().orEmpty()
             val name = OutputTargetSupport.uniqueName(wantedName, taken)
@@ -121,7 +123,7 @@ class MediaStoreMusicTarget(
     }
 
     override fun abort(temp: TempOutput) {
-        if (!scoped) {
+        if (!isScoped()) {
             File(temp.id).delete()
             return
         }
@@ -159,7 +161,7 @@ class MediaStoreMusicTarget(
 
     override fun replace(uri: String, temp: TempOutput): String {
         val u = Uri.parse(uri)
-        if (u.scheme == "file" || !scoped) {
+        if (u.scheme == "file" || !isScoped()) {
             val dst = File(u.path.orEmpty())
             val src = File(temp.id)
             // rename(2) replaces the destination atomically on the same filesystem.
@@ -190,6 +192,7 @@ class MediaStoreMusicTarget(
         return result
     }
 
+    @androidx.annotation.RequiresApi(29)
     private fun displayName(uri: Uri): String? = try {
         queryRows(uri, null, null, pending = true).firstOrNull()?.name
     } catch (_: Exception) {
@@ -197,11 +200,13 @@ class MediaStoreMusicTarget(
     }
 
     /** (uri, displayName) of rows in this book's folder (or [rel]). */
+    @androidx.annotation.RequiresApi(29)
     private fun rows(pending: Boolean, rel: String = relPath): List<Row> =
         queryRows(audioUri, "${MediaStore.Audio.Media.RELATIVE_PATH}=?", arrayOf(rel), pending)
 
     private class Row(val uri: Uri, val name: String, val pending: Boolean)
 
+    @androidx.annotation.RequiresApi(29)
     private fun queryRows(uri: Uri, selection: String?, args: Array<String>?, pending: Boolean): List<Row> {
         var target = uri
         val extras = Bundle()
@@ -210,7 +215,7 @@ class MediaStoreMusicTarget(
             extras.putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
         }
         if (pending) {
-            if (sdk >= 30) {
+            if (Build.VERSION.SDK_INT >= 30) {
                 extras.putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
             } else {
                 @Suppress("DEPRECATION")
