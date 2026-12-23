@@ -82,7 +82,7 @@ class CbzExportWorker(
 
         // Resolve the work list first so progress has a total.
         val candidates = db.chapterDao().getChaptersForNovelOnce(novelId)
-            .filter { it.number in from..to }
+            .let { inListPositions(it, from, to) }
             .mapNotNull { ch ->
                 val pages = db.mangaPageDao().pagesForChapter(ch.id)
                 val temporary = db.chapterDao().getChapterById(ch.id)?.readerCacheAt != null
@@ -261,7 +261,7 @@ class CbzExportWorker(
         fun workName(novelId: String) = "cbz_export_$novelId"
 
         /**
-         * Queues an export of chapters numbered [fromNumber]..[toNumber] (inclusive; defaults = all)
+         * Queues an export of the chapters at list positions [fromNumber]..[toNumber] (1-based) (inclusive; defaults = all)
          * into the SAF tree [treeUri]. The caller must have persisted write access to the tree
          * (takePersistableUriPermission) first.
          */
@@ -311,3 +311,7 @@ private class CancellableOutputStream(out: java.io.OutputStream, private val job
         out.write(b, off, len)
     }
 }
+
+/** The items at 1-based list positions [from]..[to] (what the Range dialog shows), not those whose number falls there. */
+internal fun <T> inListPositions(items: List<T>, from: Int, to: Int): List<T> =
+    items.filterIndexed { index, _ -> index + 1 in from..to }
