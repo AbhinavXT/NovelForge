@@ -1052,7 +1052,7 @@ The export runs in the background and keeps going if you leave the app: a notifi
 
 **Chapter export format:** chapter audio is exported as WAV by default. In the reader's TTS settings, "Audio export format" can be switched to AAC, which writes `.m4a` files (AAC-LC, mono, 64 kbps) about 4 times smaller than WAV. The choice is part of backup and restore. The audio library lists both. "Merge as Audiobook" only merges WAV files; for AAC chapters, build an M4B, which accepts `.m4a` and `.wav` chapters (if a chapter exists in both formats, the WAV is used).
 
-**Export from the novel screen:** Export and Range start at once and show "Exporting..." with Cancel; each chapter's text is loaded just before it is converted (downloaded chapters are used as they are, others are fetched), so a long book no longer looks idle at the start. If a chapter's text can't be fetched, or there is nothing left to export, a message says so.
+**Export from the novel screen:** Export and Range start at once and show "Exporting..." with Cancel; each chapter's text is loaded just before it is converted (downloaded chapters are used as they are, others are fetched), so a long book no longer looks idle at the start. The export keeps the voice it started with and stops if you change the voice meanwhile. When it ends, a message says how many chapters were saved (or that the export was cancelled, or that there is no connection); it stops after several chapters in a row can't be fetched, and says so if there is nothing left to export.
 
 **Export speed:** Piper and Kokoro exports use more CPU cores on phones that have several fast ones. Very long sentences are split to fit a system voice's input limit. The gain depends on the phone.
 

@@ -174,6 +174,18 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.41.2",
+        date = "Dec 2026",
+        changes = listOf(
+            "Audiobook export: Export and Range now start right away and show \"Exporting…\" with Cancel, and chapters are downloaded one at a time as the export goes (tapping Export no longer seems to do nothing)",
+            "Audiobook export: A clear summary at the end (\"Saved N chapters\"), plus \"Export cancelled.\" and a no-connection message; the export stops after repeated download failures instead of running on",
+            "Voices: Your chosen voice (such as Piper Ryan) stays chosen across restarts and after a failed load",
+            "Voices: Read-aloud waits for your voice to load instead of starting in another voice, and the latest voice you pick is the one used",
+            "Voices: A voice that never finishes loading is reported instead of freezing read-aloud or export",
+            "Audiobook export: Keeps the same voice throughout, and stops if you change the voice"
+        )
+    ),
+    VersionEntry(
         version = "v2.41.1",
         date = "Dec 2026",
         changes = listOf(
