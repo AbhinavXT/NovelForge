@@ -505,31 +505,31 @@ internal fun NovelDetailContent(
                                                 style = MaterialTheme.typography.labelSmall
                                             )
                                         }
-                                      if (exportedCount < totalCount) {
-                                        TextButton(
-                                            onClick = onExportAllAudio,
-                                            modifier = Modifier.heightIn(min = 28.dp),
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.GraphicEq,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = if (exportedCount == 0) "Export" else "Export (${totalCount - exportedCount})",
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
+                                        if (exportedCount < totalCount) {
+                                            TextButton(
+                                                onClick = onExportAllAudio,
+                                                modifier = Modifier.heightIn(min = 28.dp),
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.GraphicEq,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = if (exportedCount == 0) "Export" else "Export (${totalCount - exportedCount})",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = { showExportRangeDialog = true },
+                                                modifier = Modifier.heightIn(min = 28.dp),
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                            ) {
+                                                Text("Range", style = MaterialTheme.typography.labelSmall)
+                                            }
                                         }
-                                        TextButton(
-                                            onClick = { showExportRangeDialog = true },
-                                            modifier = Modifier.heightIn(min = 28.dp),
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                        ) {
-                                            Text("Range", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                      }
                                     }
                                 }
                             }
