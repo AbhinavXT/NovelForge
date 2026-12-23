@@ -188,3 +188,21 @@ class BulkSavedCounters {
     /** Saved so far across the bulk exports still running. */
     fun total(): Int = live.values.sumOf { it.get() }
 }
+
+/**
+ * One chapter of a bulk export, if the voice is still the one the export [pin]ned. If it changed, [onChanged]
+ * runs and the whole run stops by cancellation. The check is made before the chapter only (the chapter checks
+ * each line itself): a chapter that finished is always counted, even if the voice changed just after it.
+ */
+suspend fun exportWithPinnedVoice(
+    pin: String,
+    current: () -> String,
+    onChanged: () -> Unit,
+    export: suspend () -> Boolean
+): Boolean {
+    if (current() != pin) {
+        onChanged()
+        throw CancellationException("The voice changed during the export")
+    }
+    return export()
+}

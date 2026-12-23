@@ -244,3 +244,49 @@ class BulkExportOfflineAndVoiceTest {
         assertEquals(4000, counters.total())
     }
 }
+
+class PinnedVoiceExportTest {
+    private fun infos(n: Int) = (1..n).map { AudioExporter.ExportChapterInfo("c$it", "Chapter $it", "text") }
+
+    @Test fun `a voice change after the last chapter still counts every finished chapter`() = runBlocking {
+        var voice = "piper:ryan"
+        var changed = false
+        val completed = mutableListOf<String>()
+        val r = runBulkExport(
+            infos(2), emptySet(), loadContent = null, setExporting = { _, _ -> },
+            export = { info, _ ->
+                exportWithPinnedVoice("piper:ryan", { voice }, { changed = true }) {
+                    // The user picks another voice just as the last chapter finishes.
+                    if (info.chapterId == "c2") voice = "google:freya"
+                    true
+                }
+            },
+            onEachComplete = { completed += it }
+        )
+        assertEquals(2, r.saved)
+        assertEquals(listOf("c1", "c2"), completed)
+        assertEquals(false, changed)
+    }
+
+    @Test fun `a voice change between chapters stops the run after counting the finished ones`() {
+        var voice = "piper:ryan"
+        var changed = false
+        val completed = mutableListOf<String>()
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                runBulkExport(
+                    infos(3), emptySet(), loadContent = null, setExporting = { _, _ -> },
+                    export = { info, _ ->
+                        exportWithPinnedVoice("piper:ryan", { voice }, { changed = true }) {
+                            if (info.chapterId == "c1") voice = "google:freya"
+                            true
+                        }
+                    },
+                    onEachComplete = { completed += it }
+                )
+            }
+        }
+        assertEquals(listOf("c1"), completed)
+        assertEquals(true, changed)
+    }
+}

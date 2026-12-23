@@ -315,14 +315,21 @@ class TTSManager(private val context: Context) : FocusTarget {
     private var pendingSpeak: kotlinx.coroutines.Job? = null
     @Volatile private var isShutDown = false
 
-    private fun voiceLoadsRunning(): Boolean = synchronized(voiceLoadLock) { runningVoiceLoads.isNotEmpty() }
+    /**
+     * True while a timed-out native load still runs. It holds [voiceLoadMutex] until it really ends, which may
+     * be never; meanwhile nothing waits on loads queued behind it: read-aloud and exports go by the fallback.
+     */
+    @Volatile private var hungVoiceLoad = false
 
-    /** Suspends (without blocking a thread) until no neural voice load is running or queued. */
+    private fun voiceLoadsRunning(): Boolean =
+        !hungVoiceLoad && synchronized(voiceLoadLock) { runningVoiceLoads.isNotEmpty() }
+
+    /** Suspends (without blocking a thread) until no neural voice load is running or queued, or one is hung. */
     suspend fun awaitVoiceLoad() {
-        while (true) {
+        while (voiceLoadsRunning()) {
             val jobs = synchronized(voiceLoadLock) { runningVoiceLoads.toList() }
-            if (jobs.isEmpty()) return
-            jobs.forEach { it.join() }
+            // Wake now and then: a load that times out meanwhile must end the wait, not prolong it.
+            kotlinx.coroutines.withTimeoutOrNull(250) { jobs.forEach { it.join() } }
         }
     }
 
@@ -484,7 +491,8 @@ class TTSManager(private val context: Context) : FocusTarget {
                 // until this one really ends, so the engine still never loads two models at once.
                 Logger.w("TTSManager", "Voice load timed out after $timeoutMs ms")
                 handedOff = true
-                load.invokeOnCompletion { voiceLoadMutex.unlock() }
+                hungVoiceLoad = true
+                load.invokeOnCompletion { hungVoiceLoad = false; voiceLoadMutex.unlock() }
                 VoiceLoadFailure.TIMEOUT
             }
             // Activation and settings changes happen on the main thread; the job ends only after them, so
@@ -573,7 +581,13 @@ class TTSManager(private val context: Context) : FocusTarget {
                 // The failed load may have unloaded the voice in use. A saved neural voice is loaded again
                 // (falling back if that fails too), unless it is already known to be unloadable; otherwise the
                 // system voice simply stays.
-                if (prefersSherpa && (!sherpaEngine.isReady || sherpaEngine.getCurrentVoiceId() != _settings.value.voiceName)) {
+                if (prefersSherpa && failure == VoiceLoadFailure.TIMEOUT) {
+                    // The engine is still busy with the stuck load: no reload this session. The saved voice
+                    // counts as failed too, so exports explain rather than wait.
+                    val saved = _settings.value.voiceName
+                    _fallback.value = FallbackState(saved, voiceName(saved), failure, context.getString(failure.reasonRes))
+                    activateWhenIdle(googleEngine)
+                } else if (prefersSherpa && (!sherpaEngine.isReady || sherpaEngine.getCurrentVoiceId() != _settings.value.voiceName)) {
                     if (_activeEngineId.value == SherpaOnnxEngine.ENGINE_ID) activateWhenIdle(googleEngine)
                     val known = _fallback.value
                     if (known == null || !known.permanent || known.preferredVoiceId != _settings.value.voiceName) {
@@ -1532,6 +1546,11 @@ class TTSManager(private val context: Context) : FocusTarget {
         // The latest pick wins: a load still running for an earlier one will not save or activate it.
         choiceGeneration.incrementAndGet()
         if (voiceInfo.engineId == SherpaOnnxEngine.ENGINE_ID) {
+            if (hungVoiceLoad) {
+                // Another neural load would only queue behind the stuck one: say so instead.
+                voiceNotices.post(context.getString(R.string.voice_still_loading))
+                return
+            }
             // A neural voice is loaded first and becomes the saved choice only if that works; a failure is
             // reported and the current voice stays. Changing engine stops read-aloud, as a switch always has.
             if (_activeEngineId.value != SherpaOnnxEngine.ENGINE_ID) stop()

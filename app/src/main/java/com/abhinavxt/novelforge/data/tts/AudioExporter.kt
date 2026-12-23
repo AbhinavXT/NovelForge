@@ -577,8 +577,7 @@ class AudioExporter(
                     setExporting = { id, on ->
                         _exportingChapters.update { if (on) it + id else it - id }
                     },
-                    export = { info, text ->
-                        if (ttsManager.exportVoiceKey() != pin) { voiceChanged = true; throw CancellationException("voice changed") }
+                    export = { info, text -> exportWithPinnedVoice(pin, ttsManager::exportVoiceKey, { voiceChanged = true }) {
                         exportChapter(
                             chapterId = info.chapterId,
                             novelTitle = novelTitle,
@@ -590,10 +589,8 @@ class AudioExporter(
                             cast = cast,
                             bulk = true,
                             pinnedVoice = pin
-                        ).also {
-                            if (ttsManager.exportVoiceKey() != pin) { voiceChanged = true; throw CancellationException("voice changed") }
-                        }
-                    },
+                        )
+                    } },
                     onEachComplete = { id -> saved.incrementAndGet(); onEachComplete?.invoke(id) },
                     isOnline = ::isOnline
                 )

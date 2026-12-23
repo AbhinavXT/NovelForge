@@ -322,7 +322,7 @@ class TTSManagerFallbackTest {
         assertNotEquals(TTSState.LOADING, m.state.value)
     }
 
-    @Test fun `a load that takes too long falls back for now instead of loading forever`() {
+    @Test fun `a load that never returns falls back for the session and blocks nothing`() {
         voiceLoadTimeoutMsForTests = 200
         val loads = FakeLoads(gated = setOf(ryan))
         voiceModelLoaderForTests = loads::load
@@ -331,9 +331,45 @@ class TTSManagerFallbackTest {
             val fb = m.fallback.value
             assertNotNull(fb)
             assertEquals(VoiceLoadFailure.TIMEOUT, fb!!.failure)
-            assertFalse(fb.permanent)
+            assertTrue("no retry while the stuck load holds the engine", fb.permanent)
+            assertFalse(m.retryPreferredVoice())
             assertNotNull(m.voiceNotice.value)
             assertSavedChoiceIsRyan(m)
+            // Exports and read-aloud go by the fallback instead of waiting on the stuck load.
+            assertFalse(m.engineLoading)
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(2_000) { m.awaitVoiceLoad() } }
+            m.speakText("One. Two.")
+            assertNotEquals(TTSState.LOADING, m.state.value)
+            // A new neural pick is not queued behind it silently.
+            m.acknowledgeVoiceNotice()
+            m.setVoice(VoiceInfo(amy, "Piper: Amy", engineId = SherpaOnnxEngine.ENGINE_ID))
+            idle()
+            assertEquals(context.getString(com.abhinavxt.novelforge.R.string.voice_still_loading), m.voiceNotice.value)
+            assertEquals(listOf<String?>(ryan), loads.order)
+            assertSavedChoiceIsRyan(m)
+            assertFalse(m.engineLoading)
+        } finally {
+            loads.gate.countDown()
+        }
+    }
+
+    @Test fun `a pick that times out does not reload the saved voice and offers no retry`() {
+        voiceLoadTimeoutMsForTests = 200
+        val loads = FakeLoads(gated = setOf(amy))
+        voiceModelLoaderForTests = loads::load
+        try {
+            val m = start()
+            assertNull(m.fallback.value)
+            m.setVoice(VoiceInfo(amy, "Piper: Amy", engineId = SherpaOnnxEngine.ENGINE_ID))
+            waitUntil("pick to time out") { m.fallback.value != null }
+            idle()
+            assertEquals(VoiceLoadFailure.TIMEOUT, m.fallback.value!!.failure)
+            assertEquals(ryan, m.fallback.value!!.preferredVoiceId)
+            assertFalse(m.retryPreferredVoice())
+            assertEquals("no automatic reload behind the stuck load", listOf<String?>(ryan, amy), loads.order)
+            assertSavedChoiceIsRyan(m)
+            assertFalse(m.engineLoading)
+            assertNotEquals(TTSState.LOADING, m.state.value)
         } finally {
             loads.gate.countDown()
         }

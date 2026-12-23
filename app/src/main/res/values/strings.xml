@@ -57,7 +57,8 @@
     <string name="voice_failure_unreadable">its files are incomplete or damaged</string>
     <string name="voice_failure_create">the speech engine couldn\'t open it</string>
     <string name="voice_failure_memory">not enough memory</string>
-    <string name="voice_failure_timeout">it took too long to load</string>
+    <string name="voice_failure_timeout">it took too long to load; restart the app or pick another voice</string>
+    <string name="voice_still_loading">A voice is still loading. Pick a system voice, or restart the app if this persists.</string>
     <string name="audio_export_voice_changed">The voice changed during the export, so it stopped to keep one voice for the whole book. Export again to continue with the new voice.</string>
     <string name="voice_failure_library">the speech library couldn\'t be loaded</string>
     <string name="voice_failure_other">an unexpected error</string>
