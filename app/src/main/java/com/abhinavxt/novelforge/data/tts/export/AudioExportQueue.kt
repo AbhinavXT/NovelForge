@@ -160,6 +160,22 @@ class AudioExportQueue(
     }
 
     /**
+     * A usable network came back: jobs parked for the network run again. With [wifiOnly] on, only an unmetered network
+     * counts (the runner would refuse a metered one again). Returns how many jobs were re-queued.
+     */
+    suspend fun resumeNetwork(unmetered: Boolean, wifiOnly: Boolean): Int {
+        if (wifiOnly && !unmetered) return 0
+        var n = 0
+        for (j in dao.observeJobs().first()) {
+            if (j.status == AudioExportJobEntity.STATUS_WAITING && j.waitReason == AudioExportJobEntity.WAIT_NETWORK) {
+                dao.setStatus(j.id, AudioExportJobEntity.STATUS_QUEUED, null, null); n++
+            }
+        }
+        if (n > 0) kick()
+        return n
+    }
+
+    /**
      * Makes sure a worker is scheduled when something is runnable. Safe to call from anywhere, any number of times.
      * Never cancels running work: while a worker runs, one follow-up is appended behind it (so a job enqueued just as it
      * finishes is still picked up); further kicks do nothing while a worker is waiting. Workers of this unique name
