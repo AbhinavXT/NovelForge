@@ -51,7 +51,7 @@ class EncodersTest {
         val f = DefaultEncoderFactory()
         assertEquals(ExportFormat.WAV_CHAPTERS, f.forFormat(ExportFormat.WAV_CHAPTERS).format)
         assertEquals(ExportFormat.M4A_CHAPTERS, f.forFormat(ExportFormat.M4A_CHAPTERS).format)
-        try { f.forFormat(ExportFormat.MP3_CHAPTERS); fail() } catch (_: UnsupportedOperationException) {}
+        assertEquals(ExportFormat.MP3_CHAPTERS, f.forFormat(ExportFormat.MP3_CHAPTERS).format)
         try { f.forFormat(ExportFormat.M4B_BOOK); fail() } catch (_: IllegalArgumentException) {}
         assertTrue(true)
     }

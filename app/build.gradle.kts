@@ -179,6 +179,7 @@ dependencies {
     implementation(libs.jsoup)
     implementation(libs.libarchive)
     implementation(libs.coil.compose)
+    implementation(libs.jump3r) // LGPL-2.1+, pure-Java LAME port for per-chapter MP3 export
     implementation(libs.gson)
     // Translation: Claude through the official SDK, and Google's offline translator.
     implementation(libs.anthropic.java)

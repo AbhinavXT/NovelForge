@@ -38,6 +38,7 @@ them. From 2.8.0 the app contains none of that code and is MIT.
 | [ML Kit Translation](https://developers.google.com/ml-kit/language/translation) | Google ML Kit Terms (proprietary) | On-device translation |
 | [desugar_jdk_libs](https://github.com/google/desugar_jdk_libs) | GPL-2.0 with Classpath Exception | `java.time` on Android 7 for the Anthropic SDK |
 | [Coil](https://coil-kt.github.io/coil/)                             | Apache-2.0 | Image loading                                           |
+| [jump3r](https://github.com/Sciss/jump3r) (LAME port) | LGPL-2.1+ | MP3 encoding for per-chapter audiobook export. Unmodified library, linked as a separate jar; source at the link |
 | [AndroidX / Jetpack Compose](https://developer.android.com/jetpack) | Apache-2.0 | UI, Room, WorkManager, Glance, DataStore, Media         |
 | [Kotlin & kotlinx.coroutines](https://kotlinlang.org/)              | Apache-2.0 | Language and concurrency                                |
 

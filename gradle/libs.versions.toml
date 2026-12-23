@@ -25,6 +25,7 @@ okhttp = "4.12.0"
 jsoup = "1.17.2"
 libarchive = "1.1.6"           # CBR/CB7 import; 1.1.7 needs compileSdk 37; native libarchive (Apache-2.0 wrapper, BSD-2 libarchive)
 coil = "2.5.0"
+jump3r = "1.0.5"
 gson = "2.13.2"
 anthropic = "3.2.0"
 mlkitTranslate = "17.0.3"
@@ -77,6 +78,7 @@ okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhtt
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 libarchive = { group = "me.zhanghai.android.libarchive", name = "library", version.ref = "libarchive" }
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
+jump3r = { group = "de.sciss", name = "jump3r", version.ref = "jump3r" }
 gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
 anthropic-java = { group = "com.anthropic", name = "anthropic-java", version.ref = "anthropic" }
 mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }

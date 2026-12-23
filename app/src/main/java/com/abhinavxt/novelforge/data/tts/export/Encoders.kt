@@ -152,12 +152,12 @@ class AacEncoder : AudioEncoder {
     }
 }
 
-/** Production [EncoderFactory]: M4A and WAV now, MP3 with T14. */
+/** Production [EncoderFactory]: M4A, WAV and MP3 (jump3r) chapter files. */
 class DefaultEncoderFactory : EncoderFactory {
     override fun forFormat(f: ExportFormat): AudioEncoder = when (f) {
         ExportFormat.M4A_CHAPTERS -> AacEncoder()
         ExportFormat.WAV_CHAPTERS -> WavEncoder()
-        ExportFormat.MP3_CHAPTERS -> throw UnsupportedOperationException("MP3 export is not available yet")
+        ExportFormat.MP3_CHAPTERS -> Mp3Encoder()
         ExportFormat.M4B_BOOK -> throw IllegalArgumentException("M4B books are assembled by the book assembler, not a chapter encoder")
     }
 }
