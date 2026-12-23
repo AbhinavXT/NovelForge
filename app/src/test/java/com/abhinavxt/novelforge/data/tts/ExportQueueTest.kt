@@ -3,6 +3,7 @@ package com.abhinavxt.novelforge.data.tts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -45,6 +46,27 @@ class ExportQueueTest {
         assertNull(nothingToExportReason(3, 3))
         assertEquals(NothingToExport.NONE_IN_RANGE, nothingToExportReason(0, 0))
         assertEquals(NothingToExport.ALL_DONE, nothingToExportReason(0, 2))
+    }
+
+    @Test fun `the same message twice is two distinct states so the second is not dropped`() {
+        val a = AudioExporter.ExportState.Error("", "Nothing to export")
+        val b = AudioExporter.ExportState.Error("", "Nothing to export")
+        assertNotEquals(a, b)
+        assertNotEquals(AudioExporter.ExportState.Message("Saved 1", false), AudioExporter.ExportState.Message("Saved 1", false))
+    }
+
+    @Test fun `a single chapter that cannot be loaded ends in a visible failure`() = runBlocking {
+        val result = runBulkExport(
+            chapters = listOf(AudioExporter.ExportChapterInfo("c11", "Chapter 11")),
+            alreadyExported = emptySet(),
+            loadContent = { null },
+            setExporting = { _, _ -> },
+            export = { _, _ -> true }
+        )
+        assertEquals(0, result.saved)
+        assertEquals(1, result.unavailable)
+        assertEquals("Chapter 11", result.firstUnavailable)
+        assertEquals(ExportFailure.NO_TEXT, result.failure)
     }
 
     @Test fun `no range selects every chapter that is not exported`() {
