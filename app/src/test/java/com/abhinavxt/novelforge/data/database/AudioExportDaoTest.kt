@@ -3,6 +3,7 @@ package com.abhinavxt.novelforge.data.database
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -146,5 +147,15 @@ class AudioExportDaoTest {
         assertEquals(2, dao.getAllBookSettings().size)
         dao.deleteBookSettings("n1")
         assertNull(dao.getBookSettings("n1"))
+    }
+
+    @Test
+    fun chapterRowsForNovelJoinTheirJobStatusAndLeaveOtherBooksOut() = runBlocking {
+        dao.upsertJob(job("j1", 1, AudioExportJobEntity.STATUS_DONE))
+        dao.upsertJob(job("j2", 2).copy(novelId = "other"))
+        dao.upsertChapters(listOf(chapter("j1", "c1", 1, AudioExportChapterEntity.CHAPTER_DONE), chapter("j2", "x", 1)))
+        val rows = dao.observeChapterRowsForNovel("n").first()
+        assertEquals(listOf(NovelExportRow("j1", "c1", AudioExportChapterEntity.CHAPTER_DONE, AudioExportJobEntity.STATUS_DONE)), rows)
+        assertEquals(listOf("j1"), dao.observeJobsForNovel("n").first().map { it.id })
     }
 }

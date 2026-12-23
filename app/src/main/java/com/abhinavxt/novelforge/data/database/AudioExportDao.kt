@@ -28,6 +28,16 @@ interface AudioExportDao {
     fun observeJobs(): Flow<List<AudioExportJobEntity>>
 
     @Query("SELECT * FROM audio_export_jobs WHERE novelId = :novelId ORDER BY createdAt DESC")
+    fun observeJobsForNovel(novelId: String): Flow<List<AudioExportJobEntity>>
+
+    /** Every chapter row of a book's jobs, without the job's spec, so the detail screen can tell what is exported or queued. */
+    @Query(
+        "SELECT c.jobId AS jobId, c.chapterId AS chapterId, c.status AS chapterStatus, j.status AS jobStatus " +
+            "FROM audio_export_chapters c JOIN audio_export_jobs j ON j.id = c.jobId WHERE j.novelId = :novelId"
+    )
+    fun observeChapterRowsForNovel(novelId: String): Flow<List<NovelExportRow>>
+
+    @Query("SELECT * FROM audio_export_jobs WHERE novelId = :novelId ORDER BY createdAt DESC")
     suspend fun getJobsForNovel(novelId: String): List<AudioExportJobEntity>
 
     /** Auto-export jobs parked until their new chapters are downloaded. */
@@ -168,3 +178,6 @@ interface AudioExportDao {
 }
 
 private val MERGE_TARGETS = setOf("QUEUED", "WAITING", "PAUSED", "FAILED")
+
+/** One chapter of one of a book's export jobs, as the book's detail screen needs it. */
+data class NovelExportRow(val jobId: String, val chapterId: String, val chapterStatus: String, val jobStatus: String)
