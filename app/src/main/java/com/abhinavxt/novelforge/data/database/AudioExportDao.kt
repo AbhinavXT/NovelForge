@@ -35,6 +35,65 @@ interface AudioExportDao {
     suspend fun getAutoJobsWaitingForContent(): List<AudioExportJobEntity>
 
     /**
+     * Column-only merge of new chapters into an auto job that has not been claimed: never rewrites a whole row, so a job
+     * that was claimed (or paused) between the caller's read and this write is left alone. [waiting] says some of the
+     * chapters still have no text: a QUEUED job then waits for it, and a job waiting for text with none missing runs.
+     * Returns rows changed (0 = the job is no longer mergeable).
+     */
+    @Query(
+        "UPDATE audio_export_jobs SET specJson = :specJson, totalChapters = totalChapters + :added, " +
+            "status = CASE WHEN :waiting = 1 AND status = 'QUEUED' THEN 'WAITING' " +
+            "WHEN :waiting = 0 AND status = 'WAITING' AND waitReason = 'CONTENT' THEN 'QUEUED' ELSE status END, " +
+            "waitReason = CASE WHEN :waiting = 1 AND status = 'QUEUED' THEN 'CONTENT' " +
+            "WHEN :waiting = 0 AND status = 'WAITING' AND waitReason = 'CONTENT' THEN NULL ELSE waitReason END " +
+            "WHERE id = :id AND status IN ('QUEUED', 'WAITING', 'PAUSED')"
+    )
+    suspend fun mergeAutoColumns(id: String, specJson: String, added: Int, waiting: Boolean): Int
+
+    /** Merges [rows] into job [id] atomically; false (nothing written) when the job can no longer take them. */
+    @Transaction
+    suspend fun mergeAuto(id: String, specJson: String, rows: List<AudioExportChapterEntity>, waiting: Boolean): Boolean {
+        if (mergeAutoColumns(id, specJson, rows.size, waiting) == 0) return false
+        upsertChapters(rows)
+        return true
+    }
+
+    @Query("UPDATE audio_export_chapters SET jobId = :to WHERE jobId = :from AND chapterId NOT IN (SELECT chapterId FROM audio_export_chapters WHERE jobId = :to)")
+    suspend fun moveChapters(from: String, to: String): Int
+
+    @Query("SELECT COUNT(*) FROM audio_export_chapters WHERE jobId = :id")
+    suspend fun countChapters(id: String): Int
+
+    @Query("SELECT COUNT(*) FROM audio_export_chapters WHERE jobId = :id AND status = 'PENDING'")
+    suspend fun countPendingChapters(id: String): Int
+
+    @Query("UPDATE audio_export_jobs SET totalChapters = :total, status = 'QUEUED', waitReason = NULL, error = NULL WHERE id = :id AND status IN ('QUEUED', 'WAITING', 'PAUSED', 'FAILED')")
+    suspend fun reviveForMerge(id: String, total: Int): Int
+
+    /**
+     * A follow-up auto job is about to run while an earlier auto job of the same book is not done: its chapters move into
+     * the earlier job (so chapters land in order), the follow-up row is deleted and the earlier job is queued.
+     * False (nothing changed) when either job is no longer in a state that allows it.
+     */
+    @Transaction
+    suspend fun mergeFollowUp(followUpId: String, earlierId: String): Boolean {
+        val follow = getJob(followUpId) ?: return false
+        val earlier = getJob(earlierId) ?: return false
+        if (follow.status != "QUEUED" || earlier.status !in MERGE_TARGETS) return false
+        moveChapters(followUpId, earlierId)
+        reviveForMerge(earlierId, countChapters(earlierId))
+        deleteJob(followUpId)
+        return true
+    }
+
+    /** Marks a running job DONE only while it has no PENDING chapter. Returns rows changed. */
+    @Query(
+        "UPDATE audio_export_jobs SET status = 'DONE', waitReason = NULL, error = NULL, outputsJson = :outputsJson, finishedAt = :finishedAt " +
+            "WHERE id = :id AND NOT EXISTS (SELECT 1 FROM audio_export_chapters WHERE jobId = :id AND status = 'PENDING')"
+    )
+    suspend fun markDoneIfComplete(id: String, outputsJson: String?, finishedAt: Long): Int
+
+    /**
      * The next job the runner should pick up: the lowest queue position among QUEUED jobs only.
      * RUNNING/ASSEMBLING jobs are never returned, so after a process kill the queue owner must reset them to QUEUED.
      */
@@ -107,3 +166,5 @@ interface AudioExportDao {
     @Query("DELETE FROM audio_book_settings WHERE novelId = :novelId")
     suspend fun deleteBookSettings(novelId: String)
 }
+
+private val MERGE_TARGETS = setOf("QUEUED", "WAITING", "PAUSED", "FAILED")

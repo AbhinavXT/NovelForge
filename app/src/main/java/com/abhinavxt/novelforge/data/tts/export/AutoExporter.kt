@@ -27,6 +27,8 @@ class AutoExporter(
     private val kick: suspend () -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    /** A new chapter was merged into a job that waits for a missing voice; called once per such merge. */
+    private val notifyVoiceNeeded: suspend (jobId: String, title: String) -> Unit = { _, _ -> },
 ) {
     /** [newIds] were just found for [novelId]. Does nothing unless the book has auto-export on with a saved spec. */
     suspend fun onNewChapters(novelId: String, title: String, newIds: Collection<String>) {
@@ -45,32 +47,36 @@ class AutoExporter(
             .map { (i, c) -> AudioExportChapterEntity(jobId = existing?.id.orEmpty(), chapterId = c.id, ord = i + 1, title = c.title) }
         if (rows.isEmpty()) return
 
-        val ids = have.map { it.chapterId } + rows.map { it.chapterId }
-        val spec = saved.copy(chapters = ChapterSelection(SelectionMode.IDS, ids = ids))
         val byId = all.associateBy { it.id }
-        val missing = ids.filter { byId[it]?.isDownloaded != true }
-        val total = have.size + rows.size
+        fun missingOf(ids: List<String>) = ids.filter { byId[it]?.isDownloaded != true }
 
-        val waiting = missing.isNotEmpty()
+        // The merge is column-only and conditional on the job still being unclaimed (see AudioExportDao.mergeAuto): a
+        // job that started running meanwhile is left alone and the chapters get a job of their own.
+        var waiting = false
+        var missing: List<String> = emptyList()
+        var merged = false
         if (existing != null) {
-            dao.upsertChapters(rows)
-            // A queued job with text still to come waits for it; a job that waited for text and now has it all runs.
-            val (status, reason) = when {
-                waiting && existing.status == AudioExportJobEntity.STATUS_QUEUED ->
-                    AudioExportJobEntity.STATUS_WAITING to AudioExportJobEntity.WAIT_CONTENT
-                !waiting && existing.status == AudioExportJobEntity.STATUS_WAITING && existing.waitReason == AudioExportJobEntity.WAIT_CONTENT ->
-                    AudioExportJobEntity.STATUS_QUEUED to null
-                else -> existing.status to existing.waitReason
-            }
-            dao.updateJob(existing.copy(specJson = spec.toJson(), totalChapters = total, status = status, waitReason = reason))
-        } else {
+            val ids = have.map { it.chapterId } + rows.map { it.chapterId }
+            missing = missingOf(ids)
+            waiting = missing.isNotEmpty()
+            val spec = saved.copy(chapters = ChapterSelection(SelectionMode.IDS, ids = ids))
+            merged = dao.mergeAuto(existing.id, spec.toJson(), rows.map { it.copy(jobId = existing.id) }, waiting)
+            if (merged && existing.status == AudioExportJobEntity.STATUS_WAITING &&
+                existing.waitReason == AudioExportJobEntity.WAIT_VOICE_MISSING
+            ) notifyVoiceNeeded(existing.id, title)
+        }
+        if (!merged) {
+            val ids = rows.map { it.chapterId }
+            missing = missingOf(ids)
+            waiting = missing.isNotEmpty()
+            val spec = saved.copy(chapters = ChapterSelection(SelectionMode.IDS, ids = ids))
             val id = newId()
             dao.upsertJob(
                 AudioExportJobEntity(
                     id = id, novelId = novelId, title = title, kind = AudioExportJobEntity.KIND_AUTO_NEW_CHAPTERS,
                     status = if (waiting) AudioExportJobEntity.STATUS_WAITING else AudioExportJobEntity.STATUS_QUEUED,
                     waitReason = if (waiting) AudioExportJobEntity.WAIT_CONTENT else null,
-                    position = dao.maxPosition() + 1, specJson = spec.toJson(), totalChapters = total, createdAt = clock(),
+                    position = dao.maxPosition() + 1, specJson = spec.toJson(), totalChapters = ids.size, createdAt = clock(),
                 ),
             )
             dao.upsertChapters(rows.map { it.copy(jobId = id) })

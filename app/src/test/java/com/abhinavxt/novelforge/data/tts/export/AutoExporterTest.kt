@@ -122,6 +122,92 @@ class AutoExporterTest {
         assertEquals(2, job.totalChapters)
     }
 
+    @Test fun mergeRacingAClaimLeavesTheRunningJobAloneAndMakesAnotherJob() = runBlocking {
+        settings()
+        exporter().onNewChapters("novel", "Book", listOf("c4"))
+        val before = dao.getJob("auto0")!!
+        // The worker claims the job after the merge has read it (getChapters) and before it writes.
+        val racing = object : AudioExportDao by dao {
+            override suspend fun getChapters(jobId: String) = dao.getChapters(jobId).also { dao.claimJob(jobId) }
+        }
+        AutoExporter(racing, chapters = { book }, download = { _, _, _ -> }, kick = { }, clock = { 100L }, newId = { "auto${n++}" })
+            .onNewChapters("novel", "Book", listOf("c5"))
+        val running = dao.getJob("auto0")!!
+        assertEquals(Job.STATUS_RUNNING, running.status)
+        assertEquals(before.specJson, running.specJson)
+        assertEquals(1, running.totalChapters)
+        assertEquals(listOf("c4"), dao.getChapters("auto0").map { it.chapterId }) // no stray row on the running job
+        val fresh = autoJobs().single { it.id != "auto0" }
+        assertEquals(Job.STATUS_QUEUED, fresh.status)
+        assertEquals(listOf("c5"), dao.getChapters(fresh.id).map { it.chapterId })
+        assertEquals(listOf("c5"), ExportSpec.fromJson(fresh.specJson)!!.chapters.ids)
+    }
+
+    @Test fun mergeNeverRevivesAPausedJobOrChangesItsStatus() = runBlocking {
+        settings()
+        exporter().onNewChapters("novel", "Book", listOf("c4"))
+        dao.setStatus("auto0", Job.STATUS_PAUSED, Job.WAIT_USER)
+        assertEquals(true, dao.mergeAuto("auto0", "{}", listOf(Row("auto0", "c5", 5, "T")), false))
+        assertEquals(Job.STATUS_PAUSED, dao.getJob("auto0")!!.status)
+        assertEquals(2, dao.getJob("auto0")!!.totalChapters)
+    }
+
+    @Test fun followUpMergesIntoAnEarlierUnfinishedAutoJob() = runBlocking {
+        settings()
+        exporter().onNewChapters("novel", "Book", listOf("c4"))
+        dao.setStatus("auto0", Job.STATUS_WAITING, Job.WAIT_STORAGE_FULL)
+        dao.upsertJob(Job("auto1", "novel", "Book", Job.KIND_AUTO_NEW_CHAPTERS, Job.STATUS_QUEUED, position = 9, specJson = spec.toJson(), createdAt = 200))
+        dao.upsertChapters(listOf(Row("auto1", "c5", 5, "T5")))
+        val follow = dao.getJob("auto1")!!
+        assertEquals(true, com.abhinavxt.novelforge.worker.mergeIntoEarlierAutoJob(dao, follow))
+        assertNull(dao.getJob("auto1"))
+        val earlier = dao.getJob("auto0")!!
+        assertEquals(Job.STATUS_QUEUED, earlier.status)
+        assertEquals(2, earlier.totalChapters)
+        assertEquals(listOf("c4", "c5"), dao.getChapters("auto0").sortedBy { it.ord }.map { it.chapterId })
+        assertEquals("auto0", dao.nextRunnable()!!.id)
+        // nothing earlier: no merge
+        assertEquals(false, com.abhinavxt.novelforge.worker.mergeIntoEarlierAutoJob(dao, earlier))
+    }
+
+    @Test fun pendingRowsBlockDone() = runBlocking {
+        settings()
+        exporter().onNewChapters("novel", "Book", listOf("c4", "c5"))
+        dao.claimJob("auto0")
+        assertEquals(0, dao.markDoneIfComplete("auto0", null, 9))
+        dao.getChapters("auto0").forEach { dao.updateChapter(it.copy(status = Row.CHAPTER_DONE)) }
+        assertEquals(1, dao.markDoneIfComplete("auto0", "[]", 9))
+        assertEquals(Job.STATUS_DONE, dao.getJob("auto0")!!.status)
+    }
+
+    @Test fun recordedOutputsLetAnAutoRunAppendAfterClearFinished() = runBlocking {
+        settings()
+        val manual = Job("m", "novel", "Book", Job.KIND_MANUAL, Job.STATUS_DONE, position = 0, specJson = spec.toJson(), finishedAt = 1)
+        val outs = listOf(ExportOutput("book.m4b", 1, 1, 3, 99))
+        ExportWiring.recordOutputs(dao, "novel", spec, outs, "Chapter", 5)
+        dao.upsertJob(manual); dao.deleteFinishedJobs() // Clear finished
+        exporter().onNewChapters("novel", "Book", listOf("c4"))
+        val auto = autoJobs().single()
+        assertEquals("book.m4b", ExportWiring.appendableVolume(dao, auto, ExportSpec.fromJson(auto.specJson)!!, "Chapter")?.uri)
+        // a changed voice never appends to the recorded volume
+        val other = spec.copy(voice = spec.voice.copy(modelId = "voice-b"))
+        assertNull(ExportWiring.appendableVolume(dao, auto, other, "Chapter"))
+        // recording again merges by volume
+        ExportWiring.recordOutputs(dao, "novel", spec, listOf(ExportOutput("book.m4b", 1, 1, 5, 120), ExportOutput("book2.m4b", 2, 6, 7, 5)), "Chapter", 6)
+        assertEquals("book2.m4b", ExportWiring.appendableVolume(dao, auto, spec, "Chapter")?.uri)
+    }
+
+    @Test fun voiceMissingJobMergeNotifiesOnce() = runBlocking {
+        settings()
+        val told = ArrayList<String>()
+        val ex = AutoExporter(dao, chapters = { book }, download = { _, _, _ -> }, kick = { }, clock = { 1 }, newId = { "a${n++}" },
+            notifyVoiceNeeded = { id, _ -> told += id })
+        ex.onNewChapters("novel", "Book", listOf("c4"))
+        dao.setStatus("a0", Job.STATUS_WAITING, Job.WAIT_VOICE_MISSING)
+        ex.onNewChapters("novel", "Book", listOf("c5"))
+        assertEquals(listOf("a0"), told)
+    }
+
     @Test fun voiceChangedSinceLastExportBuildsNewVolumesNotAnAppend() = runBlocking {
         val old = ExportOutput("book.m4b", 1, 1, 3, 99)
         dao.upsertJob(Job("old", "novel", "Book", Job.KIND_MANUAL, Job.STATUS_DONE, position = 0, specJson = spec.toJson(),
