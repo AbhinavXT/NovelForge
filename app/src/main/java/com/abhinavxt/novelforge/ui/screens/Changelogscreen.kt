@@ -186,7 +186,8 @@ private val changelogEntries = listOf(
             "Audiobook export: Range now exports the chapters at the positions you type, as the list shows them (it used to match chapter numbers and could pick the wrong chapter)",
             "Audiobook export: Range opens at the chapter you are reading, and its count shows how many chapters will actually be exported (\"3 chapters to export (2 already exported)\")",
             "Audiobook export: Tapping Export or Range always answers, with \"Exporting…\" straight away or a message saying why nothing ran",
-            "Download Range: Now downloads the chapters at the positions you type, as the list shows them"
+            "Download Range: Now downloads the chapters at the positions you type, as the list shows them",
+            "Export as CBZ: Range now exports the chapters at the positions you type, as the list shows them"
         )
     ),
     VersionEntry(
