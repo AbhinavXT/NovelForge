@@ -302,6 +302,8 @@ data class JobProgress(
     val assembling: Boolean = false,
     val assemblyPart: Int = 0,
     val assemblyParts: Int = 0,
+    /** 0..1 of the chapter being made, so the percentage moves inside a long chapter. */
+    val chapterFraction: Float = 0f,
 )
 
 /**

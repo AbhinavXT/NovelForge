@@ -282,6 +282,23 @@ class ExportJobRunner(
                 val req = ChapterRenderer.Request(
                     jobId, row.chapterId, row.title, loaded.number, job0.title, text, spec, fp, tagFp, tags, chapterWord,
                     replaceUri, fileName,
+                    onPiece = { spoken, ms ->
+                        val t = clock()
+                        if (t - lastProgress >= PROGRESS_INTERVAL_MS) {
+                            lastProgress = t
+                            val total = dao.getJob(jobId)?.totalChars ?: 0L
+                            val chapterChars = text.length.coerceAtLeast(1)
+                            val eta = if (total > 0) ExportEstimator.remainingSeconds(total - charsDone - spoken, charsDone + spoken, synthDone + ms) else null
+                            safe {
+                                hooks.onProgress(
+                                    JobProgress(
+                                        jobId, job0.title, doneCount(state), state.size, row.title, eta,
+                                        chapterFraction = (spoken.toFloat() / chapterChars).coerceIn(0f, 0.99f),
+                                    ),
+                                )
+                            }
+                        }
+                    },
                 )
                 val result = try {
                     val rr = renderer

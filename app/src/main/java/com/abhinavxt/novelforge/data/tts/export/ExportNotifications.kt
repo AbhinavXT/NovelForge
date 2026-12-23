@@ -107,7 +107,7 @@ class ExportNotifications(private val context: Context) : ExportNotifier {
             p.assembling -> "Putting the book together" +
                 if (p.assemblyParts > 1) " · part ${p.assemblyPart} of ${p.assemblyParts}" else ""
             else -> "Chapter ${(p.doneChapters + 1).coerceAtMost(p.totalChapters.coerceAtLeast(1))} of ${p.totalChapters}" +
-                (formatEta(context, p.etaSeconds)?.let { " · $it" } ?: "")
+                " · " + (formatEta(context, p.etaSeconds) ?: context.getString(R.string.audio_exports_eta_estimating))
         }
         val b = NotificationCompat.Builder(context, CHANNEL_ID)
             .setContentTitle("Making audiobook · $title")
@@ -120,7 +120,8 @@ class ExportNotifications(private val context: Context) : ExportNotifier {
             .addAction(0, "Pause", action(jobId, ACTION_PAUSE))
             .addAction(0, "Cancel", action(jobId, ACTION_CANCEL))
         if (p != null && p.totalChapters > 0 && !p.assembling) {
-            b.setProgress(p.totalChapters, p.doneChapters.coerceIn(0, p.totalChapters), false)
+            val done = p.doneChapters.coerceIn(0, p.totalChapters)
+            b.setProgress(p.totalChapters * 100, done * 100 + (p.chapterFraction * 100).toInt(), false)
         } else {
             b.setProgress(0, 0, true)
         }
