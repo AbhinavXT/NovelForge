@@ -73,12 +73,6 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- TTS Foreground Service -->
-        <service
-            android:name=".data.tts.ExportForegroundService"
-            android:foregroundServiceType="dataSync|mediaProcessing"
-            android:exported="false" />
-
         <receiver
             android:name=".data.tts.export.ExportActionReceiver"
             android:exported="false" />

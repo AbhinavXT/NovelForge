@@ -24,9 +24,11 @@ import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.R
 import com.abhinavxt.novelforge.data.tts.AudioExporter
 import com.abhinavxt.novelforge.data.tts.NothingToExport
-import com.abhinavxt.novelforge.data.tts.nothingToExportReason
-import com.abhinavxt.novelforge.data.tts.selectChaptersToExport
-import com.abhinavxt.novelforge.data.tts.M4BAudiobookBuilder
+import com.abhinavxt.novelforge.data.tts.export.QuickExport
+import com.abhinavxt.novelforge.data.tts.export.QuickExporter
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -284,19 +286,31 @@ class NovelDetailViewModel(
 
     // ============ AUDIO EXPORT STATE ============
 
-    // Shared application-scoped instance -- NOT a fresh AudioExporter per
-    // ViewModel. The exporter's scope intentionally outlives this VM so
-    // exports continue in the background; constructing a new one here meant
-    // that on returning to this screen the UI observed a fresh Idle state
-    // while the real export ran on an orphaned, uncancellable instance.
-    val audioExporter: AudioExporter =
-        (appContext as NovelReaderApplication).audioExporter
-    val exportState: StateFlow<AudioExporter.ExportState> = audioExporter.exportState
-    val exportingChapters: StateFlow<Set<String>> = audioExporter.exportingChapters
+    private val quickExporter = QuickExporter(appContext, repository, ttsManager)
+
+    /** What the export queue says about this book: chapters with audio, chapters waiting, and overall progress. */
+    private val _exportStatus = MutableStateFlow(QuickExport.Status())
+
+    /** Chapters on an unfinished export job (waiting or being made). */
+    val exportingChapters: StateFlow<Set<String>> = _exportStatus.map { it.queued }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    /** Progress of this book's unfinished export jobs, or null when there are none. */
+    val exportActivity: StateFlow<QuickExport.Activity?> = _exportStatus.map { it.activity }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _exportMessages = Channel<ExportMessage>(Channel.UNLIMITED)
+
+    /** One-off messages for the snackbar: what was queued, what finished, what is stuck. */
+    val exportMessages: Flow<ExportMessage> = _exportMessages.receiveAsFlow()
+
+    /** Chapters whose audio was made by an older version (found by file name); the queue knows nothing about them. */
+    private val legacyExported = MutableStateFlow<Set<String>>(emptySet())
 
     // Chapters that already have exported audio files
-    private val _audioExportedChapters = MutableStateFlow<Set<String>>(emptySet())
-    val audioExportedChapters: StateFlow<Set<String>> = _audioExportedChapters.asStateFlow()
+    val audioExportedChapters: StateFlow<Set<String>> =
+        kotlinx.coroutines.flow.combine(_exportStatus, legacyExported) { status, legacy -> status.exported + legacy }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     // ============ BOOKMARK STATE ============
 
@@ -987,137 +1001,119 @@ class NovelDetailViewModel(
     // ============ AUDIO EXPORT METHODS ============
 
     /**
-     * Refresh which chapters have exported audio files on disk.
+     * Follows the export queue for this book: which chapters have audio or are waiting for it, how far the jobs are, and
+     * a snackbar message when one finishes, fails or gets stuck. Started once the chapter list is known.
+     */
+    private fun observeExports() {
+        if (exportObserver != null) return
+        exportObserver = viewModelScope.launch {
+            val lastStatus = HashMap<String, String>()
+            kotlinx.coroutines.flow.combine(quickExporter.observe(novelId), ttsManager.currentVoice) { o, voice -> o to voice }
+                .collect { (observed, voice) ->
+                    for (job in observed.jobs) {
+                        when (val o = QuickExport.outcome(lastStatus[job.id], job)) {
+                            is QuickExport.Outcome.Finished -> _exportMessages.trySend(ExportMessage.Plural(R.plurals.audio_export_finished, o.chapters))
+                            is QuickExport.Outcome.Failed -> _exportMessages.trySend(
+                                o.error?.takeIf { it.isNotBlank() }?.let { ExportMessage.Res(R.string.audio_export_failed, listOf(it)) }
+                                    ?: ExportMessage.Res(R.string.audio_exports_status_failed_unknown)
+                            )
+                            is QuickExport.Outcome.Waiting -> _exportMessages.trySend(ExportMessage.Waiting(o.reason))
+                            null -> {}
+                        }
+                        lastStatus[job.id] = job.status
+                    }
+                    _exportStatus.value = withContext(Dispatchers.Default) {
+                        QuickExport.status(observed.rows, observed.jobs, voice?.displayName)
+                    }
+                }
+        }
+    }
+
+    private var exportObserver: kotlinx.coroutines.Job? = null
+
+    /**
+     * Refresh which chapters have audio: those on the export queue are followed live; this looks for files that older
+     * versions made, which the queue has no record of.
      */
     fun refreshAudioExportStatus() {
         val currentState = _uiState.value
         if (currentState !is NovelDetailUiState.Success) return
+        observeExports()
 
         viewModelScope.launch {
             val chapters = currentState.novel.chapters.map { it.id to it.title }
             val voiceName = ttsManager.currentVoice.value?.displayName
 
             // File I/O — run off the main thread
-            val exported = withContext(Dispatchers.IO) {
-                audioExporter.getExportedChapterIds(
-                    novelTitle = currentState.novel.title,
-                    chapters = chapters,
-                    voiceName = voiceName
-                )
+            val found = withContext(Dispatchers.IO) {
+                AudioExporter.legacyExportedChapterIds(currentState.novel.title, chapters, voiceName)
             }
-            _audioExportedChapters.value = exported
-            Logger.d("NovelDetailVM", "Audio exported (voice=$voiceName): ${exported.size}/${chapters.size} chapters")
+            legacyExported.value = found
+            Logger.d("NovelDetailVM", "Audio exported by older versions (voice=$voiceName): ${found.size}/${chapters.size} chapters")
         }
     }
 
+    /** Queues one chapter's audio (a chapter file in the current voice). */
+    fun exportChapterAudio(chapter: Chapter) = startQuickExport(QuickExport.Request.Single(chapter.id))
+
+    /** Queues the whole book: the book's saved audiobook settings if it has any, otherwise one M4B. Chapters already queued are not made twice. */
+    fun exportAllChaptersAudio() = startQuickExport(QuickExport.Request.Whole)
+
+    /** Queues the chapters at list positions [fromChapter]..[toChapter] (1-based, as the Range dialog shows them) as chapter files. */
+    fun exportChapterRangeAudio(fromChapter: Int, toChapter: Int) =
+        startQuickExport(QuickExport.Request.Range(fromChapter, toChapter))
+
     /**
-     * Export a chapter as a WAV audio file using the current TTS voice.
-     * Fetches chapter content, then delegates to AudioExporter's own scope
-     * so the export survives navigating away from this screen.
+     * Puts the job on the export queue and says so at once. The queue's worker loads each chapter's text just before it
+     * is made, so nothing is fetched here and the tap never waits on the network.
      */
-    fun exportChapterAudio(chapter: Chapter) {
+    private fun startQuickExport(request: QuickExport.Request) {
         val currentState = _uiState.value
         if (currentState !is NovelDetailUiState.Success) return
-
+        val novel = currentState.novel
         viewModelScope.launch {
             try {
-                val content = repository.getChapterContent(novelId, chapter.id, chapter.url)
-                if (content.isNullOrBlank()) {
-                    Logger.e("NovelDetailVM", "No content for chapter: ${chapter.title}")
-                    audioExporter.reportError(R.string.audio_export_chapter_text, chapter.title)
-                    return@launch
-                }
-
-                // Launch in AudioExporter's own scope — continues even if ViewModel is cleared
-                audioExporter.launchExport(
-                    chapterId = chapter.id,
-                    novelTitle = currentState.novel.title,
-                    chapterTitle = chapter.title,
-                    voiceName = ttsManager.currentVoice.value?.displayName ?: "default",
-                    text = content,
-                    speakerId = if (ttsManager.sherpaEngine.isReady)
-                        ttsManager.sherpaEngine.getCurrentSpeakerIdValue() else 0,
-                    speed = 1.0f,
-                    cast = ttsManager.castFor(novelId),
-                    onComplete = { success ->
-                        if (success) refreshAudioExportStatus()
+                observeExports()
+                val result = quickExporter.start(
+                    novelId = novelId, title = novel.title, author = novel.author,
+                    chapters = novel.chapters.map { it.id to it.title },
+                    request = request,
+                    exported = audioExportedChapters.value, queued = exportingChapters.value,
+                )
+                _exportMessages.trySend(
+                    when (result) {
+                        is QuickExporter.Result.Queued -> ExportMessage.Plural(R.plurals.audio_export_queued, result.chapters)
+                        is QuickExporter.Result.Nothing -> ExportMessage.Res(
+                            when (result.why) {
+                                NothingToExport.NONE_IN_RANGE -> R.string.audio_export_none_in_range
+                                NothingToExport.ALREADY_QUEUED -> R.string.audio_export_all_queued
+                                NothingToExport.ALL_DONE -> R.string.audio_export_all_done
+                            }
+                        )
+                        QuickExporter.Result.NoVoice -> ExportMessage.Res(R.string.audio_export_no_voice)
+                        QuickExporter.Result.NeedsPermission -> ExportMessage.Res(R.string.audio_export_needs_permission)
                     }
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Logger.e("NovelDetailVM", "Audio export failed", e)
-                audioExporter.reportError(R.string.audio_export_failed, e.message ?: "")
+                Logger.e("NovelDetailVM", "Audio export failed to start", e)
+                _exportMessages.trySend(ExportMessage.Res(R.string.audio_export_failed, listOf(e.message ?: "")))
             }
         }
     }
 
-    /**
-     * Export ALL chapters as audio sequentially. Skips already-exported chapters.
-     * Runs in AudioExporter's own scope so it survives screen navigation.
-     */
-    fun exportAllChaptersAudio() = startBulkAudioExport(null)
-
-    /**
-     * Export the chapters at list positions [fromChapter]..[toChapter] (1-based, as the Range dialog shows them) as audio.
-     * Works like exportAllChaptersAudio but only for chapters in the range.
-     */
-    fun exportChapterRangeAudio(fromChapter: Int, toChapter: Int) =
-        startBulkAudioExport(fromChapter..toChapter)
-
-    /**
-     * Queues the chapters and returns at once. Chapter text is loaded by the exporter just before
-     * each chapter, so "Exporting..." and Cancel show immediately; fetching every chapter's text
-     * up front made the button look dead for a minute or more on a long book.
-     */
-    private fun startBulkAudioExport(range: IntRange?) {
-        val currentState = _uiState.value
-        if (currentState !is NovelDetailUiState.Success) return
-
-        val novel = currentState.novel
-        val exported = _audioExportedChapters.value
-        val queue = selectChaptersToExport(
-            chapters = novel.chapters,
-            idOf = { it.id },
-            alreadyExported = exported,
-            range = range
-        )
-        if (queue.isEmpty()) {
-            val inRange = if (range == null) novel.chapters.size else novel.chapters.indices.count { it + 1 in range }
-            audioExporter.reportError(
-                when (nothingToExportReason(queue.size, inRange)) {
-                    NothingToExport.NONE_IN_RANGE -> R.string.audio_export_none_in_range
-                    else -> R.string.audio_export_all_done
-                }
-            )
-            return
-        }
-        val byId = queue.associateBy { it.id }
-
-        audioExporter.launchExportAll(
-            chapters = queue.map { AudioExporter.ExportChapterInfo(it.id, it.title) },
-            novelTitle = novel.title,
-            voiceName = ttsManager.currentVoice.value?.displayName ?: "default",
-            speakerId = if (ttsManager.sherpaEngine.isReady) ttsManager.sherpaEngine.getCurrentSpeakerIdValue() else 0,
-            cast = ttsManager.castFor(novelId),
-            alreadyExported = exported,
-            loadContent = { chapterId ->
-                byId[chapterId]?.let { repository.getChapterContent(novelId, it.id, it.url) }
-            },
-            onEachComplete = { chapterId ->
-                _audioExportedChapters.value = _audioExportedChapters.value + chapterId
-            },
-            onAllDone = {
-                refreshAudioExportStatus()
-            }
-        )
-    }
-
-    /**
-     * Cancel the current audio export.
-     */
+    /** Stops this book's unfinished audio exports. */
     fun cancelAudioExport() {
-        audioExporter.cancel()
+        viewModelScope.launch {
+            try {
+                quickExporter.cancel(novelId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e("NovelDetailVM", "Could not cancel the audio export", e)
+            }
+        }
     }
 
     // ── Reading time estimate ───────────────────────────────────
@@ -1183,35 +1179,6 @@ class NovelDetailViewModel(
                 _estimatedTimeToFinish.value = null
             }
         }
-    }
-
-    // ── M4B Audiobook generation ───────────────────────────────
-
-    /** Observe M4B build progress from the UI */
-    val m4bBuildState: StateFlow<M4BAudiobookBuilder.BuildState>
-        get() = (appContext as NovelReaderApplication).m4bBuilder.state
-
-    /**
-     * Generate a chaptered M4B audiobook from exported WAV files.
-     * Requires all chapters to be exported as WAV first.
-     */
-    fun generateM4BAudiobook() {
-        val currentState = _uiState.value
-        if (currentState !is NovelDetailUiState.Success) return
-
-        val voiceName = ttsManager.currentVoice.value?.displayName
-        (appContext as NovelReaderApplication).m4bBuilder.launch(
-            novelTitle = currentState.novel.title,
-            voiceFilter = voiceName
-        )
-    }
-
-    fun cancelM4BBuild() {
-        (appContext as NovelReaderApplication).m4bBuilder.cancel()
-    }
-
-    fun resetM4BState() {
-        (appContext as NovelReaderApplication).m4bBuilder.reset()
     }
 
     /**
@@ -1326,4 +1293,12 @@ internal fun nextUnreadToDownload(chapters: List<Chapter>, currentChapterId: Str
         .filter { !it.isDownloaded && (after == null || it.number >= after) }
         .sortedBy { it.number }
     return if (count == null) unread else unread.take(count)
+}
+
+/** A one-off message about the book's audio exports; the screen turns it into text. */
+sealed interface ExportMessage {
+    data class Res(@androidx.annotation.StringRes val id: Int, val args: List<Any> = emptyList()) : ExportMessage
+    data class Plural(@androidx.annotation.PluralsRes val id: Int, val count: Int) : ExportMessage
+    /** A job is parked for [reason] (an `ExportWaitReason` name). */
+    data class Waiting(val reason: String?) : ExportMessage
 }

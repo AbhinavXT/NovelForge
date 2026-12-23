@@ -279,7 +279,7 @@ class TTSManagerFallbackTest {
         assertNotEquals(TTSState.LOADING, m.state.value)
     }
 
-    @Test fun `a pick made during the startup load is queued, one load at a time, and read-aloud and exports wait`() {
+    @Test fun `a pick made during the startup load is queued, one load at a time, and read-aloud waits`() {
         val loads = FakeLoads(gated = setOf(ryan))
         voiceModelLoaderForTests = loads::load
         val m = construct()
@@ -287,12 +287,6 @@ class TTSManagerFallbackTest {
         m.setVoice(VoiceInfo(amy, "Piper: Amy", engineId = SherpaOnnxEngine.ENGINE_ID))
         idle()
         assertTrue(m.engineLoading)
-        assertEquals(
-            com.abhinavxt.novelforge.data.tts.ExportVoiceStatus.LOADING,
-            com.abhinavxt.novelforge.data.tts.exportVoiceStatus(
-                m.settings.value.engineId, m.activeEngineId.value, m.engineLoading, m.fallback.value != null
-            )
-        )
         m.speakText("One. Two.")
         assertEquals("read-aloud waits for the queued pick", TTSState.LOADING, m.state.value)
         assertFalse("a retry may not start beside them", m.retryPreferredVoice())
