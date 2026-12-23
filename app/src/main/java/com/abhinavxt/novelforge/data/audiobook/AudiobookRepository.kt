@@ -30,6 +30,9 @@ class AudiobookRepository(
         const val ORIGIN_IMPORTED = "imported"
         const val ORIGIN_GENERATED = "generated"
 
+        /** Id of the Audio-tab entry for a novel's audiobook export; one entry per novel however often it is exported. */
+        fun idForExport(novelId: String): String = idFor("novelforge-export:$novelId")
+
         fun idFor(rootUri: String): String =
             MessageDigest.getInstance("SHA-1").digest(rootUri.toByteArray())
                 .joinToString("") { "%02x".format(it) }
@@ -92,10 +95,34 @@ class AudiobookRepository(
     suspend fun openGenerated(pathOrFolder: String, isFolder: Boolean): String =
         store(pathOrFolder, isFolder, ORIGIN_GENERATED, AudiobookSource.titleFromFileName(File(pathOrFolder).name), null)
 
+    /**
+     * Puts a finished export in the Audio tab as an imported book (so the existing list and player handle it).
+     * One file is a plain file book; several make a book with one track per file ([AudiobookSource.partsRoot]).
+     * Re-registering the same novel updates the entry and keeps its resume position.
+     */
+    suspend fun registerExport(novelId: String, title: String, author: String?, uris: List<String>): String? {
+        if (uris.isEmpty()) return null
+        val id = idForExport(novelId)
+        val single = uris.size == 1
+        val old = dao.get(id)
+        val fresh = AudiobookEntity(
+            id = id, title = title, author = author?.takeIf { it.isNotBlank() },
+            rootUri = if (single) uris[0] else AudiobookSource.partsRoot(uris), isFolder = !single,
+            origin = ORIGIN_IMPORTED, trackUri = null, addedAt = System.currentTimeMillis()
+        )
+        dao.upsert(
+            if (old == null) fresh else fresh.copy(
+                trackUri = old.trackUri.takeIf { it in uris }, positionMs = if (old.trackUri in uris) old.positionMs else 0,
+                speed = old.speed, addedAt = old.addedAt, lastPlayedAt = old.lastPlayedAt
+            )
+        )
+        return id
+    }
+
     suspend fun remove(id: String) = withContext(Dispatchers.IO) {
         val book = dao.get(id)
         dao.delete(id)
-        if (book != null && book.origin == ORIGIN_IMPORTED) {
+        if (book != null && book.origin == ORIGIN_IMPORTED && !book.rootUri.startsWith(AudiobookSource.PARTS_PREFIX)) {
             release(Uri.parse(book.rootUri))
         }
     }
