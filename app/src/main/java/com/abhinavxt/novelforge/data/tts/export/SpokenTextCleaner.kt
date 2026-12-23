@@ -115,11 +115,14 @@ object SpokenTextCleaner {
             t.isEmpty() -> "$chapterWord $n."
             // A number-only title ("12") is just the chapter number; don't read it twice.
             t.all { it.isDigit() } -> "$chapterWord ${n ?: t}."
+            // "1. Good Morning": the title already carries its number; "Chapter 1. 1. Good Morning" would double it.
+            t.first().isDigit() -> sentence(t)
             n == null || norm(t).startsWith(norm(chapterWord)) || norm(t).startsWith("chapter") -> sentence(t)
             else -> "$chapterWord $n. ${sentence(t)}"
         }
     }
 
+    private val LEADING_NUMBER = Regex("""^0*\d+\s+""")
     private val CHAPTER_HEAD = Regex("""^(?:chapter|chap|ch|episode|ep)\s*0*(\d+)\b\s*(.*)$""")
 
     private fun norm(s: String): String {
@@ -159,6 +162,9 @@ object SpokenTextCleaner {
         if (number != null && n != number && !firstParagraph) return false
         val rest = m.groupValues[2].trim()
         if (rest.isEmpty()) return true
+        // The stored title may carry its own number ("1. Good Morning") that the heading line spells as "Chapter 001 ...".
+        val tBare = t.replace(LEADING_NUMBER, "")
+        if (tBare.isNotEmpty() && rest == tBare) return true
         return (t.isNotEmpty() && rest == t) || (nt.isNotEmpty() && rest == nt)
     }
 
