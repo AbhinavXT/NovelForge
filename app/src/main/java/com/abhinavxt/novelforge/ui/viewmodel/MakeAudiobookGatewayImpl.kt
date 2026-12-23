@@ -44,8 +44,8 @@ class MakeAudiobookGatewayImpl(
 
     override suspend fun loadBook(novelId: String): BookInfo? {
         val novel = repository.getNovelById(novelId) ?: return null
-        // Oldest first (ORDER BY number), the same order the chapter list's Range uses; sorted again to be safe.
-        val chapters = repository.getChaptersOnce(novelId).sortedBy { it.number }
+        // Stored source order (the detail list's SOURCE mode): list position, never the declared chapter number.
+        val chapters = repository.getChaptersOnce(novelId)
         val reading = repository.getReadingProgressFlow(novelId).first()?.currentChapterId
         val lengths = db.chapterDao().getDownloadedLengths(novelId)
         val avg = if (lengths.chapters > 0) lengths.chars / lengths.chapters else DEFAULT_CHARS
@@ -103,7 +103,7 @@ class MakeAudiobookGatewayImpl(
     }
 
     override suspend fun firstChapter(novelId: String): FirstChapter? = withContext(Dispatchers.IO) {
-        val first = repository.getChaptersOnce(novelId).sortedBy { it.number }.firstOrNull { it.isDownloaded }
+        val first = repository.getChaptersOnce(novelId).firstOrNull { it.isDownloaded }
             ?: return@withContext null
         val e = db.chapterDao().getChapterById(first.id) ?: return@withContext null
         e.content?.takeIf { it.isNotBlank() }?.let { FirstChapter(e.title, e.number, it) }

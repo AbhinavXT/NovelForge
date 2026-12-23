@@ -571,4 +571,22 @@ class MakeAudiobookViewModelTest {
         runBlocking { v.openCleanedNow() }
         assertTrue(v.state.value.cleanedUnavailable)
     }
+
+    @Test fun positions_followListOrder_notChapterTitleNumbers() {
+        val g = FakeGateway().also {
+            it.permissionNeeded = false
+            // Source order; the titles' own numbers (20, 1, 21...) do not match list positions.
+            it.book = BookInfo("B", "A", listOf(
+                ChapterRef("a", "Chapter 20"), ChapterRef("b", "New story is out"), ChapterRef("c", "Chapter 1"), ChapterRef("d", "Chapter 21"),
+            ), "c", 1000)
+        }
+        val (v, _) = loaded(g)
+        v.setScope(ChapterScope.RANGE); v.setRange(2, 3)
+        runBlocking { v.createNow() }
+        assertEquals(listOf("b", "c"), g.rows.single().map { it.chapterId })
+        assertEquals(listOf(2, 3), g.rows.single().map { it.ord })
+        assertEquals("New story is out", v.state.value.rangeFromTitle)
+        val (v2, _) = loaded(g.also { it.jobs.clear(); it.rows.clear() })
+        assertEquals(3, v2.state.value.readingPosition)
+    }
 }
