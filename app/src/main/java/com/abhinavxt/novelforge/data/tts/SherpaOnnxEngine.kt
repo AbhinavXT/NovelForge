@@ -244,66 +244,6 @@ class SherpaOnnxEngine(
     suspend fun synthesize(line: Line, speed: Float): GeneratedAudioData? =
         generateMutex.withLock { synthesizeLocked(line, speed) }
 
-    /**
-     * Runs [block] with the narrator model reloaded on more threads (thread count is fixed at creation),
-     * then reloads it at the playback count. Skipped when that would not add threads. The old instance is
-     * released first so a big model is never held twice; [ttsWrapper] is null (never a released handle)
-     * while the new one builds, all under [generateMutex], so playback just waits. A voice change made
-     * meanwhile wins: whatever we built is released and the user's model stays.
-     */
-    suspend fun <T> withExportThreads(block: suspend () -> T): T {
-        val boosted = swapMainModel()
-        try {
-            return block()
-        } finally {
-            if (boosted != null) withContext(NonCancellable) {
-                generateMutex.withLock {
-                    val id = currentModelId
-                    // Not ours any more if the user loaded another model meanwhile (that path releases it).
-                    val ours = synchronized(wrapperLock) { (ttsWrapper === boosted).also { if (it) ttsWrapper = null } }
-                    if (ours && id != null) {
-                        boosted.release()
-                        val t0 = System.currentTimeMillis()
-                        val config = detectModelConfig(File(modelsDir, id))
-                        install(config?.let { SherpaOnnxWrapper.create(it) }, id)
-                        Logger.d(TAG, "Export model restore: ${System.currentTimeMillis() - t0} ms")
-                    }
-                }
-            }
-        }
-    }
-
-    private suspend fun swapMainModel(): SherpaOnnxWrapper? = generateMutex.withLock {
-        val id = currentModelId ?: return@withLock null
-        val config = detectModelConfig(File(modelsDir, id)) ?: return@withLock null
-        val playback = SherpaOnnxWrapper.playbackThreads(config)
-        val threads = SherpaOnnxWrapper.exportThreads(playback)
-        if (!shouldBoost(threads, playback)) return@withLock null
-        // Only detach the model this swap was decided for; a load that got in first owns the wrapper now.
-        val old = synchronized(wrapperLock) {
-            if (currentModelId == id) ttsWrapper.also { ttsWrapper = null } else null
-        } ?: return@withLock null
-        val t0 = System.currentTimeMillis()
-        old.release()
-        val boosted = SherpaOnnxWrapper.create(config, threads)
-        val installed = boosted ?: SherpaOnnxWrapper.create(config)
-        Logger.d(TAG, "Export model swap to $threads threads: ${System.currentTimeMillis() - t0} ms")
-        install(installed, id)
-        boosted?.takeIf { it === ttsWrapper }
-    }
-
-    /**
-     * Puts [w] in place if nobody changed the model since [id] was current, else releases it (the
-     * caller holds [generateMutex], so no generate is using it). A failed rebuild marks the engine
-     * not ready so the normal load path recovers.
-     */
-    private fun install(w: SherpaOnnxWrapper?, id: String) {
-        val ok = synchronized(wrapperLock) {
-            (ttsWrapper == null && currentModelId == id).also { if (it) ttsWrapper = w }
-        }
-        if (!ok) w?.release() else if (w == null) isReady = false
-    }
-
     // ── Lifecycle ────────────────────────────────────────────────
 
     override fun initialize(onReady: () -> Unit, onError: (String) -> Unit) {

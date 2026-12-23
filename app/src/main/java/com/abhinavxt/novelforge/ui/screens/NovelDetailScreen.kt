@@ -300,10 +300,9 @@ fun NovelDetailScreen(
     val highlights by viewModel.highlights.collectAsState()
     val highlightCount by viewModel.highlightCount.collectAsState()
     val newChapterCount by viewModel.newChapterCount.collectAsState()
-    val exportState by viewModel.exportState.collectAsState()
+    val exportActivity by viewModel.exportActivity.collectAsState()
     val exportingChapters by viewModel.exportingChapters.collectAsState()
     val audioExportedChapters by viewModel.audioExportedChapters.collectAsState()
-    val m4bBuildState by viewModel.m4bBuildState.collectAsState()
     val availableVoices by ttsManager.availableVoices.collectAsState()
     val currentVoice by ttsManager.currentVoice.collectAsState()
     val currentReadingChapterId by viewModel.currentReadingChapterId.collectAsState()
@@ -428,22 +427,27 @@ fun NovelDetailScreen(
         }
     }
 
-    // Show snackbar for export completion/error
-    LaunchedEffect(exportState) {
-        when (val state = exportState) {
-            is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Completed -> {
-                snackbarHostState.showSnackbar("Audio saved: ${state.filePath}")
-                viewModel.audioExporter.resetState()
+    // Messages from the audio export queue: what was queued, what finished, what is stuck.
+    val exportContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(viewModel) {
+        viewModel.exportMessages.collect { msg ->
+            val res = exportContext.resources
+            if (msg is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.AlreadyBuilt) {
+                val r = snackbarHostState.showSnackbar(
+                    res.getString(com.abhinavxt.novelforge.R.string.audio_export_already_built),
+                    actionLabel = res.getString(com.abhinavxt.novelforge.R.string.audio_export_anyway),
+                    duration = androidx.compose.material3.SnackbarDuration.Long,
+                )
+                if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) viewModel.exportAllChaptersAudio(force = true)
+                return@collect
             }
-            is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Error -> {
-                snackbarHostState.showSnackbar(state.message)
-                viewModel.audioExporter.resetState()
+            val text = when (msg) {
+                is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.Res -> res.getString(msg.id, *msg.args.toTypedArray())
+                is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.Plural -> res.getQuantityString(msg.id, msg.count, msg.count)
+                is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.Waiting -> res.getString(waitReasonText(msg.reason))
+                com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.AlreadyBuilt -> return@collect
             }
-            is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Message -> {
-                snackbarHostState.showSnackbar(state.text)
-                viewModel.audioExporter.resetState()
-            }
-            else -> {}
+            snackbarHostState.showSnackbar(text)
         }
     }
 
@@ -835,7 +839,7 @@ fun NovelDetailScreen(
                         downloadingChapters = allDownloadingChapters,
                         exportingChapters = exportingChapters,
                         audioExportedChapters = audioExportedChapters,
-                        exportState = exportState,
+                        exportActivity = exportActivity,
                         bookmarks = bookmarks,
                         bookmarkCount = bookmarkCount,
                         highlights = highlights,
@@ -897,10 +901,6 @@ fun NovelDetailScreen(
                         onGroupByVolumeChange = viewModel::setGroupByVolume,
                         onToggleChapterOrder = viewModel::toggleChapterOrder,
                         estimatedTimeToFinish = estimatedTimeToFinish,
-                        m4bBuildState = m4bBuildState,
-                        onGenerateM4B = { viewModel.generateM4BAudiobook() },
-                        onCancelM4B = { viewModel.cancelM4BBuild() },
-                        onResetM4B = { viewModel.resetM4BState() }
                         // NOTE: no `modifier = Modifier.padding(paddingValues)` here
                         // either — the outer Column already handled it.
                     )

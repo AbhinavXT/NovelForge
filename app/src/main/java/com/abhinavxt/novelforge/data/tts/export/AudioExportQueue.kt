@@ -135,18 +135,23 @@ class AudioExportQueue(
         segments.delete(id)
     }
 
-    /** Drops every finished job and its staged segments. Output files already written are left alone. */
+    /**
+     * Clears the finished jobs from the queue. Failed and cancelled ones are deleted with their staged segments; finished
+     * ones are archived, not deleted, so the book still knows what it exported. Output files are left alone.
+     */
     suspend fun clearFinished() {
         for (j in dao.observeJobs().first()) {
             if (j.status in FINISHED_STATUSES) segments.delete(j.id)
         }
-        dao.deleteFinishedJobs()
+        dao.archiveDoneJobs()
+        dao.deleteFailedJobs()
     }
 
-    /** Drops one finished job's row and staged segments. Output files already written are left alone. */
+    /** Clears one finished job: a done one is archived, a failed or cancelled one is deleted with its segments. */
     suspend fun removeFinished(id: String) {
+        if (dao.getJob(id)?.status == AudioExportJobEntity.STATUS_ARCHIVED) return
         segments.delete(id)
-        dao.deleteJob(id)
+        if (dao.archiveJob(id) == 0) dao.deleteJob(id)
     }
 
     /** Called when the app comes to the foreground: resumes jobs that were parked by Android, then kicks. */

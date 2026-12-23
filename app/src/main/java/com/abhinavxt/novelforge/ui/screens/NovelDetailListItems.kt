@@ -87,7 +87,6 @@ internal fun ChapterListItem(
     isDownloading: Boolean,
     isExporting: Boolean,
     isAudioExported: Boolean,
-    exportState: com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState,
     isLocalNovel: Boolean,
     isComic: Boolean = false,
     titleMode: com.abhinavxt.novelforge.data.ChapterTitleMode = com.abhinavxt.novelforge.data.ChapterTitleMode.TITLE_AND_NUMBER,
@@ -107,12 +106,6 @@ internal fun ChapterListItem(
     onExportAudio: () -> Unit,
     onCancelExport: () -> Unit
 ) {
-    // Get export progress for this specific chapter
-    val exportProgress = if (isExporting && exportState is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Exporting
-        && exportState.chapterId == chapter.id) {
-        exportState.progress
-    } else null
-
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -212,7 +205,6 @@ internal fun ChapterListItem(
                     modifier = Modifier.size(32.dp)
                 ) {
                     CircularProgressIndicator(
-                        progress = { exportProgress ?: 0f },
                         modifier = Modifier.size(24.dp),
                         strokeWidth = 2.dp,
                         color = MaterialTheme.colorScheme.tertiary

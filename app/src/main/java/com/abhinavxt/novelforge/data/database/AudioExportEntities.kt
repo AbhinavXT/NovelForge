@@ -45,6 +45,8 @@ data class AudioExportJobEntity(
     companion object {
         const val KIND_MANUAL = "MANUAL"
         const val KIND_AUTO_NEW_CHAPTERS = "AUTO_NEW_CHAPTERS"
+        /** A user-started export of the chapters an existing audiobook lacks; its last volume is appended to. */
+        const val KIND_APPEND_CHAPTERS = "APPEND_CHAPTERS"
 
         const val STATUS_QUEUED = "QUEUED"
         const val STATUS_RUNNING = "RUNNING"
@@ -52,6 +54,8 @@ data class AudioExportJobEntity(
         const val STATUS_WAITING = "WAITING"
         const val STATUS_ASSEMBLING = "ASSEMBLING"
         const val STATUS_DONE = "DONE"
+        /** A finished job the user cleared from the queue: kept so what it exported is still known; never run or shown. */
+        const val STATUS_ARCHIVED = "ARCHIVED"
         const val STATUS_FAILED = "FAILED"
         const val STATUS_CANCELLED = "CANCELLED"
 

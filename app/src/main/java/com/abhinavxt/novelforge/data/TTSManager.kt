@@ -342,15 +342,6 @@ class TTSManager(private val context: Context) : FocusTarget {
         }
     }
 
-    /**
-     * What an export would speak with: engine and loaded voice. An export pins this when it starts and stops
-     * if it changes, so one book never mixes voices.
-     */
-    fun exportVoiceKey(): String {
-        val engine = activeEngine
-        return engine.engineId + ":" + (engine.getCurrentVoiceId() ?: "")
-    }
-
     private val _activeEngineId = MutableStateFlow(GoogleTTSEngine.ENGINE_ID)
     val activeEngineId: StateFlow<String> = _activeEngineId.asStateFlow()
 

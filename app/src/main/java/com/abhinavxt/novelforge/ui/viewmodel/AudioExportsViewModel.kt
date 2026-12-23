@@ -32,7 +32,8 @@ data class ExportJobRow(
     val isFinished get() = job.status in FINISHED
     companion object {
         val FINISHED = setOf(
-            AudioExportJobEntity.STATUS_DONE, AudioExportJobEntity.STATUS_FAILED, AudioExportJobEntity.STATUS_CANCELLED
+            AudioExportJobEntity.STATUS_DONE, AudioExportJobEntity.STATUS_FAILED, AudioExportJobEntity.STATUS_CANCELLED,
+            AudioExportJobEntity.STATUS_ARCHIVED
         )
     }
 }
@@ -88,7 +89,8 @@ class AudioExportsViewModel(
     private val prefs: ExportQueuePrefs,
 ) : ViewModel() {
 
-    val rows: Flow<List<ExportJobRow>> = dao.observeJobs().map { jobs ->
+    val rows: Flow<List<ExportJobRow>> = dao.observeJobs().map { all ->
+        val jobs = all.filter { it.status != AudioExportJobEntity.STATUS_ARCHIVED }
         val ordered = orderForDisplay(jobs)
         val movable = ordered.filter { it.status in MOVABLE }.map { it.id }
         ordered.map { j ->

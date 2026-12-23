@@ -3,6 +3,7 @@ package com.abhinavxt.novelforge.data.database
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -117,11 +118,11 @@ class AudioExportDaoTest {
     }
 
     @Test
-    fun deleteFinishedJobsCascadesAndKeepsActive() = runBlocking {
-        dao.upsertJob(job("done", 0, AudioExportJobEntity.STATUS_DONE))
+    fun deleteFailedJobsCascadesAndKeepsActive() = runBlocking {
+        dao.upsertJob(job("done", 0, AudioExportJobEntity.STATUS_FAILED))
         dao.upsertJob(job("live", 1))
         dao.upsertChapters(listOf(chapter("done", "c1", 1), chapter("live", "c1", 1)))
-        dao.deleteFinishedJobs()
+        dao.deleteFailedJobs()
         assertNull(dao.getJob("done"))
         assertEquals(0, dao.getChapters("done").size)
         assertEquals(1, dao.getChapters("live").size)
@@ -146,5 +147,67 @@ class AudioExportDaoTest {
         assertEquals(2, dao.getAllBookSettings().size)
         dao.deleteBookSettings("n1")
         assertNull(dao.getBookSettings("n1"))
+    }
+
+    @Test
+    fun chapterRowsForNovelJoinTheirJobStatusAndLeaveOtherBooksOut() = runBlocking {
+        dao.upsertJob(job("j1", 1, AudioExportJobEntity.STATUS_DONE))
+        dao.upsertJob(job("j2", 2).copy(novelId = "other"))
+        dao.upsertChapters(listOf(chapter("j1", "c1", 1, AudioExportChapterEntity.CHAPTER_DONE), chapter("j2", "x", 1)))
+        val rows = dao.observeChapterRowsForNovel("n").first()
+        assertEquals(listOf(NovelExportRow("j1", "c1", AudioExportChapterEntity.CHAPTER_DONE, AudioExportJobEntity.STATUS_DONE)), rows)
+        assertEquals(listOf("j1"), dao.observeJobsForNovel("n").first().map { it.id })
+    }
+
+    @Test
+    fun archivingKeepsFinishedJobsAndTheirChaptersWhileFailedOnesAreDeleted() = runBlocking {
+        dao.upsertJob(job("done", 1, AudioExportJobEntity.STATUS_DONE))
+        dao.upsertJob(job("bad", 2, AudioExportJobEntity.STATUS_FAILED))
+        dao.upsertJob(job("old", 3, AudioExportJobEntity.STATUS_CANCELLED))
+        dao.upsertChapters(listOf(chapter("done", "c1", 1, AudioExportChapterEntity.CHAPTER_DONE)))
+        dao.archiveDoneJobs()
+        dao.deleteFailedJobs()
+        assertEquals(listOf("done"), dao.observeJobs().first().map { it.id })
+        assertEquals(AudioExportJobEntity.STATUS_ARCHIVED, dao.getJob("done")!!.status)
+        // Exported marks survive the clear.
+        val rows = dao.observeChapterRowsForNovel("n").first()
+        val status = com.abhinavxt.novelforge.data.tts.export.QuickExport.status(
+            rows, dao.observeJobsForNovel("n").first().map { it.copy(specJson = com.abhinavxt.novelforge.data.tts.export.ExportSpec().toJson()) }, null
+        )
+        assertEquals(setOf("c1"), status.exported)
+        // Archived jobs are never claimed or runnable.
+        assertNull(dao.nextRunnable())
+        assertEquals(0, dao.claimJob("done"))
+        assertEquals(0, dao.archiveJob("bad"))
+    }
+
+    @Test
+    fun anArchivedBookStillOffersItsLastVolumeForAppending() = runBlocking {
+        val spec = com.abhinavxt.novelforge.data.tts.export.ExportSpec()
+        val out = com.abhinavxt.novelforge.data.tts.export.ExportOutput("content://v1", 1, 1, 10, 100)
+        dao.upsertJob(
+            job("done", 1, AudioExportJobEntity.STATUS_DONE).copy(
+                specJson = spec.toJson(), outputsJson = com.abhinavxt.novelforge.data.tts.export.ExportOutput.listToJson(listOf(out)), finishedAt = 5
+            )
+        )
+        dao.archiveDoneJobs()
+        val auto = job("auto", 2).copy(kind = AudioExportJobEntity.KIND_AUTO_NEW_CHAPTERS, specJson = spec.toJson())
+        val found = com.abhinavxt.novelforge.data.tts.export.ExportWiring.appendableVolume(dao, auto, spec, "Chapter")
+        assertEquals("content://v1", found?.uri)
+    }
+
+    @Test
+    fun anAppendJobStartedFromTheBookPageFindsTheLastVolumeToo() = runBlocking {
+        val spec = com.abhinavxt.novelforge.data.tts.export.ExportSpec()
+        val out = com.abhinavxt.novelforge.data.tts.export.ExportOutput("content://v1", 1, 1, 10, 100)
+        dao.upsertJob(
+            job("done", 1, AudioExportJobEntity.STATUS_DONE).copy(
+                specJson = spec.toJson(), outputsJson = com.abhinavxt.novelforge.data.tts.export.ExportOutput.listToJson(listOf(out)), finishedAt = 5
+            )
+        )
+        val append = job("app", 2).copy(kind = AudioExportJobEntity.KIND_APPEND_CHAPTERS, specJson = spec.toJson())
+        assertEquals("content://v1", com.abhinavxt.novelforge.data.tts.export.ExportWiring.appendableVolume(dao, append, spec, "Chapter")?.uri)
+        val manual = append.copy(kind = AudioExportJobEntity.KIND_MANUAL)
+        assertNull(com.abhinavxt.novelforge.data.tts.export.ExportWiring.appendableVolume(dao, manual, spec, "Chapter"))
     }
 }

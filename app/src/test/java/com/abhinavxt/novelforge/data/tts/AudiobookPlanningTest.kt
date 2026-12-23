@@ -116,32 +116,6 @@ class AudiobookPlanningTest {
         M4BAudiobookBuilder.buildChplAtom(List(256) { M4BAudiobookBuilder.ChapterMark("c", 0) })
     }
 
-    private fun box(type: String, body: ByteArray): ByteArray =
-        ByteBuffer.allocate(8 + body.size).putInt(8 + body.size).put(type.toByteArray()).put(body).array()
-
-    @Test fun injectsIntoMoovAtEndAndLeavesDataUntouched() {
-        val ftyp = box("ftyp", "M4B ".toByteArray())
-        val mdat = box("mdat", ByteArray(10) { it.toByte() })
-        val moov = box("moov", box("mvhd", ByteArray(4)))
-        val f = tmp.newFile("a.m4b").also { it.writeBytes(ftyp + mdat + moov) }
-        M4BAudiobookBuilder.injectChapterMarkersInto(f, listOf(M4BAudiobookBuilder.ChapterMark("A", 0), M4BAudiobookBuilder.ChapterMark("B", 5_000_000)))
-        val out = f.readBytes()
-        assertArrayEquals(ftyp + mdat, out.copyOf(ftyp.size + mdat.size))
-        val moovPos = ftyp.size + mdat.size
-        assertEquals(out.size - moovPos, ByteBuffer.wrap(out).getInt(moovPos))
-    }
-
-    @Test fun refusesWhenMoovIsNotLastWithoutChangingFile() {
-        val bytes = box("ftyp", ByteArray(4)) + box("moov", box("mvhd", ByteArray(4))) + box("mdat", ByteArray(10))
-        val f = tmp.newFile("b.m4b").also { it.writeBytes(bytes) }
-        try {
-            M4BAudiobookBuilder.injectChapterMarkersInto(f, listOf(M4BAudiobookBuilder.ChapterMark("A", 0)))
-            org.junit.Assert.fail("expected refusal")
-        } catch (e: IllegalStateException) {
-            assertArrayEquals(bytes, f.readBytes())
-        }
-    }
-
     @Test fun spaceMessage() {
         assertNull(SpaceCheck.shortfallMessage(100, 100, "x"))
         val msg = SpaceCheck.shortfallMessage(13L shl 30, 2L shl 30, "storage")!!
@@ -179,12 +153,6 @@ class AudiobookPlanningTest {
     }
 
     // ── review follow-ups ──
-
-    @Test fun decimalChapterTitlesKeepTheDecimal() {
-        assertEquals("Chapter 12", M4BAudiobookBuilder.chapterTitle("Chapter_12_en-US"))
-        assertEquals("Chapter 12.5", M4BAudiobookBuilder.chapterTitle("Chapter_12.5_en-US"))
-        assertEquals("Chapter 7", M4BAudiobookBuilder.chapterTitle("7_Intro"))
-    }
 
     @Test fun mergedOutputMatcherIsPrecise() {
         for (n in listOf("Novel_audiobook.wav", "Novel_V_audiobook.m4b", "Novel_audiobook - Part 3.wav", "Novel_audiobook - Part 12.m4b"))

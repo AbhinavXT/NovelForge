@@ -185,7 +185,7 @@ class AutoExporterTest {
         val manual = Job("m", "novel", "Book", Job.KIND_MANUAL, Job.STATUS_DONE, position = 0, specJson = spec.toJson(), finishedAt = 1)
         val outs = listOf(ExportOutput("book.m4b", 1, 1, 3, 99))
         ExportWiring.recordOutputs(dao, "novel", spec, outs, "Chapter", 5)
-        dao.upsertJob(manual); dao.deleteFinishedJobs() // Clear finished
+        dao.upsertJob(manual); dao.archiveDoneJobs(); dao.deleteFailedJobs() // Clear finished
         exporter().onNewChapters("novel", "Book", listOf("c4"))
         val auto = autoJobs().single()
         assertEquals("book.m4b", ExportWiring.appendableVolume(dao, auto, ExportSpec.fromJson(auto.specJson)!!, "Chapter")?.uri)
