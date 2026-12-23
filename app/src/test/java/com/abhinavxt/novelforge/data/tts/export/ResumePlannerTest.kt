@@ -9,7 +9,7 @@ import org.junit.Test
 class ResumePlannerTest {
     private val fp = ExportSpecHash.fingerprint(ExportSpec())
 
-    private fun row(ord: Int, status: String, hash: String? = ExportSpecHash.chapterHash(fp, "x"), uri: String? = "u$ord") =
+    private fun row(ord: Int, status: String, hash: String? = ExportSpecHash.chapterHash(fp, ExportSpecHash.NO_TAGS, "x"), uri: String? = "u$ord") =
         Row("j", "c$ord", ord, "T$ord", status, if (status == Row.CHAPTER_DONE) uri else uri.takeIf { status == Row.CHAPTER_FAILED }, specHash = hash)
 
     @Test
@@ -49,11 +49,32 @@ class ResumePlannerTest {
     }
 
     @Test
+    fun tagOnlyChangeRetagsInsteadOfRerendering() {
+        val spec = ExportSpec(format = ExportFormat.M4A_CHAPTERS, meta = ExportMeta(author = "A"))
+        val fp1 = ExportSpecHash.fingerprint(spec)
+        val spec2 = spec.copy(meta = ExportMeta(author = "B", genre = "Fantasy"))
+        assertEquals(fp1, ExportSpecHash.fingerprint(spec2))
+        val t1 = ExportSpecHash.tagFingerprint(spec)
+        val t2 = ExportSpecHash.tagFingerprint(spec2)
+        assertNotEquals(t1, t2)
+        val r = Row("j", "c1", 1, "T", Row.CHAPTER_DONE, "u", specHash = ExportSpecHash.chapterHash(fp1, t1, "x"))
+        val p = ResumePlanner.plan(listOf(r), fp1, t2) { true }
+        assertEquals(listOf("c1"), p.retag.map { it.chapterId })
+        assertTrue(p.todo.isEmpty() && p.keep.isEmpty())
+        assertEquals(ExportSpecHash.chapterHash(fp1, t2, "x"), ExportSpecHash.withTags(r.specHash!!, t2))
+    }
+
+    @Test
+    fun chapterWordIsPartOfTheFingerprint() {
+        assertNotEquals(ExportSpecHash.fingerprint(ExportSpec(), "Chapter"), ExportSpecHash.fingerprint(ExportSpec(), "Kapitel"))
+    }
+
+    @Test
     fun fingerprintStableAndIgnoresNamingAndM4bTags() {
         assertEquals(fp, ExportSpecHash.fingerprint(ExportSpec()))
         assertEquals(fp, ExportSpecHash.fingerprint(ExportSpec(naming = NamingSpec("{n}", "{n}"), meta = ExportMeta(author = "Z"))))
         val chapters = ExportSpec(format = ExportFormat.M4A_CHAPTERS)
-        assertNotEquals(ExportSpecHash.fingerprint(chapters), ExportSpecHash.fingerprint(chapters.copy(meta = ExportMeta(author = "Z"))))
+        assertNotEquals(ExportSpecHash.tagFingerprint(chapters), ExportSpecHash.tagFingerprint(chapters.copy(meta = ExportMeta(author = "Z"))))
         assertNotEquals(fp, ExportSpecHash.fingerprint(ExportSpec(cleanup = CleanupOptions(announceChapterTitles = false))))
         assertEquals(16, fp.length)
     }

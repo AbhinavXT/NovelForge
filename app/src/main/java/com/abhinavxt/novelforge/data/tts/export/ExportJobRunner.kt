@@ -5,7 +5,6 @@ import com.abhinavxt.novelforge.data.database.AudioExportDao
 import com.abhinavxt.novelforge.data.database.AudioExportJobEntity as Job
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -51,12 +50,13 @@ fun interface BookAssembly {
 }
 
 /**
- * Runs one export job from its persisted chapter rows to completion (design §4). Persists statuses and counters
- * itself through the DAO ([JobOutcome.Done] -> DONE, Waiting -> WAITING or PAUSED for USER, Failed -> FAILED).
+ * Runs one export job from its persisted chapter rows to completion (design §4). Persists chapter checkpoints, counters
+ * and RUNNING/ASSEMBLING itself; the worker (T9) is the single writer of the final status, start/finish times and
+ * fires the stop/done hooks from the returned [JobOutcome].
  *
  * Voice pinning: the voice is opened once from the job's spec, never from the reader's engine; if the model is gone
  * (at open, or mid-job) the job parks as WAITING(VOICE_MISSING) with checkpoints kept.
- * On [CancellationException] the job row is left as it is (RUNNING); the queue owner resets it (T9).
+ * On [CancellationException] the job row is left as it is (RUNNING); the worker resets it.
  */
 class ExportJobRunner(
     private val dao: AudioExportDao,
@@ -71,24 +71,27 @@ class ExportJobRunner(
     private val clock: () -> Long = System::currentTimeMillis,
     private val today: () -> String = { java.time.LocalDate.now().toString() },
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Localised word for "Chapter 12." announcements (from a string resource at the call site). */
+    private val chapterWord: String = "Chapter",
 ) : JobRunner {
 
     override suspend fun run(jobId: String, hooks: ExportHooks, stop: StopSignal): JobOutcome {
         val job = dao.getJob(jobId) ?: return JobOutcome.Failed("Export job not found")
-        val outcome = try {
+        return try {
             execute(job, hooks, stop)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             e.toOutcome()
         }
-        if (outcome !is JobOutcome.Done) {
-            withContext(NonCancellable) {
-                persistStopped(jobId, outcome)
-                safe { hooks.onJobStopped(jobId, job.title, outcome) }
-            }
-        }
-        return outcome
+    }
+
+    /**
+     * For the worker to call AFTER it persisted DONE: removes the staged segments of [jobId]. The runner never deletes
+     * them itself, so a crash between assembly and DONE can still be repaired by assembling again.
+     */
+    fun cleanupAfterDone(jobId: String) {
+        segments.delete(jobId)
     }
 
     private fun Throwable.toOutcome(): JobOutcome {
@@ -97,20 +100,6 @@ class ExportJobRunner(
             is RenderStopped -> JobOutcome.Waiting(reason)
             is StoragePermissionRequired -> JobOutcome.Waiting(ExportWaitReason.USER, message ?: "Storage permission is required")
             else -> JobOutcome.Failed(message ?: javaClass.simpleName)
-        }
-    }
-
-    private suspend fun persistStopped(jobId: String, o: JobOutcome) {
-        when (o) {
-            is JobOutcome.Waiting -> {
-                if (o.reason == ExportWaitReason.USER) dao.setStatus(jobId, Job.STATUS_PAUSED, o.reason.name, o.message)
-                else dao.setStatus(jobId, Job.STATUS_WAITING, o.reason.name, o.message)
-            }
-            is JobOutcome.Failed -> {
-                dao.setStatus(jobId, Job.STATUS_FAILED, null, o.message)
-                dao.getJob(jobId)?.let { dao.updateJob(it.copy(finishedAt = clock())) }
-            }
-            JobOutcome.Done -> Unit
         }
     }
 
@@ -123,27 +112,34 @@ class ExportJobRunner(
         val target = targets(spec.output)
         target.sweepTemps(jobId)
 
-        val fp = ExportSpecHash.fingerprint(spec)
-        val plan = ResumePlanner.plan(rows0, fp) { r ->
+        val fp = ExportSpecHash.fingerprint(spec, chapterWord)
+        val tagFp = ExportSpecHash.tagFingerprint(spec)
+        val plan = ResumePlanner.plan(rows0, fp, tagFp) { r ->
             val uri = r.fileUri ?: return@plan false
             if (isBook) File(uri).let { it.isFile && it.length() > 0 } else target.exists(uri)
         }
 
-        // Discard invalid outputs and every partial segment of a chapter we are about to redo.
-        for (r in plan.stale) deleteOutput(r.fileUri, isBook, target)
+        // Old outputs stay until their replacement exists. Only partial staged files are discarded now.
         val state = LinkedHashMap<String, Row>()
         rows0.forEach { state[it.chapterId] = it }
         for (r in plan.todo) {
             deleteStaged(jobId, r.chapterId)
-            if (r.status != Row.CHAPTER_PENDING || r.fileUri != null || r.specHash != null) {
-                val reset = r.copy(status = Row.CHAPTER_PENDING, fileUri = null, durationMs = null, sampleRate = null, bytes = null, specHash = null, error = null)
+            if (r.status != Row.CHAPTER_PENDING || r.error != null) {
+                val reset = r.copy(status = Row.CHAPTER_PENDING, error = null)
                 state[r.chapterId] = reset
                 dao.updateChapter(reset)
             }
         }
+        // A spec change redoes every chapter: start the rate counters over so they are not counted twice.
+        val resetCounters = plan.keep.isEmpty() && plan.retag.isEmpty() && plan.stale.isNotEmpty()
 
         dao.getJob(jobId)?.let {
-            dao.updateJob(it.copy(status = Job.STATUS_RUNNING, waitReason = null, error = null, startedAt = it.startedAt ?: clock()))
+            dao.updateJob(
+                it.copy(
+                    status = Job.STATUS_RUNNING, waitReason = null, error = null,
+                    doneChars = if (resetCounters) 0 else it.doneChars, synthMsSpent = if (resetCounters) 0 else it.synthMsSpent,
+                ),
+            )
         }
         stop.stopRequested()?.let { return JobOutcome.Waiting(it) }
 
@@ -167,17 +163,76 @@ class ExportJobRunner(
             var renderer: ChapterRenderer? = null
             var cover: ByteArray? = null
             var coverLoaded = false
-            val taken = if (plan.todo.isNotEmpty() && !isBook) {
-                target.existingNames(NamingPattern.sanitize(job0.title)).toMutableSet()
-            } else mutableSetOf()
+            // File names are deterministic per (job, chapter): computed for ALL rows in reading order, so a resumed run
+            // picks the same names. A row with a previous file replaces it in place instead of dodging its name.
+            val names = HashMap<String, String>()
+            if (!isBook && (plan.todo.isNotEmpty() || plan.retag.isNotEmpty())) {
+                val onTarget = target.existingNames(NamingPattern.sanitize(job0.title))
+                val inJob = HashSet<String>()
+                for (r in state.values.sortedBy { it.ord }) {
+                    val base = NamingPattern.render(
+                        spec.naming.chapterPattern,
+                        NamingPattern.Values(
+                            book = job0.title, author = spec.meta.author, n = r.ord, chapter = r.title,
+                            voice = spec.voice.label, date = today(),
+                        ),
+                    )
+                    val name = NamingPattern.uniqueName(base, if (r.fileUri != null) inJob else inJob + onTarget)
+                    inJob += name.lowercase()
+                    names[r.chapterId] = name
+                }
+            }
             var lastProgress = Long.MIN_VALUE
             var loadFailures = 0
             var chapterFailures = 0
             var firstError: String? = null
-            var charsDone = job0.doneChars
-            var synthDone = job0.synthMsSpent
+            var charsDone = if (resetCounters) 0L else job0.doneChars
+            var synthDone = if (resetCounters) 0L else job0.synthMsSpent
 
-            for (row in plan.todo) {
+            fun tagsFor(row: Row) = AudioTags(
+                title = row.title,
+                album = spec.meta.title.ifBlank { job0.title },
+                artist = spec.meta.author,
+                narrator = spec.meta.narrator.ifBlank { spec.voice.label },
+                trackNumber = row.ord,
+                year = spec.meta.year,
+                genre = spec.meta.genre,
+                coverJpeg = cover,
+            )
+            suspend fun ensureCover() {
+                if (isBook || coverLoaded) return
+                coverLoaded = true
+                if (spec.meta.coverSource == CoverSource.NOVEL) {
+                    cover = try { covers.load(job0.novelId) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                }
+            }
+
+            // Tag-only changes: re-tag and republish finished files in place. A failure falls back to a full re-render.
+            val publisher = ChapterPublisher(segments, target, tagger)
+            val toRender = ArrayList<Row>(plan.todo)
+            for (row in plan.retag) {
+                currentCoroutineContext().ensureActive()
+                stop.stopRequested()?.let { return JobOutcome.Waiting(it) }
+                ensureCover()
+                val req = ChapterRenderer.Request(
+                    jobId, row.chapterId, row.title, null, job0.title, "", spec, fp, tagFp, tagsFor(row), chapterWord,
+                    row.fileUri, names[row.chapterId] ?: "",
+                )
+                try {
+                    val (uri, size) = withContext(io) { publisher.retag(req, stop) }
+                    val upd = row.copy(fileUri = uri, bytes = size, specHash = ExportSpecHash.withTags(row.specHash!!, tagFp))
+                    state[row.chapterId] = upd
+                    dao.updateChapter(upd)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (e is RenderStopped || e.toWaitReason() != null || e is StoragePermissionRequired) throw e
+                    toRender += row
+                }
+            }
+            toRender.sortBy { it.ord }
+
+            for (row in toRender) {
                 currentCoroutineContext().ensureActive()
                 stop.stopRequested()?.let { return JobOutcome.Waiting(it) }
 
@@ -219,37 +274,18 @@ class ExportJobRunner(
                 }
 
                 if (renderer == null) {
-                    val s = try { synths.open(spec.voice) } catch (e: CancellationException) { throw e }
+                    val s = synths.open(spec.voice)
                     synth = s
                     renderer = ChapterRenderer(s, encoders, segments, target, tagger, clock)
                 }
-                if (!isBook && !coverLoaded) {
-                    coverLoaded = true
-                    if (spec.meta.coverSource == CoverSource.NOVEL) cover = runCatching { covers.load(job0.novelId) }.getOrNull()
-                }
-
-                val fileName = if (isBook) "" else NamingPattern.uniqueName(
-                    NamingPattern.render(
-                        spec.naming.chapterPattern,
-                        NamingPattern.Values(
-                            book = job0.title, author = spec.meta.author, n = row.ord, chapter = row.title,
-                            voice = spec.voice.label, date = today(),
-                        ),
-                    ),
-                    taken,
-                )
-                val tags = AudioTags(
-                    title = row.title,
-                    album = spec.meta.title.ifBlank { job0.title },
-                    artist = spec.meta.author,
-                    narrator = spec.meta.narrator.ifBlank { spec.voice.label },
-                    trackNumber = row.ord,
-                    year = spec.meta.year,
-                    genre = spec.meta.genre,
-                    coverJpeg = cover,
-                )
+                ensureCover()
+                val fileName = names[row.chapterId] ?: ""
+                val tags = tagsFor(row)
+                val oldUri = row.fileUri
+                val replaceUri = oldUri?.takeIf { !isBook && sameFormat(it, spec.format) }
                 val req = ChapterRenderer.Request(
-                    jobId, row.chapterId, row.title, loaded.number, job0.title, text, spec, fp, tags, fileName,
+                    jobId, row.chapterId, row.title, loaded.number, job0.title, text, spec, fp, tagFp, tags, chapterWord,
+                    replaceUri, fileName,
                 )
                 val result = try {
                     val rr = renderer
@@ -270,7 +306,6 @@ class ExportJobRunner(
                 chapterFailures = 0
                 val done = when (result) {
                     is ChapterRenderer.Result.Rendered -> {
-                        if (!isBook) taken += fileName
                         charsDone += result.chars; synthDone += result.synthMs
                         row.copy(
                             status = Row.CHAPTER_DONE, fileUri = result.fileUri, durationMs = result.durationMs,
@@ -282,6 +317,8 @@ class ExportJobRunner(
                 }
                 state[row.chapterId] = done
                 dao.updateChapter(done)
+                // The replacement exists and is recorded: now the old file of another format / location can go.
+                if (!isBook && oldUri != null && oldUri != done.fileUri && replaceUri == null) deleteOutput(oldUri, target)
                 val rendered = result as? ChapterRenderer.Result.Rendered
                 saveCounters(rendered?.chars?.toLong() ?: 0, rendered?.synthMs ?: 0)
                 safe { hooks.onChapterDone(jobId, row.chapterId, row.ord) }
@@ -320,17 +357,9 @@ class ExportJobRunner(
                 finished.map { ExportOutput(it.fileUri!!, 0, it.ord, it.ord, it.bytes ?: 0L) }
             }
 
-            dao.getJob(jobId)?.let {
-                dao.updateJob(
-                    it.copy(
-                        status = Job.STATUS_DONE, waitReason = null, error = null, finishedAt = clock(),
-                        outputsJson = ExportOutput.listToJson(outputs),
-                    ),
-                )
-            }
-            if (isBook) segments.delete(jobId)
-            safe { hooks.onJobDone(jobId, job0.title, spec, outputs) }
-            return JobOutcome.Done
+            // Status-neutral: the worker persists DONE, finishedAt and fires onJobDone.
+            dao.getJob(jobId)?.let { dao.updateJob(it.copy(outputsJson = ExportOutput.listToJson(outputs))) }
+            return JobOutcome.Done(outputs)
         } finally {
             synth?.let { runCatching { it.close() } }
             target.sweepTemps(jobId)
@@ -340,9 +369,15 @@ class ExportJobRunner(
     private fun doneCount(state: Map<String, Row>) =
         state.values.count { it.status == Row.CHAPTER_DONE || it.status == Row.CHAPTER_SKIPPED_EMPTY }
 
-    private fun deleteOutput(uri: String?, isBook: Boolean, target: OutputTarget) {
-        if (uri == null) return
-        runCatching { if (isBook) File(uri).delete() else target.delete(uri) }
+    private fun deleteOutput(uri: String, target: OutputTarget) {
+        try { target.delete(uri) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+    }
+
+    /** False when [uri] visibly has another audio extension than [format] (a job re-run in a different format). */
+    private fun sameFormat(uri: String, format: ExportFormat): Boolean {
+        val ext = uri.substringAfterLast('.', "").lowercase()
+        val known = ExportFormat.values().map { it.extension }
+        return ext !in known || ext == format.extension
     }
 
     private fun deleteStaged(jobId: String, chapterId: String) {

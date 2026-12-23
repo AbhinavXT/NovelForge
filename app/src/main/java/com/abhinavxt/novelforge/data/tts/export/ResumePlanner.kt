@@ -17,26 +17,30 @@ object ResumePlanner {
         val todo: List<Row>,
         /** Rows whose output is reused as is. */
         val keep: List<Row>,
-        /** Rows that had an output that is no longer valid (spec changed, file missing): delete [Row.fileUri]. */
+        /** Rows that had an output that is no longer valid (spec changed, file missing): replace [Row.fileUri] once the new one exists. */
         val stale: List<Row>,
+        /** Finished rows whose audio is valid but whose tags changed: re-tag and republish, no re-render. */
+        val retag: List<Row> = emptyList(),
     )
 
     /** @param exists whether the output of a DONE row is still there (target `exists`, or the segment file). */
-    fun plan(rows: List<Row>, fingerprint: String, exists: (Row) -> Boolean): Plan {
+    fun plan(rows: List<Row>, fingerprint: String, tagFingerprint: String = ExportSpecHash.NO_TAGS, exists: (Row) -> Boolean): Plan {
         val todo = ArrayList<Row>()
         val keep = ArrayList<Row>()
         val stale = ArrayList<Row>()
+        val retag = ArrayList<Row>()
         for (r in rows.sortedBy { it.ord }) {
             val finished = r.status == Row.CHAPTER_DONE || r.status == Row.CHAPTER_SKIPPED_EMPTY
             val valid = finished && ExportSpecHash.matchesFingerprint(r.specHash, fingerprint) &&
                 (r.status == Row.CHAPTER_SKIPPED_EMPTY || (r.fileUri != null && exists(r)))
             if (valid) {
-                keep += r
+                if (r.status == Row.CHAPTER_DONE && !ExportSpecHash.matchesTags(r.specHash, fingerprint, tagFingerprint)) retag += r
+                else keep += r
             } else {
                 todo += r
                 if (r.fileUri != null) stale += r
             }
         }
-        return Plan(todo, keep, stale)
+        return Plan(todo, keep, stale, retag)
     }
 }

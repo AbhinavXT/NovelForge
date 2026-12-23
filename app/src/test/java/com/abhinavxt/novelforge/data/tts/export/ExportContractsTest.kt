@@ -13,7 +13,7 @@ class ExportContractsTest {
     @Test fun hooksDefaultsAreNoOps() = kotlinx.coroutines.runBlocking {
         val h = object : ExportHooks {}
         h.onProgress(JobProgress("j", "t", 0, 1, null, null))
-        h.onJobStopped("j", "t", JobOutcome.Done)
+        h.onJobStopped("j", "t", JobOutcome.Done())
     }
 
     @Test fun waitReasonMapping() {
