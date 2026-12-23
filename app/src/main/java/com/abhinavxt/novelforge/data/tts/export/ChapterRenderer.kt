@@ -373,7 +373,7 @@ class ChapterPublisher(
                 }
             }
             val old = req.replaceUri
-            return if (old != null && target.exists(old)) target.replace(old, temp) else target.commit(temp, name)
+            return if (old != null && target.exists(old)) target.replace(old, temp) else target.commitOrReplace(temp, name)
         } catch (e: Throwable) {
             runCatching { target.abort(temp) }
             throw e

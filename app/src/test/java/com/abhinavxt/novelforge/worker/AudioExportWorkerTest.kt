@@ -161,6 +161,17 @@ class AudioExportWorkerTest {
         assertEquals("FAILED", status("a")); assertEquals("DONE", status("b"))
     }
 
+    @Test fun `an Error from the runner fails the job with a plain message and notifies`() = runBlocking {
+        dao.upsertJob(job("a", 1)); dao.upsertJob(job("b", 2))
+        install(JobRunner { id, _, _ -> if (id == "a") throw ExceptionInInitializerError("regex") else JobOutcome.Done() })
+        runWorker()
+        val a = dao.getJob("a")!!
+        assertEquals("FAILED", a.status)
+        assertTrue(a.error!!.contains("Export failed unexpectedly"))
+        assertTrue("failed:a" in notifier.events)
+        assertEquals("DONE", status("b"))
+    }
+
     @Test fun `no runner wired leaves the queue untouched`() = runBlocking {
         dao.upsertJob(job("a", 1))
         install(null)

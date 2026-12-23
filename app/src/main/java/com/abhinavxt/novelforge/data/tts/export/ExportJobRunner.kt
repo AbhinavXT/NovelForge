@@ -161,7 +161,6 @@ class ExportJobRunner(
             // picks the same names. A row with a previous file replaces it in place instead of dodging its name.
             val names = HashMap<String, String>()
             if (!isBook && (plan.todo.isNotEmpty() || plan.retag.isNotEmpty())) {
-                val onTarget = target.existingNames(NamingPattern.sanitize(job0.title))
                 val inJob = HashSet<String>()
                 for (r in state.values.sortedBy { it.ord }) {
                     val base = NamingPattern.render(
@@ -171,7 +170,7 @@ class ExportJobRunner(
                             voice = spec.voice.label, date = today(),
                         ),
                     )
-                    val name = NamingPattern.uniqueName(base, if (r.fileUri != null) inJob else inJob + onTarget)
+                    val name = NamingPattern.uniqueName(base, inJob)
                     inJob += name.lowercase()
                     names[r.chapterId] = name
                 }

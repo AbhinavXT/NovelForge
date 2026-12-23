@@ -59,6 +59,8 @@ data class BookInfo(
     val avgChars: Long,
     /** How many chapters have stored text (the estimate's average is taken from these). */
     val downloadedChapters: Int = chapters.size,
+    /** Ids of the chapters with stored text; null when unknown (the estimate then uses [downloadedChapters]). */
+    val downloadedIds: Set<String>? = null,
     val year: Int? = null,
 )
 
@@ -98,6 +100,8 @@ interface MakeAudiobookGateway {
     fun freeBytes(output: OutputSpec): Long?
     /** The first downloaded chapter, or null. */
     suspend fun firstChapter(novelId: String): FirstChapter?
+    /** The first downloaded chapter at or after the 1-based list [position]; defaults to [firstChapter]. */
+    suspend fun firstChapterFrom(novelId: String, position: Int): FirstChapter? = firstChapter(novelId)
     /** The word spoken before the chapter number in announcements (localised). */
     fun chapterWord(): String
     /** True when opening [voice] next to the reader's playing model would not fit in memory. */
@@ -129,7 +133,10 @@ data class MakeAudiobookState(
     val chapterCount: Int = 0,
     val rangeFromTitle: String? = null,
     val rangeToTitle: String? = null,
+    /** Downloaded chapters inside the chosen range. */
     val downloadedChapters: Int = 0,
+    /** Chapters in the chosen range. */
+    val rangeChapters: Int = 0,
     val estimateApprox: Boolean = false,
     val preset: AudiobookPreset? = null,
     /** null = the chosen voice's name. */
@@ -208,6 +215,7 @@ class MakeAudiobookViewModel(
     private var savedSettings: AudioBookSettingsEntity? = null
     private var autoSaveJob: Job? = null
     private var cleanSource: FirstChapter? = null
+    private var cleanSourcePos = 0
 
     fun load() {
         _state.value = _state.value.copy(loading = true, error = null, errorDetail = null)
@@ -471,13 +479,22 @@ class MakeAudiobookViewModel(
         val est = range?.let { ExportEstimator.estimate((it.last - it.first + 1) * avg, it.last - it.first + 1, spec) }
         val output = OutputSpec(s.outputKind, s.treeUri)
         val chapters = book?.chapters.orEmpty()
+        val rangeSize = range?.let { it.last - it.first + 1 } ?: 0
+        val ids = book?.downloadedIds
+        val inRangeDownloaded = when {
+            range == null -> 0
+            ids != null -> range.count { chapters.getOrNull(it - 1)?.id in ids }
+            else -> minOf(book?.downloadedChapters ?: s.downloadedChapters, rangeSize)
+        }
         val lines = if (s.cleanedOpen) cleanSource?.let { buildCleanedLines(it, s.cleanup, s.title, gateway.chapterWord()) }.orEmpty() else s.cleanedLines
         return s.copy(
             castAvailable = castAvail, estimate = est,
             freeBytes = if (s.outputKind == OutputKind.SAF && s.treeUri.isNullOrBlank()) null else gateway.freeBytes(output),
             rangeFromTitle = chapters.getOrNull(s.rangeFrom - 1)?.title,
             rangeToTitle = chapters.getOrNull(s.rangeTo - 1)?.title,
-            estimateApprox = s.downloadedChapters < s.chapterCount,
+            downloadedChapters = inRangeDownloaded,
+            rangeChapters = rangeSize,
+            estimateApprox = inRangeDownloaded < rangeSize,
             preset = AudiobookPreset.entries.firstOrNull {
                 it.speed == s.speed && it.paragraphPauseMs == s.paragraphPauseMs && it.polish == s.polish
             },
@@ -494,7 +511,12 @@ class MakeAudiobookViewModel(
     }
 
     suspend fun openCleanedNow() {
-        if (cleanSource == null) cleanSource = try { gateway.firstChapter(novelId) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        // The first chapter of the chosen range, not of the book.
+        val pos = _state.value.selectedPositions()?.first ?: 1
+        if (cleanSource == null || cleanSourcePos != pos) {
+            cleanSourcePos = pos
+            cleanSource = try { gateway.firstChapterFrom(novelId, pos) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        }
         _state.value = recompute(_state.value.copy(cleanedOpen = true, cleanedUnavailable = cleanSource == null))
     }
 

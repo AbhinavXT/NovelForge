@@ -140,6 +140,20 @@ class MediaStoreMusicTarget(
         }
     }
 
+    override fun findByName(name: String): String? {
+        if (!isScoped()) {
+            val f = File(legacyDir, name)
+            return if (f.isFile) Uri.fromFile(f).toString() else null
+        }
+        // Rows are scoped to this app's own files by the MediaStore owner rules; pending rows are not matched.
+        return queryRows(
+            audioUri,
+            "${MediaStore.Audio.Media.DISPLAY_NAME}=? AND ${MediaStore.Audio.Media.RELATIVE_PATH}=?",
+            arrayOf(name, relPath),
+            pending = false,
+        ).firstOrNull()?.uri?.toString()
+    }
+
     override fun openInput(uri: String): InputStream {
         val u = Uri.parse(uri)
         if (u.scheme == "file") return File(u.path.orEmpty()).inputStream()

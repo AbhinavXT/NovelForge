@@ -146,7 +146,8 @@ class BookAssembler(
         val keepBytes = if (spec.keepChapterFiles) rows.indices.sumOf { rows[it].bytes ?: files[it].length() } else 0L
         AssemblyPlan.preflight(sizes, localFree(run.stage), target.freeBytes(), keepBytes)?.let { throw noSpace(it) }
 
-        val taken = target.existingNames(NamingPattern.sanitize(job.title)).toMutableSet()
+        // Names are deterministic per job; a same-named file left by an earlier run of this job is replaced on commit.
+        val taken = mutableSetOf<String>()
         val book = spec.meta.title.ifBlank { job.title }
         for ((i, v) in plan.withIndex()) {
             // After the first commit the book is finished in one go (stop is ignored, cancellation held off).
@@ -254,7 +255,7 @@ class BookAssembler(
         val temp = target.createTemp(run.request.job.id, finalName ?: file.name, mime)
         try {
             file.inputStream().use { input -> temp.stream().use { out -> copy(input, out) } }
-            val uri = if (replace) target.replace(replaceUri!!, temp) else target.commit(temp, finalName!!)
+            val uri = if (replace) target.replace(replaceUri!!, temp) else target.commitOrReplace(temp, finalName!!)
             if (!replace) run.committed += uri
             run.committedAny = true
             if (replace) run.appended = true
@@ -301,7 +302,8 @@ class BookAssembler(
         }
         AssemblyPlan.preflight(partSizes, null, target.freeBytes())?.let { throw noSpace(it) }
 
-        val taken = target.existingNames(NamingPattern.sanitize(job.title)).toMutableSet()
+        // Names are deterministic per job; a same-named file left by an earlier run of this job is replaced on commit.
+        val taken = mutableSetOf<String>()
         val silence = ByteArray(gap.toInt())
         val buf = ByteArray(COPY_BUFFER)
         for ((pi, range) in parts.withIndex()) {
@@ -342,7 +344,7 @@ class BookAssembler(
                     }
                     out.write(chunk)
                 }
-                val uri = target.commit(temp, finalName)
+                val uri = target.commitOrReplace(temp, finalName)
                 run.committed += uri
                 run.committedAny = true
                 run.outputs += ExportOutput(uri, pi + 1, rows[range.first].ord, rows[range.last].ord, WavFormat.HEADER_SIZE + dataSize + chunk.size)

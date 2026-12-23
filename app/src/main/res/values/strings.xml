@@ -150,7 +150,9 @@
     <string name="make_audiobook_duration_min">%1$d min</string>
     <string name="make_audiobook_duration_h_min">%1$d h %2$d min</string>
     <string name="make_audiobook_kbps">%1$d kbps</string>
-    <string name="make_audiobook_estimate_approx">Rough figure: based on the %1$d of %2$d chapters downloaded so far.</string>
+    <string name="make_audiobook_estimate_approx">Rough figure: %1$d of the %2$d chapters in this range are downloaded.</string>
+    <string name="make_audiobook_voices_neural">Piper and Kokoro voices</string>
+    <string name="make_audiobook_voices_system">System voices</string>
     <string name="make_audiobook_cleaned_show">Preview cleaned text</string>
     <string name="make_audiobook_cleaned_hide">Hide cleaned text</string>
     <string name="make_audiobook_cleaned_help">First chapter as it will be read. Struck-through text is skipped.</string>

@@ -14,8 +14,8 @@ object NamingPattern {
 
     val KNOWN_TOKENS = setOf("book", "author", "n", "chapter", "voice", "part", "date")
 
-    private val TOKEN = Regex("\\{([a-zA-Z]+)(?::(0+))?}")
-    private val GROUP = Regex("\\[([^\\[\\]]*)]")
+    private val TOKEN = Regex("\\{([a-zA-Z]+)(?::(0+))?\\}")
+    private val GROUP = Regex("\\[([^\\[\\]]*)\\]")
     private val ILLEGAL_LITERAL = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]")
 
     /** Same rule as `AudioExporter.sanitizeName`. */
@@ -61,7 +61,16 @@ object NamingPattern {
     /** Trims, strips trailing dots/spaces, guards "."/"..", caps at [maxBytes] UTF-8 bytes. */
     private fun clean(raw: String, maxBytes: Int = MAX_BASE_BYTES): String {
         val t = truncateUtf8(raw.trim(), maxBytes).trimEnd('.', ' ')
-        return if (t.isEmpty() || t.all { it == '.' }) "" else t
+        return if (t.isEmpty() || t.all { it == '.' }) "" else avoidDeviceName(t)
+    }
+
+    private val DEVICE_NAME = Regex("(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])")
+
+    /** Windows/FAT reject device names (with or without extension): "CON", "nul.txt" become "CON_", "nul_.txt". */
+    private fun avoidDeviceName(name: String): String {
+        val dot = name.indexOf('.')
+        val stem = if (dot < 0) name else name.substring(0, dot)
+        return if (DEVICE_NAME.matches(stem.trimEnd(' '))) stem + "_" + name.substring(stem.length) else name
     }
 
     /** Truncates to at most [maxBytes] UTF-8 bytes without splitting a code point. */
@@ -78,7 +87,8 @@ object NamingPattern {
         return s.substring(0, i)
     }
 
-    private fun literal(s: String) = ILLEGAL_LITERAL.replace(s, "_")
+    /** Replaces characters illegal in file names and drops invisible format characters (bidi overrides, zero-width). */
+    private fun literal(s: String) = ILLEGAL_LITERAL.replace(s, "_").filter { Character.getType(it) != Character.FORMAT.toInt() }
 
     private fun value(m: MatchResult, v: Values): String {
         val width = m.groupValues[2].length

@@ -169,11 +169,24 @@ interface OutputTarget {
     /** Opens [uri] for reading (append/remux). Throws java.io.FileNotFoundException if missing. */
     fun openInput(uri: String): java.io.InputStream
 
+    /** URI of the finished (non-temp) file named exactly [name] (with extension) in this target's folder, or null. */
+    fun findByName(name: String): String?
+
     /** Deletes the file. Returns false if it did not exist. */
     fun delete(uri: String): Boolean
 
     /** Atomically replaces the content of [uri] with [temp] (append/update). Returns the (possibly new) URI. */
     fun replace(uri: String, temp: TempOutput): String
+}
+
+/**
+ * Publishes [temp] as [finalName]. A file of that exact name left by an earlier attempt (e.g. a run killed between
+ * commit and the job row update) is replaced, so a rerun never creates "name (2)". The old file stays until the
+ * replacement exists.
+ */
+fun OutputTarget.commitOrReplace(temp: TempOutput, finalName: String): String {
+    val existing = findByName(finalName)
+    return if (existing != null) replace(existing, temp) else commit(temp, finalName)
 }
 
 /** True if [e] (or a cause) means the storage is full. Shared so the runner maps it to WAITING(STORAGE_FULL). */

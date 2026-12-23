@@ -313,4 +313,16 @@ class SpokenTextCleanerTest {
         )
         assertFalse(r.removed.isEmpty())
     }
+
+    @Test fun zeroPaddedChapterHeadingMatchesANumberedTitle() {
+        val r = SpokenTextCleaner.clean(
+            listOf("Chapter 001 Good Morning Brother", "He woke up."), "1. Good Morning Brother", 1, "Novel",
+            SpokenTextCleaner.Options(announceTitle = false),
+        )
+        assertEquals(listOf("He woke up."), r.spokenParagraphs.map { it.text })
+    }
+
+    @Test fun announcementDoesNotDoubleANumberTheTitleAlreadyHas() {
+        assertEquals("1. Good Morning Brother.", SpokenTextCleaner.announcement("1. Good Morning Brother", 1))
+    }
 }

@@ -53,6 +53,7 @@ class MakeAudiobookGatewayImpl(
             title = novel.title, author = novel.author,
             chapters = chapters.map { ChapterRef(it.id, it.title) },
             readingChapterId = reading, avgChars = avg.coerceAtLeast(1), downloadedChapters = lengths.chapters,
+            downloadedIds = chapters.filter { it.isDownloaded }.mapTo(HashSet()) { it.id },
         )
     }
 
@@ -109,8 +110,10 @@ class MakeAudiobookGatewayImpl(
         else -> FreeSpace.primaryStorage()
     }
 
-    override suspend fun firstChapter(novelId: String): FirstChapter? = withContext(Dispatchers.IO) {
-        val first = repository.getChaptersOnce(novelId).firstOrNull { it.isDownloaded }
+    override suspend fun firstChapter(novelId: String): FirstChapter? = firstChapterFrom(novelId, 1)
+
+    override suspend fun firstChapterFrom(novelId: String, position: Int): FirstChapter? = withContext(Dispatchers.IO) {
+        val first = repository.getChaptersOnce(novelId).drop((position - 1).coerceAtLeast(0)).firstOrNull { it.isDownloaded }
             ?: return@withContext null
         val e = db.chapterDao().getChapterById(first.id) ?: return@withContext null
         e.content?.takeIf { it.isNotBlank() }?.let { FirstChapter(e.title, e.number, it) }
