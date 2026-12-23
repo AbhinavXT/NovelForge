@@ -58,6 +58,10 @@ class MangaReaderRemoteTest {
     /** When set, each image also waits for a permit after the gate, so a test can free exactly one download slot at a time. */
     @Volatile private var permits: java.util.concurrent.Semaphore? = null
 
+    /** Chapter urls whose page list is parked until the test releases it, so a prefetched neighbour cannot arrive early. */
+    private val heldLists = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Unit>>()
+    private fun holdList(vararg urls: String) = urls.forEach { heldLists[it] = kotlinx.coroutines.CompletableDeferred() }
+
     private val source = object : PageSource {
         override val id = "fake"
         override val name = "Fake"
@@ -67,6 +71,7 @@ class MangaReaderRemoteTest {
         override suspend fun getNovelDetails(novelUrl: String): Novel? = null
         override suspend fun getChapterContent(chapterUrl: String): String? = null
         override suspend fun getChapterPages(chapterUrl: String): List<PageRequest> {
+            heldLists[chapterUrl]?.await()
             if (listDelayMs > 0) kotlinx.coroutines.delay(listDelayMs)
             if (listFails) throw java.io.IOException("list down")
             return (1..pageCount.get()).map { PageRequest("https://img/$chapterUrl/$it.jpg") }
@@ -119,6 +124,7 @@ class MangaReaderRemoteTest {
 
     @Test
     fun readerOpensOnThePageListBeforeAnyImage() {
+        holdList("ch2") // c1 completing prefetches c2 by design; keep c2 out of the strip so the counts are c1's
         gate[0] = CountDownLatch(1)
         val vm = vm()
         await("Ready on placeholders") { vm.state.value is MangaReaderUiState.Ready }
@@ -286,6 +292,7 @@ class MangaReaderRemoteTest {
 
     @Test
     fun nextChapterOpensTheFollowingChapterOnly() {
+        holdList("ch3") // c2 completing prefetches c3 by design; the test is about c2 only
         val vm = vm()
         await("Ready c1") { vm.state.value is MangaReaderUiState.Ready }
         vm.nextChapter()
@@ -297,7 +304,8 @@ class MangaReaderRemoteTest {
         await("Ready c1 again") { (vm.state.value as? MangaReaderUiState.Ready)?.chapterId == "c1" }
         val back = vm.state.value as MangaReaderUiState.Ready
         assertTrue(back.pages.size > 1)
-        assertEquals(back.pages.lastIndex, back.startIndex)
+        // Opens on c1's last page, whether or not c2 is still strung after it in the strip.
+        assertEquals(back.pages.indexOfLast { it.chapterId == "c1" }, back.startIndex)
     }
 
     @Test
@@ -313,6 +321,7 @@ class MangaReaderRemoteTest {
 
     @Test
     fun twoQuickNextsOpenOnlyTheNextChapter() {
+        holdList("ch3") // c2 completing prefetches c3 by design; the test is about c2 only
         val vm = vm()
         await("Ready c1") { vm.state.value is MangaReaderUiState.Ready }
         vm.nextChapter()
