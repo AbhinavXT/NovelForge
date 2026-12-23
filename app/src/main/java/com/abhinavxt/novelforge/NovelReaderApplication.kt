@@ -137,7 +137,7 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
     val ttsManagerIfCreated get() = if (ttsManagerLazy.isInitialized()) ttsManagerLazy.value else null
 
     // Backup manager - depends on repository
-    val backupManager by lazy { BackupManager(this, repository, recDao = database.recommendationDao(), savedSearchDao = database.savedSearchDao()) }
+    val backupManager by lazy { BackupManager(this, repository, recDao = database.recommendationDao(), savedSearchDao = database.savedSearchDao(), audioExportDao = database.audioExportDao()) }
 
     // Theme preferences
     val themePreferences by lazy { ThemePreferences(this) }

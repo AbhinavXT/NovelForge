@@ -35,7 +35,9 @@ fun applySelection(data: BackupData, selection: BackupSelection): BackupData = d
     textReplacements = data.textReplacements.takeIf { BackupSection.PRONUNCIATION in selection },
     glossary = data.glossary.takeIf { BackupSection.GLOSSARY in selection },
     vocabulary = data.vocabulary.takeIf { BackupSection.VOCABULARY in selection },
-    savedSearches = data.savedSearches.takeIf { BackupSection.SAVED_SEARCHES in selection }
+    savedSearches = data.savedSearches.takeIf { BackupSection.SAVED_SEARCHES in selection },
+    audioBookSettings = data.audioBookSettings.takeIf { BackupSection.SETTINGS in selection },
+    audioExportPrefs = data.audioExportPrefs.takeIf { BackupSection.SETTINGS in selection }
 )
 
 /** Item count per section present in [data]; a section the file does not contain is absent from the map. */

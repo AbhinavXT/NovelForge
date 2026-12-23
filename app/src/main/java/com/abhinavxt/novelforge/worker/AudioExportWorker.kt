@@ -247,8 +247,12 @@ class AudioExportWorker(
         @Volatile
         var depsProvider: (Context) -> AudioExportDeps = { ctx ->
             val app = ctx.applicationContext
+            val db = AppDatabase.getDatabase(app)
             AudioExportDeps(
-                dao = AppDatabase.getDatabase(app).audioExportDao(),
+                dao = db.audioExportDao(),
+                extraHooks = com.abhinavxt.novelforge.data.tts.export.LibraryRegistrar(
+                    app, com.abhinavxt.novelforge.data.audiobook.AudiobookRepository(db.audiobookDao(), app), db.audioExportDao()
+                ),
                 runner = ExportServices.runnerFactory?.invoke(app),
                 notifier = ExportNotifications(app),
                 segments = ExportServices.segmentStore(app),
