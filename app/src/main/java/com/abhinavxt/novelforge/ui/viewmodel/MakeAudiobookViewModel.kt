@@ -1,8 +1,11 @@
 package com.abhinavxt.novelforge.ui.viewmodel
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.abhinavxt.novelforge.data.database.AudioBookSettingsEntity
 import com.abhinavxt.novelforge.data.database.AudioExportChapterEntity
 import com.abhinavxt.novelforge.data.database.AudioExportJobEntity
@@ -25,6 +28,8 @@ import com.abhinavxt.novelforge.data.tts.export.VoiceSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import com.abhinavxt.novelforge.data.tts.export.SpokenTextCleaner
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,7 +56,18 @@ data class BookInfo(
     val readingChapterId: String?,
     /** Average text length of a chapter, for the estimate. */
     val avgChars: Long,
+    /** How many chapters have stored text (the estimate's average is taken from these). */
+    val downloadedChapters: Int = chapters.size,
+    val year: Int? = null,
 )
+
+/** The first chapter's stored text, for the cleaned-text view. */
+data class FirstChapter(val title: String, val number: Int, val text: String)
+
+data class CleanedSegment(val text: String, val removed: Boolean)
+
+/** One paragraph of the cleaned-text view; [announcement] marks the inserted "Chapter N." line. */
+data class CleanedLine(val segments: List<CleanedSegment>, val announcement: Boolean = false)
 
 data class VoiceDefaults(
     val speed: Float = 1f,
@@ -77,8 +93,12 @@ interface MakeAudiobookGateway {
     fun needsStoragePermission(output: OutputSpec): Boolean
     fun treeAccessible(treeUri: String): Boolean
     fun freeBytes(output: OutputSpec): Long?
-    /** Text of the first downloaded chapter, or null. */
-    suspend fun firstChapterText(novelId: String): String?
+    /** The first downloaded chapter, or null. */
+    suspend fun firstChapter(novelId: String): FirstChapter?
+    /** The word spoken before the chapter number in announcements (localised). */
+    fun chapterWord(): String
+    /** True when opening [voice] next to the reader's playing model would not fit in memory. */
+    fun previewBlockedByMemory(voice: VoiceSpec): Boolean
     suspend fun enqueue(job: AudioExportJobEntity, rows: List<AudioExportChapterEntity>): String
     /** Speaks [text] with [voice] until it ends; throws on failure; cancelling stops it. */
     suspend fun preview(voice: VoiceSpec, text: String)
@@ -94,14 +114,28 @@ enum class AudiobookPreset(val speed: Float, val paragraphPauseMs: Int, val poli
 }
 
 enum class MakeError {
-    NO_BOOK, NO_VOICE, NO_CHAPTERS, BAD_RANGE, BAD_NAMING, NO_FOLDER, PERMISSION_DENIED, ENQUEUE_FAILED, PREVIEW_FAILED, FOLDER_ACCESS,
+    LOAD_FAILED, PREVIEW_NEEDS_PAUSE, FOLDER_LOST, BAD_YEAR, NO_BOOK, NO_VOICE, NO_CHAPTERS, BAD_RANGE, BAD_NAMING, NO_FOLDER, PERMISSION_DENIED, ENQUEUE_FAILED, PREVIEW_FAILED, FOLDER_ACCESS,
 }
 
 data class MakeAudiobookState(
     val loading: Boolean = true,
+    /** False when the book could not be loaded (the screen offers Retry). */
+    val ready: Boolean = false,
     val title: String = "",
     val author: String = "",
     val chapterCount: Int = 0,
+    val rangeFromTitle: String? = null,
+    val rangeToTitle: String? = null,
+    val downloadedChapters: Int = 0,
+    val estimateApprox: Boolean = false,
+    val preset: AudiobookPreset? = null,
+    /** null = the chosen voice's name. */
+    val narratorOverride: String? = null,
+    val yearText: String = "",
+    val genre: String = "",
+    val cleanedOpen: Boolean = false,
+    val cleanedUnavailable: Boolean = false,
+    val cleanedLines: List<CleanedLine> = emptyList(),
     val readingPosition: Int = 1,
     val voices: List<VoiceOption> = emptyList(),
     val voiceKey: String? = null,
@@ -154,6 +188,8 @@ class MakeAudiobookViewModel(
     scopeOverride: CoroutineScope? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    /** Keeps the form that matters across process death. */
+    private val handle: SavedStateHandle = SavedStateHandle(),
 ) : ViewModel() {
     private val scope: CoroutineScope by lazy { scopeOverride ?: viewModelScope }
     private val _state = MutableStateFlow(MakeAudiobookState())
@@ -161,11 +197,27 @@ class MakeAudiobookViewModel(
 
     private var book: BookInfo? = null
     private var previewJob: Job? = null
+    private var previewGen = 0
     private var savedSettings: AudioBookSettingsEntity? = null
+    private var cleanSource: FirstChapter? = null
 
-    fun load() { scope.launch { loadNow() } }
+    fun load() {
+        _state.value = _state.value.copy(loading = true, error = null, errorDetail = null)
+        scope.launch { loadNow() }
+    }
 
     suspend fun loadNow() {
+        try {
+            loadInternal()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            book = null
+            _state.value = MakeAudiobookState(loading = false, ready = false, error = MakeError.LOAD_FAILED, errorDetail = e.message)
+        }
+    }
+
+    private suspend fun loadInternal() {
         val b = gateway.loadBook(novelId)
         if (b == null) {
             _state.value = MakeAudiobookState(loading = false, error = MakeError.NO_BOOK)
@@ -179,19 +231,23 @@ class MakeAudiobookViewModel(
         val spec = ExportSpec.fromJson(saved?.specJson)
         val readingPos = b.chapters.indexOfFirst { it.id == b.readingChapterId }.let { if (it < 0) 1 else it + 1 }
         var s = MakeAudiobookState(
-            loading = false, title = b.title, author = b.author, chapterCount = b.chapters.size,
+            loading = false, ready = true, title = b.title, author = b.author, chapterCount = b.chapters.size,
             readingPosition = readingPos, voices = voices, mp3Available = gateway.mp3Available(),
             speed = defaults.speed, pitch = defaults.pitch, sentencePauseMs = defaults.sentencePauseMs,
             paragraphPauseMs = defaults.paragraphPauseMs, rangeFrom = 1, rangeTo = b.chapters.size.coerceAtLeast(1),
             voiceKey = voices.firstOrNull { it.key == gateway.currentVoiceKey() }?.key ?: voices.firstOrNull()?.key,
+            yearText = b.year?.toString().orEmpty(),
+            downloadedChapters = b.downloadedChapters,
         )
         if (spec != null) s = applySaved(s, spec, voices)
+        s = restoreHandle(s)
         _state.value = recompute(s)
     }
 
     private fun applySaved(s: MakeAudiobookState, spec: ExportSpec, voices: List<VoiceOption>): MakeAudiobookState {
         val key = voices.firstOrNull { matches(it, spec.voice) }?.key
         val treeOk = spec.output.kind == OutputKind.SAF && spec.output.treeUri?.let { gateway.treeAccessible(it) } == true
+        val voiceLabel = voices.firstOrNull { it.key == key }?.label
         return s.copy(
             voiceKey = key ?: s.voiceKey,
             // The saved voice's own speed etc. only make sense when that voice is still there.
@@ -207,16 +263,51 @@ class MakeAudiobookViewModel(
             treeUri = if (treeOk) spec.output.treeUri else null,
             bookPattern = spec.naming.bookPattern,
             chapterPattern = spec.naming.chapterPattern,
+            title = spec.meta.title.ifBlank { s.title },
+            author = spec.meta.author.ifBlank { s.author },
+            narratorOverride = spec.meta.narrator.takeIf { it.isNotBlank() && it != voiceLabel },
+            yearText = spec.meta.year?.toString() ?: s.yearText,
+            genre = spec.meta.genre.orEmpty(),
         )
     }
 
     private fun matches(o: VoiceOption, v: VoiceSpec): Boolean = o.engine == v.engine &&
         o.id == (if (v.engine == ExportEngine.SHERPA) v.modelId else v.systemVoiceName)
 
+    // ── process-death state ──────────────────────────────────────
+
+    private fun restoreHandle(s: MakeAudiobookState): MakeAudiobookState {
+        var r = s
+        handle.get<String>(H_VOICE)?.takeIf { k -> s.voices.any { it.key == k } }?.let { r = r.copy(voiceKey = it) }
+        handle.get<String>(H_SCOPE)?.let { n -> ChapterScope.entries.firstOrNull { it.name == n }?.let { r = r.copy(scope = it) } }
+        handle.get<Int>(H_FROM)?.let { r = r.copy(rangeFrom = it) }
+        handle.get<Int>(H_TO)?.let { r = r.copy(rangeTo = it) }
+        handle.get<String>(H_FORMAT)?.let { n ->
+            ExportFormat.entries.firstOrNull { it.name == n && (it != ExportFormat.MP3_CHAPTERS || s.mp3Available) }
+                ?.let { r = r.copy(format = it) }
+        }
+        handle.get<String>(H_TREE)?.takeIf { gateway.treeAccessible(it) }?.let { r = r.copy(outputKind = OutputKind.SAF, treeUri = it) }
+        return r
+    }
+
+    private fun persist(s: MakeAudiobookState) {
+        handle[H_VOICE] = s.voiceKey
+        handle[H_SCOPE] = s.scope.name
+        handle[H_FROM] = s.rangeFrom
+        handle[H_TO] = s.rangeTo
+        handle[H_FORMAT] = s.format.name
+        handle[H_TREE] = if (s.outputKind == OutputKind.SAF) s.treeUri else null
+    }
+
     // ── edits ────────────────────────────────────────────────────
 
+    /** Edits are ignored once the job is queued (the screen shows "Queued" until the user leaves) or while queueing. */
     private fun edit(f: (MakeAudiobookState) -> MakeAudiobookState) {
-        _state.value = recompute(f(_state.value).copy(error = null, errorDetail = null, queued = false))
+        val cur = _state.value
+        if (cur.queued || cur.working) return
+        val next = recompute(f(cur).copy(error = null, errorDetail = null))
+        _state.value = next
+        persist(next)
     }
 
     fun selectVoice(key: String) { stopPreview(); edit { it.copy(voiceKey = key) } }
@@ -233,6 +324,11 @@ class MakeAudiobookViewModel(
     fun setBookPattern(p: String) = edit { it.copy(bookPattern = p) }
     fun setChapterPattern(p: String) = edit { it.copy(chapterPattern = p) }
     fun setRemember(on: Boolean) = edit { it.copy(remember = on) }
+    fun setTitle(v: String) = edit { it.copy(title = v) }
+    fun setAuthor(v: String) = edit { it.copy(author = v) }
+    fun setNarrator(v: String) = edit { it.copy(narratorOverride = v) }
+    fun setYear(v: String) = edit { it.copy(yearText = v.filter { c -> c.isDigit() }.take(4)) }
+    fun setGenre(v: String) = edit { it.copy(genre = v) }
     fun useDefaultFolder() = edit { it.copy(outputKind = OutputKind.MEDIASTORE_MUSIC, treeUri = null) }
     fun setFolder(treeUri: String) = edit { it.copy(outputKind = OutputKind.SAF, treeUri = treeUri) }
     fun folderAccessFailed(detail: String? = null) {
@@ -269,6 +365,7 @@ class MakeAudiobookViewModel(
             return null to MakeError.BAD_NAMING
         }
         if (s.outputKind == OutputKind.SAF && s.treeUri.isNullOrBlank()) return null to MakeError.NO_FOLDER
+        val year = if (s.yearText.isBlank()) null else s.yearText.toIntOrNull()?.takeIf { it in 1000..9999 } ?: return null to MakeError.BAD_YEAR
         val selection = if (s.scope == ChapterScope.ALL) ChapterSelection()
         else ChapterSelection(SelectionMode.RANGE, range.first, range.last)
         val spec = ExportSpec(
@@ -283,7 +380,13 @@ class MakeAudiobookViewModel(
                 s.bookPattern.ifBlank { NamingPattern.DEFAULT_BOOK },
                 s.chapterPattern.ifBlank { NamingPattern.DEFAULT_CHAPTER },
             ),
-            meta = ExportMeta(title = s.title, author = s.author, narrator = voice.label),
+            meta = ExportMeta(
+                title = s.title.trim().ifBlank { book?.title.orEmpty() },
+                author = s.author.trim(),
+                narrator = s.narratorOverride?.trim()?.takeIf { it.isNotEmpty() } ?: voice.label,
+                year = year,
+                genre = s.genre.trim().ifEmpty { null },
+            ),
         )
         return spec to null
     }
@@ -299,24 +402,54 @@ class MakeAudiobookViewModel(
         )
         val est = range?.let { ExportEstimator.estimate((it.last - it.first + 1) * avg, it.last - it.first + 1, spec) }
         val output = OutputSpec(s.outputKind, s.treeUri)
+        val chapters = book?.chapters.orEmpty()
+        val lines = if (s.cleanedOpen) cleanSource?.let { buildCleanedLines(it, s.cleanup, s.title, gateway.chapterWord()) }.orEmpty() else s.cleanedLines
         return s.copy(
             castAvailable = castAvail, estimate = est,
             freeBytes = if (s.outputKind == OutputKind.SAF && s.treeUri.isNullOrBlank()) null else gateway.freeBytes(output),
+            rangeFromTitle = chapters.getOrNull(s.rangeFrom - 1)?.title,
+            rangeToTitle = chapters.getOrNull(s.rangeTo - 1)?.title,
+            estimateApprox = s.downloadedChapters < s.chapterCount,
+            preset = AudiobookPreset.entries.firstOrNull {
+                it.speed == s.speed && it.paragraphPauseMs == s.paragraphPauseMs && it.polish == s.polish
+            },
+            cleanedLines = lines,
         )
+    }
+
+    // ── cleaned text ─────────────────────────────────────────────
+
+    fun toggleCleaned() {
+        if (_state.value.cleanedOpen) {
+            _state.value = _state.value.copy(cleanedOpen = false)
+        } else scope.launch { openCleanedNow() }
+    }
+
+    suspend fun openCleanedNow() {
+        if (cleanSource == null) cleanSource = try { gateway.firstChapter(novelId) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        _state.value = recompute(_state.value.copy(cleanedOpen = true, cleanedUnavailable = cleanSource == null))
     }
 
     // ── create ───────────────────────────────────────────────────
 
     fun create() { scope.launch { createNow() } }
 
-    suspend fun createNow() {
+    suspend fun createNow(afterPermissionPrompt: Boolean = false) {
         val b = book ?: return
-        if (_state.value.working) return
+        if (_state.value.working || _state.value.queued) return
         stopPreview()
         val s = _state.value
         val (spec, err) = buildSpec(s)
         if (spec == null) { fail(err ?: MakeError.NO_VOICE); return }
+        // Grants can be revoked while the screen is open: look again right before queueing.
+        if (spec.output.kind == OutputKind.SAF && spec.output.treeUri?.let { gateway.treeAccessible(it) } != true) {
+            val fixed = recompute(s.copy(treeUri = null, error = MakeError.FOLDER_LOST, errorDetail = null))
+            _state.value = fixed
+            persist(fixed)
+            return
+        }
         if (gateway.needsStoragePermission(spec.output)) {
+            if (afterPermissionPrompt) { fail(MakeError.PERMISSION_DENIED); return }
             _state.value = s.copy(permissionNeeded = true, error = null, errorDetail = null)
             return
         }
@@ -360,7 +493,7 @@ class MakeAudiobookViewModel(
     /** The screen asked for WRITE_EXTERNAL_STORAGE; continue when granted, otherwise say why nothing happened. */
     fun onStoragePermissionResult(granted: Boolean) {
         _state.value = _state.value.copy(permissionNeeded = false)
-        if (granted) create() else fail(MakeError.PERMISSION_DENIED)
+        if (granted) scope.launch { createNow(afterPermissionPrompt = true) } else fail(MakeError.PERMISSION_DENIED)
     }
 
     fun dismissError() { _state.value = _state.value.copy(error = null, errorDetail = null) }
@@ -369,30 +502,48 @@ class MakeAudiobookViewModel(
 
     fun togglePreview() { if (_state.value.previewing) stopPreview() else startPreview() }
 
+    /** Marks the preview as running at once so a second tap cannot start another. Null when one is already running. */
+    private fun beginPreview(): Int? {
+        val s = _state.value
+        if (s.previewing) return null
+        _state.value = s.copy(previewing = true, error = null, errorDetail = null)
+        return ++previewGen
+    }
+
     fun startPreview() {
-        if (_state.value.previewing) return
-        previewJob = scope.launch { previewNow() }
+        val gen = beginPreview() ?: return
+        val old = previewJob
+        // The previous run must have released its model before another one opens.
+        previewJob = scope.launch {
+            old?.cancelAndJoin()
+            if (gen == previewGen) runPreview(gen)
+        }
     }
 
     suspend fun previewNow() {
-        val s = _state.value
-        val voice = voiceSpec(s, withCast = false) ?: run { fail(MakeError.NO_VOICE); return }
-        _state.value = s.copy(previewing = true, error = null, errorDetail = null)
+        val gen = beginPreview() ?: return
+        runPreview(gen)
+    }
+
+    private suspend fun runPreview(gen: Int) {
         try {
-            val text = previewSnippet(gateway.firstChapterText(novelId))
+            val voice = voiceSpec(_state.value, withCast = false)
+            if (voice == null) { fail(MakeError.NO_VOICE); return }
+            if (gateway.previewBlockedByMemory(voice)) { fail(MakeError.PREVIEW_NEEDS_PAUSE); return }
+            val text = previewSnippet(gateway.firstChapter(novelId)?.text)
             gateway.preview(voice, text)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _state.value = _state.value.copy(error = MakeError.PREVIEW_FAILED, errorDetail = e.message)
+            if (gen == previewGen) _state.value = _state.value.copy(error = MakeError.PREVIEW_FAILED, errorDetail = e.message)
         } finally {
-            _state.value = _state.value.copy(previewing = false)
+            if (gen == previewGen) _state.value = _state.value.copy(previewing = false)
         }
     }
 
     fun stopPreview() {
+        previewGen++
         previewJob?.cancel()
-        previewJob = null
         gateway.stopPreview()
         if (_state.value.previewing) _state.value = _state.value.copy(previewing = false)
     }
@@ -402,6 +553,13 @@ class MakeAudiobookViewModel(
     companion object {
         const val FALLBACK_PREVIEW = "This is a preview of how this voice will read your book."
         private const val PREVIEW_MAX_CHARS = 240
+        private const val H_VOICE = "voice"
+        private const val H_SCOPE = "scope"
+        private const val H_FROM = "from"
+        private const val H_TO = "to"
+        private const val H_FORMAT = "format"
+        private const val H_TREE = "tree"
+        private const val CLEANED_MAX_PARAGRAPHS = 60
 
         /** The first paragraph of [text], cut at a sentence (or word) end so it is about ten seconds of speech. */
         fun previewSnippet(text: String?): String {
@@ -414,9 +572,45 @@ class MakeAudiobookViewModel(
             return if (sp > 0) head.substring(0, sp) else head
         }
 
-        fun factory(novelId: String, gateway: MakeAudiobookGateway) = object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = MakeAudiobookViewModel(novelId, gateway) as T
+        /**
+         * What the export would speak for [chapter] with [c]: kept text plain, removed spans marked. Paragraphs are the
+         * original ones (same split as the renderer); the announcement is shown first when enabled.
+         */
+        fun buildCleanedLines(chapter: FirstChapter, c: CleanupOptions, novelTitle: String, chapterWord: String): List<CleanedLine> {
+            val paragraphs = chapter.text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.take(CLEANED_MAX_PARAGRAPHS)
+            val result = SpokenTextCleaner.clean(
+                paragraphs, chapter.title, chapter.number, novelTitle,
+                SpokenTextCleaner.Options(
+                    dropRepeatedTitle = c.skipRepeatedTitle, announceTitle = c.announceChapterTitles,
+                    separatorsToPause = c.separatorsToPause, dropNotes = c.skipTranslatorNotes,
+                    dropUrls = c.skipLinksAndWatermarks, dropWatermarks = c.skipLinksAndWatermarks,
+                    chapterWord = chapterWord,
+                ),
+            )
+            val lines = ArrayList<CleanedLine>()
+            result.spokenParagraphs.firstOrNull { it.kind == SpokenTextCleaner.Kind.ANNOUNCEMENT }?.let {
+                lines += CleanedLine(listOf(CleanedSegment(it.text, false)), announcement = true)
+            }
+            val spans = result.removed.groupBy { it.paragraphIndex }
+            for ((i, p) in paragraphs.withIndex()) {
+                val sp = spans[i].orEmpty().sortedBy { it.start }
+                val segs = ArrayList<CleanedSegment>()
+                var pos = 0
+                for (s in sp) {
+                    val start = s.start.coerceIn(pos, p.length)
+                    val end = s.end.coerceIn(start, p.length)
+                    if (start > pos) segs += CleanedSegment(p.substring(pos, start), false)
+                    if (end > start) segs += CleanedSegment(p.substring(start, end), true)
+                    pos = end
+                }
+                if (pos < p.length) segs += CleanedSegment(p.substring(pos), false)
+                if (segs.isNotEmpty()) lines += CleanedLine(segs)
+            }
+            return lines
+        }
+
+        fun factory(novelId: String, gateway: MakeAudiobookGateway) = viewModelFactory {
+            initializer { MakeAudiobookViewModel(novelId, gateway, handle = createSavedStateHandle()) }
         }
     }
 }

@@ -10,6 +10,7 @@ import com.abhinavxt.novelforge.data.tts.export.OutputKind
 import com.abhinavxt.novelforge.data.tts.export.OutputSpec
 import com.abhinavxt.novelforge.data.tts.export.SelectionMode
 import com.abhinavxt.novelforge.data.tts.export.VoiceSpec
+import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -35,12 +36,15 @@ private class FakeGateway : MakeAudiobookGateway {
     var enqueueError: Exception? = null
     var previewError: Exception? = null
     var firstText: String? = "First paragraph.\nSecond."
+    var loadError: Exception? = null
+    var blockPreview = false
+    var treeChecks = 0
     val jobs = mutableListOf<AudioExportJobEntity>()
     val rows = mutableListOf<List<AudioExportChapterEntity>>()
     var previewed: Pair<VoiceSpec, String>? = null
     var stopCalls = 0
 
-    override suspend fun loadBook(novelId: String) = book
+    override suspend fun loadBook(novelId: String): BookInfo? { loadError?.let { throw it }; return book }
     override suspend fun savedSettings(novelId: String) = saved
     override suspend fun saveSettings(settings: AudioBookSettingsEntity) { saved = settings }
     override suspend fun voices() = voiceList
@@ -49,9 +53,11 @@ private class FakeGateway : MakeAudiobookGateway {
     override fun castFor(novelId: String, voice: VoiceOption) = cast.takeIf { voice.key == current }
     override fun mp3Available() = mp3
     override fun needsStoragePermission(output: OutputSpec) = permissionNeeded && output.kind == OutputKind.MEDIASTORE_MUSIC
-    override fun treeAccessible(treeUri: String) = treeOk
+    override fun treeAccessible(treeUri: String): Boolean { treeChecks++; return treeOk }
     override fun freeBytes(output: OutputSpec): Long? = 1_000_000_000L
-    override suspend fun firstChapterText(novelId: String) = firstText
+    override suspend fun firstChapter(novelId: String) = firstText?.let { FirstChapter("Chapter 1: Start", 1, it) }
+    override fun chapterWord() = "Chapter"
+    override fun previewBlockedByMemory(voice: VoiceSpec) = blockPreview
     override suspend fun enqueue(job: AudioExportJobEntity, rows: List<AudioExportChapterEntity>): String {
         enqueueError?.let { throw it }
         jobs += job; this.rows += rows
@@ -361,5 +367,208 @@ class MakeAudiobookViewModelTest {
         assertTrue(v.state.value.polish.trimSilence)
         v.applyPreset(AudiobookPreset.STANDARD)
         assertFalse(v.state.value.polish.normalizeLoudness)
+    }
+
+    @Test fun loadFailure_isInlineErrorWithRetry_notSpinner() {
+        val g = FakeGateway().also { it.loadError = RuntimeException("db locked") }
+        val v = vm(g)
+        runBlocking { v.loadNow() }
+        val s = v.state.value
+        assertFalse(s.loading)
+        assertFalse(s.ready)
+        assertEquals(MakeError.LOAD_FAILED, s.error)
+        assertEquals("db locked", s.errorDetail)
+        g.loadError = null
+        runBlocking { v.loadNow() }
+        assertTrue(v.state.value.ready)
+        assertNull(v.state.value.error)
+    }
+
+    @Test fun create_recheckesSafGrant_andAsksToRepick() {
+        val g = FakeGateway().also { it.permissionNeeded = false }
+        val (v, _) = loaded(g)
+        v.setFolder("content://tree/abc")
+        g.treeOk = false // revoked after the screen opened
+        runBlocking { v.createNow() }
+        assertEquals(MakeError.FOLDER_LOST, v.state.value.error)
+        assertNull(v.state.value.treeUri)
+        assertTrue(g.jobs.isEmpty())
+        runBlocking { v.createNow() }
+        assertEquals(MakeError.NO_FOLDER, v.state.value.error)
+    }
+
+    @Test fun grantedButStillMissingPermission_doesNotLoop() {
+        val g = FakeGateway() // permission stays "needed"
+        val (v, _) = loaded(g)
+        runBlocking { v.createNow() }
+        assertTrue(v.state.value.permissionNeeded)
+        v.onStoragePermissionResult(true)
+        assertFalse(v.state.value.permissionNeeded)
+        assertEquals(MakeError.PERMISSION_DENIED, v.state.value.error)
+        assertTrue(g.jobs.isEmpty())
+    }
+
+    @Test fun afterQueued_editsAndSecondCreateDoNotDuplicate() {
+        val (v, g) = loaded()
+        runBlocking { v.createNow() }
+        v.setFormat(ExportFormat.WAV_CHAPTERS)
+        v.setScope(ChapterScope.RANGE)
+        assertTrue(v.state.value.queued)
+        assertEquals(ExportFormat.M4B_BOOK, v.state.value.format)
+        runBlocking { v.createNow() }
+        assertEquals(1, g.jobs.size)
+    }
+
+    @Test fun previewBlockedByMemory_showsPausePrompt_andNeverPlays() {
+        val (v, g) = loaded()
+        g.blockPreview = true
+        runBlocking { v.previewNow() }
+        assertEquals(MakeError.PREVIEW_NEEDS_PAUSE, v.state.value.error)
+        assertNull(g.previewed)
+        assertFalse(v.state.value.previewing)
+    }
+
+    @Test fun previewTaps_areIdempotent_andLateStopWins() {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var starts = 0
+        val base0 = FakeGateway().also { it.permissionNeeded = false }
+        val g = object : MakeAudiobookGateway by base0 {
+            override suspend fun preview(voice: VoiceSpec, text: String) { starts++; gate.await() }
+        }
+        val v = MakeAudiobookViewModel("n1", g, CoroutineScope(Dispatchers.Default))
+        runBlocking { v.loadNow() }
+        v.startPreview()
+        assertTrue(v.state.value.previewing) // set synchronously
+        v.startPreview(); v.startPreview()
+        Thread.sleep(150)
+        assertEquals(1, starts)
+        v.stopPreview()
+        assertFalse(v.state.value.previewing)
+        gate.complete(Unit)
+        Thread.sleep(100)
+        assertFalse(v.state.value.previewing)
+    }
+
+    @Test fun restart_waitsForPreviousRunToRelease() {
+        val released = java.util.concurrent.atomic.AtomicBoolean(false)
+        val overlap = java.util.concurrent.atomic.AtomicBoolean(false)
+        var calls = 0
+        val base = FakeGateway().also { it.permissionNeeded = false }
+        val g = object : MakeAudiobookGateway by base {
+            override suspend fun preview(voice: VoiceSpec, text: String) {
+                calls++
+                if (calls == 2 && !released.get()) overlap.set(true)
+                try { kotlinx.coroutines.delay(5_000) } finally {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { kotlinx.coroutines.delay(100) }
+                    released.set(true)
+                }
+            }
+        }
+        val v = MakeAudiobookViewModel("n1", g, CoroutineScope(Dispatchers.Default))
+        runBlocking { v.loadNow() }
+        v.startPreview(); Thread.sleep(100)
+        v.stopPreview(); v.startPreview()
+        Thread.sleep(500)
+        assertEquals(2, calls)
+        assertFalse("second preview opened before the first released", overlap.get())
+        v.stopPreview()
+    }
+
+    @Test fun savedStateHandle_restoresFormAfterProcessDeath() {
+        val handle = SavedStateHandle()
+        val g = FakeGateway().also { it.permissionNeeded = false }
+        val v1 = MakeAudiobookViewModel("n1", g, CoroutineScope(Dispatchers.Unconfined), handle = handle)
+        runBlocking { v1.loadNow() }
+        v1.selectVoice("google:en-x"); v1.setScope(ChapterScope.RANGE); v1.setRange(2, 6)
+        v1.setFormat(ExportFormat.WAV_CHAPTERS); v1.setFolder("content://tree/q")
+        val v2 = MakeAudiobookViewModel("n1", g, CoroutineScope(Dispatchers.Unconfined), handle = handle)
+        runBlocking { v2.loadNow() }
+        val s = v2.state.value
+        assertEquals("google:en-x", s.voiceKey)
+        assertEquals(ChapterScope.RANGE, s.scope)
+        assertEquals(2 to 6, s.rangeFrom to s.rangeTo)
+        assertEquals(ExportFormat.WAV_CHAPTERS, s.format)
+        assertEquals("content://tree/q", s.treeUri)
+    }
+
+    @Test fun presetIsDerived_selectedAndRestoredFromSavedSpec() {
+        val (v, g) = loaded()
+        assertNull(v.state.value.preset)
+        v.applyPreset(AudiobookPreset.BEDTIME)
+        assertEquals(AudiobookPreset.BEDTIME, v.state.value.preset)
+        v.setSpeed(1.3f)
+        assertNull(v.state.value.preset)
+        v.applyPreset(AudiobookPreset.COMMUTE)
+        runBlocking { v.createNow() }
+        val (v2, _) = loaded(g)
+        assertEquals(AudiobookPreset.COMMUTE, v2.state.value.preset)
+    }
+
+    @Test fun rangeTitlesShown_inListOrder() {
+        val (v, _) = loaded()
+        v.setScope(ChapterScope.RANGE); v.setRange(3, 5)
+        assertEquals("Chapter 3", v.state.value.rangeFromTitle)
+        assertEquals("Chapter 5", v.state.value.rangeToTitle)
+    }
+
+    @Test fun estimateApprox_whenNotAllDownloaded() {
+        val g = FakeGateway().also { it.book = it.book!!.copy(downloadedChapters = 4) }
+        val (v, _) = loaded(g)
+        assertTrue(v.state.value.estimateApprox)
+        assertEquals(4, v.state.value.downloadedChapters)
+        val (v2, _) = loaded()
+        assertFalse(v2.state.value.estimateApprox)
+    }
+
+    @Test fun bookDetails_defaultsAndEditsGoIntoMeta() {
+        val (v, g) = loaded()
+        v.setAuthor("Someone"); v.setNarrator("Me"); v.setYear("2021x9"); v.setGenre("Fantasy"); v.setTitle("New title")
+        runBlocking { v.createNow() }
+        val m = spec(g).meta
+        assertEquals("New title", m.title)
+        assertEquals("Someone", m.author)
+        assertEquals("Me", m.narrator)
+        assertEquals(2021, m.year)
+        assertEquals("Fantasy", m.genre)
+        val (v2, g2) = loaded()
+        runBlocking { v2.createNow() }
+        assertEquals("Piper A", spec(g2).meta.narrator)
+        assertEquals("Book", spec(g2).meta.title)
+        assertEquals("Author", spec(g2).meta.author)
+    }
+
+    @Test fun badYear_isInlineError() {
+        val (v, g) = loaded()
+        v.setYear("12")
+        runBlocking { v.createNow() }
+        assertEquals(MakeError.BAD_YEAR, v.state.value.error)
+        assertTrue(g.jobs.isEmpty())
+    }
+
+    @Test fun cleanedText_marksRemovedSpans_followsOptions() {
+        val g = FakeGateway().also {
+            it.permissionNeeded = false
+            it.firstText = "Chapter 1: Start\nHe walked.\n***\nTL note: hi\nRead at example.com now"
+        }
+        val (v, _) = loaded(g)
+        runBlocking { v.openCleanedNow() }
+        val s = v.state.value
+        assertTrue(s.cleanedOpen)
+        assertTrue(s.cleanedLines.first().announcement)
+        val removed = s.cleanedLines.flatMap { it.segments }.filter { it.removed }.map { it.text }
+        assertTrue(removed.any { it.startsWith("Chapter 1") }) // repeated title
+        assertTrue(removed.contains("***"))
+        assertTrue(removed.any { it.startsWith("TL note") })
+        v.setCleanup(v.state.value.cleanup.copy(skipTranslatorNotes = false, announceChapterTitles = false))
+        val s2 = v.state.value
+        assertFalse(s2.cleanedLines.any { it.announcement })
+        assertFalse(s2.cleanedLines.flatMap { it.segments }.any { it.removed && it.text.startsWith("TL note") })
+    }
+
+    @Test fun cleanedText_unavailableWithoutDownloadedChapter() {
+        val g = FakeGateway().also { it.firstText = null; it.permissionNeeded = false }
+        val (v, _) = loaded(g)
+        runBlocking { v.openCleanedNow() }
+        assertTrue(v.state.value.cleanedUnavailable)
     }
 }

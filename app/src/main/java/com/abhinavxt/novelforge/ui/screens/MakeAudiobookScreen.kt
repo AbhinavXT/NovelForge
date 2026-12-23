@@ -13,6 +13,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import com.abhinavxt.novelforge.ui.viewmodel.CleanedLine
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -86,11 +96,17 @@ fun MakeAudiobookScreen(
             }
         }
     }
+    // Survives rotation, so a recreated screen does not ask a second time while the dialog is up.
+    var promptShown by rememberSaveable { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        promptShown = false
         viewModel.onStoragePermissionResult(it)
     }
     LaunchedEffect(s.permissionNeeded) {
-        if (s.permissionNeeded) permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        if (s.permissionNeeded && !promptShown) {
+            promptShown = true
+            permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
     }
 
     Scaffold(
@@ -111,6 +127,13 @@ fun MakeAudiobookScreen(
             }
             return@Scaffold
         }
+        if (!s.ready) {
+            Column(Modifier.padding(padding).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                s.error?.let { ErrorText(it, s) }
+                Button(onClick = viewModel::load) { Text(stringResource(R.string.make_audiobook_retry)) }
+            }
+            return@Scaffold
+        }
         Column(
             Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -120,13 +143,10 @@ fun MakeAudiobookScreen(
             ChapterSection(s, viewModel)
             FormatSection(s, viewModel)
             CleanupSection(s, viewModel)
+            DetailsSection(s, viewModel)
             OutputSection(s, viewModel) { folderLauncher.launch(null) }
             EstimateSection(s)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(checked = s.remember, onCheckedChange = viewModel::setRemember)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.make_audiobook_remember))
-            }
+            SwitchRow(s.remember, stringResource(R.string.make_audiobook_remember), viewModel::setRemember)
             s.error?.let { ErrorText(it, s) }
             if (s.queued) {
                 Text(stringResource(R.string.make_audiobook_queued), color = MaterialTheme.colorScheme.primary)
@@ -151,6 +171,10 @@ private fun ErrorText(e: MakeError, s: MakeAudiobookState) {
     val unknown = stringResource(R.string.make_audiobook_err_unknown)
     val detail = s.errorDetail ?: unknown
     val msg = when (e) {
+        MakeError.LOAD_FAILED -> stringResource(R.string.make_audiobook_err_load, detail)
+        MakeError.PREVIEW_NEEDS_PAUSE -> stringResource(R.string.make_audiobook_err_preview_pause)
+        MakeError.FOLDER_LOST -> stringResource(R.string.make_audiobook_err_folder_lost)
+        MakeError.BAD_YEAR -> stringResource(R.string.make_audiobook_err_year)
         MakeError.NO_BOOK -> stringResource(R.string.make_audiobook_err_no_book)
         MakeError.NO_VOICE -> stringResource(R.string.make_audiobook_err_no_voice)
         MakeError.NO_CHAPTERS -> stringResource(R.string.make_audiobook_err_no_chapters)
@@ -193,11 +217,7 @@ private fun VoiceSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
         Text(stringResource(if (s.previewing) R.string.make_audiobook_preview_stop else R.string.make_audiobook_preview))
     }
     if (s.castAvailable) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(checked = s.useCast, onCheckedChange = vm::setUseCast)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.make_audiobook_character_voices))
-        }
+        SwitchRow(s.useCast, stringResource(R.string.make_audiobook_character_voices), vm::setUseCast)
     }
     Text(stringResource(R.string.make_audiobook_speed, s.speed))
     Slider(value = s.speed, onValueChange = vm::setSpeed, valueRange = 0.5f..2f)
@@ -205,7 +225,7 @@ private fun VoiceSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AudiobookPreset.entries.forEach { p ->
             FilterChip(
-                selected = false, onClick = { vm.applyPreset(p) },
+                selected = s.preset == p, onClick = { vm.applyPreset(p) },
                 label = {
                     Text(
                         stringResource(
@@ -236,6 +256,8 @@ private fun ChapterSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
             NumberField(s.rangeFrom, stringResource(R.string.make_audiobook_range_from), Modifier.weight(1f)) { vm.setRange(it, s.rangeTo) }
             NumberField(s.rangeTo, stringResource(R.string.make_audiobook_range_to, s.chapterCount), Modifier.weight(1f)) { vm.setRange(s.rangeFrom, it) }
         }
+        s.rangeFromTitle?.let { Text("$it", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+        s.rangeToTitle?.takeIf { it != s.rangeFromTitle }?.let { Text("… $it", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
     }
 }
 
@@ -260,9 +282,9 @@ private fun RadioRow(selected: Boolean, label: String, onClick: () -> Unit) {
 
 @Composable
 private fun SwitchRow(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+    Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f).padding(vertical = 6.dp))
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -279,7 +301,7 @@ private fun FormatSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
         Text(stringResource(R.string.make_audiobook_bitrate, s.bitrateKbps))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(64, 96, 128).forEach { k ->
-                FilterChip(selected = s.bitrateKbps == k, onClick = { vm.setBitrate(k) }, label = { Text("$k") })
+                FilterChip(selected = s.bitrateKbps == k, onClick = { vm.setBitrate(k) }, label = { Text(stringResource(R.string.make_audiobook_kbps, k)) })
             }
         }
         Text(stringResource(R.string.make_audiobook_bitrate_hint), style = MaterialTheme.typography.bodySmall)
@@ -295,6 +317,20 @@ private fun CleanupSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
     SwitchRow(c.skipTranslatorNotes, stringResource(R.string.make_audiobook_cleanup_notes)) { vm.setCleanup(c.copy(skipTranslatorNotes = it)) }
     SwitchRow(c.skipLinksAndWatermarks, stringResource(R.string.make_audiobook_cleanup_links)) { vm.setCleanup(c.copy(skipLinksAndWatermarks = it)) }
     SwitchRow(c.separatorsToPause, stringResource(R.string.make_audiobook_cleanup_separators)) { vm.setCleanup(c.copy(separatorsToPause = it)) }
+    OutlinedButton(onClick = vm::toggleCleaned) {
+        Text(stringResource(if (s.cleanedOpen) R.string.make_audiobook_cleaned_hide else R.string.make_audiobook_cleaned_show))
+    }
+    if (s.cleanedOpen) {
+        if (s.cleanedUnavailable) Text(stringResource(R.string.make_audiobook_cleaned_none), style = MaterialTheme.typography.bodySmall)
+        else {
+            Text(stringResource(R.string.make_audiobook_cleaned_help), style = MaterialTheme.typography.bodySmall)
+            val removedColor = MaterialTheme.colorScheme.error
+            val announceColor = MaterialTheme.colorScheme.primary
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                s.cleanedLines.forEach { Text(cleanedText(it, removedColor, announceColor), style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+    }
     SectionTitle(R.string.make_audiobook_audio)
     val p = s.polish
     SwitchRow(p.normalizeLoudness, stringResource(R.string.make_audiobook_level)) { vm.setPolish(p.copy(normalizeLoudness = it, peakLimiter = it)) }
@@ -343,6 +379,12 @@ private fun EstimateSection(s: MakeAudiobookState) {
         ),
         style = MaterialTheme.typography.bodyMedium,
     )
+    if (s.estimateApprox) {
+        Text(
+            stringResource(R.string.make_audiobook_estimate_approx, s.downloadedChapters, s.chapterCount),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     s.freeBytes?.let { free ->
         val low = e.bytes > free
         Text(
@@ -354,7 +396,43 @@ private fun EstimateSection(s: MakeAudiobookState) {
     }
 }
 
+@Composable
 private fun duration(seconds: Long): String {
-    val m = (seconds + 30) / 60
-    return if (m < 60) "$m min" else "${m / 60} h ${m % 60} min"
+    val m = ((seconds + 30) / 60).toInt()
+    return if (m < 60) stringResource(R.string.make_audiobook_duration_min, m)
+    else stringResource(R.string.make_audiobook_duration_h_min, m / 60, m % 60)
+}
+
+private fun cleanedText(line: CleanedLine, removed: androidx.compose.ui.graphics.Color, announce: androidx.compose.ui.graphics.Color): AnnotatedString =
+    buildAnnotatedString {
+        for (seg in line.segments) {
+            when {
+                seg.removed -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = removed)) { append(seg.text) }
+                line.announcement -> withStyle(SpanStyle(color = announce)) { append(seg.text) }
+                else -> append(seg.text)
+            }
+        }
+    }
+
+@Composable
+private fun DetailsSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
+    SectionTitle(R.string.make_audiobook_details)
+    OutlinedTextField(s.title, vm::setTitle, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.make_audiobook_details_title)) })
+    OutlinedTextField(s.author, vm::setAuthor, Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.make_audiobook_details_author)) })
+    val voiceLabel = s.voices.firstOrNull { it.key == s.voiceKey }?.label.orEmpty()
+    OutlinedTextField(
+        s.narratorOverride ?: voiceLabel, vm::setNarrator, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text(stringResource(R.string.make_audiobook_details_narrator)) },
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            s.yearText, vm::setYear, Modifier.weight(1f), singleLine = true,
+            label = { Text(stringResource(R.string.make_audiobook_details_year)) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+        OutlinedTextField(
+            s.genre, vm::setGenre, Modifier.weight(2f), singleLine = true,
+            label = { Text(stringResource(R.string.make_audiobook_details_genre)) },
+        )
+    }
 }

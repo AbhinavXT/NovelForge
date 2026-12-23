@@ -18,6 +18,7 @@ import com.abhinavxt.novelforge.data.tts.export.AudioExportQueue
 import com.abhinavxt.novelforge.data.tts.export.DefaultEncoderFactory
 import com.abhinavxt.novelforge.data.tts.export.ExportEngine
 import com.abhinavxt.novelforge.data.tts.export.ExportFormat
+import com.abhinavxt.novelforge.data.tts.export.ExportMemoryPolicy
 import com.abhinavxt.novelforge.data.tts.export.ExportSynthFactory
 import com.abhinavxt.novelforge.data.tts.export.FreeSpace
 import com.abhinavxt.novelforge.data.tts.export.OutputKind
@@ -36,18 +37,22 @@ class MakeAudiobookGatewayImpl(
 ) : MakeAudiobookGateway {
     private val app = context.applicationContext
     private val db = AppDatabase.getDatabase(app)
-    private val player by lazy { VoicePreviewPlayer(ExportSynthFactory.forContext(app)) }
+    private val synths by lazy { ExportSynthFactory.forContext(app) }
+    private val player by lazy {
+        VoicePreviewPlayer(synths, app.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager)
+    }
 
     override suspend fun loadBook(novelId: String): BookInfo? {
         val novel = repository.getNovelById(novelId) ?: return null
-        val chapters = repository.getChaptersOnce(novelId)
+        // Oldest first (ORDER BY number), the same order the chapter list's Range uses; sorted again to be safe.
+        val chapters = repository.getChaptersOnce(novelId).sortedBy { it.number }
         val reading = repository.getReadingProgressFlow(novelId).first()?.currentChapterId
         val lengths = db.chapterDao().getDownloadedLengths(novelId)
         val avg = if (lengths.chapters > 0) lengths.chars / lengths.chapters else DEFAULT_CHARS
         return BookInfo(
             title = novel.title, author = novel.author,
             chapters = chapters.map { ChapterRef(it.id, it.title) },
-            readingChapterId = reading, avgChars = avg.coerceAtLeast(1),
+            readingChapterId = reading, avgChars = avg.coerceAtLeast(1), downloadedChapters = lengths.chapters,
         )
     }
 
@@ -97,9 +102,22 @@ class MakeAudiobookGatewayImpl(
         else -> FreeSpace.primaryStorage()
     }
 
-    override suspend fun firstChapterText(novelId: String): String? = withContext(Dispatchers.IO) {
-        val first = repository.getChaptersOnce(novelId).firstOrNull { it.isDownloaded } ?: return@withContext null
-        db.chapterDao().getChapterById(first.id)?.content
+    override suspend fun firstChapter(novelId: String): FirstChapter? = withContext(Dispatchers.IO) {
+        val first = repository.getChaptersOnce(novelId).sortedBy { it.number }.firstOrNull { it.isDownloaded }
+            ?: return@withContext null
+        val e = db.chapterDao().getChapterById(first.id) ?: return@withContext null
+        e.content?.takeIf { it.isNotBlank() }?.let { FirstChapter(e.title, e.number, it) }
+    }
+
+    override fun chapterWord(): String = app.getString(com.abhinavxt.novelforge.R.string.audio_export_chapter_word)
+
+    override fun previewBlockedByMemory(voice: VoiceSpec): Boolean {
+        val reader = tts.playingSherpaModelId() ?: return false
+        if (voice.engine != ExportEngine.SHERPA) return false
+        val bytes = synths.modelBytesOf(voice.modelId).takeIf { it > 0 } ?: return false
+        val am = app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        // The reader's model is already counted in availMem, so only the new one is weighed against it.
+        return reader.isNotBlank() && ExportMemoryPolicy.shouldPause(true, bytes, ExportSynthFactory.deviceMemory(am))
     }
 
     override suspend fun enqueue(job: AudioExportJobEntity, rows: List<AudioExportChapterEntity>): String =

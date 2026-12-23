@@ -129,4 +129,24 @@
     <string name="make_audiobook_err_preview">Preview failed: %1$s</string>
     <string name="make_audiobook_err_folder_access">Could not get access to that folder.</string>
     <string name="make_audiobook_err_unknown">unknown error</string>
+
+    <string name="make_audiobook_err_load">Could not open this book: %1$s</string>
+    <string name="make_audiobook_retry">Retry</string>
+    <string name="make_audiobook_err_preview_pause">Pause read-aloud to preview this voice.</string>
+    <string name="make_audiobook_err_folder_lost">Access to that folder was lost. Choose it again, or save to Music/NovelForge.</string>
+    <string name="make_audiobook_err_year">The year must have four digits, or be empty.</string>
+    <string name="make_audiobook_duration_min">%1$d min</string>
+    <string name="make_audiobook_duration_h_min">%1$d h %2$d min</string>
+    <string name="make_audiobook_kbps">%1$d kbps</string>
+    <string name="make_audiobook_estimate_approx">Rough figure: based on the %1$d of %2$d chapters downloaded so far.</string>
+    <string name="make_audiobook_cleaned_show">Preview cleaned text</string>
+    <string name="make_audiobook_cleaned_hide">Hide cleaned text</string>
+    <string name="make_audiobook_cleaned_help">First chapter as it will be read. Struck-through text is skipped.</string>
+    <string name="make_audiobook_cleaned_none">Download a chapter to preview the cleaned text.</string>
+    <string name="make_audiobook_details">Book details</string>
+    <string name="make_audiobook_details_title">Title</string>
+    <string name="make_audiobook_details_author">Author</string>
+    <string name="make_audiobook_details_narrator">Narrator</string>
+    <string name="make_audiobook_details_year">Year</string>
+    <string name="make_audiobook_details_genre">Genre</string>
 </resources>
