@@ -14,8 +14,8 @@ object NamingPattern {
 
     val KNOWN_TOKENS = setOf("book", "author", "n", "chapter", "voice", "part", "date")
 
-    private val TOKEN = Regex("\\{([a-zA-Z]+)(?::(0+))?}")
-    private val GROUP = Regex("\\[([^\\[\\]]*)]")
+    private val TOKEN = Regex("\\{([a-zA-Z]+)(?::(0+))?\\}")
+    private val GROUP = Regex("\\[([^\\[\\]]*)\\]")
     private val ILLEGAL_LITERAL = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]")
 
     /** Same rule as `AudioExporter.sanitizeName`. */
