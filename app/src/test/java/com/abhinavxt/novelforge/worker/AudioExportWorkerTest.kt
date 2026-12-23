@@ -389,4 +389,31 @@ class AudioExportWorkerTest {
         assertEquals("about 2 h left", formatEta(context, 7200))
         assertEquals("almost done", formatEta(context, 0))
     }
+
+    // ---- Audio tab registration ----
+
+    @Test fun `a finished M4B job replaces the chapter files an earlier job put in the Audio tab`() = runBlocking {
+        val repo = com.abhinavxt.novelforge.data.audiobook.AudiobookRepository(db.audiobookDao(), context)
+        val reg = com.abhinavxt.novelforge.data.tts.export.LibraryRegistrar(repo, dao) { true }
+        val chapterSpec = ExportSpec(format = com.abhinavxt.novelforge.data.tts.export.ExportFormat.M4A_CHAPTERS)
+        val bookSpec = ExportSpec(format = com.abhinavxt.novelforge.data.tts.export.ExportFormat.M4B_BOOK)
+        fun j(id: String, pos: Int, spec: ExportSpec) = job(id, pos).copy(specJson = spec.toJson())
+        dao.upsertJob(j("c", 1, chapterSpec)); dao.upsertJob(j("m", 2, bookSpec))
+        val outs = mapOf(
+            "c" to listOf(ExportOutput("file:///m/c2.m4a", 0, 2, 2, 5), ExportOutput("file:///m/c3.m4a", 0, 3, 3, 5)),
+            "m" to listOf(ExportOutput("file:///m/book.m4b", 1, 2, 3, 9)),
+        )
+        AudioExportWorker.depsProvider = {
+            AudioExportDeps(
+                dao = dao, runner = JobRunner { id, _, _ -> JobOutcome.Done(outs.getValue(id)) }, notifier = notifier,
+                extraHooks = reg, segments = FileSegmentStore(File(context.cacheDir, "seg")), clock = { 1_000L },
+                stopReasonOf = { stopReason },
+            )
+        }
+        assertEquals(ListenableWorker.Result.success(), runWorker())
+        val entry = repo.observeImported().first().single()
+        val parts = com.abhinavxt.novelforge.data.audiobook.AudiobookSource.readParts(entry.rootUri).parts
+        assertEquals(listOf("file:///m/book.m4b"), parts.map { it.uri })
+        assertTrue(notifier.events.containsAll(listOf("done:c", "done:m")))
+    }
 }
