@@ -79,6 +79,10 @@
             android:foregroundServiceType="dataSync|mediaProcessing"
             android:exported="false" />
 
+        <receiver
+            android:name=".data.tts.export.ExportActionReceiver"
+            android:exported="false" />
+
         <service
             android:name=".data.TTSForegroundService"
             android:foregroundServiceType="mediaPlayback"
@@ -92,7 +96,7 @@
         <!-- WorkManager's own service, given the type the chapter download worker promotes itself with. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
-            android:foregroundServiceType="dataSync"
+            android:foregroundServiceType="dataSync|mediaProcessing"
             tools:node="merge" />
 
         <!-- Pause and Cancel buttons on the download notification -->
