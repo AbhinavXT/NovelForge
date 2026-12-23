@@ -174,6 +174,22 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.42.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Make audiobook: A new screen (from the book page button, chapter selection, or the Audio tab's +) to pick a voice and hear a preview, choose chapters, see the length and time to make, preview the cleaned-up text, and edit the title, author and narrator. Settings are remembered per book",
+            "Formats: One M4B audiobook with chapter markers, cover and tags (64 kbps by default, long books split into parts), or one file per chapter as M4A, WAV or MP3",
+            "Cleaner listening: Skips translator and author notes, links and repeated chapter headers, reads the chapter title, evens out the volume and trims long silences",
+            "Background exports: Progress and time left, Pause, Resume and Cancel, continue where they stopped after a restart, and optionally wait for Wi-Fi or charging",
+            "Audiobook exports: A new screen (Settings → Read aloud) to manage the queue",
+            "Output: Choose the output folder and the file names",
+            "Audio tab: Finished audiobooks appear in the Audio tab and play in the app",
+            "Auto-export: New chapters of a book can be added to its audiobook automatically after an update check",
+            "Export on a book that already has an audiobook in that voice offers to add only the new chapters",
+            "Backups: Include each book's audiobook settings"
+        )
+    ),
+    VersionEntry(
         version = "v2.41.2",
         date = "Dec 2026",
         changes = listOf(
