@@ -372,10 +372,10 @@ class AudioExportWorkerTest {
     }
 
     @Test fun `eta text`() {
-        assertNull(formatEta(null))
-        assertEquals("about 5 min left", formatEta(300))
-        assertEquals("about 1 h 20 min left", formatEta(4800))
-        assertEquals("about 2 h left", formatEta(7200))
-        assertEquals("almost done", formatEta(0))
+        assertNull(formatEta(context, null))
+        assertEquals("about 5 min left", formatEta(context, 300))
+        assertEquals("about 1 h 20 min left", formatEta(context, 4800))
+        assertEquals("about 2 h left", formatEta(context, 7200))
+        assertEquals("almost done", formatEta(context, 0))
     }
 }

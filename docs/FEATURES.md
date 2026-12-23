@@ -1032,6 +1032,8 @@ Rules whose entry contains no letters or digits are treated as symbols and match
 
 Generate an `.m4b` audiobook from any novel in your library.
 
+**Audiobook exports screen:** Settings → **Audiobook exports** (also opened by tapping an export notification). Shows the running export with progress, chapter x of y and time left, then the queue in order (use the arrows to reorder), paused and waiting jobs with a plain reason (no network, low memory, missing voice, Android's time limit, the charging rule…), failed jobs with the error, and finished ones with **Open in Audio tab**. Each job can be paused, resumed or removed (removing a running export asks first); **Clear finished** empties the history. Two switches, **Only while charging** and **Only when battery isn't low**, apply to all exports. An export waiting for a connection continues by itself when a network returns (only an unmetered one if Wi-Fi-only is on).
+
 **Start:** novel detail screen → menu → "Export as M4B".
 
 You'll be asked:

@@ -135,7 +135,19 @@ class AudioExportQueue(
         segments.delete(id)
     }
 
-    suspend fun clearFinished() = dao.deleteFinishedJobs()
+    /** Drops every finished job and its staged segments. Output files already written are left alone. */
+    suspend fun clearFinished() {
+        for (j in dao.observeJobs().first()) {
+            if (j.status in FINISHED_STATUSES) segments.delete(j.id)
+        }
+        dao.deleteFinishedJobs()
+    }
+
+    /** Drops one finished job's row and staged segments. Output files already written are left alone. */
+    suspend fun removeFinished(id: String) {
+        segments.delete(id)
+        dao.deleteJob(id)
+    }
 
     /** Called when the app comes to the foreground: resumes jobs that were parked by Android, then kicks. */
     suspend fun onAppStart() {
@@ -157,6 +169,22 @@ class AudioExportQueue(
             }
         }
         kick()
+    }
+
+    /**
+     * A usable network came back: jobs parked for the network run again. With [wifiOnly] on, only an unmetered network
+     * counts (the runner would refuse a metered one again). Returns how many jobs were re-queued.
+     */
+    suspend fun resumeNetwork(unmetered: Boolean, wifiOnly: Boolean): Int {
+        if (wifiOnly && !unmetered) return 0
+        var n = 0
+        for (j in dao.observeJobs().first()) {
+            if (j.status == AudioExportJobEntity.STATUS_WAITING && j.waitReason == AudioExportJobEntity.WAIT_NETWORK) {
+                dao.setStatus(j.id, AudioExportJobEntity.STATUS_QUEUED, null, null); n++
+            }
+        }
+        if (n > 0) kick()
+        return n
     }
 
     /**
@@ -198,6 +226,10 @@ class AudioExportQueue(
             states.any { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED } -> null
             else -> ExistingWorkPolicy.APPEND_OR_REPLACE
         }
+
+        private val FINISHED_STATUSES = setOf(
+            AudioExportJobEntity.STATUS_DONE, AudioExportJobEntity.STATUS_FAILED, AudioExportJobEntity.STATUS_CANCELLED
+        )
 
         private val RESUMABLE = setOf(
             AudioExportJobEntity.STATUS_PAUSED, AudioExportJobEntity.STATUS_WAITING, AudioExportJobEntity.STATUS_FAILED

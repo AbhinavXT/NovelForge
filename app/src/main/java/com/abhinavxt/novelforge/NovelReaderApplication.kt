@@ -232,6 +232,13 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
             )
         }
 
+        // Jobs parked for the network resume as soon as a usable (and, with Wi-Fi-only, unmetered) network appears.
+        com.abhinavxt.novelforge.data.tts.export.ExportNetworkWatcher(
+            this, appScope,
+            com.abhinavxt.novelforge.data.tts.export.AudioExportQueue.get(this),
+            wifiOnly = { downloadManager.wifiOnly.value },
+        ).start()
+
         // Audiobook export queue: kick the worker whenever the app comes to the foreground (resumes jobs parked by
         // Android's foreground-service time limit and any left over from a killed process). The job runner
         // (ExportJobRunner) is wired through ExportServices.runnerFactory.
