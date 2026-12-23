@@ -87,6 +87,24 @@ jobs:
           restore-keys: |
             robolectric-${{ runner.os }}-
 
+      # The Android 9 runtime is a 106 MB download that GitHub runners
+      # often lose partway through, and the cache above is only saved after
+      # a passing run. Fetch the runtimes the tests use, with retries, first.
+      - name: Prefetch Robolectric runtimes
+        run: |
+          base=https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented
+          for v in 9-robolectric-4913185-2-i7 10-robolectric-5803371-i7 13-robolectric-9030017-i7 14-robolectric-10818077-i7; do
+            dir=~/.m2/repository/org/robolectric/android-all-instrumented/$v
+            jar=$dir/android-all-instrumented-$v.jar
+            [ -s "$jar" ] && continue
+            mkdir -p "$dir"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$jar.part" "$base/$v/android-all-instrumented-$v.jar"
+            mv "$jar.part" "$jar"
+            for ext in jar.sha512 pom pom.sha512; do
+              curl -fsSL --retry 5 --retry-all-errors -o "$dir/android-all-instrumented-$v.$ext" "$base/$v/android-all-instrumented-$v.$ext" || true
+            done
+          done
+
       - name: Unit tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest
 
