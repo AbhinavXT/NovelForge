@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -107,7 +108,9 @@ internal fun ChapterListItem(
     sourceLabel: String? = null,
     onDownload: () -> Unit,
     onExportAudio: () -> Unit,
-    onCancelExport: () -> Unit
+    onCancelExport: () -> Unit,
+    /** Tap on the "audio exported" note: opens the book's audiobook. Null when the book has none, then the tap shows the tip. */
+    onOpenAudiobook: (() -> Unit)? = null
 ) {
     Card(
         modifier = Modifier
@@ -227,7 +230,7 @@ internal fun ChapterListItem(
                 }
             } else if (isAudioExported) {
                 // Already exported — show completed icon
-                IconTip(androidx.compose.ui.res.stringResource(R.string.chapter_icon_audio_exported_tip)) {
+                StatusIconTip(androidx.compose.ui.res.stringResource(R.string.chapter_icon_audio_exported_tip), onTap = onOpenAudiobook) {
                     Icon(
                         imageVector = Icons.Default.MusicNote,
                         contentDescription = androidx.compose.ui.res.stringResource(R.string.chapter_icon_audio_exported),
@@ -282,7 +285,7 @@ internal fun ChapterListItem(
                     }
                     chapter.isDownloaded -> {
                         // Downloaded indicator
-                        IconTip(androidx.compose.ui.res.stringResource(R.string.chapter_icon_downloaded_tip)) {
+                        StatusIconTip(androidx.compose.ui.res.stringResource(R.string.chapter_icon_downloaded_tip), onTap = onClick) {
                             Icon(
                                 imageVector = Icons.Default.DownloadDone,
                                 contentDescription = androidx.compose.ui.res.stringResource(R.string.chapter_icon_downloaded),
@@ -519,6 +522,34 @@ internal fun IconTip(text: String, content: @Composable () -> Unit) {
         state = androidx.compose.material3.rememberTooltipState(),
         content = content
     )
+}
+
+/**
+ * A long-press explanation for a status icon that is not a button. The row's own long-press (selection) would swallow
+ * the gesture, so this takes it: long-press shows the tip and does nothing else; a tap runs [onTap], or shows the tip
+ * when there is none.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+internal fun StatusIconTip(text: String, onTap: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    val state = androidx.compose.material3.rememberTooltipState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    androidx.compose.material3.TooltipBox(
+        positionProvider = androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(text) } },
+        state = state,
+        enableUserInput = false,
+    ) {
+        Box(
+            Modifier
+                .size(32.dp)
+                .combinedClickable(
+                    onClick = { if (onTap != null) onTap() else scope.launch { state.show() } },
+                    onLongClick = { scope.launch { state.show() } },
+                ),
+            contentAlignment = Alignment.Center,
+        ) { content() }
+    }
 }
 
 /**

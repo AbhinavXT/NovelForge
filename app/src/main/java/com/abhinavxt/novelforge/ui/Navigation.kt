@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -859,6 +860,14 @@ fun NavigationHost(
                             backStackEntry.arguments?.getString("novelUrl")!!
                         )
 
+                        val detailContext = androidx.compose.ui.platform.LocalContext.current
+                        val detailScope = androidx.compose.runtime.rememberCoroutineScope()
+                        val hasAudiobook by androidx.compose.runtime.remember(novelId) {
+                            val id = com.abhinavxt.novelforge.data.audiobook.AudiobookRepository.idForExport(novelId)
+                            com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(detailContext.applicationContext)
+                                .audiobookDao().observeImported().map { list -> list.any { it.id == id } }
+                        }.collectAsState(initial = false)
+
                         NovelDetailScreen(
                             novelId = novelId,
                             novelUrl = novelUrl,
@@ -913,7 +922,10 @@ fun NavigationHost(
                             },
                             onMakeAudiobookRange = { from, to ->
                                 navController.navigate(Screen.MakeAudiobook.createRoute(novelId, from, to))
-                            }
+                            },
+                            onOpenAudiobook = if (hasAudiobook) {
+                                { detailScope.launch { openExportedAudiobook(detailContext, navController, novelId) } }
+                            } else null
                         )
 
                     }

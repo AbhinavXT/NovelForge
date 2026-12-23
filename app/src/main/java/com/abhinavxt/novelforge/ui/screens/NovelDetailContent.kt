@@ -126,6 +126,8 @@ internal fun NovelDetailContent(
     onMakeAudiobook: () -> Unit = {},
     /** Opens Make audiobook preset to these 1-based list positions (from the chapter selection). */
     onMakeAudiobookRange: (from: Int, to: Int) -> Unit = { _, _ -> },
+    /** Opens the book's audiobook in the Audio tab; null when it has none yet. */
+    onOpenAudiobook: (() -> Unit)? = null,
     onExportRangeAudio: (fromChapter: Int, toChapter: Int) -> Unit,
     onCancelExport: () -> Unit,
     availableVoices: List<com.abhinavxt.novelforge.data.tts.VoiceInfo>,
@@ -802,7 +804,8 @@ internal fun NovelDetailContent(
                             onLongPress = { viewModel?.longPressChapter(chapter.id, displayedIds) },
                             onDownload = { onDownloadChapter(chapter) },
                             onExportAudio = { onExportChapterAudio(chapter) },
-                            onCancelExport = onCancelExport
+                            onCancelExport = onCancelExport,
+                            onOpenAudiobook = onOpenAudiobook
                         )
                     }
                 }
