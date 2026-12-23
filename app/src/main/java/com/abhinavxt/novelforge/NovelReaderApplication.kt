@@ -216,6 +216,30 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         // even in debug builds.
         Logger.init(this)
 
+        // Audiobook export queue: kick the worker whenever the app comes to the foreground (resumes jobs parked by
+        // Android's foreground-service time limit and any left over from a killed process). The job runner
+        // (ExportJobRunner) is wired through ExportServices.runnerFactory.
+        registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            private var started = 0
+            override fun onActivityStarted(activity: android.app.Activity) {
+                if (started++ == 0) appScope.launch {
+                    try {
+                        com.abhinavxt.novelforge.data.tts.export.AudioExportQueue.get(this@NovelReaderApplication).onAppStart()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Logger.e("NovelReaderApp", "Audio export kick failed", e)
+                    }
+                }
+            }
+            override fun onActivityStopped(activity: android.app.Activity) { if (started > 0) started-- }
+            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
+            override fun onActivityResumed(activity: android.app.Activity) {}
+            override fun onActivityPaused(activity: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
+            override fun onActivityDestroyed(activity: android.app.Activity) {}
+        })
+
         // The Cloudflare solver and the WebView User-Agent need an application context.
         com.abhinavxt.novelforge.data.source.net.WebViewSupport.init(this)
 
