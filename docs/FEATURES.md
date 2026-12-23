@@ -1032,7 +1032,15 @@ Rules whose entry contains no letters or digits are treated as symbols and match
 
 Turn any novel in your library into an audiobook: one chaptered `.m4b` file, or one audio file per chapter. Everything is made on the phone with the voices you have installed, in the background, through a queue that survives closing the app.
 
-**Start:** the book's detail screen → **Audiobook** (beside the chapter counts). The quick buttons next to it work through the same queue: **Export** makes the whole book, **Range** makes the chapters you pick, and the audio button on a chapter row makes that one chapter. Every tap answers at once ("Queued 12 chapters") and the row shows progress ("Exporting 12/300") with **Cancel**. When the job ends, a message says so: "Audiobook ready" or "Saved N chapters", "Export cancelled" (with how many chapters were saved), or the plain reason it failed or is stuck.
+**Start:** there are several ways in, all opening the same **Make audiobook** screen:
+- the full-width **Make audiobook** button on the book's detail screen (above the description), **Make audiobook** in the ⋮ menu, or **Audiobook** beside the chapter counts;
+- long-press chapters to select them, then **Make audiobook**: the screen opens already set to the first-to-last selected chapter;
+- the Audio tab's **+** → **Make from a book in your library**, or **Make audiobook** / **Export settings** in the ⋮ menu of a generated or imported book that matches a library title;
+- Settings → Chapter Updates has a pointer to the per-book **Add new chapters automatically** switch, and the empty Audiobook exports screen says where to start.
+
+The screen's top shows the total for the chosen range ("About 52 min of audio · ready in ~20 min"). On chapter rows the icons are explained on long-press: Downloaded, Audio exported, and Export this chapter as audio (one tap starts it and shows "Exporting chapter N" with **Cancel**).
+
+ The quick buttons next to it work through the same queue: **Export** makes the whole book, **Range** makes the chapters you pick, and the audio button on a chapter row makes that one chapter. Every tap answers at once ("Queued 12 chapters") and the row shows progress ("Exporting 12/300") with **Cancel**. When the job ends, a message says so: "Audiobook ready" or "Saved N chapters", "Export cancelled" (with how many chapters were saved), or the plain reason it failed or is stuck.
 
 **Export on a book that already has an audiobook.** If a finished audiobook with the same audio (voice, character voices, speed, cleanup, polish, quality and folder) covers every chapter, **Export** says "This book already has an audiobook in this voice" and offers **Export anyway**. If chapters were added after it, **Export** queues only the new chapters and adds them to the last volume without re-encoding. If the new chapters aren't at the end of the book, or the audio settings differ, it builds a new audiobook. A chapter counts as having audio only for the same voice and the same character-voice setting.
 
@@ -1071,7 +1079,7 @@ Every finished chapter is saved as it goes, so an export that is stopped, paused
 
 ### Auto-export new chapters
 
-On the Make audiobook screen, **Auto-export new chapters** saves the current settings for the book and, whenever an update check finds new chapters, downloads them (honouring Wi-Fi-only) and adds one export job for them to the queue; further checks add to that job while it waits. With the same voice and folder, an audiobook (M4B) gets the new chapters appended to its last volume without re-encoding (a new volume starts past 255 chapters); with a different voice or folder a new file is made. While it is on, changes you make to the settings are saved for the book. A paused download queue stays paused (the export waits for the text). Switching it off keeps the saved settings and cancels this book's waiting auto-export job (a running one is stopped).
+On the Make audiobook screen, the **New chapters** card with **Add new chapters automatically** saves the current settings for the book and, whenever an update check finds new chapters, downloads them (honouring Wi-Fi-only) and adds one export job for them to the queue; further checks add to that job while it waits. With the same voice and folder, an audiobook (M4B) gets the new chapters appended to its last volume without re-encoding (a new volume starts past 255 chapters); with a different voice or folder a new file is made. While it is on, changes you make to the settings are saved for the book. A paused download queue stays paused (the export waits for the text). Switching it off keeps the saved settings and cancels this book's waiting auto-export job (a running one is stopped).
 
 ### Backup
 
@@ -1087,7 +1095,7 @@ The speech comes from the export's own synthesiser, never the reader's active en
 
 The **Audio** tab plays audiobook files you already have, as well as audio NovelForge generated. It works offline and makes no network requests.
 
-**Add a book:** on the Audio tab, tap **+**, then **Add audiobook file** or **Add audiobook folder**. Books appear under **Audiobooks**, most recently played first. Audio NovelForge generated stays in its own **Generated by NovelForge** list.
+**Add a book:** on the Audio tab, tap **+**, then **Make from a book in your library** (opens Make audiobook), or **Import audio files** / **Import an audio folder** to add files you already have. Books appear under **Audiobooks**, most recently played first. Audio NovelForge generated stays in its own **Generated by NovelForge** list.
 
 **Formats:** M4B, M4A, MP4, MP3, AAC, OGG, Opus, WAV and FLAC.
 

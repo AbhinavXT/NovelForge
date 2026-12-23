@@ -1090,7 +1090,9 @@ class NovelDetailViewModel(
                 _exportMessages.trySend(
                     when (result) {
                         is QuickExporter.Result.Queued ->
-                            if (result.appended) ExportMessage.Plural(R.plurals.audio_export_appended, result.chapters)
+                            if (request is QuickExport.Request.Single)
+                                ExportMessage.ChapterStarted(novel.chapters.firstOrNull { it.id == request.chapterId }?.number ?: 0)
+                            else if (result.appended) ExportMessage.Plural(R.plurals.audio_export_appended, result.chapters)
                             else ExportMessage.Plural(R.plurals.audio_export_queued, result.chapters)
                         QuickExporter.Result.AlreadyBuilt -> ExportMessage.AlreadyBuilt
                         is QuickExporter.Result.Nothing -> ExportMessage.Res(
@@ -1313,4 +1315,6 @@ sealed interface ExportMessage {
     data class Waiting(val reason: String?) : ExportMessage
     /** The book already has an audiobook with this audio; the screen offers to export anyway. */
     data object AlreadyBuilt : ExportMessage
+    /** One chapter was queued by a single tap; the screen offers Cancel with it. [number] is the chapter's number. */
+    data class ChapterStarted(val number: Int) : ExportMessage
 }

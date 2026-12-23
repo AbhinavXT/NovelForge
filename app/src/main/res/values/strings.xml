@@ -76,6 +76,28 @@
 
     <!-- Make audiobook screen -->
     <string name="make_audiobook_title">Make audiobook</string>
+    <!-- Make audiobook entry points -->
+    <string name="make_audiobook_action">Make audiobook</string>
+    <string name="make_audiobook_action_hint">Read this book aloud into audio files</string>
+    <string name="make_audiobook_selected_chapters">Make audiobook</string>
+    <string name="audio_add_from_library">Make from a book in your library</string>
+    <string name="audio_add_import_files">Import audio files</string>
+    <string name="audio_pick_book_title">Pick a book</string>
+    <string name="audio_pick_book_empty">Your library has no books yet.</string>
+    <string name="audio_menu_make_audiobook">Make audiobook</string>
+    <string name="audio_menu_export_settings">Export settings</string>
+    <string name="make_audiobook_estimate_header">About %1$s of audio · ready in ~%2$s</string>
+    <string name="make_audiobook_auto_title">New chapters</string>
+    <string name="settings_audiobook_pointer">Turn on per book in Make audiobook</string>
+    <string name="settings_audiobook_pointer_sub">Auto-export of new chapters is set per book. Tap to see the audiobook queue.</string>
+    <string name="chapter_icon_downloaded">Downloaded</string>
+    <string name="chapter_icon_downloaded_tip">Downloaded: the chapter text is saved on this phone for offline reading.</string>
+    <string name="chapter_icon_audio_exported">Audio exported</string>
+    <string name="chapter_icon_audio_exported_tip">Audio exported: this chapter already has an audio file.</string>
+    <string name="chapter_icon_export_audio">Export this chapter as audio</string>
+    <string name="chapter_icon_export_audio_tip">Export this chapter as audio. One tap starts it right away.</string>
+    <string name="audio_export_chapter_started">Exporting chapter %1$d</string>
+    <string name="audio_export_cancel">Cancel</string>
     <string name="make_audiobook_short">Audiobook</string>
     <string name="make_audiobook_back">Back</string>
     <string name="make_audiobook_voice">Voice</string>
@@ -123,8 +145,8 @@
     <string name="make_audiobook_estimate_low_space">This may not fit: only %1$s free.</string>
     <string name="make_audiobook_estimate_none">Pick chapters to see an estimate.</string>
     <string name="make_audiobook_remember">Remember for this book</string>
-    <string name="make_audiobook_auto">Auto-export new chapters</string>
-    <string name="make_audiobook_auto_help">When an update check finds new chapters, they are downloaded and added to the queue with the settings above. Audiobook files get the new chapters appended when the voice and folder are unchanged.</string>
+    <string name="make_audiobook_auto">Add new chapters automatically</string>
+    <string name="make_audiobook_auto_help">When an update check finds new chapters, they are made into audio with these settings.</string>
     <string name="make_audiobook_err_save">Could not save the setting: %1$s</string>
     <string name="make_audiobook_create">Create audiobook</string>
     <string name="make_audiobook_working">Adding to the queue…</string>
@@ -166,7 +188,7 @@
     <!-- Audiobook exports screen -->
     <string name="audio_exports_title">Audiobook exports</string>
     <string name="audio_exports_settings_subtitle">The audiobook queue, progress and when exports may run</string>
-    <string name="audio_exports_empty">No audiobook exports yet.\nOpen a book and choose \"Make audiobook\" to start one.</string>
+    <string name="audio_exports_empty">No audiobook exports yet.\nStart one from a book\'s Make audiobook.</string>
     <string name="audio_exports_only_charging">Only while charging</string>
     <string name="audio_exports_battery_not_low">Only when battery isn\'t low</string>
     <string name="audio_exports_clear_finished">Clear finished</string>

@@ -671,4 +671,29 @@ class MakeAudiobookViewModelTest {
         val (v2, _) = loaded(g.also { it.jobs.clear(); it.rows.clear() })
         assertEquals(3, v2.state.value.readingPosition)
     }
+
+    @Test fun initialRange_presetsRangeScope_clampedToBook() {
+        val g = FakeGateway().also { it.permissionNeeded = false }
+        val v = MakeAudiobookViewModel("n1", g, CoroutineScope(Dispatchers.Unconfined), clock = { 42L }, newId = { "job1" }, initialRange = 10..11)
+        runBlocking { v.loadNow() }
+        val s = v.state.value
+        assertEquals(ChapterScope.RANGE, s.scope)
+        assertEquals(10, s.rangeFrom)
+        assertEquals(10, s.rangeTo) // 11 is past the 10-chapter book
+        assertEquals(10..10, s.selectedPositions())
+    }
+
+    @Test fun noInitialRange_keepsWholeBook() {
+        val (v, _) = loaded()
+        assertEquals(ChapterScope.ALL, v.state.value.scope)
+    }
+
+    @Test fun rangeHelpers_fromSelectionAndNavArgs() {
+        assertEquals(10..11, MakeAudiobookViewModel.rangeOfSelection(listOf(10, 9)))
+        assertEquals(3..7, MakeAudiobookViewModel.rangeOfSelection(listOf(6, 2, 4)))
+        assertEquals(null, MakeAudiobookViewModel.rangeOfSelection(emptyList()))
+        assertEquals(2..5, MakeAudiobookViewModel.rangeOf(2, 5))
+        assertEquals(null, MakeAudiobookViewModel.rangeOf(0, 0))
+        assertEquals(null, MakeAudiobookViewModel.rangeOf(5, 2))
+    }
 }

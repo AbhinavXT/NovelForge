@@ -43,7 +43,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -76,7 +80,8 @@ fun MakeAudiobookScreen(
     novelId: String,
     gateway: MakeAudiobookGateway,
     onBack: () -> Unit,
-    viewModel: MakeAudiobookViewModel = viewModel(factory = MakeAudiobookViewModel.factory(novelId, gateway)),
+    initialRange: IntRange? = null,
+    viewModel: MakeAudiobookViewModel = viewModel(factory = MakeAudiobookViewModel.factory(novelId, gateway, initialRange)),
 ) {
     val s by viewModel.state.collectAsState()
     val context = LocalContext.current
@@ -139,6 +144,8 @@ fun MakeAudiobookScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(s.title, style = MaterialTheme.typography.titleMedium)
+            EstimateHeader(s)
+            AutoExportSection(s, viewModel)
             VoiceSection(s, viewModel)
             ChapterSection(s, viewModel)
             FormatSection(s, viewModel)
@@ -147,8 +154,6 @@ fun MakeAudiobookScreen(
             OutputSection(s, viewModel) { folderLauncher.launch(null) }
             EstimateSection(s)
             SwitchRow(s.remember, stringResource(R.string.make_audiobook_remember), viewModel::setRemember)
-            SwitchRow(s.autoExport, stringResource(R.string.make_audiobook_auto), viewModel::setAutoExport)
-            Text(stringResource(R.string.make_audiobook_auto_help), style = MaterialTheme.typography.bodySmall)
             s.error?.let { ErrorText(it, s) }
             if (s.queued) {
                 Text(stringResource(R.string.make_audiobook_queued), color = MaterialTheme.colorScheme.primary)
@@ -164,6 +169,33 @@ fun MakeAudiobookScreen(
                     Text(stringResource(if (s.working) R.string.make_audiobook_working else R.string.make_audiobook_create))
                 }
             }
+        }
+    }
+}
+
+/** The total for the chosen range, big and first, so the effect of the range is seen without scrolling. */
+@Composable
+private fun EstimateHeader(s: MakeAudiobookState) {
+    val e = s.estimate
+    if (e == null || e.audioSeconds <= 0) return
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+        Text(
+            stringResource(R.string.make_audiobook_estimate_header, duration(e.audioSeconds), duration(e.makeSeconds)),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+}
+
+/** Auto-export is per book and lives here; a titled card keeps it from hiding among the switches. */
+@Composable
+private fun AutoExportSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            SectionTitle(R.string.make_audiobook_auto_title)
+            SwitchRow(s.autoExport, stringResource(R.string.make_audiobook_auto), vm::setAutoExport)
+            Text(stringResource(R.string.make_audiobook_auto_help), style = MaterialTheme.typography.bodySmall)
         }
     }
 }

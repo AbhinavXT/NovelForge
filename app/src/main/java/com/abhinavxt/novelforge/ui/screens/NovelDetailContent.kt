@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
@@ -123,6 +124,8 @@ internal fun NovelDetailContent(
     onExportChapterAudio: (Chapter) -> Unit,
     onExportAllAudio: () -> Unit,
     onMakeAudiobook: () -> Unit = {},
+    /** Opens Make audiobook preset to these 1-based list positions (from the chapter selection). */
+    onMakeAudiobookRange: (from: Int, to: Int) -> Unit = { _, _ -> },
     onExportRangeAudio: (fromChapter: Int, toChapter: Int) -> Unit,
     onCancelExport: () -> Unit,
     availableVoices: List<com.abhinavxt.novelforge.data.tts.VoiceInfo>,
@@ -326,6 +329,18 @@ internal fun NovelDetailContent(
                         }
                     }
                 }
+            }
+        }
+
+        // The audiobook maker is easy to miss in the export row, so it also gets its own button up here.
+        if (!isComic) item {
+            androidx.compose.material3.FilledTonalButton(
+                onClick = onMakeAudiobook,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Icon(Icons.Default.Headphones, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.make_audiobook_action))
             }
         }
 
@@ -579,7 +594,16 @@ internal fun NovelDetailContent(
                                 onMarkReadUpTo = { onMarkReadUpTo(it); viewModel.clearChapterSelection() },
                                 onMarkUnreadFrom = { onMarkUnreadFrom(it); viewModel.clearChapterSelection() },
                                 onStartReading = { onSetReadingPosition(it); viewModel.clearChapterSelection() },
-                                onReadFrom = onReadFrom?.let { f -> { c -> f(c); viewModel.clearChapterSelection() } }
+                                onReadFrom = onReadFrom?.let { f -> { c -> f(c); viewModel.clearChapterSelection() } },
+                                onMakeAudiobook = if (isComic) null else { chosen ->
+                                    // List positions in the whole book (not the filtered view), min..max.
+                                    val ids = chosen.map { it.id }.toSet()
+                                    val range = com.abhinavxt.novelforge.ui.viewmodel.MakeAudiobookViewModel.rangeOfSelection(
+                                        novel.chapters.withIndex().filter { it.value.id in ids }.map { it.index }
+                                    )
+                                    viewModel.clearChapterSelection()
+                                    if (range != null) onMakeAudiobookRange(range.first, range.last)
+                                }
                             )
                         } else Row(
                             modifier = Modifier

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -72,6 +73,7 @@ fun NovelDetailScreen(
     onChapterClick: (chapterId: String, chapterUrl: String) -> Unit,
     onCodexClick: () -> Unit = {},
     onMakeAudiobook: () -> Unit = {},
+    onMakeAudiobookRange: (from: Int, to: Int) -> Unit = { _, _ -> },
     onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
     onOpenNovel: (novelId: String, novelUrl: String) -> Unit = { _, _ -> },
     onOpenTag: (tag: String, contentType: String) -> Unit = { _, _ -> },
@@ -441,11 +443,21 @@ fun NovelDetailScreen(
                 if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) viewModel.exportAllChaptersAudio(force = true)
                 return@collect
             }
+            if (msg is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.ChapterStarted) {
+                val r = snackbarHostState.showSnackbar(
+                    res.getString(com.abhinavxt.novelforge.R.string.audio_export_chapter_started, msg.number),
+                    actionLabel = res.getString(com.abhinavxt.novelforge.R.string.audio_export_cancel),
+                    duration = androidx.compose.material3.SnackbarDuration.Long,
+                )
+                if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) viewModel.cancelAudioExport()
+                return@collect
+            }
             val text = when (msg) {
                 is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.Res -> res.getString(msg.id, *msg.args.toTypedArray())
                 is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.Plural -> res.getQuantityString(msg.id, msg.count, msg.count)
                 is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.Waiting -> res.getString(waitReasonText(msg.reason))
-                com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.AlreadyBuilt -> return@collect
+                com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.AlreadyBuilt,
+                is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.ChapterStarted -> return@collect
             }
             snackbarHostState.showSnackbar(text)
         }
@@ -574,7 +586,7 @@ fun NovelDetailScreen(
                         .takeIf { com.abhinavxt.novelforge.data.source.net.WebCookies.isHttps(it) }
                 } else null
                 val canChangeCover = detailState?.isInLibrary == true
-                if (detailState != null && (!isLocalBook || showCbzExport || canChangeCover)) {
+                if (detailState != null && (!isLocalBook || showCbzExport || canChangeCover || !isComic)) {
                     var menuOpen by remember { mutableStateOf(false) }
                     var findingElsewhere by remember { mutableStateOf(false) }
                     Box {
@@ -595,6 +607,14 @@ fun NovelDetailScreen(
                                         }
                                     )
                                 }
+                            if (!isComic) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.make_audiobook_action)) },
+                                leadingIcon = { Icon(Icons.Default.Headphones, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onMakeAudiobook()
+                                }
+                            )
                             if (!isLocalBook) androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("Find elsewhere") },
                                 onClick = {
@@ -861,6 +881,7 @@ fun NovelDetailScreen(
                         onExportChapterAudio = { chapter -> viewModel.exportChapterAudio(chapter) },
                         onExportAllAudio = { viewModel.exportAllChaptersAudio() },
                         onMakeAudiobook = onMakeAudiobook,
+                        onMakeAudiobookRange = onMakeAudiobookRange,
                         onExportRangeAudio = { from, to ->
                             viewModel.exportChapterRangeAudio(from, to)
                         },

@@ -16,6 +16,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
@@ -155,11 +156,13 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     }
 
     object MakeAudiobook : Screen(
-        route = "make_audiobook/{novelId}",
+        route = "make_audiobook/{novelId}?from={from}&to={to}",
         title = "Make audiobook",
         icon = Icons.Default.MenuBook
     ) {
-        fun createRoute(novelId: String) = "make_audiobook/" + URLEncoder.encode(novelId, "UTF-8")
+        // from/to: optional 1-based list positions to preset the chapter range.
+        fun createRoute(novelId: String, from: Int = 0, to: Int = 0) =
+            "make_audiobook/" + URLEncoder.encode(novelId, "UTF-8") + (if (from > 0 && to >= from) "?from=$from&to=$to" else "")
     }
 
     object CodexGraph : Screen(
@@ -904,6 +907,9 @@ fun NavigationHost(
                             },
                             onMakeAudiobook = {
                                 navController.navigate(Screen.MakeAudiobook.createRoute(novelId))
+                            },
+                            onMakeAudiobookRange = { from, to ->
+                                navController.navigate(Screen.MakeAudiobook.createRoute(novelId, from, to))
                             }
                         )
 
@@ -913,9 +919,15 @@ fun NavigationHost(
                 // ── Make audiobook ───────────────────────────────────
                 composable(
                     route = Screen.MakeAudiobook.route,
-                    arguments = listOf(navArgument("novelId") { type = NavType.StringType })
+                    arguments = listOf(
+                        navArgument("novelId") { type = NavType.StringType },
+                        navArgument("from") { type = NavType.IntType; defaultValue = 0 },
+                        navArgument("to") { type = NavType.IntType; defaultValue = 0 },
+                    )
                 ) { backStackEntry ->
                     val novelId = backStackEntry.arguments?.getString("novelId")!!
+                    val rangeFrom = backStackEntry.arguments?.getInt("from") ?: 0
+                    val rangeTo = backStackEntry.arguments?.getInt("to") ?: 0
                     val ctx = androidx.compose.ui.platform.LocalContext.current
                     val gateway = androidx.compose.runtime.remember(novelId) {
                         com.abhinavxt.novelforge.ui.viewmodel.MakeAudiobookGatewayImpl(ctx, repository, ttsManager)
@@ -924,6 +936,7 @@ fun NavigationHost(
                         novelId = novelId,
                         gateway = gateway,
                         onBack = { navController.popBackStack() },
+                        initialRange = com.abhinavxt.novelforge.ui.viewmodel.MakeAudiobookViewModel.rangeOf(rangeFrom, rangeTo),
                     )
                 }
 
@@ -1048,13 +1061,24 @@ fun NavigationHost(
                 // ── Audio screens ────────────────────────────────────────
 
                 composable(Screen.AudioLibrary.route) {
+                    val hiddenIds by repository.hiddenNovelIds().collectAsState(initial = null)
+                    val shown by com.abhinavxt.novelforge.data.HiddenLibrary.revealed.collectAsState()
+                    val library by repository.getLibraryNovels().collectAsState(initial = emptyList())
+                    // Until the hidden ids have loaded nothing is offered, so a hidden title never flashes up.
+                    val audioLibraryBooks = androidx.compose.runtime.remember(library, hiddenIds, shown) {
+                        hiddenIds?.let { h ->
+                            com.abhinavxt.novelforge.data.filterHidden(library, { it.id }, h, shown).map { it.id to it.title }
+                        } ?: emptyList()
+                    }
                     AudioLibraryScreen(
                         viewModel = audioPlayerViewModel,
                         onNovelClick = { folderName ->
                             navController.navigate(Screen.AudioChapters.createRoute(folderName))
                         },
                         onBookClick = { id -> navController.navigate(Screen.Audiobook.createRoute(id)) },
-                        onBackClick = { navController.popBackStack() }
+                        onBackClick = { navController.popBackStack() },
+                        libraryBooks = audioLibraryBooks,
+                        onMakeAudiobook = { id -> navController.navigate(Screen.MakeAudiobook.createRoute(id)) }
                     )
                 }
 
