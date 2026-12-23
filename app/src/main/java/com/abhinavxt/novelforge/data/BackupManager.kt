@@ -57,7 +57,11 @@ data class BackupData(
     /** Books liked outside the library; null or absent restores nothing (never wipes). Not synced: local only. */
     val likedBooks: List<LikedBookBackup>? = null,
     /** Saved searches and watched tags (no seen-set); null or absent restores nothing. Not synced. */
-    val savedSearches: List<SavedSearchBackup>? = null
+    val savedSearches: List<SavedSearchBackup>? = null,
+    /** Per-book audiobook export settings, without folder grants or output locations; absent in older backups. */
+    val audioBookSettings: List<AudioBookSettingsBackup>? = null,
+    /** Global audiobook export preferences, each value as "b:true", "i:3", "l:5", "f:1.5" or "s:text". */
+    val audioExportPrefs: Map<String, String>? = null
 ) {
     companion object {
         const val BACKUP_VERSION = 3
@@ -160,6 +164,8 @@ data class ChapterBackup(
     /** Merged entries: the member whose source serves this chapter; null = the book's own source. */
     val originNovelId: String? = null
 )
+
+data class AudioBookSettingsBackup(val novelId: String, val specJson: String, val autoExport: Boolean, val updatedAt: Long)
 
 data class SavedSearchBackup(
     val kind: String, val query: String, val contentType: String?, val filtersJson: String?,
@@ -304,7 +310,8 @@ class BackupManager(
     var textReplacements: TextReplacementManager? = null,
     var readingStatsTracker: ReadingStatsTracker? = null,
     private val recDao: RecommendationDao? = null,
-    private val savedSearchDao: com.abhinavxt.novelforge.data.database.SavedSearchDao? = null
+    private val savedSearchDao: com.abhinavxt.novelforge.data.database.SavedSearchDao? = null,
+    private val audioExportDao: com.abhinavxt.novelforge.data.database.AudioExportDao? = null
 ) {
     private val gson: Gson = GsonBuilder()
         .setPrettyPrinting()
@@ -492,7 +499,10 @@ class BackupManager(
                 }.ifEmpty { null },
                 savedSearches = savedSearchDao?.getAll()?.map {
                     SavedSearchBackup(it.kind, it.query, it.contentType, it.filtersJson, it.notify, it.createdAt)
-                }?.ifEmpty { null }
+                }?.ifEmpty { null },
+                audioBookSettings = audioExportDao?.getAllBookSettings()?.mapNotNull { com.abhinavxt.novelforge.data.tts.export.AudioExportBackup.bookSettings(it) }?.ifEmpty { null },
+                audioExportPrefs = com.abhinavxt.novelforge.data.tts.export.AudioExportBackup.readPrefs(context.getSharedPreferences(
+                    com.abhinavxt.novelforge.data.tts.export.ExportQueuePrefs.PREFS, Context.MODE_PRIVATE)).ifEmpty { null }
             ), selection)
 
             // Write to file
@@ -643,6 +653,21 @@ class BackupManager(
             }
             if (!backup.savedSearches.isNullOrEmpty()) {
                 runCatching { com.abhinavxt.novelforge.data.discovery.WatchScheduler.applySettings(context) }
+            }
+
+            // Audiobook export settings: a book keeps its own row when it already has one.
+            backup.audioBookSettings?.forEach {
+                runCatching {
+                    val dao = audioExportDao ?: return@runCatching
+                    if (dao.getBookSettings(it.novelId) == null) {
+                        dao.upsertBookSettings(com.abhinavxt.novelforge.data.database.AudioBookSettingsEntity(
+                            novelId = it.novelId, specJson = it.specJson, autoExport = it.autoExport, updatedAt = it.updatedAt))
+                    }
+                }
+            }
+            backup.audioExportPrefs?.let {
+                com.abhinavxt.novelforge.data.tts.export.AudioExportBackup.writePrefs(context.getSharedPreferences(
+                    com.abhinavxt.novelforge.data.tts.export.ExportQueuePrefs.PREFS, Context.MODE_PRIVATE), it)
             }
 
             // Dismissals merge by key; REPLACE keeps one row per key, so restoring twice adds nothing.
