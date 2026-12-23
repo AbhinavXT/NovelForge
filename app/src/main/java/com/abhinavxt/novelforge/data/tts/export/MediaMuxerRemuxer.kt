@@ -16,7 +16,7 @@ import java.nio.ByteBuffer
  * line up back to back; each input's length is the end of its last frame. Device-only (needs the Android media stack).
  */
 class MediaMuxerRemuxer : SegmentRemuxer {
-    override suspend fun remux(inputs: List<File>, output: File, check: () -> Unit): List<Long> {
+    override suspend fun remux(inputs: List<File>, output: File, check: () -> Unit, firstIsOldVolume: Boolean): List<Long> {
         require(inputs.isNotEmpty()) { "Nothing to remux" }
         output.delete()
         val lengths = ArrayList<Long>(inputs.size)
@@ -26,6 +26,7 @@ class MediaMuxerRemuxer : SegmentRemuxer {
         var refMime: String? = null
         var refRate = 0
         var refChannels = 0
+        var refCsd: ByteBuffer? = null
         var offsetUs = 0L
         val buf = ByteBuffer.allocate(BUFFER_BYTES)
         val info = MediaCodec.BufferInfo()
@@ -49,8 +50,16 @@ class MediaMuxerRemuxer : SegmentRemuxer {
                         muxer.start()
                         started = true
                         refMime = mime; refRate = rate; refChannels = ch
+                        if (!(firstIsOldVolume && lengths.isEmpty())) refCsd = csd(fmt)
                     } else if (mime != refMime || rate != refRate || ch != refChannels) {
                         throw IOException("${f.name} was made with a different voice or format and cannot be joined")
+                    }
+                    // The AAC config (profile, rate, channels) must match between segments; the old volume is exempt.
+                    val isOld = firstIsOldVolume && lengths.isEmpty()
+                    if (!isOld) {
+                        val c = csd(fmt)
+                        if (refCsd == null) refCsd = c
+                        else if (c != null && c != refCsd) throw IOException("${f.name} uses a different audio encoding than the other chapters and cannot be joined. Re-export the book.")
                     }
                     ex.selectTrack(t)
                     var first = -1L
@@ -93,6 +102,8 @@ class MediaMuxerRemuxer : SegmentRemuxer {
             runCatching { muxer?.release() }
         }
     }
+
+    private fun csd(f: MediaFormat): ByteBuffer? = if (f.containsKey("csd-0")) f.getByteBuffer("csd-0")?.duplicate() else null
 
     private companion object {
         const val BUFFER_BYTES = 256 * 1024

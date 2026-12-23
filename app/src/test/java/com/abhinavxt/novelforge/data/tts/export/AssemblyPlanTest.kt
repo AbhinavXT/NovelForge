@@ -90,4 +90,23 @@ class AssemblyPlanTest {
             assertEquals(emptyList<ChapterMark>(), Mp4Chpl.read(none))
         } finally { none.delete() }
     }
+
+    @Test fun volumeBytesCapStartsNewVolume() {
+        val gb = 1_000_000_000L
+        // 2.0 GB each (x1.02): two never fit under 3.8 GB, so each chapter gets its own volume
+        assertEquals(listOf(v(1, 0, 0), v(2, 1, 1), v(3, 2, 2)), AssemblyPlan.planM4b(3, segmentBytes = listOf(2 * gb, 2 * gb, 2 * gb)))
+        assertEquals(listOf(v(1, 0, 2)), AssemblyPlan.planM4b(3, segmentBytes = listOf(gb, gb, gb)))
+        // one chapter above the cap still gets a volume of its own
+        assertEquals(listOf(v(1, 0, 0), v(2, 1, 1)), AssemblyPlan.planM4b(2, segmentBytes = listOf(4 * gb, gb)))
+        // append: old volume 3.5 GB leaves no room, new volume
+        assertEquals(listOf(v(2, 0, 0)), AssemblyPlan.planM4b(1, AssemblyPlan.Existing(1, 10), segmentBytes = listOf(gb), oldBytes = 3_700_000_000L))
+    }
+
+    @Test fun alreadyInDerivesFromOrdsAndTitles() {
+        val old = listOf("A", "B", "C")
+        assertEquals(2, AssemblyPlan.alreadyIn(old, 1, listOf(2 to "B", 3 to "C", 4 to "D")))
+        assertEquals(0, AssemblyPlan.alreadyIn(old, 1, listOf(4 to "D", 5 to "E")))
+        assertEquals(0, AssemblyPlan.alreadyIn(old, 1, listOf(3 to "X", 4 to "D")))   // same position, other title: not trusted
+        assertEquals(0, AssemblyPlan.alreadyIn(listOf("A", "C"), 1, listOf(3 to "C", 4 to "D"))) // beyond the derived last position
+    }
 }

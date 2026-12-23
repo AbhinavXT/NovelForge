@@ -9,6 +9,8 @@ import java.nio.ByteBuffer
 
 /** Pure planning for [BookAssembler]: volume split, append, marker math, space preflight. No Android types. */
 object AssemblyPlan {
+    /** MediaMuxer output beyond 4 GB is unverified, so a volume stays under this (a 255-chapter volume is ~150 MB at 64 kbps). */
+    const val MAX_VOLUME_BYTES = 3_800_000_000L
 
     /** The last M4B volume of a book already on disk: its number and how many chapters its `chpl` lists. */
     data class Existing(val volume: Int, val chapters: Int)
@@ -31,22 +33,52 @@ object AssemblyPlan {
         existing: Existing? = null,
         startVolume: Int = 1,
         max: Int = M4bPlan.MAX_CHAPTERS_PER_VOLUME,
+        /** Per-chapter segment bytes; with it a volume also stays under [maxBytes] (a lone chapter is always accepted). */
+        segmentBytes: List<Long>? = null,
+        oldBytes: Long = 0,
+        maxBytes: Long = MAX_VOLUME_BYTES,
     ): List<Volume> {
         if (count <= 0) return emptyList()
         val out = ArrayList<Volume>()
         var next = 0
         var volume = existing?.let { it.volume + 1 } ?: startVolume
+        fun fits(used: Long, i: Int) = segmentBytes == null || used == 0L || used + segmentBytes[i] * 102 / 100 <= maxBytes
         if (existing != null && existing.chapters in 0 until max) {
-            val take = minOf(count, max - existing.chapters)
-            out += Volume(existing.volume, 0, take - 1, append = true)
-            next = take
+            var used = oldBytes * 102 / 100
+            var n = existing.chapters
+            var take = 0
+            while (next + take < count && n < max && (segmentBytes == null || used + segmentBytes[next + take] * 102 / 100 <= maxBytes)) {
+                if (segmentBytes != null) used += segmentBytes[next + take] * 102 / 100
+                take++; n++
+            }
+            if (take > 0) { out += Volume(existing.volume, 0, take - 1, append = true); next = take }
         }
         while (next < count) {
-            val last = minOf(count, next + max) - 1
+            var last = next
+            var used = segmentBytes?.get(next)?.times(102)?.div(100) ?: 0L
+            while (last + 1 < count && last + 1 - next < max && fits(used, last + 1)) {
+                last++
+                if (segmentBytes != null) used += segmentBytes[last] * 102 / 100
+            }
             out += Volume(volume++, next, last, append = false)
             next = last + 1
         }
         return out
+    }
+
+    /**
+     * How many of the leading [rows] (ord to title) an existing volume already holds, so a rerun after a partly finished
+     * append adds nothing twice. The volume's chapters are [oldTitles], starting at reading position [firstOrd]. By
+     * position first (rows with ord <= firstOrd + size - 1), confirmed by the titles; otherwise the longest title match.
+     */
+    fun alreadyIn(oldTitles: List<String>, firstOrd: Int, rows: List<Pair<Int, String>>): Int {
+        fun tailMatches(k: Int) = k <= oldTitles.size && k <= rows.size &&
+            (0 until k).all { oldTitles[oldTitles.size - k + it] == rows[it].second }
+        val derivedLast = firstOrd + oldTitles.size - 1
+        val byOrd = rows.count { it.first <= derivedLast }
+        if (byOrd > 0 && tailMatches(byOrd)) return byOrd
+        for (k in minOf(oldTitles.size, rows.size) downTo 1) if (tailMatches(k) && rows[k - 1].first <= derivedLast) return k
+        return 0
     }
 
     /** Length one segment occupies in the book: its gap-free duration plus the chapter gap (see DECISIONS "M24 contracts"). */

@@ -35,7 +35,7 @@ class BookAssemblerTest {
     /** Remuxer fake: output = concatenated bytes of the inputs; length of each input = its byte size in ms. */
     private class FakeRemuxer : SegmentRemuxer {
         var calls = 0
-        override suspend fun remux(inputs: List<File>, output: File, check: () -> Unit): List<Long> {
+        override suspend fun remux(inputs: List<File>, output: File, check: () -> Unit, firstIsOldVolume: Boolean): List<Long> {
             calls++
             output.writeBytes(inputs.fold(ByteArray(0)) { a, f -> check(); a + f.readBytes() })
             return inputs.map { it.length() }
@@ -159,7 +159,7 @@ class BookAssemblerTest {
             Row("j", "id$ord", ord, "C$ord", Row.CHAPTER_DONE, f.path, 1000, 22050, 1, "h")
         }
         var n = 0
-        val flaky = SegmentRemuxer { inputs, output, _ -> if (++n == 2) throw IOException("boom"); output.writeBytes(ByteArray(1)); inputs.map { 1L } }
+        val flaky = SegmentRemuxer { inputs, output, _, _ -> if (++n == 2) throw IOException("boom"); output.writeBytes(ByteArray(1)); inputs.map { 1L } }
         try { runBlocking { assembler(remuxer = flaky).assemble(req(rs)) }; fail() } catch (e: IOException) { assertEquals("boom", e.message) }
         assertTrue(target.files.isEmpty())
         assertTrue(rs.all { File(it.fileUri!!).isFile })
@@ -237,5 +237,45 @@ class BookAssemblerTest {
         try { runBlocking { assembler().assemble(req(rs, ExportSpec(format = ExportFormat.WAV_CHAPTERS, mergeWav = true))) }; fail() }
         catch (e: IOException) { assertTrue(e.message!!.contains("Hz")) }
         assertFalse(target.files.containsKey("Book_audiobook.wav"))
+    }
+
+    @Test fun appendThenLaterFailureKeepsAppendAndRerunAddsNoDuplicatesOrGaps() {
+        target.files["Book_audiobook.m4b"] = ByteArray(10)
+        val old = ExportOutput("Book_audiobook.m4b", 1, 1, 254, 10)
+        var marks = (0 until 254).map { ChapterMark(it * 10L, "Chapter ${it + 1}") }
+        val rs = (255..258).map { ord ->
+            val f = File(segDir, "c$ord.m4a").also { it.writeBytes(byteArrayOf(1, 2)) }
+            Row("j", "id$ord", ord, "Chapter $ord", Row.CHAPTER_DONE, f.path, 1000, 22050, 2, "h")
+        }
+        val tagger = object : VolumeTagger {
+            override fun tag(file: File, tags: AudioTags, chapters: List<ChapterMark>) { if (chapters.first().startMs == 0L && chapters.size > 200) marks = chapters }
+        }
+        var n = 0
+        val flaky = SegmentRemuxer { inputs, output, _, _ -> if (++n == 2) throw IOException("boom"); output.writeBytes(ByteArray(3)); inputs.map { 5L } }
+        fun a(remuxer: SegmentRemuxer) = BookAssembler(
+            staging, remuxer, CoverLoader { null }, { old }, tagger, readChapters = { marks }, localFree = { null },
+            today = { "d" }, io = Dispatchers.Unconfined,
+        )
+        try { runBlocking { a(flaky).assemble(req(rs)) }; fail() } catch (e: IOException) { assertEquals("boom", e.message) }
+        assertEquals(255, marks.size)                               // appended volume kept
+        assertEquals(setOf("Book_audiobook.m4b"), target.files.keys)
+        val out = runBlocking { a(FakeRemuxer()).assemble(req(rs)) }
+        assertEquals(listOf(2), out.map { it.volume })              // only the rest goes to volume 2
+        assertEquals(listOf(256 to 258), out.map { it.firstOrd to it.lastOrd })
+        assertEquals(255, marks.size)                               // nothing added twice
+    }
+
+    @Test fun rerunWithEverythingAlreadyAppendedAddsNothing() {
+        target.files["Book_audiobook.m4b"] = ByteArray(10)
+        val old = ExportOutput("Book_audiobook.m4b", 1, 1, 2, 10)
+        val marks = listOf(ChapterMark(0, "Chapter 1"), ChapterMark(5, "Chapter 2"), ChapterMark(9, "Chapter 3"))
+        val remuxer = FakeRemuxer()
+        val out = runBlocking { assembler(remuxer = remuxer, existing = old, oldMarks = marks).assemble(req(rows(2, 2))) }
+        assertEquals(0, remuxer.calls)
+        assertEquals(listOf(ExportOutput("Book_audiobook.m4b", 1, 1, 3, 10)), out)
+    }
+
+    @Test fun emptyChapterListIsRejected() {
+        try { runBlocking { assembler().assemble(req(emptyList())) }; fail() } catch (e: IOException) { }
     }
 }

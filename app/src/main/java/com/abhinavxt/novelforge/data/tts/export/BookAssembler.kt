@@ -22,7 +22,8 @@ import java.nio.ByteOrder
  * it throws to stop. Device-only implementation: [MediaMuxerRemuxer].
  */
 fun interface SegmentRemuxer {
-    suspend fun remux(inputs: List<File>, output: File, check: () -> Unit): List<Long>
+    /** [firstIsOldVolume]: input 0 is an existing volume; its AAC config is not compared with the new segments. */
+    suspend fun remux(inputs: List<File>, output: File, check: () -> Unit, firstIsOldVolume: Boolean): List<Long>
 }
 
 /** Writes tags, cover and `chpl` into a finished local M4B. Default: [Mp4Tags]. */
@@ -43,6 +44,10 @@ object Mp4VolumeTagger : VolumeTagger {
  * chapter markers are kept (old timestamps unchanged), the new chapters follow, and the file is replaced atomically;
  * past 255 chapters a new volume starts. WAV with `mergeWav`: chapter WAVs on the target are streamed into parts under
  * ~3.8 GB with a LIST/INFO chunk; no local staging.
+ *
+ * Outputs: volumes have `volume >= 1`; with `keepChapterFiles` each tagged chapter file is also listed with `volume == 0`
+ * (firstOrd == lastOrd); consumers that want only books must filter `volume >= 1`. Rerun after a partly finished append: the
+ * chapters the old volume already holds are skipped; `existingVolume` must return the HIGHEST committed volume of the book.
  *
  * Segments are never touched except `keepChapterFiles`, which tags COPIES. A failed or cancelled run removes the new
  * files it committed (an append is atomic, so it cannot be half done). Once the first file is committed the stop signal
@@ -65,6 +70,8 @@ class BookAssembler(
     private class Run(val request: AssemblyRequest, val stage: File) {
         val committed = ArrayList<String>()
         var committedAny = false
+        /** An append replaced the old volume: nothing committed in this run is rolled back after that. */
+        var appended = false
         val outputs = ArrayList<ExportOutput>()
         val check: () -> Unit = {
             if (!committedAny) request.stop.stopRequested()?.let { throw RenderStopped(it) }
@@ -74,11 +81,12 @@ class BookAssembler(
     override suspend fun assemble(request: AssemblyRequest): List<ExportOutput> = withContext(io) {
         val stage = File(stagingRoot, request.job.id.replace(Regex("[^A-Za-z0-9._-]"), "_")).apply { deleteRecursively(); mkdirs() }
         val run = Run(request, stage)
+        if (request.chapters.isEmpty()) throw IOException("There are no chapters to assemble")
         try {
             if (request.spec.format == ExportFormat.M4B_BOOK) m4b(run) else wav(run)
             run.outputs.toList()
         } catch (t: Throwable) {
-            withContext(NonCancellable) { run.committed.forEach { runCatching { request.target.delete(it) } } }
+            if (!run.appended) withContext(NonCancellable) { run.committed.forEach { runCatching { request.target.delete(it) } } }
             throw t
         } finally {
             withContext(NonCancellable) { stage.deleteRecursively() }
@@ -92,8 +100,8 @@ class BookAssembler(
         val job = req.job
         val spec = req.spec
         val target = req.target
-        val rows = req.chapters.sortedBy { it.ord }
-        val files = rows.map { r ->
+        val allRows = req.chapters.sortedBy { it.ord }
+        val allFiles = allRows.map { r ->
             val f = r.fileUri?.let(::File)
             if (f == null || !f.isFile) throw IOException("The saved audio for \"${r.title}\" is missing. Run the export again.")
             f
@@ -117,7 +125,20 @@ class BookAssembler(
             } else startVolume = ex.volume
         }
         val orphan = ex != null && existing == null
-        val plan = AssemblyPlan.planM4b(rows.size, existing, startVolume)
+
+        // A rerun after a partly finished append: chapters the old volume already holds are not added again.
+        val already = if (existing != null) AssemblyPlan.alreadyIn(oldMarks.map { it.title }, ex!!.firstOrd, allRows.map { it.ord to it.title }) else 0
+        val rows = allRows.drop(already)
+        val files = allFiles.drop(already)
+        if (rows.isEmpty()) {
+            val uri = ex!!.uri
+            run.outputs += ExportOutput(uri, ex.volume, ex.firstOrd, allRows.last().ord, old!!.length())
+            return
+        }
+        val plan = AssemblyPlan.planM4b(
+            rows.size, existing, startVolume,
+            segmentBytes = rows.indices.map { rows[it].bytes ?: files[it].length() }, oldBytes = old?.length() ?: 0L,
+        )
 
         val sizes = plan.map { v ->
             AssemblyPlan.volumeBytes((v.first..v.last).map { rows[it].bytes ?: files[it].length() }, if (v.append) old!!.length() else 0L)
@@ -128,13 +149,29 @@ class BookAssembler(
         val taken = target.existingNames(NamingPattern.sanitize(job.title)).toMutableSet()
         val book = spec.meta.title.ifBlank { job.title }
         for ((i, v) in plan.withIndex()) {
+            // After the first commit the book is finished in one go (stop is ignored, cancellation held off).
+            if (run.committedAny) withContext(NonCancellable) { oneVolume(run, i, v, plan.size, rows, files, old, oldMarks, ex, orphan, taken, book, cover) }
+            else oneVolume(run, i, v, plan.size, rows, files, old, oldMarks, ex, orphan, taken, book, cover)
+        }
+
+        if (spec.keepChapterFiles) keepChapterFiles(run, rows, files, taken, cover, book)
+    }
+
+    private suspend fun oneVolume(
+        run: Run, i: Int, v: AssemblyPlan.Volume, total: Int, rows: List<AudioExportChapterEntity>, files: List<File>,
+        old: File?, oldMarks: List<ChapterMark>, ex: ExportOutput?, orphan: Boolean, taken: MutableSet<String>, book: String, cover: ByteArray?,
+    ) {
+        val req = run.request
+        val job = req.job
+        val spec = req.spec
+        kotlin.run {
             run.check()
-            req.onPart(i + 1, plan.size)
-            val part = if (v.volume > 1 || plan.size > 1) v.volume else null
+            req.onPart(i + 1, total)
+            val part = if (v.volume > 1 || total > 1) v.volume else null
             val slice = rows.subList(v.first, v.last + 1)
             val inputs = (if (v.append) listOf(old!!) else emptyList()) + files.subList(v.first, v.last + 1)
             val out = File(run.stage, "volume${v.volume}.m4b")
-            val lengths = remuxer.remux(inputs, out, run.check)
+            val lengths = remuxer.remux(inputs, out, run.check, v.append)
             check(lengths.size == inputs.size) { "Remuxer returned ${lengths.size} lengths for ${inputs.size} inputs" }
             val newLengths = if (v.append) lengths.drop(1) else lengths
             val marks = (if (v.append) oldMarks else emptyList()) + AssemblyPlan.markers(
@@ -173,8 +210,6 @@ class BookAssembler(
             }
             out.delete()
         }
-
-        if (spec.keepChapterFiles) keepChapterFiles(run, rows, files, taken, cover, book)
     }
 
     /** Copies COPIES of the segments, tagged as M4A chapter files, to the target next to the book. */
@@ -222,6 +257,7 @@ class BookAssembler(
             val uri = if (replace) target.replace(replaceUri!!, temp) else target.commit(temp, finalName!!)
             if (!replace) run.committed += uri
             run.committedAny = true
+            if (replace) run.appended = true
             return uri
         } catch (t: Throwable) {
             runCatching { target.abort(temp) }
