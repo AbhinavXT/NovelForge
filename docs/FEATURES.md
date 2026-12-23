@@ -1054,6 +1054,8 @@ The export runs in the background and keeps going if you leave the app: a notifi
 
 **Export from the novel screen:** Export and Range start at once and show "Exporting..." with Cancel; each chapter's text is loaded just before it is converted (downloaded chapters are used as they are, others are fetched), so a long book no longer looks idle at the start. If a chapter's text can't be fetched, or there is nothing left to export, a message says so.
 
+**Auto-export new chapters:** on the Make audiobook screen, **Auto-export new chapters** saves the current settings for the book and, whenever an update check finds new chapters, downloads them (honouring Wi-Fi-only) and adds one export job for them to the queue; further checks add to that job while it waits. With the same voice and folder, an audiobook (M4B) file gets the new chapters appended to its last volume (a new volume starts past 255 chapters); with a different voice or folder a new file is made. Switching it off keeps the saved settings.
+
 **Export speed:** Piper and Kokoro exports use more CPU cores on phones that have several fast ones. Very long sentences are split to fit a system voice's input limit. The gain depends on the phone.
 
 The export uses Android's `MediaCodec` for AAC encoding and `MediaMuxer` for the MP4 container - no FFmpeg dependency, no native binaries beyond what Sherpa-ONNX needs for the voice model itself.

@@ -280,6 +280,33 @@ class MakeAudiobookViewModelTest {
         assertEquals("[]", g2.saved!!.lastOutputsJson)
     }
 
+    @Test fun autoExport_on_savesCurrentFormAsTheBookSpec_andOffKeepsIt() {
+        val g = FakeGateway().also { it.permissionNeeded = false }
+        val (v, _) = loaded(g)
+        assertFalse(v.state.value.autoExport)
+        v.setFormat(ExportFormat.M4A_CHAPTERS)
+        runBlocking { v.setAutoExportNow(true) }
+        assertTrue(v.state.value.autoExport)
+        assertTrue(g.saved!!.autoExport)
+        assertEquals(ExportFormat.M4A_CHAPTERS, ExportSpec.fromJson(g.saved!!.specJson)!!.format)
+        runBlocking { v.setAutoExportNow(false) }
+        assertFalse(v.state.value.autoExport)
+        assertFalse(g.saved!!.autoExport)
+        assertEquals(ExportFormat.M4A_CHAPTERS, ExportSpec.fromJson(g.saved!!.specJson)!!.format)
+        // a fresh screen shows what was stored
+        runBlocking { v.setAutoExportNow(true) }
+        assertTrue(loaded(g).first.state.value.autoExport)
+    }
+
+    @Test fun autoExport_on_withoutAUsableSpec_isRefusedWithAnError() {
+        val g = FakeGateway().also { it.voiceList = emptyList(); it.current = null }
+        val (v, _) = loaded(g)
+        runBlocking { v.setAutoExportNow(true) }
+        assertFalse(v.state.value.autoExport)
+        assertNull(g.saved)
+        assertEquals(MakeError.NO_VOICE, v.state.value.error)
+    }
+
     @Test fun savedSettings_withLostFolderOrVoice_fallBack() {
         val saved = ExportSpec(
             voice = VoiceSpec(ExportEngine.SHERPA, modelId = "gone", speed = 1.9f),

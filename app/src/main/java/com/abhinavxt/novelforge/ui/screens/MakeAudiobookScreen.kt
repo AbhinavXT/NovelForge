@@ -147,6 +147,8 @@ fun MakeAudiobookScreen(
             OutputSection(s, viewModel) { folderLauncher.launch(null) }
             EstimateSection(s)
             SwitchRow(s.remember, stringResource(R.string.make_audiobook_remember), viewModel::setRemember)
+            SwitchRow(s.autoExport, stringResource(R.string.make_audiobook_auto), viewModel::setAutoExport)
+            Text(stringResource(R.string.make_audiobook_auto_help), style = MaterialTheme.typography.bodySmall)
             s.error?.let { ErrorText(it, s) }
             if (s.queued) {
                 Text(stringResource(R.string.make_audiobook_queued), color = MaterialTheme.colorScheme.primary)
@@ -174,6 +176,7 @@ private fun ErrorText(e: MakeError, s: MakeAudiobookState) {
         MakeError.LOAD_FAILED -> stringResource(R.string.make_audiobook_err_load, detail)
         MakeError.PREVIEW_NEEDS_PAUSE -> stringResource(R.string.make_audiobook_err_preview_pause)
         MakeError.FOLDER_LOST -> stringResource(R.string.make_audiobook_err_folder_lost)
+        MakeError.SAVE_FAILED -> stringResource(R.string.make_audiobook_err_save, detail)
         MakeError.BAD_YEAR -> stringResource(R.string.make_audiobook_err_year)
         MakeError.NO_BOOK -> stringResource(R.string.make_audiobook_err_no_book)
         MakeError.NO_VOICE -> stringResource(R.string.make_audiobook_err_no_voice)

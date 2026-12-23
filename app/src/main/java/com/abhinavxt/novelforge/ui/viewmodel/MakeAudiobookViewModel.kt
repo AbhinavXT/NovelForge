@@ -114,7 +114,7 @@ enum class AudiobookPreset(val speed: Float, val paragraphPauseMs: Int, val poli
 }
 
 enum class MakeError {
-    LOAD_FAILED, PREVIEW_NEEDS_PAUSE, FOLDER_LOST, BAD_YEAR, NO_BOOK, NO_VOICE, NO_CHAPTERS, BAD_RANGE, BAD_NAMING, NO_FOLDER, PERMISSION_DENIED, ENQUEUE_FAILED, PREVIEW_FAILED, FOLDER_ACCESS,
+    LOAD_FAILED, PREVIEW_NEEDS_PAUSE, FOLDER_LOST, BAD_YEAR, NO_BOOK, NO_VOICE, NO_CHAPTERS, BAD_RANGE, BAD_NAMING, NO_FOLDER, PERMISSION_DENIED, ENQUEUE_FAILED, SAVE_FAILED, PREVIEW_FAILED, FOLDER_ACCESS,
 }
 
 data class MakeAudiobookState(
@@ -161,6 +161,8 @@ data class MakeAudiobookState(
     val bookPattern: String = NamingPattern.DEFAULT_BOOK,
     val chapterPattern: String = NamingPattern.DEFAULT_CHAPTER,
     val remember: Boolean = true,
+    /** Make audio for new chapters of this book automatically (saved in the book's audiobook settings). */
+    val autoExport: Boolean = false,
     val estimate: ExportEstimate? = null,
     val freeBytes: Long? = null,
     val previewing: Boolean = false,
@@ -238,6 +240,7 @@ class MakeAudiobookViewModel(
             voiceKey = voices.firstOrNull { it.key == gateway.currentVoiceKey() }?.key ?: voices.firstOrNull()?.key,
             yearText = b.year?.toString().orEmpty(),
             downloadedChapters = b.downloadedChapters,
+            autoExport = saved?.autoExport == true,
         )
         if (spec != null) s = applySaved(s, spec, voices)
         s = restoreHandle(s)
@@ -324,6 +327,36 @@ class MakeAudiobookViewModel(
     fun setBookPattern(p: String) = edit { it.copy(bookPattern = p) }
     fun setChapterPattern(p: String) = edit { it.copy(chapterPattern = p) }
     fun setRemember(on: Boolean) = edit { it.copy(remember = on) }
+
+    /**
+     * Switches auto-export of new chapters for this book. Turning it on saves the current form as the book's spec (the
+     * auto job needs one); turning it off keeps the saved spec and only clears the flag. The change is stored at once.
+     */
+    fun setAutoExport(on: Boolean) { scope.launch { setAutoExportNow(on) } }
+
+    suspend fun setAutoExportNow(on: Boolean) {
+        val s = _state.value
+        if (s.working || s.autoExport == on || book == null) return
+        val old = savedSettings
+        val entity = if (on) {
+            val (spec, err) = buildSpec(s)
+            if (spec == null) { fail(err ?: MakeError.NO_VOICE); return }
+            AudioBookSettingsEntity(
+                novelId = novelId, specJson = spec.toJson(), autoExport = true,
+                lastOutputsJson = old?.lastOutputsJson, updatedAt = clock(),
+            )
+        } else {
+            old?.copy(autoExport = false, updatedAt = clock())
+        }
+        try {
+            if (entity != null) { gateway.saveSettings(entity); savedSettings = entity }
+            _state.value = _state.value.copy(autoExport = on, error = null, errorDetail = null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            fail(MakeError.SAVE_FAILED, e.message)
+        }
+    }
     fun setTitle(v: String) = edit { it.copy(title = v) }
     fun setAuthor(v: String) = edit { it.copy(author = v) }
     fun setNarrator(v: String) = edit { it.copy(narratorOverride = v) }
@@ -470,7 +503,7 @@ class MakeAudiobookViewModel(
             if (s.remember) {
                 val old = savedSettings
                 val entity = AudioBookSettingsEntity(
-                    novelId = novelId, specJson = spec.toJson(), autoExport = old?.autoExport ?: false,
+                    novelId = novelId, specJson = spec.toJson(), autoExport = s.autoExport,
                     lastOutputsJson = old?.lastOutputsJson, updatedAt = clock(),
                 )
                 // The job is already queued; a failure to remember must not turn that into an error.
