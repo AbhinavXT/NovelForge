@@ -614,7 +614,7 @@ class SherpaOnnxEngine(
         return modelDir
     }
 
-    private fun detectModelConfig(modelDir: File): SherpaModelConfig? {
+    internal fun detectModelConfig(modelDir: File): SherpaModelConfig? {
         val resolvedDir = resolveModelRoot(modelDir)
         val files = resolvedDir.listFiles() ?: return null
         val onnxFiles = files.filter { it.extension == "onnx" }
