@@ -261,7 +261,7 @@ class CbzExportWorker(
         fun workName(novelId: String) = "cbz_export_$novelId"
 
         /**
-         * Queues an export of the chapters at list positions [fromNumber]..[toNumber] (1-based) (inclusive; defaults = all)
+         * Queues an export of the chapters at 1-based list positions [fromPosition]..[toPosition] (inclusive; defaults = all)
          * into the SAF tree [treeUri]. The caller must have persisted write access to the tree
          * (takePersistableUriPermission) first.
          */
@@ -269,16 +269,16 @@ class CbzExportWorker(
             context: Context,
             novelId: String,
             treeUri: Uri,
-            fromNumber: Int = Int.MIN_VALUE,
-            toNumber: Int = Int.MAX_VALUE
+            fromPosition: Int = Int.MIN_VALUE,
+            toPosition: Int = Int.MAX_VALUE
         ) {
             val request = OneTimeWorkRequestBuilder<CbzExportWorker>()
                 .setInputData(
                     Data.Builder()
                         .putString(KEY_NOVEL_ID, novelId)
                         .putString(KEY_TREE_URI, treeUri.toString())
-                        .putInt(KEY_FROM, fromNumber)
-                        .putInt(KEY_TO, toNumber)
+                        .putInt(KEY_FROM, fromPosition)
+                        .putInt(KEY_TO, toPosition)
                         .build()
                 )
                 .build()
