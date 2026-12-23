@@ -46,6 +46,8 @@ class ExportSynthFactory(
     private val systemBackend: suspend () -> SystemTtsBackend,
     private val systemTempDir: File,
     private val memory: () -> ExportMemoryPolicy.DeviceMemory,
+    /** Model folder the reader keeps resident right now (null = none); the export's models must fit next to it. */
+    private val readerModelId: () -> String? = { null },
 ) : SynthFactory {
 
     override suspend fun open(voice: VoiceSpec): ExportSynth = when (voice.engine) {
@@ -61,6 +63,7 @@ class ExportSynthFactory(
             narratorBytes = modelBytes(config),
             extraModelBytes = extras.values.map { modelBytes(it) },
             mem = memory(),
+            readerModelBytes = modelBytesOf(readerModelId()),
         )
         val narrator = sherpa.load(config) ?: throw ExportSynthException("Voice $id could not be loaded")
         return SherpaExportSynth(
@@ -86,24 +89,33 @@ class ExportSynthFactory(
         return out
     }
 
-    private fun modelBytes(c: SherpaModelConfig): Long =
-        listOfNotNull(c.modelPath, c.vocoderPath, c.voicesPath).sumOf { File(it).length() }
+    private fun modelBytes(c: SherpaModelConfig): Long = modelFileBytes(c)
+
+    /** File size of an installed model folder, 0 if unknown or gone. */
+    fun modelBytesOf(modelId: String?): Long =
+        modelId?.takeIf { it.isNotBlank() }?.let { sherpa.configFor(it) }?.let { modelFileBytes(it) } ?: 0L
 
     companion object {
         private const val TAG = "ExportSynthFactory"
 
         /** Production wiring: models under filesDir/tts_models (same place the downloader writes), system TTS in cache. */
-        fun forContext(context: Context): ExportSynthFactory {
+        fun deviceMemory(am: ActivityManager): ExportMemoryPolicy.DeviceMemory {
+            val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+            return ExportMemoryPolicy.DeviceMemory(info.availMem, am.memoryClass, am.isLowRamDevice)
+        }
+
+        fun modelFileBytes(c: SherpaModelConfig): Long =
+            listOfNotNull(c.modelPath, c.vocoderPath, c.voicesPath).sumOf { File(it).length() }
+
+        fun forContext(context: Context, readerModelId: () -> String? = { null }): ExportSynthFactory {
             val app = context.applicationContext
             val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             return ExportSynthFactory(
                 sherpa = DiskSherpaModelSource(File(app.filesDir, "tts_models")),
                 systemBackend = { AndroidSystemTts.open(app) },
                 systemTempDir = File(app.cacheDir, "export_tts"),
-                memory = {
-                    val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
-                    ExportMemoryPolicy.DeviceMemory(info.availMem, am.memoryClass, am.isLowRamDevice)
-                },
+                memory = { deviceMemory(am) },
+                readerModelId = readerModelId,
             )
         }
     }

@@ -65,8 +65,7 @@ object ExportMemoryPolicy {
     }
 
     /**
-     * NOT yet called by the export code: the runner/worker (integration) must call this before each chapter with the
-     * reader's playing state and park the job as WAITING(LOW_MEMORY) when it returns true.
+     * Polled through [ExportMemoryGate] by the worker's stop signal, which parks the job as WAITING(LOW_MEMORY).
      *
      * True when the job should wait (WAITING(LOW_MEMORY)) before the next chapter: the reader is speaking, the export
      * model is heavy and memory is short (design: lowRam or avail < 2 x model).

@@ -59,6 +59,8 @@ class AudioExportDeps(
     val stopReasonOf: (AudioExportWorker) -> Int = { if (android.os.Build.VERSION.SDK_INT >= 31) it.stopReason else WorkInfo.STOP_REASON_UNKNOWN },
     /** Promotes the worker to the foreground; may throw when Android refuses a background start. */
     val promote: suspend (AudioExportWorker, ForegroundInfo) -> Unit = { w, info -> w.setForeground(info) },
+    /** True when the job should park as WAITING(LOW_MEMORY) now (reader playing a heavy model, low memory). */
+    val lowMemory: (AudioExportJobEntity) -> Boolean = { false },
 )
 
 /**
@@ -116,7 +118,7 @@ class AudioExportWorker(
             dao.updateJob(running)
 
             val outcome: JobOutcome = try {
-                runner.run(job.id, hooks(deps, job), stopSignal(deps, job.id))
+                runner.run(job.id, hooks(deps, job), stopSignal(deps, job))
             } catch (e: CancellationException) {
                 withContext(NonCancellable) { onCancelled(deps, job) }
                 throw e
@@ -202,10 +204,12 @@ class AudioExportWorker(
         }
     }
 
-    private fun stopSignal(deps: AudioExportDeps, jobId: String) = StopSignal {
+    private fun stopSignal(deps: AudioExportDeps, job: AudioExportJobEntity) = StopSignal {
+        val jobId = job.id
         when {
             ExportRunState.pauseRequested(jobId) -> ExportWaitReason.USER
             isStopped -> (decideStop(deps.stopReasonOf(this)) as? StopDecision.Park)?.reason ?: ExportWaitReason.CONSTRAINTS
+            runCatching { deps.lowMemory(job) }.getOrDefault(false) -> ExportWaitReason.LOW_MEMORY
             else -> null
         }
     }
@@ -246,6 +250,7 @@ class AudioExportWorker(
                 runner = ExportServices.runnerFactory?.invoke(app),
                 notifier = ExportNotifications(app),
                 segments = ExportServices.segmentStore(app),
+                lowMemory = ExportServices.memoryGateFactory?.invoke(app)?.let { g -> { j: AudioExportJobEntity -> g.shouldPause(j.specJson) } } ?: { false },
             )
         }
     }

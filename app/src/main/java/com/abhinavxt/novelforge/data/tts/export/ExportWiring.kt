@@ -97,7 +97,7 @@ object ExportWiring {
         }
         return buildRunner(
             dao = db.audioExportDao(),
-            synths = ExportSynthFactory.forContext(app),
+            synths = ExportSynthFactory.forContext(app, readerModelId),
             segments = ExportServices.segmentStore(app),
             targets = { job, out -> defaultTarget(app, job.title, out) },
             chapterText = loader,
