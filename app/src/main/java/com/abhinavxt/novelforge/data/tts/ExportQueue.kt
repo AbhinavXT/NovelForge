@@ -150,11 +150,41 @@ fun resolveCurrentVoice(
     return all.find { it.id == activeCurrentId }
 }
 
-enum class ExportVoiceStatus { READY, LOADING, MISMATCH }
+enum class ExportVoiceStatus { READY, LOADING, FALLBACK }
 
-/** Whether the voice the user chose is the one that would speak: READY, still LOADING (wait), or MISMATCH (should not persist). */
-fun exportVoiceStatus(savedEngineId: String, activeEngineId: String, engineLoading: Boolean): ExportVoiceStatus = when {
-    savedEngineId == activeEngineId -> ExportVoiceStatus.READY
+/**
+ * Whether an export may start with the user's chosen voice. Exports only ever use the chosen voice:
+ * LOADING when it (or an engine switch) is still loading, FALLBACK when it could not be loaded and the
+ * system voice stands in for read-aloud, READY when the chosen engine is the one that would speak.
+ * A chosen engine that is not active yet with nothing loading and no fallback can only be the moment
+ * between a load finishing and its engine being activated, so it is LOADING too, never a lasting refusal.
+ */
+fun exportVoiceStatus(
+    preferredEngineId: String,
+    activeEngineId: String,
+    engineLoading: Boolean,
+    inFallback: Boolean
+): ExportVoiceStatus = when {
     engineLoading -> ExportVoiceStatus.LOADING
-    else -> ExportVoiceStatus.MISMATCH
+    inFallback -> ExportVoiceStatus.FALLBACK
+    preferredEngineId == activeEngineId -> ExportVoiceStatus.READY
+    else -> ExportVoiceStatus.LOADING
+}
+
+/**
+ * Chapters saved per running bulk export, so cancelling can say how many were saved. Each job has its own
+ * counter: a single-chapter export or a second bulk export started meanwhile cannot reset or change another's.
+ */
+class BulkSavedCounters {
+    private val live = java.util.concurrent.ConcurrentHashMap<Any, java.util.concurrent.atomic.AtomicInteger>()
+
+    fun open(key: Any): java.util.concurrent.atomic.AtomicInteger =
+        java.util.concurrent.atomic.AtomicInteger(0).also { live[key] = it }
+
+    fun close(key: Any) {
+        live.remove(key)
+    }
+
+    /** Saved so far across the bulk exports still running. */
+    fun total(): Int = live.values.sumOf { it.get() }
 }

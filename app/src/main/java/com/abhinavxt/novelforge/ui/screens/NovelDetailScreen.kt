@@ -417,12 +417,13 @@ fun NovelDetailScreen(
         cbzEligible = viewModel.cbzEligibleCount()
     }
 
-    // One-time notice when the chosen voice could not be loaded and another took over.
+    // One-time notice when the chosen voice could not be loaded. Acknowledged only once the snackbar has run its
+    // course: leaving the screen cancels this effect first, and the saved notice is shown next time instead.
     val voiceNotice by ttsManager.voiceNotice.collectAsState()
     LaunchedEffect(voiceNotice) {
         voiceNotice?.let {
-            snackbarHostState.showSnackbar(it)
-            ttsManager.clearVoiceNotice()
+            snackbarHostState.showSnackbar(it, withDismissAction = true, duration = androidx.compose.material3.SnackbarDuration.Long)
+            ttsManager.acknowledgeVoiceNotice()
         }
     }
 

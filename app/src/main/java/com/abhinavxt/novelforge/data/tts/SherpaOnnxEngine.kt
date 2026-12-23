@@ -65,6 +65,10 @@ class SherpaOnnxEngine(
     private val wrapperLock = Any()
 
     private var currentModelId: String? = null
+
+    /** Whether the last failed load cannot succeed by retrying (unusable model files), as opposed to memory or storage. */
+    @Volatile var lastFailurePermanent: Boolean = false
+        private set
     private var currentSpeakerId: Int = 0
 
     /** Piper voice (model folder) for the next line when a character is cast in another model; null = the loaded one. */
@@ -306,6 +310,8 @@ class SherpaOnnxEngine(
         val models = getDownloadedModels()
         if (models.isEmpty()) {
             Logger.w(TAG, "No models downloaded yet")
+            // Storage may only be unavailable for now: not permanent.
+            lastFailurePermanent = false
             onError("No TTS models downloaded. Please download a model first.")
             return
         }
@@ -323,42 +329,47 @@ class SherpaOnnxEngine(
     fun loadModel(modelId: String, onReady: () -> Unit = {}, onError: (String) -> Unit = {}) {
         val modelDir = File(modelsDir, modelId)
         if (!modelDir.exists()) {
+            // A missing folder can be storage that is not mounted yet; try again next time.
+            lastFailurePermanent = false
             onError("Model directory not found: ${modelDir.absolutePath}")
             return
         }
 
         clearCache()
 
-        try {
+        // Throwable, not Exception: native loading fails with UnsatisfiedLinkError or OutOfMemoryError, and
+        // a load that escapes here leaves its caller waiting for a callback that never comes.
+        val error: String? = try {
             val modelConfig = detectModelConfig(modelDir)
             if (modelConfig == null) {
-                onError("Could not detect model type in: ${modelDir.name}")
-                return
+                lastFailurePermanent = true
+                "Could not detect model type in: ${modelDir.name}"
+            } else {
+                val created = SherpaOnnxWrapper.create(modelConfig)
+                // Old handles may be mid-generate; release them only once the mutex is free.
+                val oldMain = synchronized(wrapperLock) {
+                    ttsWrapper.also { ttsWrapper = created; if (created != null) currentModelId = modelId }
+                }
+                failedExtras.clear()
+                releaseWhenIdle(extraModels.takeAll() + listOfNotNull(oldMain?.takeIf { it !== created }))
+                if (created == null) {
+                    isReady = false  // the old model was just replaced by nothing
+                    lastFailurePermanent = true
+                    "Failed to create Sherpa-ONNX TTS instance for: ${modelDir.name}"
+                } else {
+                    sampleRate = created.sampleRate
+                    isReady = true
+                    Logger.d(TAG, "Loaded model: $modelId (sampleRate=$sampleRate)")
+                    null
+                }
             }
-
-            val created = SherpaOnnxWrapper.create(modelConfig)
-            // Old handles may be mid-generate; release them only once the mutex is free.
-            val oldMain = synchronized(wrapperLock) {
-                ttsWrapper.also { ttsWrapper = created; if (created != null) currentModelId = modelId }
-            }
-            failedExtras.clear()
-            releaseWhenIdle(extraModels.takeAll() + listOfNotNull(oldMain?.takeIf { it !== created }))
-            if (created == null) {
-                isReady = false  // the old model was just replaced by nothing
-                onError("Failed to create Sherpa-ONNX TTS instance for: ${modelDir.name}")
-                return
-            }
-
-            sampleRate = created.sampleRate
-            isReady = true
-            Logger.d(TAG, "Loaded model: $modelId (sampleRate=$sampleRate)")
-            onReady()
-
-        } catch (e: Exception) {
-            Logger.e(TAG, "Error loading model $modelId", e)
+        } catch (t: Throwable) {
+            Logger.e(TAG, "Error loading model $modelId", t)
             isReady = false
-            onError("Error loading model: ${e.message}")
+            lastFailurePermanent = false
+            "Error loading model: ${loadFailureReason(t)}"
         }
+        if (error != null) onError(error) else onReady()
     }
 
     // ── Speaking ─────────────────────────────────────────────────

@@ -189,7 +189,7 @@ class AudioExporter(
 
     // Track which chapters are currently exporting
     /** Chapters saved by the bulk export in progress; reported if it is cancelled. */
-    private val bulkSaved = java.util.concurrent.atomic.AtomicInteger(0)
+    private val bulkSaved = BulkSavedCounters()
 
     private val _exportingChapters = MutableStateFlow<Set<String>>(emptySet())
     val exportingChapters: StateFlow<Set<String>> = _exportingChapters.asStateFlow()
@@ -520,7 +520,6 @@ class AudioExporter(
         cast: VoiceCast? = null,
         onComplete: ((Boolean) -> Unit)? = null
     ) {
-        bulkSaved.set(0)
         exportScope.launch {
             val success = withFastSynthesis {
                 exportChapter(chapterId, novelTitle, chapterTitle, voiceName, text, speakerId, speed, cast)
@@ -550,8 +549,8 @@ class AudioExporter(
             _exportState.value = ExportState.Error("", msg)
             return
         }
-        bulkSaved.set(0)
-        exportScope.launch {
+        val job = exportScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            val saved = bulkSaved.open(coroutineContext[Job]!!)
             val result = withFastSynthesis {
                 runBulkExport(
                     chapters = chapters,
@@ -573,13 +572,16 @@ class AudioExporter(
                             bulk = true
                         )
                     },
-                    onEachComplete = { id -> bulkSaved.incrementAndGet(); onEachComplete?.invoke(id) },
+                    onEachComplete = { id -> saved.incrementAndGet(); onEachComplete?.invoke(id) },
                     isOnline = ::isOnline
                 )
             }
             _exportState.value = ExportState.Message(summaryText(result), isError = result.unavailable > 0 || result.failedExports > 0)
             onAllDone?.invoke()
-        }.also(::trackForeground)
+        }
+        job.invokeOnCompletion { bulkSaved.close(job) }
+        trackForeground(job)
+        job.start()
     }
 
     /** Keep [ExportForegroundService] up for as long as [job] runs (including if it is cancelled). */
@@ -604,21 +606,33 @@ class AudioExporter(
         _exportState.value = ExportState.Error("", context.getString(messageRes, *args))
     }
 
-    /** Why the chosen voice cannot speak right now, or null when it can. */
+    /**
+     * Why the chosen voice cannot export right now, or null when it can. Exports never use a stand-in voice:
+     * while the chosen one is in fallback the export refuses with the reason, and a retry of the chosen voice
+     * starts (unless the failure is permanent), so trying again a moment later can succeed.
+     */
     private fun voiceProblem(activeEngineId: String, voiceName: String): String? {
-        val name = ttsManager.currentVoice.value?.displayName ?: voiceName
-        return when (exportVoiceStatus(ttsManager.settings.value.engineId, activeEngineId, ttsManager.engineLoading)) {
+        val fallback = ttsManager.fallback.value
+        val status = exportVoiceStatus(ttsManager.settings.value.engineId, activeEngineId, ttsManager.engineLoading, fallback != null)
+        return when (status) {
             ExportVoiceStatus.READY -> null
-            ExportVoiceStatus.LOADING -> context.getString(R.string.audio_export_voice_loading, name)
-            ExportVoiceStatus.MISMATCH -> context.getString(R.string.audio_export_voice_unavailable, name)
+            ExportVoiceStatus.LOADING -> context.getString(
+                R.string.audio_export_voice_loading, ttsManager.currentVoice.value?.displayName ?: voiceName
+            )
+            ExportVoiceStatus.FALLBACK -> {
+                val fb = fallback ?: return null
+                ttsManager.retryPreferredVoice()
+                context.getString(R.string.audio_export_voice_fallback, fb.preferredVoiceName, fb.reason)
+            }
         }
     }
 
     private fun isOnline(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return true
         val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
-        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        // INTERNET only: VALIDATED is briefly false on new networks and false behind captive portals. This is
+        // asked only after a load returned nothing; with a network present, the load's own error decides.
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     private fun summaryText(r: BulkExportResult): String {
@@ -642,8 +656,9 @@ class AudioExporter(
      */
     fun cancel() {
         val wasRunning = synchronized(exportJobs) { exportJobs.isNotEmpty() }
+        // Read before cancelling: a cancelled job drops its counter when it completes.
+        val saved = bulkSaved.total()
         synchronized(exportJobs) { exportJobs.toList() }.forEach { it.cancel() }
-        val saved = bulkSaved.get()
         _exportState.value = if (!wasRunning) ExportState.Idle else ExportState.Message(
             if (saved > 0) context.resources.getQuantityString(R.plurals.audio_export_cancelled_saved, saved, saved)
             else context.getString(R.string.audio_export_cancelled),

@@ -192,32 +192,55 @@ class BulkExportOfflineAndVoiceTest {
         assertNull(resolveCurrentVoice(listOf(freya), null, "sherpa_onnx", "sherpa_onnx", ryan.id))
     }
 
-    @Test fun `voice status distinguishes ready, loading and mismatch`() {
-        assertEquals(ExportVoiceStatus.READY, exportVoiceStatus("sherpa_onnx", "sherpa_onnx", false))
-        assertEquals(ExportVoiceStatus.READY, exportVoiceStatus("sherpa_onnx", "sherpa_onnx", true))
-        assertEquals(ExportVoiceStatus.LOADING, exportVoiceStatus("sherpa_onnx", "google_tts", true))
-        assertEquals(ExportVoiceStatus.MISMATCH, exportVoiceStatus("sherpa_onnx", "google_tts", false))
+    @Test fun `voice status is ready only when the chosen engine speaks and nothing is loading`() {
+        assertEquals(ExportVoiceStatus.READY, exportVoiceStatus("sherpa_onnx", "sherpa_onnx", false, false))
+        assertEquals(ExportVoiceStatus.LOADING, exportVoiceStatus("sherpa_onnx", "sherpa_onnx", true, false))
+        assertEquals(ExportVoiceStatus.LOADING, exportVoiceStatus("sherpa_onnx", "google_tts", true, false))
+        assertEquals(ExportVoiceStatus.LOADING, exportVoiceStatus("sherpa_onnx", "google_tts", true, true))
     }
 
-    @Test fun `a failed startup load falls back to google and ends the mismatch`() {
-        val saved = com.abhinavxt.novelforge.data.TTSSettings(engineId = "sherpa_onnx", voiceName = ryan.id)
-        val after = com.abhinavxt.novelforge.data.settingsAfterEngineFailure(saved)
-        assertEquals("google_tts", after.engineId)
-        assertNull(after.voiceName)
-        assertEquals(ExportVoiceStatus.READY, exportVoiceStatus(after.engineId, "google_tts", false))
+    @Test fun `a failed load is a fallback, not a lasting mismatch`() {
+        assertEquals(ExportVoiceStatus.FALLBACK, exportVoiceStatus("sherpa_onnx", "google_tts", false, true))
+        // Not loading and no fallback: only the moment before activation, reported as loading.
+        assertEquals(ExportVoiceStatus.LOADING, exportVoiceStatus("sherpa_onnx", "google_tts", false, false))
     }
 
-    @Test fun `picking a voice of the active engine persists its engine`() {
+    @Test fun `picking a voice persists the active engine with it`() {
         val saved = com.abhinavxt.novelforge.data.TTSSettings(engineId = "sherpa_onnx", voiceName = ryan.id)
-        val after = com.abhinavxt.novelforge.data.settingsAfterVoicePick(saved, freya.id, "google_tts", "google_tts")
+        val after = com.abhinavxt.novelforge.data.settingsAfterVoicePick(saved, freya.id, "google_tts")
         assertEquals("google_tts", after.engineId)
         assertEquals(freya.id, after.voiceName)
-        assertEquals(ExportVoiceStatus.READY, exportVoiceStatus(after.engineId, "google_tts", false))
+        assertEquals(ExportVoiceStatus.READY, exportVoiceStatus(after.engineId, "google_tts", false, false))
     }
 
-    @Test fun `a legacy system voice with a blank engine id uses the active engine`() {
-        val after = com.abhinavxt.novelforge.data.settingsAfterVoicePick(
-            com.abhinavxt.novelforge.data.TTSSettings(engineId = "sherpa_onnx"), freya.id, "", "google_tts")
-        assertEquals("google_tts", after.engineId)
+    @Test fun `an unknown saved engine id is read as the system engine`() {
+        assertEquals("google_tts", com.abhinavxt.novelforge.data.knownEngineId("old_engine"))
+        assertEquals("google_tts", com.abhinavxt.novelforge.data.knownEngineId(null))
+        assertEquals("sherpa_onnx", com.abhinavxt.novelforge.data.knownEngineId("sherpa_onnx"))
+    }
+
+    @Test fun `bulk saved counters are per job, so a single export or a second bulk cannot reset them`() {
+        val counters = BulkSavedCounters()
+        val bulkA = Any()
+        val bulkB = Any()
+        val a = counters.open(bulkA)
+        repeat(3) { a.incrementAndGet() }
+        // A single-chapter export opens no counter and so leaves the bulk count alone.
+        assertEquals(3, counters.total())
+        val b = counters.open(bulkB)
+        b.incrementAndGet()
+        assertEquals(4, counters.total())
+        counters.close(bulkA)
+        assertEquals(1, counters.total())
+    }
+
+    @Test fun `bulk saved counters stay exact under concurrent increments`() {
+        val counters = BulkSavedCounters()
+        val keys = List(4) { Any() }
+        val opened = keys.map { counters.open(it) }
+        val threads = opened.map { c -> Thread { repeat(1000) { c.incrementAndGet() } } }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertEquals(4000, counters.total())
     }
 }
