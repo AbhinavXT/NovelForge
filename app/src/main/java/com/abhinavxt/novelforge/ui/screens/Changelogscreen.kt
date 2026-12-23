@@ -183,11 +183,9 @@ private val changelogEntries = listOf(
             "Voices: Read-aloud waits for your voice to load instead of starting in another voice, and the latest voice you pick is the one used",
             "Voices: A voice that never finishes loading is reported instead of freezing read-aloud or export",
             "Audiobook export: Keeps the same voice throughout, and stops if you change the voice",
-            "Audiobook export: Range now exports the chapters at the positions you type, as the list shows them (it used to match chapter numbers and could pick the wrong chapter)",
+            "Range (audiobook export, Download and CBZ): Each field now shows the chapter it points to, so you can see exactly which chapters will run. Numbers count positions in the chapter list, oldest first",
             "Audiobook export: Range opens at the chapter you are reading, and its count shows how many chapters will actually be exported (\"3 chapters to export (2 already exported)\")",
             "Audiobook export: Tapping Export or Range always answers, with \"Exporting…\" straight away or a message saying why nothing ran",
-            "Download Range: Now downloads the chapters at the positions you type, as the list shows them",
-            "Export as CBZ: Range now exports the chapters at the positions you type, as the list shows them"
         )
     ),
     VersionEntry(
