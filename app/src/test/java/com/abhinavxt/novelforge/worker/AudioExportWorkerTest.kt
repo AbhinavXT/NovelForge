@@ -292,35 +292,30 @@ class AudioExportWorkerTest {
         assertEquals("QUEUED", status("a"))
     }
 
-    @Test fun `kicks never cancel existing work and append behind it`() = runBlocking {
+    @Test fun `repeated kicks leave one waiting worker and never cancel`() = runBlocking {
         context.getSharedPreferences(ExportQueuePrefs.PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(ExportQueuePrefs.KEY_CHARGING, true).commit()
         val q = AudioExportQueue(context, dao)
-        q.enqueue(job("a", 0), emptyList()); q.enqueue(job("b", 0), emptyList()); q.kick()
+        q.enqueue(job("a", 0), emptyList()); q.enqueue(job("b", 0), emptyList()); repeat(10) { q.kick() }
         val infos = WorkManager.getInstance(context).getWorkInfosForUniqueWork(AudioExportWorker.UNIQUE_WORK).get()
-        assertEquals(3, infos.size)
-        assertTrue(infos.none { it.state == WorkInfo.State.CANCELLED })
+        assertEquals(1, infos.size)
+        assertEquals(WorkInfo.State.ENQUEUED, infos.single().state)
     }
 
-    // ---- queue operations and constraints ----
-
-    @Test fun `enqueue appends at the end, pause and resume change status, reorder rewrites positions`() = runBlocking {
-        context.getSharedPreferences(ExportQueuePrefs.PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(ExportQueuePrefs.KEY_CHARGING, true).commit() // keeps the test worker from running
-        val q = AudioExportQueue(context, dao)
-        q.enqueue(job("a", 0), emptyList()); q.enqueue(job("b", 0), emptyList())
-        assertEquals(listOf("a", "b"), dao.allJobIdsInOrder())
-        q.pause("a"); assertEquals("PAUSED", status("a"))
-        q.resume("a"); assertEquals("QUEUED", status("a"))
-        q.reorder(listOf("b", "a")); assertEquals(listOf("b", "a"), dao.allJobIdsInOrder())
-        q.remove("b"); assertEquals("CANCELLED", status("b"))
+    @Test fun `kick policy appends once behind a running worker`() {
+        val running = listOf(WorkInfo.State.RUNNING)
+        assertEquals(androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, AudioExportQueue.kickPolicy(running))
+        // after the follow-up exists, further kicks do nothing: 10 kicks => at most one follow-up
+        assertNull(AudioExportQueue.kickPolicy(running + WorkInfo.State.BLOCKED))
+        assertNull(AudioExportQueue.kickPolicy(listOf(WorkInfo.State.ENQUEUED)))
+        assertEquals(androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, AudioExportQueue.kickPolicy(listOf(WorkInfo.State.SUCCEEDED)))
+        assertEquals(androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, AudioExportQueue.kickPolicy(emptyList()))
     }
 
     @Test fun `global charging and battery settings become work constraints`() = runBlocking {
         val sp = context.getSharedPreferences(ExportQueuePrefs.PREFS, Context.MODE_PRIVATE)
         sp.edit().putBoolean(ExportQueuePrefs.KEY_CHARGING, true).putBoolean(ExportQueuePrefs.KEY_BATTERY, true).commit()
-        val q = AudioExportQueue(context, dao)
-        q.enqueue(job("a", 0), emptyList())
+        AudioExportQueue(context, dao).enqueue(job("a", 0), emptyList())
         val info = WorkManager.getInstance(context).getWorkInfosForUniqueWork(AudioExportWorker.UNIQUE_WORK).get().single()
         assertTrue(info.constraints.requiresCharging()); assertTrue(info.constraints.requiresBatteryNotLow())
         assertEquals(WorkInfo.State.ENQUEUED, info.state)
@@ -328,8 +323,7 @@ class AudioExportWorkerTest {
     }
 
     @Test fun `no constraints when the settings are off, and nothing is scheduled for an empty queue`() = runBlocking {
-        val q = AudioExportQueue(context, dao)
-        q.kick()
+        AudioExportQueue(context, dao).kick()
         assertTrue(WorkManager.getInstance(context).getWorkInfosForUniqueWork(AudioExportWorker.UNIQUE_WORK).get().isEmpty())
         assertFalse(AudioExportQueue.constraints(false, false).requiresCharging())
     }

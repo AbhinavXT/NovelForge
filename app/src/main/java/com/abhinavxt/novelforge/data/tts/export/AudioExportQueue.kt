@@ -4,13 +4,18 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.abhinavxt.novelforge.data.database.AppDatabase
 import com.abhinavxt.novelforge.data.database.AudioExportChapterEntity
 import com.abhinavxt.novelforge.data.database.AudioExportDao
 import com.abhinavxt.novelforge.data.database.AudioExportJobEntity
 import com.abhinavxt.novelforge.worker.AudioExportWorker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -142,9 +147,9 @@ class AudioExportQueue(
 
     /**
      * Makes sure a worker is scheduled when something is runnable. Safe to call from anywhere, any number of times.
-     * Never cancels running work: APPEND_OR_REPLACE queues a follow-up worker behind a running one, so a job that is
-     * enqueued just as the running worker finishes is still picked up (the follow-up finds nothing and exits if the
-     * running worker already took it). Workers of this unique name therefore never run concurrently. Does not block.
+     * Never cancels running work: while a worker runs, one follow-up is appended behind it (so a job enqueued just as it
+     * finishes is still picked up); further kicks do nothing while a worker is waiting. Workers of this unique name
+     * never run concurrently. Checks WorkManager off the caller's thread.
      */
     suspend fun kick() {
         val jobs = dao.observeJobs().first()
@@ -155,18 +160,31 @@ class AudioExportQueue(
                 (it.status == AudioExportJobEntity.STATUS_WAITING && it.waitReason == AudioExportJobEntity.WAIT_CONSTRAINTS)
         }
         if (!runnable) return
-        val wm = WorkManager.getInstance(context)
-        val request = OneTimeWorkRequestBuilder<AudioExportWorker>()
-            .setConstraints(constraints(prefs.onlyWhileCharging, prefs.batteryNotLow))
-            .build()
-        wm.enqueueUniqueWork(
-            AudioExportWorker.UNIQUE_WORK,
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
-            request
-        )
+        kickMutex.withLock {
+            val wm = WorkManager.getInstance(context)
+            val states = withContext(Dispatchers.IO) {
+                wm.getWorkInfosForUniqueWork(AudioExportWorker.UNIQUE_WORK).get().map { it.state }
+            }
+            val policy = kickPolicy(states) ?: return
+            val request = OneTimeWorkRequestBuilder<AudioExportWorker>()
+                .setConstraints(constraints(prefs.onlyWhileCharging, prefs.batteryNotLow))
+                .build()
+            wm.enqueueUniqueWork(AudioExportWorker.UNIQUE_WORK, policy, request)
+        }
     }
 
     companion object {
+        private val kickMutex = Mutex()
+
+        /**
+         * What a kick does given the states of the unique work: nothing when a worker is already waiting (it will see the
+         * new job), APPEND behind a running worker (at most one follow-up), otherwise start fresh.
+         */
+        fun kickPolicy(states: List<WorkInfo.State>): ExistingWorkPolicy? = when {
+            states.any { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED } -> null
+            else -> ExistingWorkPolicy.APPEND_OR_REPLACE
+        }
+
         private val RESUMABLE = setOf(
             AudioExportJobEntity.STATUS_PAUSED, AudioExportJobEntity.STATUS_WAITING, AudioExportJobEntity.STATUS_FAILED
         )
