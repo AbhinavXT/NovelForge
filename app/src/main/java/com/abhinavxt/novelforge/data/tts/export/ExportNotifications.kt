@@ -40,16 +40,17 @@ fun exportForegroundType(sdk: Int): Int = when {
 }
 
 /** "about 1 h 20 min left" style text; null when there is no estimate. */
-fun formatEta(etaSeconds: Long?): String? {
+fun formatEta(context: Context, etaSeconds: Long?): String? {
     if (etaSeconds == null) return null
     val minutes = (etaSeconds + 59) / 60
     return when {
-        etaSeconds <= 0 -> "almost done"
-        minutes < 60 -> "about $minutes min left"
+        etaSeconds <= 0 -> context.getString(R.string.audio_exports_eta_almost_done)
+        minutes < 60 -> context.getString(R.string.audio_exports_eta_min, minutes)
         else -> {
             val h = minutes / 60
             val m = minutes % 60
-            if (m == 0L) "about $h h left" else "about $h h $m min left"
+            if (m == 0L) context.getString(R.string.audio_exports_eta_h, h)
+            else context.getString(R.string.audio_exports_eta_h_min, h, m)
         }
     }
 }
@@ -106,7 +107,7 @@ class ExportNotifications(private val context: Context) : ExportNotifier {
             p.assembling -> "Putting the book together" +
                 if (p.assemblyParts > 1) " · part ${p.assemblyPart} of ${p.assemblyParts}" else ""
             else -> "Chapter ${(p.doneChapters + 1).coerceAtMost(p.totalChapters.coerceAtLeast(1))} of ${p.totalChapters}" +
-                (formatEta(p.etaSeconds)?.let { " · $it" } ?: "")
+                (formatEta(context, p.etaSeconds)?.let { " · $it" } ?: "")
         }
         val b = NotificationCompat.Builder(context, CHANNEL_ID)
             .setContentTitle("Making audiobook · $title")

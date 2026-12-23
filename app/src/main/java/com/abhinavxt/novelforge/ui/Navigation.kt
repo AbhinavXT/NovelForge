@@ -721,7 +721,7 @@ fun NavigationHost(
                             navController.navigate(Screen.Downloads.route)
                         },
                         onNavigateToAudioExports = {
-                            navController.navigate(Screen.AudioExports.route)
+                            navController.navigate(Screen.AudioExports.route) { launchSingleTop = true }
                         },
                         onNavigateToForeignImport = {
                             navController.navigate(Screen.ForeignImport.route)

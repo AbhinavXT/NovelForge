@@ -175,11 +175,12 @@ private fun JobCard(
                 AudioExportJobEntity.STATUS_ASSEMBLING -> stringResource(R.string.audio_exports_status_assembling)
                 AudioExportJobEntity.STATUS_QUEUED -> stringResource(R.string.audio_exports_status_queued)
                 AudioExportJobEntity.STATUS_PAUSED, AudioExportJobEntity.STATUS_WAITING ->
-                    stringResource(waitReasonText(job.waitReason))
+                    if (job.waitReason == null && job.status == AudioExportJobEntity.STATUS_PAUSED)
+                        stringResource(R.string.audio_exports_status_paused)
+                    else stringResource(waitReasonText(job.waitReason))
                 AudioExportJobEntity.STATUS_DONE -> stringResource(R.string.audio_exports_status_done)
                 AudioExportJobEntity.STATUS_CANCELLED -> stringResource(R.string.audio_exports_status_cancelled)
-                else -> job.error?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.audio_exports_status_failed, it) }
-                    ?: stringResource(R.string.audio_exports_status_failed_unknown)
+                else -> stringResource(R.string.audio_exports_status_failed_unknown)
             }
             Text(
                 status, style = MaterialTheme.typography.bodySmall,
@@ -192,7 +193,7 @@ private fun JobCard(
                 } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
-                val eta = formatEta(row.etaSeconds)
+                val eta = formatEta(LocalContext.current, row.etaSeconds)
                 Text(
                     stringResource(R.string.audio_exports_chapter_progress, job.doneChapters, job.totalChapters) +
                         (eta?.let { " · $it" } ?: ""),

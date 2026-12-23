@@ -135,7 +135,19 @@ class AudioExportQueue(
         segments.delete(id)
     }
 
-    suspend fun clearFinished() = dao.deleteFinishedJobs()
+    /** Drops every finished job and its staged segments. Output files already written are left alone. */
+    suspend fun clearFinished() {
+        for (j in dao.observeJobs().first()) {
+            if (j.status in FINISHED_STATUSES) segments.delete(j.id)
+        }
+        dao.deleteFinishedJobs()
+    }
+
+    /** Drops one finished job's row and staged segments. Output files already written are left alone. */
+    suspend fun removeFinished(id: String) {
+        segments.delete(id)
+        dao.deleteJob(id)
+    }
 
     /** Called when the app comes to the foreground: resumes jobs that were parked by Android, then kicks. */
     suspend fun onAppStart() {
@@ -214,6 +226,10 @@ class AudioExportQueue(
             states.any { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED } -> null
             else -> ExistingWorkPolicy.APPEND_OR_REPLACE
         }
+
+        private val FINISHED_STATUSES = setOf(
+            AudioExportJobEntity.STATUS_DONE, AudioExportJobEntity.STATUS_FAILED, AudioExportJobEntity.STATUS_CANCELLED
+        )
 
         private val RESUMABLE = setOf(
             AudioExportJobEntity.STATUS_PAUSED, AudioExportJobEntity.STATUS_WAITING, AudioExportJobEntity.STATUS_FAILED

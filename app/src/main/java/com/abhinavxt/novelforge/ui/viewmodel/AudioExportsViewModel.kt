@@ -128,7 +128,7 @@ class AudioExportsViewModel(
     fun remove(id: String) {
         viewModelScope.launch {
             val job = dao.getJob(id) ?: return@launch
-            if (job.status in ExportJobRow.FINISHED) dao.deleteJob(id) else queue.remove(id)
+            if (job.status in ExportJobRow.FINISHED) queue.removeFinished(id) else queue.remove(id)
         }
     }
 

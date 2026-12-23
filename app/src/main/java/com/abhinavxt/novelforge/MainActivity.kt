@@ -350,7 +350,7 @@ private fun handleDeepLink(intent: Intent, navController: NavHostController): Bo
     // ── 1a''. Audiobook export notification ─────────────────────
     if (intent.getBooleanExtra(com.abhinavxt.novelforge.data.tts.export.ExportNotifications.EXTRA_OPEN_AUDIO_EXPORTS, false)) {
         intent.removeExtra(com.abhinavxt.novelforge.data.tts.export.ExportNotifications.EXTRA_OPEN_AUDIO_EXPORTS)
-        navController.navigate(com.abhinavxt.novelforge.ui.Screen.AudioExports.route)
+        navController.navigate(com.abhinavxt.novelforge.ui.Screen.AudioExports.route) { launchSingleTop = true }
         return true
     }
 

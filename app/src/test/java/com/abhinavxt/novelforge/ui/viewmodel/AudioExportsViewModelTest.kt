@@ -107,6 +107,17 @@ class AudioExportsViewModelTest {
         assertNull(dao.getJob("d"))
     }
 
+    @Test fun removingFinishedJobsDeletesStagedSegments() = runBlocking {
+        val root = File(context.cacheDir, "seg-test")
+        fun stage(id: String) = File(root, id).apply { mkdirs(); File(this, "x.pcm").writeText("x") }
+        val d = stage("d"); val f = stage("f"); val q = stage("q")
+        dao.upsertJob(job("d", "DONE", 0)); dao.upsertJob(job("f", "FAILED", 1)); dao.upsertJob(job("q", "QUEUED", 2))
+        vm().remove("d"); settle()
+        assertFalse(d.exists()); assertNull(dao.getJob("d"))
+        vm().clearFinished(); settle()
+        assertFalse(f.exists()); assertTrue(q.exists()); assertNull(dao.getJob("f"))
+    }
+
     @Test fun clearFinishedKeepsActiveJobs() = runBlocking {
         dao.upsertJob(job("q", "QUEUED", 0))
         dao.upsertJob(job("d", "DONE", 1))
@@ -152,5 +163,29 @@ class AudioExportsViewModelTest {
         assertEquals("WAITING", dao.getJob("n")!!.status)
         assertEquals(1, queue.resumeNetwork(unmetered = false, wifiOnly = false))
         assertEquals("QUEUED", dao.getJob("n")!!.status)
+    }
+}
+
+class NetworkResumeGateTest {
+    @Test fun onlyBecomingValidatedOrUnmeteredCounts() {
+        val g = NetworkResumeGateAccess()
+        assertFalse(g.gate.onCapabilities("a", validated = false, unmetered = false))
+        assertTrue(g.gate.onCapabilities("a", validated = true, unmetered = false))
+        assertFalse(g.gate.onCapabilities("a", validated = true, unmetered = false)) // signal-strength noise
+        assertTrue(g.gate.onCapabilities("a", validated = true, unmetered = true))   // became unmetered
+        g.gate.onLost("a")
+        assertTrue(g.gate.onCapabilities("a", validated = true, unmetered = true))   // came back
+    }
+
+    @Test fun minimumIntervalBetweenResumes() {
+        val g = NetworkResumeGateAccess()
+        assertTrue(g.gate.tryAcquire())
+        g.now += 29_000; assertFalse(g.gate.tryAcquire())
+        g.now += 2_000; assertTrue(g.gate.tryAcquire())
+    }
+
+    private class NetworkResumeGateAccess {
+        var now = 1_000L
+        val gate = com.abhinavxt.novelforge.data.tts.export.NetworkResumeGate(30_000L) { now }
     }
 }

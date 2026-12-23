@@ -85,8 +85,7 @@
     <string name="audio_exports_status_paused">Paused</string>
     <string name="audio_exports_status_done">Finished</string>
     <string name="audio_exports_status_cancelled">Cancelled</string>
-    <string name="audio_exports_status_failed">Failed: %1$s</string>
-    <string name="audio_exports_status_failed_unknown">Failed</string>
+    <string name="audio_exports_status_failed_unknown">Something went wrong. Tap Retry to try again.</string>
     <string name="audio_exports_chapter_progress">Chapter %1$d of %2$d</string>
     <string name="audio_exports_saved_to">Saved to %1$s</string>
     <string name="audio_exports_wait_user">Paused by you</string>
@@ -100,4 +99,8 @@
     <string name="audio_exports_wait_unknown">Waiting</string>
     <string name="audio_exports_remove_running_title">Stop this export?</string>
     <string name="audio_exports_remove_running_body">\"%1$s\" is being made right now. Removing it stops the export and discards the unfinished audiobook.</string>
+    <string name="audio_exports_eta_almost_done">almost done</string>
+    <string name="audio_exports_eta_min">about %1$d min left</string>
+    <string name="audio_exports_eta_h">about %1$d h left</string>
+    <string name="audio_exports_eta_h_min">about %1$d h %2$d min left</string>
 </resources>
