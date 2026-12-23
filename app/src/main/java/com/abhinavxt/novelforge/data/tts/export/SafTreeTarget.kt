@@ -30,7 +30,7 @@ class SafTreeTarget(
     private val rootDoc: Uri
         get() = DocumentsContract.buildDocumentUriUsingTree(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
 
-    override fun freeBytes(): Long? = FreeSpace.ofTree(context, treeUri)
+    override fun freeBytes(): Long? = FreeSpace.ofTree(treeUri)
 
     /** The destination folder document; created on demand when [create]. Null if absent and not created. */
     private fun folder(create: Boolean, name: String? = bookFolder): Uri? {
@@ -41,7 +41,7 @@ class SafTreeTarget(
             ?: throw IOException("Cannot create folder $name")
     }
 
-    private class Child(val uri: Uri, val name: String, val isDir: Boolean)
+    private class Child(val uri: Uri, val name: String, val mime: String, val isDir: Boolean)
 
     private fun children(parent: Uri): List<Child> {
         val parentId = DocumentsContract.getDocumentId(parent)
@@ -57,6 +57,7 @@ class SafTreeTarget(
                     out += Child(
                         DocumentsContract.buildDocumentUriUsingTree(treeUri, c.getString(0)),
                         c.getString(1).orEmpty(),
+                        c.getString(2).orEmpty(),
                         c.getString(2) == Document.MIME_TYPE_DIR,
                     )
                 }
@@ -71,35 +72,69 @@ class SafTreeTarget(
 
     override fun createTemp(jobId: String, displayName: String, mime: String): TempOutput {
         val dir = folder(create = true) ?: throw IOException("Output folder unavailable")
-        val name = "${OutputTargetSupport.tempName(jobId, counter.incrementAndGet(), displayName).substringBeforeLast('.')}$PART"
-        val doc = DocumentsContract.createDocument(resolver, dir, GENERIC_MIME, name)
+        val name = "${OutputTargetSupport.stripExtension(OutputTargetSupport.tempName(jobId, counter.incrementAndGet(), displayName))}$PART"
+        // Real MIME, so the finished file keeps it through the rename.
+        val doc = DocumentsContract.createDocument(resolver, dir, mime.ifBlank { GENERIC_MIME }, name)
             ?: throw IOException("Cannot create $name")
-        return OutputTargetSupport.StreamTemp(doc.toString()) {
+        return OutputTargetSupport.StreamTemp(doc.toString(), name) {
             resolver.openOutputStream(doc, "w") ?: throw IOException("Cannot open $doc for writing")
         }
     }
 
     override fun sweepTemps(jobId: String) {
-        val dir = folder(create = false) ?: return
-        children(dir).filter { !it.isDir && it.name.endsWith(PART) && OutputTargetSupport.isTempOf(jobId, it.name) }
-            .forEach { runCatching { DocumentsContract.deleteDocument(resolver, it.uri) } }
+        val root = folder(create = false, name = null) ?: return
+        val dirs = listOf(root) + children(root).filter { it.isDir }.map { it.uri }
+        for (d in dirs) {
+            children(d).filter { !it.isDir && OutputTargetSupport.isTempOf(jobId, it.name) }
+                .forEach { runCatching { DocumentsContract.deleteDocument(resolver, it.uri) } }
+        }
     }
 
     override fun existingNames(folder: String): Set<String> {
         val dir = folder(create = false, name = folder.ifBlank { bookFolder }) ?: return emptySet()
-        return children(dir).filter { !it.isDir && !it.name.endsWith(PART) }
+        return children(dir).filter { !it.isDir && !it.name.contains(PART) && !it.name.contains(BACKUP) }
             .map { OutputTargetSupport.stripExtension(it.name) }.toSet()
     }
 
     override fun copyToLocal(uri: String, dest: File) = OutputTargetSupport.copyTo(openInput(uri), dest)
 
     override fun commit(temp: TempOutput, finalName: String): String {
-        val doc = Uri.parse(temp.id)
         val dir = folder(create = true) ?: throw IOException("Output folder unavailable")
         val taken = children(dir).map { it.name.lowercase() }.toSet()
         val name = OutputTargetSupport.uniqueName(finalName, taken)
-        return DocumentsContract.renameDocument(resolver, doc, name)?.toString()
-            ?: throw IOException("Cannot rename to $name")
+        return renameOrCopy(Uri.parse(temp.id), name, dir)
+    }
+
+    /** Renames [doc]; when the provider cannot (null result or unsupported) copies into a new document and deletes it. */
+    private fun renameOrCopy(doc: Uri, name: String, dir: Uri): String {
+        val renamed = try {
+            DocumentsContract.renameDocument(resolver, doc, name)
+        } catch (e: IOException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (renamed != null) return renamed.toString()
+        val mime = mimeOf(doc) ?: GENERIC_MIME
+        val copy = DocumentsContract.createDocument(resolver, dir, mime, name)
+            ?: throw IOException("Cannot create $name")
+        try {
+            (resolver.openInputStream(doc) ?: throw FileNotFoundException(doc.toString())).use { i ->
+                (resolver.openOutputStream(copy, "w") ?: throw IOException("Cannot open $copy")).use { o -> i.copyTo(o) }
+            }
+        } catch (e: Exception) {
+            runCatching { DocumentsContract.deleteDocument(resolver, copy) }
+            throw e
+        }
+        runCatching { DocumentsContract.deleteDocument(resolver, doc) }
+        return copy.toString()
+    }
+
+    private fun mimeOf(doc: Uri): String? = try {
+        resolver.query(doc, arrayOf(Document.COLUMN_MIME_TYPE), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+    } catch (_: Exception) {
+        null
     }
 
     override fun abort(temp: TempOutput) {
@@ -125,18 +160,27 @@ class SafTreeTarget(
     override fun replace(uri: String, temp: TempOutput): String {
         val old = Uri.parse(uri)
         val name = displayName(old) ?: throw FileNotFoundException(uri)
-        val backupName = "${temp.id.hashCode().toUInt()}$BACKUP"
-        val parked = DocumentsContract.renameDocument(resolver, old, backupName)
-            ?: throw IOException("Cannot park $name")
-        return try {
-            val published = DocumentsContract.renameDocument(resolver, Uri.parse(temp.id), name)
-                ?: throw IOException("Cannot rename to $name")
-            runCatching { DocumentsContract.deleteDocument(resolver, parked) }
-            published.toString()
+        val dir = folder(create = true) ?: throw IOException("Output folder unavailable")
+        val backupName = OutputTargetSupport.backupName((temp as OutputTargetSupport.StreamTemp).name)
+        // Park the old file under a backup name, publish the new one under the old name, then drop the backup.
+        val parkedUri = try {
+            DocumentsContract.renameDocument(resolver, old, backupName)
+        } catch (_: Exception) {
+            null
+        }
+        // Some providers return no/changed IDs from a rename: find the parked document by its name instead.
+        val parked = parkedUri ?: child(dir, backupName)?.uri
+            ?: throw IOException("Cannot replace $name: original could not be set aside")
+        val result = try {
+            renameOrCopy(Uri.parse(temp.id), name, dir)
         } catch (e: Exception) {
-            runCatching { DocumentsContract.renameDocument(resolver, parked, name) }
+            val back = child(dir, backupName)?.uri ?: parked
+            runCatching { renameOrCopy(back, name, dir) }
             throw e
         }
+        // The new file is live: a failed cleanup must never undo it (sweepTemps removes the backup later).
+        runCatching { DocumentsContract.deleteDocument(resolver, child(dir, backupName)?.uri ?: parked) }
+        return result
     }
 
     private fun displayName(doc: Uri): String? = try {

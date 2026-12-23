@@ -28,14 +28,28 @@ internal object OutputTargetSupport {
 
     fun tempName(jobId: String, counter: Int, displayName: String) = "$jobId-$counter${extensionOf(displayName)}"
 
-    fun isTempOf(jobId: String, name: String) = name.startsWith("$jobId-")
+    /** A leftover (temp or parked backup) of [jobId]. The trailing "-" keeps job1 from matching job10. */
+    fun hasJobPrefix(jobId: String, name: String) = name.startsWith("$jobId-")
+
+    fun isTempOf(jobId: String, name: String) =
+        name.startsWith("$jobId-") && (name.contains(".part") || name.contains(".bak"))
+
+    /** Backup name for a file parked during replace; keeps the "<jobId>-" prefix so a crash leftover is swept. */
+    fun backupName(tempName: String): String {
+        val ext = extensionOf(tempName).let { if (it == ".part") "" else it }
+        return stripExtension(tempName) + ".bak" + ext
+    }
+
 
     fun copyTo(input: java.io.InputStream, dest: File) {
         dest.parentFile?.mkdirs()
         input.use { i -> dest.outputStream().use { o -> i.copyTo(o) } }
     }
 
-    class StreamTemp(override val id: String, private val opener: () -> OutputStream) : TempOutput {
+    class StreamTemp(override val id: String, val name: String, private val opener: () -> OutputStream) : TempOutput {
         override fun stream(): OutputStream = opener()
     }
 }
+
+/** API 24-28 only: WRITE_EXTERNAL_STORAGE is not granted. The runner/UI should request it and retry. */
+class StoragePermissionRequired(message: String = "Storage permission is required to save audio files") : java.io.IOException(message)

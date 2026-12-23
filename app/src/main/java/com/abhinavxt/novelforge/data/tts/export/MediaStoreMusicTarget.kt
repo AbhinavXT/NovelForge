@@ -41,9 +41,14 @@ class MediaStoreMusicTarget(
     override fun createTemp(jobId: String, displayName: String, mime: String): TempOutput {
         val name = OutputTargetSupport.tempName(jobId, counter.incrementAndGet(), displayName)
         if (!scoped) {
-            val dir = legacyDir.apply { mkdirs() }
+            if (androidx.core.content.ContextCompat.checkSelfPermission(
+                    context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) throw StoragePermissionRequired()
+            val dir = legacyDir
+            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("Cannot create folder ${dir.absolutePath}")
             val f = File(dir, "$name$PART_MARK")
-            return OutputTargetSupport.StreamTemp(f.absolutePath) { f.outputStream() }
+            return OutputTargetSupport.StreamTemp(f.absolutePath, f.name) { f.outputStream() }
         }
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, name)
@@ -52,18 +57,24 @@ class MediaStoreMusicTarget(
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(audioUri, values) ?: throw IOException("MediaStore insert failed for $name")
-        return OutputTargetSupport.StreamTemp(uri.toString()) {
+        return OutputTargetSupport.StreamTemp(uri.toString(), name) {
             resolver.openOutputStream(uri, "w") ?: throw IOException("Cannot open $uri for writing")
         }
     }
 
     override fun sweepTemps(jobId: String) {
         if (!scoped) {
-            legacyDir.listFiles()?.filter { OutputTargetSupport.isTempOf(jobId, it.name) }?.forEach { it.delete() }
+            val root = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), SUBFOLDER)
+            root.listFiles()?.filter { it.isDirectory }?.forEach { d ->
+                d.listFiles()?.filter { OutputTargetSupport.isTempOf(jobId, it.name) }?.forEach { it.delete() }
+            }
             return
         }
-        for ((uri, name) in rows(pending = true)) {
-            if (OutputTargetSupport.isTempOf(jobId, name)) runCatching { resolver.delete(uri, null, null) }
+        // Any book folder under Music/NovelForge: a killed run may have been for another book's folder name.
+        val prefix = "${Environment.DIRECTORY_MUSIC}/$SUBFOLDER/"
+        val found = queryRows(audioUri, "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?", arrayOf("$prefix%"), pending = true)
+        for (r in found) {
+            if (r.pending && OutputTargetSupport.hasJobPrefix(jobId, r.name)) runCatching { resolver.delete(r.uri, null, null) }
         }
     }
 
@@ -74,7 +85,7 @@ class MediaStoreMusicTarget(
                 ?.map { OutputTargetSupport.stripExtension(it.name) }?.toSet() ?: emptySet()
         }
         return rows(pending = false, rel = "${Environment.DIRECTORY_MUSIC}/$SUBFOLDER/$folder/")
-            .map { OutputTargetSupport.stripExtension(it.second) }.toSet()
+            .map { OutputTargetSupport.stripExtension(it.name) }.toSet()
     }
 
     override fun copyToLocal(uri: String, dest: File) = OutputTargetSupport.copyTo(openInput(uri), dest)
@@ -92,7 +103,7 @@ class MediaStoreMusicTarget(
             return Uri.fromFile(dst).toString()
         }
         val uri = Uri.parse(temp.id)
-        val taken = rows(pending = false).map { it.second.lowercase() }.toSet()
+        val taken = rows(pending = false).map { it.name.lowercase() }.toSet()
         val name = OutputTargetSupport.uniqueName(wantedName, taken)
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, name)
@@ -157,17 +168,15 @@ class MediaStoreMusicTarget(
             return Uri.fromFile(dst).toString()
         }
         val name = displayName(u) ?: throw FileNotFoundException(uri)
-        // A MediaStore row cannot be swapped in place: park the old row as pending under a backup name, publish the
-        // new one under the old name, then drop the backup. On failure the original is restored.
+        // A MediaStore row cannot be swapped in place: park the old row as pending under a backup name (kept with the
+        // job prefix so a crash leftover is swept), publish the new one under the old name, then drop the backup.
         val backup = ContentValues().apply {
-            put(MediaStore.Audio.Media.DISPLAY_NAME, "${temp.idTail()}.bak${OutputTargetSupport.extensionOf(name)}")
+            put(MediaStore.Audio.Media.DISPLAY_NAME, OutputTargetSupport.backupName((temp as OutputTargetSupport.StreamTemp).name))
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
-        resolver.update(u, backup, null, null)
-        try {
-            val result = finish(temp, name)
-            resolver.delete(u, null, null)
-            return result
+        if (resolver.update(u, backup, null, null) < 1) throw IOException("Cannot replace $name: original is gone")
+        val result = try {
+            finish(temp, name)
         } catch (e: Exception) {
             val restore = ContentValues().apply {
                 put(MediaStore.Audio.Media.DISPLAY_NAME, name)
@@ -176,21 +185,24 @@ class MediaStoreMusicTarget(
             runCatching { resolver.update(u, restore, null, null) }
             throw e
         }
+        // The new file is already live: a failed cleanup must never undo it (sweepTemps removes the backup later).
+        runCatching { resolver.delete(u, null, null) }
+        return result
     }
 
-    private fun TempOutput.idTail() = id.substringAfterLast('/').substringAfterLast(':').ifEmpty { "tmp" }
-
     private fun displayName(uri: Uri): String? = try {
-        queryRows(uri, null, null, pending = true).firstOrNull()?.second
+        queryRows(uri, null, null, pending = true).firstOrNull()?.name
     } catch (_: Exception) {
         null
     }
 
     /** (uri, displayName) of rows in this book's folder (or [rel]). */
-    private fun rows(pending: Boolean, rel: String = relPath): List<Pair<Uri, String>> =
+    private fun rows(pending: Boolean, rel: String = relPath): List<Row> =
         queryRows(audioUri, "${MediaStore.Audio.Media.RELATIVE_PATH}=?", arrayOf(rel), pending)
 
-    private fun queryRows(uri: Uri, selection: String?, args: Array<String>?, pending: Boolean): List<Pair<Uri, String>> {
+    private class Row(val uri: Uri, val name: String, val pending: Boolean)
+
+    private fun queryRows(uri: Uri, selection: String?, args: Array<String>?, pending: Boolean): List<Row> {
         var target = uri
         val extras = Bundle()
         if (selection != null) {
@@ -205,16 +217,16 @@ class MediaStoreMusicTarget(
                 target = MediaStore.setIncludePending(uri)
             }
         }
-        val out = ArrayList<Pair<Uri, String>>()
+        val out = ArrayList<Row>()
         resolver.query(
             target,
-            arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+            arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.IS_PENDING),
             extras,
             null,
         )?.use { c ->
             while (c.moveToNext()) {
                 val rowUri = if (uri == audioUri) ContentUris.withAppendedId(audioUri, c.getLong(0)) else uri
-                out += rowUri to (c.getString(1) ?: "")
+                out += Row(rowUri, c.getString(1) ?: "", c.getInt(2) == 1)
             }
         }
         return out

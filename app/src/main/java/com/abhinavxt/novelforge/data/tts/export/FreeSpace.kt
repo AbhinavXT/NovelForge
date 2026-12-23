@@ -1,6 +1,5 @@
 package com.abhinavxt.novelforge.data.tts.export
 
-import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
@@ -28,8 +27,7 @@ object FreeSpace {
      * Free bytes behind an SAF tree. Only the primary external-storage provider is answered (via StatFs); other
      * providers (SD card, cloud) expose no figure, so null: callers warn but do not block.
      */
-    @Suppress("UNUSED_PARAMETER")
-    fun ofTree(context: Context, treeUri: Uri): Long? {
+    fun ofTree(treeUri: Uri): Long? {
         val docId = try {
             DocumentsContract.getTreeDocumentId(treeUri)
         } catch (_: Exception) {

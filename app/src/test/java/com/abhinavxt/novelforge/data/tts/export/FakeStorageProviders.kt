@@ -41,7 +41,8 @@ class FakeMediaProvider : ContentProvider() {
     override fun query(uri: Uri, projection: Array<String>?, queryArgs: Bundle?, signal: CancellationSignal?): Cursor? {
         var sel = queryArgs?.getString(ContentResolver.QUERY_ARG_SQL_SELECTION)
         val args = queryArgs?.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)?.toMutableList() ?: mutableListOf()
-        val includePending = queryArgs?.getInt(MediaStore.QUERY_ARG_MATCH_PENDING, 0) == MediaStore.MATCH_INCLUDE
+        val includePending = queryArgs?.getInt(MediaStore.QUERY_ARG_MATCH_PENDING, 0) == MediaStore.MATCH_INCLUDE ||
+            uri.getQueryParameter("includePending") == "1"
         val clauses = mutableListOf<String>()
         if (sel != null) clauses += "($sel)"
         if (uri.pathSegments.size > 3) { clauses += "_id=?"; args += uri.lastPathSegment!! }
@@ -121,7 +122,7 @@ class FakeDocsProvider : ContentProvider() {
                 if (extras.getString("mime_type") == DocumentsContract.Document.MIME_TYPE_DIR) n.mkdirs() else n.createNewFile()
                 Bundle().apply { putParcelable("uri", docUri(n)) }
             }
-            "android:renameDocument" -> {
+            "android:renameDocument" -> if (renameUnsupported) throw UnsupportedOperationException("rename") else {
                 val to = File(f.parentFile, extras.getString("_display_name")!!)
                 to.delete()
                 f.renameTo(to)
@@ -146,5 +147,6 @@ class FakeDocsProvider : ContentProvider() {
     companion object {
         const val AUTH = "fake.docs"
         lateinit var root: File
+        var renameUnsupported = false
     }
 }
