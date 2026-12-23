@@ -204,6 +204,8 @@ class MakeAudiobookViewModel(
     private val handle: SavedStateHandle = SavedStateHandle(),
     /** Edits made while auto-export is on are saved to the book's spec after this quiet period. */
     private val autoSaveDelayMs: Long = 800L,
+    /** A range handed over by the caller (e.g. long-press selection), 1-based positions; null/invalid means whole book. */
+    private val initialRange: IntRange? = null,
 ) : ViewModel() {
     private val scope: CoroutineScope by lazy { scopeOverride ?: viewModelScope }
     private val _state = MutableStateFlow(MakeAudiobookState())
@@ -257,8 +259,15 @@ class MakeAudiobookViewModel(
             autoExport = saved?.autoExport == true,
         )
         if (spec != null) s = applySaved(s, spec, voices)
+        s = applyInitialRange(s)
         s = restoreHandle(s)
         _state.value = recompute(s)
+    }
+
+    private fun applyInitialRange(s: MakeAudiobookState): MakeAudiobookState {
+        val r = initialRange ?: return s
+        if (s.chapterCount <= 0 || r.first < 1 || r.last < r.first) return s
+        return s.copy(scope = ChapterScope.RANGE, rangeFrom = r.first.coerceAtMost(s.chapterCount), rangeTo = r.last.coerceAtMost(s.chapterCount))
     }
 
     private fun applySaved(s: MakeAudiobookState, spec: ExportSpec, voices: List<VoiceOption>): MakeAudiobookState {
@@ -699,8 +708,15 @@ class MakeAudiobookViewModel(
             return lines
         }
 
-        fun factory(novelId: String, gateway: MakeAudiobookGateway) = viewModelFactory {
-            initializer { MakeAudiobookViewModel(novelId, gateway, handle = createSavedStateHandle()) }
+        fun factory(novelId: String, gateway: MakeAudiobookGateway, initialRange: IntRange? = null) = viewModelFactory {
+            initializer { MakeAudiobookViewModel(novelId, gateway, handle = createSavedStateHandle(), initialRange = initialRange) }
         }
+
+        /** Nav args to a range: both must be positive and ordered, otherwise null (whole book). */
+        fun rangeOf(from: Int, to: Int): IntRange? = if (from >= 1 && to >= from) from..to else null
+
+        /** The 1-based list positions covered by the selected chapter indices (0-based), min..max; null when empty. */
+        fun rangeOfSelection(zeroBasedIndices: Collection<Int>): IntRange? =
+            if (zeroBasedIndices.isEmpty()) null else (zeroBasedIndices.min() + 1)..(zeroBasedIndices.max() + 1)
     }
 }

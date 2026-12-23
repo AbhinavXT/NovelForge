@@ -76,7 +76,8 @@ fun MakeAudiobookScreen(
     novelId: String,
     gateway: MakeAudiobookGateway,
     onBack: () -> Unit,
-    viewModel: MakeAudiobookViewModel = viewModel(factory = MakeAudiobookViewModel.factory(novelId, gateway)),
+    initialRange: IntRange? = null,
+    viewModel: MakeAudiobookViewModel = viewModel(factory = MakeAudiobookViewModel.factory(novelId, gateway, initialRange)),
 ) {
     val s by viewModel.state.collectAsState()
     val context = LocalContext.current
