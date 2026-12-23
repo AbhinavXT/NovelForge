@@ -110,6 +110,16 @@ internal fun TTSControlsPanel(
     val sleepMode by ttsManager.sleepTimerMode.collectAsState()
     val sleepRemainingMs by ttsManager.sleepTimerRemainingMs.collectAsState()
 
+    // The one-time voice notices, shown in the read-aloud controls: the chosen voice couldn't be loaded and the
+    // system voice stands in, or a voice just picked here couldn't be loaded.
+    val voiceNotice by ttsManager.voiceNotice.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(voiceNotice) {
+        val notice = voiceNotice ?: return@LaunchedEffect
+        android.widget.Toast.makeText(context, notice, android.widget.Toast.LENGTH_LONG).show()
+        ttsManager.acknowledgeVoiceNotice()
+    }
+
     val totalSentences = ttsManager.getSentenceCount()
     val progress = if (totalSentences > 0) (currentSentence + 1).toFloat() / totalSentences else 0f
 

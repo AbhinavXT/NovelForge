@@ -65,6 +65,10 @@ class SherpaOnnxEngine(
     private val wrapperLock = Any()
 
     private var currentModelId: String? = null
+
+    /** Why the last load failed; reset when a load starts, so it never describes an earlier one. */
+    @Volatile var lastFailure: VoiceLoadFailure? = null
+        private set
     private var currentSpeakerId: Int = 0
 
     /** Piper voice (model folder) for the next line when a character is cast in another model; null = the loaded one. */
@@ -303,9 +307,12 @@ class SherpaOnnxEngine(
     // ── Lifecycle ────────────────────────────────────────────────
 
     override fun initialize(onReady: () -> Unit, onError: (String) -> Unit) {
+        lastFailure = null
         val models = getDownloadedModels()
         if (models.isEmpty()) {
             Logger.w(TAG, "No models downloaded yet")
+            // Storage may only be unavailable for now: not permanent.
+            lastFailure = VoiceLoadFailure.NO_MODELS
             onError("No TTS models downloaded. Please download a model first.")
             return
         }
@@ -321,44 +328,52 @@ class SherpaOnnxEngine(
      * Load a specific model. Can be called to switch models at runtime.
      */
     fun loadModel(modelId: String, onReady: () -> Unit = {}, onError: (String) -> Unit = {}) {
+        lastFailure = null
         val modelDir = File(modelsDir, modelId)
         if (!modelDir.exists()) {
+            // With other voices present the storage is fine and this one was deleted; with none readable the
+            // storage may just not be ready yet, so it is worth trying again.
+            val othersPresent = modelsDir.listFiles()?.any { it.isDirectory } == true
+            lastFailure = if (othersPresent) VoiceLoadFailure.MODEL_DELETED else VoiceLoadFailure.MODEL_MISSING
             onError("Model directory not found: ${modelDir.absolutePath}")
             return
         }
 
         clearCache()
 
-        try {
+        // Throwable, not Exception: native loading fails with UnsatisfiedLinkError or OutOfMemoryError, and
+        // a load that escapes here leaves its caller waiting for a callback that never comes.
+        val error: String? = try {
             val modelConfig = detectModelConfig(modelDir)
             if (modelConfig == null) {
-                onError("Could not detect model type in: ${modelDir.name}")
-                return
+                lastFailure = VoiceLoadFailure.MODEL_UNREADABLE
+                "Could not detect model type in: ${modelDir.name}"
+            } else {
+                val created = SherpaOnnxWrapper.create(modelConfig)
+                // Old handles may be mid-generate; release them only once the mutex is free.
+                val oldMain = synchronized(wrapperLock) {
+                    ttsWrapper.also { ttsWrapper = created; if (created != null) currentModelId = modelId }
+                }
+                failedExtras.clear()
+                releaseWhenIdle(extraModels.takeAll() + listOfNotNull(oldMain?.takeIf { it !== created }))
+                if (created == null) {
+                    isReady = false  // the old model was just replaced by nothing
+                    lastFailure = VoiceLoadFailure.CREATE_FAILED
+                    "Failed to create Sherpa-ONNX TTS instance for: ${modelDir.name}"
+                } else {
+                    sampleRate = created.sampleRate
+                    isReady = true
+                    Logger.d(TAG, "Loaded model: $modelId (sampleRate=$sampleRate)")
+                    null
+                }
             }
-
-            val created = SherpaOnnxWrapper.create(modelConfig)
-            // Old handles may be mid-generate; release them only once the mutex is free.
-            val oldMain = synchronized(wrapperLock) {
-                ttsWrapper.also { ttsWrapper = created; if (created != null) currentModelId = modelId }
-            }
-            failedExtras.clear()
-            releaseWhenIdle(extraModels.takeAll() + listOfNotNull(oldMain?.takeIf { it !== created }))
-            if (created == null) {
-                isReady = false  // the old model was just replaced by nothing
-                onError("Failed to create Sherpa-ONNX TTS instance for: ${modelDir.name}")
-                return
-            }
-
-            sampleRate = created.sampleRate
-            isReady = true
-            Logger.d(TAG, "Loaded model: $modelId (sampleRate=$sampleRate)")
-            onReady()
-
-        } catch (e: Exception) {
-            Logger.e(TAG, "Error loading model $modelId", e)
+        } catch (t: Throwable) {
+            Logger.e(TAG, "Error loading model $modelId", t)
             isReady = false
-            onError("Error loading model: ${e.message}")
+            lastFailure = VoiceLoadFailure.of(t)
+            "Error loading model: ${loadFailureReason(t)}"
         }
+        if (error != null) onError(error) else onReady()
     }
 
     // ── Speaking ─────────────────────────────────────────────────

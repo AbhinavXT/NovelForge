@@ -21,4 +21,45 @@
     <string name="tile_continue_reading">Continue reading</string>
     <string name="highlight_widget_label">Highlight of the day</string>
     <string name="highlight_widget_description">A highlight from your books, a new one each day</string>
+    <string name="audio_export_chapter_text">Couldn\'t get the text of \"%1$s\". Check your connection and try again.</string>
+    <string name="audio_export_failed">Audio export failed: %1$s</string>
+    <string name="audio_export_none_in_range">There are no chapters in that range.</string>
+    <string name="audio_export_all_done">Nothing to export: those chapters already have audio for this voice.</string>
+    <string name="audio_export_reason_offline">no connection</string>
+    <string name="audio_export_reason_source">the source returned an error</string>
+    <string name="audio_export_reason_no_text">no text was found</string>
+    <string name="audio_export_stopped">Export stopped: %1$s. Try again when it is fixed.</string>
+    <plurals name="audio_export_saved">
+        <item quantity="one">Saved %d chapter.</item>
+        <item quantity="other">Saved %d chapters.</item>
+    </plurals>
+    <plurals name="audio_export_unavailable">
+        <item quantity="one">%1$d chapter couldn\'t be loaded (\"%2$s\"): %3$s.</item>
+        <item quantity="other">%1$d chapters couldn\'t be loaded, starting with \"%2$s\": %3$s.</item>
+    </plurals>
+    <string name="audio_export_cancelled">Export cancelled.</string>
+    <plurals name="audio_export_cancelled_saved">
+        <item quantity="one">Export cancelled. %d chapter was saved.</item>
+        <item quantity="other">Export cancelled. %d chapters were saved.</item>
+    </plurals>
+    <plurals name="audio_export_convert_failed">
+        <item quantity="one">%d chapter couldn\'t be converted to audio.</item>
+        <item quantity="other">%d chapters couldn\'t be converted to audio.</item>
+    </plurals>
+    <string name="audio_export_voice_fallback">The voice \"%1$s\" couldn\'t be loaded: %2$s. Nothing was exported. Choose another voice or try again.</string>
+    <string name="audio_export_voice_loading">The voice \"%1$s\" is still loading. Try again in a moment.</string>
+    <string name="voice_fallback_notice">%1$s couldn\'t be loaded (%2$s), so read-aloud is using the system voice for now. It will be tried again next time the app starts, or choose another voice in Settings.</string>
+    <string name="voice_fallback_unnamed">The chosen voice</string>
+    <string name="voice_pick_failed">%1$s couldn\'t be loaded (%2$s). Your previous voice is kept.</string>
+    <string name="voice_failure_no_models">no voices are downloaded, or storage isn\'t ready</string>
+    <string name="voice_failure_missing">its files can\'t be reached right now</string>
+    <string name="voice_failure_deleted">it is no longer downloaded</string>
+    <string name="voice_failure_unreadable">its files are incomplete or damaged</string>
+    <string name="voice_failure_create">the speech engine couldn\'t open it</string>
+    <string name="voice_failure_memory">not enough memory</string>
+    <string name="voice_failure_timeout">it took too long to load; restart the app or pick another voice</string>
+    <string name="voice_still_loading">A voice is still loading. Pick a system voice, or restart the app if this persists.</string>
+    <string name="audio_export_voice_changed">The voice changed during the export, so it stopped to keep one voice for the whole book. Export again to continue with the new voice.</string>
+    <string name="voice_failure_library">the speech library couldn\'t be loaded</string>
+    <string name="voice_failure_other">an unexpected error</string>
 </resources>

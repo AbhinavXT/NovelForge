@@ -417,6 +417,16 @@ fun NovelDetailScreen(
         cbzEligible = viewModel.cbzEligibleCount()
     }
 
+    // One-time notice when the chosen voice could not be loaded. Acknowledged only once the snackbar has run its
+    // course: leaving the screen cancels this effect first, and the saved notice is shown next time instead.
+    val voiceNotice by ttsManager.voiceNotice.collectAsState()
+    LaunchedEffect(voiceNotice) {
+        voiceNotice?.let {
+            snackbarHostState.showSnackbar(it, withDismissAction = true, duration = androidx.compose.material3.SnackbarDuration.Long)
+            ttsManager.acknowledgeVoiceNotice()
+        }
+    }
+
     // Show snackbar for export completion/error
     LaunchedEffect(exportState) {
         when (val state = exportState) {
@@ -426,6 +436,10 @@ fun NovelDetailScreen(
             }
             is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Error -> {
                 snackbarHostState.showSnackbar(state.message)
+                viewModel.audioExporter.resetState()
+            }
+            is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Message -> {
+                snackbarHostState.showSnackbar(state.text)
                 viewModel.audioExporter.resetState()
             }
             else -> {}
