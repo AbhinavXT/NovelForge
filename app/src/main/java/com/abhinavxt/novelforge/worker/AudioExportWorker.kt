@@ -56,7 +56,7 @@ class AudioExportDeps(
     val clock: () -> Long = System::currentTimeMillis,
     /** Called after DONE is persisted; deletes the job's staged segments. Defaults to the segment store. */
     val afterDone: (String) -> Unit = { segments.delete(it) },
-    val stopReasonOf: (AudioExportWorker) -> Int = { it.stopReason },
+    val stopReasonOf: (AudioExportWorker) -> Int = { if (android.os.Build.VERSION.SDK_INT >= 31) it.stopReason else WorkInfo.STOP_REASON_UNKNOWN },
     /** Promotes the worker to the foreground; may throw when Android refuses a background start. */
     val promote: suspend (AudioExportWorker, ForegroundInfo) -> Unit = { w, info -> w.setForeground(info) },
 )
