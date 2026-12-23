@@ -302,8 +302,8 @@ object TextDocumentParser {
 
     // ── Body cleanup ─────────────────────────────────────────────────────
 
-    private val MD_IMAGE = Regex("!\\[[^\\]]*]\\([^)]*\\)")
-    private val MD_LINK = Regex("\\[([^\\]]*)]\\([^)]*\\)")
+    private val MD_IMAGE = Regex("!\\[[^\\]]*\\]\\([^)]*\\)")
+    private val MD_LINK = Regex("\\[([^\\]]*)\\]\\([^)]*\\)")
     private val MD_EMPHASIS = Regex("(\\*{1,3}|_{1,3})(?=\\S)(.+?)(?<=\\S)\\1")
     private val MD_CODE = Regex("`([^`]*)`")
     private val MD_BLOCKQUOTE = Regex("^\\s{0,3}>\\s?", RegexOption.MULTILINE)

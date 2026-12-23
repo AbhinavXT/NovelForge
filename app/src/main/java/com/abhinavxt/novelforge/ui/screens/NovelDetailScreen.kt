@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.QuestionAnswer
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -71,6 +72,9 @@ fun NovelDetailScreen(
     onBackClick: () -> Unit,
     onChapterClick: (chapterId: String, chapterUrl: String) -> Unit,
     onCodexClick: () -> Unit = {},
+    onMakeAudiobook: () -> Unit = {},
+    onMakeAudiobookRange: (from: Int, to: Int) -> Unit = { _, _ -> },
+    onOpenAudiobook: (() -> Unit)? = null,
     onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
     onOpenNovel: (novelId: String, novelUrl: String) -> Unit = { _, _ -> },
     onOpenTag: (tag: String, contentType: String) -> Unit = { _, _ -> },
@@ -299,10 +303,9 @@ fun NovelDetailScreen(
     val highlights by viewModel.highlights.collectAsState()
     val highlightCount by viewModel.highlightCount.collectAsState()
     val newChapterCount by viewModel.newChapterCount.collectAsState()
-    val exportState by viewModel.exportState.collectAsState()
+    val exportActivity by viewModel.exportActivity.collectAsState()
     val exportingChapters by viewModel.exportingChapters.collectAsState()
     val audioExportedChapters by viewModel.audioExportedChapters.collectAsState()
-    val m4bBuildState by viewModel.m4bBuildState.collectAsState()
     val availableVoices by ttsManager.availableVoices.collectAsState()
     val currentVoice by ttsManager.currentVoice.collectAsState()
     val currentReadingChapterId by viewModel.currentReadingChapterId.collectAsState()
@@ -427,22 +430,37 @@ fun NovelDetailScreen(
         }
     }
 
-    // Show snackbar for export completion/error
-    LaunchedEffect(exportState) {
-        when (val state = exportState) {
-            is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Completed -> {
-                snackbarHostState.showSnackbar("Audio saved: ${state.filePath}")
-                viewModel.audioExporter.resetState()
+    // Messages from the audio export queue: what was queued, what finished, what is stuck.
+    val exportContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(viewModel) {
+        viewModel.exportMessages.collect { msg ->
+            val res = exportContext.resources
+            if (msg is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.AlreadyBuilt) {
+                val r = snackbarHostState.showSnackbar(
+                    res.getString(com.abhinavxt.novelforge.R.string.audio_export_already_built),
+                    actionLabel = res.getString(com.abhinavxt.novelforge.R.string.audio_export_anyway),
+                    duration = androidx.compose.material3.SnackbarDuration.Long,
+                )
+                if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) viewModel.exportAllChaptersAudio(force = true)
+                return@collect
             }
-            is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Error -> {
-                snackbarHostState.showSnackbar(state.message)
-                viewModel.audioExporter.resetState()
+            if (msg is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.ChapterStarted) {
+                val r = snackbarHostState.showSnackbar(
+                    res.getString(com.abhinavxt.novelforge.R.string.audio_export_chapter_started, msg.number),
+                    actionLabel = res.getString(com.abhinavxt.novelforge.R.string.audio_export_cancel),
+                    duration = androidx.compose.material3.SnackbarDuration.Long,
+                )
+                if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) viewModel.cancelAudioExport()
+                return@collect
             }
-            is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Message -> {
-                snackbarHostState.showSnackbar(state.text)
-                viewModel.audioExporter.resetState()
+            val text = when (msg) {
+                is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.Res -> res.getString(msg.id, *msg.args.toTypedArray())
+                is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.Plural -> res.getQuantityString(msg.id, msg.count, msg.count)
+                is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.Waiting -> res.getString(waitReasonText(msg.reason))
+                com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.AlreadyBuilt,
+                is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.ChapterStarted -> return@collect
             }
-            else -> {}
+            snackbarHostState.showSnackbar(text)
         }
     }
 
@@ -569,7 +587,7 @@ fun NovelDetailScreen(
                         .takeIf { com.abhinavxt.novelforge.data.source.net.WebCookies.isHttps(it) }
                 } else null
                 val canChangeCover = detailState?.isInLibrary == true
-                if (detailState != null && (!isLocalBook || showCbzExport || canChangeCover)) {
+                if (detailState != null && (!isLocalBook || showCbzExport || canChangeCover || !isComic)) {
                     var menuOpen by remember { mutableStateOf(false) }
                     var findingElsewhere by remember { mutableStateOf(false) }
                     Box {
@@ -590,6 +608,14 @@ fun NovelDetailScreen(
                                         }
                                     )
                                 }
+                            if (!isComic) androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.make_audiobook_action)) },
+                                leadingIcon = { Icon(Icons.Default.Headphones, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onMakeAudiobook()
+                                }
+                            )
                             if (!isLocalBook) androidx.compose.material3.DropdownMenuItem(
                                 text = { Text("Find elsewhere") },
                                 onClick = {
@@ -834,7 +860,7 @@ fun NovelDetailScreen(
                         downloadingChapters = allDownloadingChapters,
                         exportingChapters = exportingChapters,
                         audioExportedChapters = audioExportedChapters,
-                        exportState = exportState,
+                        exportActivity = exportActivity,
                         bookmarks = bookmarks,
                         bookmarkCount = bookmarkCount,
                         highlights = highlights,
@@ -855,6 +881,9 @@ fun NovelDetailScreen(
                         onUndoChapterDelete = { chapter -> viewModel.undoDeleteChapterDownload(chapter.id) },
                         onExportChapterAudio = { chapter -> viewModel.exportChapterAudio(chapter) },
                         onExportAllAudio = { viewModel.exportAllChaptersAudio() },
+                        onMakeAudiobook = onMakeAudiobook,
+                        onMakeAudiobookRange = onMakeAudiobookRange,
+                        onOpenAudiobook = onOpenAudiobook,
                         onExportRangeAudio = { from, to ->
                             viewModel.exportChapterRangeAudio(from, to)
                         },
@@ -895,10 +924,6 @@ fun NovelDetailScreen(
                         onGroupByVolumeChange = viewModel::setGroupByVolume,
                         onToggleChapterOrder = viewModel::toggleChapterOrder,
                         estimatedTimeToFinish = estimatedTimeToFinish,
-                        m4bBuildState = m4bBuildState,
-                        onGenerateM4B = { viewModel.generateM4BAudiobook() },
-                        onCancelM4B = { viewModel.cancelM4BBuild() },
-                        onResetM4B = { viewModel.resetM4BState() }
                         // NOTE: no `modifier = Modifier.padding(paddingValues)` here
                         // either — the outer Column already handled it.
                     )

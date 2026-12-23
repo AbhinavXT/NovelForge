@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Download
@@ -128,6 +129,7 @@ fun SettingsScreen(
     onNavigateToGuide: () -> Unit = {},
     onNavigateToPlugins: () -> Unit = {},
     onNavigateToDownloads: () -> Unit = {},
+    onNavigateToAudioExports: () -> Unit = {},
     onNavigateToForeignImport: () -> Unit = {},
     updateChecker: UpdateChecker,
     viewModel: SettingsViewModel = viewModel(
@@ -899,13 +901,47 @@ fun SettingsScreen(
                 }
             }
 
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Card(
+                onClick = onNavigateToAudioExports,
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.LibraryMusic,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_exports_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_exports_settings_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
             HorizontalDivider()
             Spacer(modifier = Modifier.height(24.dp))
 
             // ── Updates Section ──────────────────────────────────
             val context = androidx.compose.ui.platform.LocalContext.current
-            com.abhinavxt.novelforge.ui.components.UpdateSettingsSection()
+            com.abhinavxt.novelforge.ui.components.UpdateSettingsSection(onOpenAudioExports = onNavigateToAudioExports)
 
             // Download over Wi-Fi only
             val downloadManager = (context.applicationContext as com.abhinavxt.novelforge.NovelReaderApplication).downloadManager

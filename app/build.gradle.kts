@@ -1,6 +1,6 @@
 // ── Version ──────────────────────────────────────────────────────────────
 // Single source of truth. Edit this line only.
-val appVersionName = "2.41.2"
+val appVersionName = "2.42.0"
 
 /**
  * major.minor.patch -> major*10000 + minor*100 + patch
@@ -179,6 +179,7 @@ dependencies {
     implementation(libs.jsoup)
     implementation(libs.libarchive)
     implementation(libs.coil.compose)
+    implementation(libs.jump3r) // LGPL-2.1+, pure-Java LAME port for per-chapter MP3 export
     implementation(libs.gson)
     // Translation: Claude through the official SDK, and Google's offline translator.
     implementation(libs.anthropic.java)

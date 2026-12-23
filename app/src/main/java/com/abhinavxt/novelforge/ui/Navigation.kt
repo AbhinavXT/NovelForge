@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui
 
+import kotlinx.coroutines.launch
 import com.abhinavxt.novelforge.widget.ShortcutTarget
 import android.net.Uri
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -16,7 +17,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -114,6 +117,12 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.Search
     )
 
+    object AudioExports : Screen(
+        route = "audio_exports",
+        title = "Audiobook exports",
+        icon = Icons.Default.LibraryMusic
+    )
+
     object Watches : Screen(
         route = "watches",
         title = "Saved searches",
@@ -146,6 +155,16 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         // name: an entry to open straight away (from the reader's Define sheet).
         fun createRoute(novelId: String, name: String? = null) =
             "codex/$novelId" + (name?.let { "?name=${URLEncoder.encode(it, "UTF-8")}" } ?: "")
+    }
+
+    object MakeAudiobook : Screen(
+        route = "make_audiobook/{novelId}?from={from}&to={to}",
+        title = "Make audiobook",
+        icon = Icons.Default.MenuBook
+    ) {
+        // from/to: optional 1-based list positions to preset the chapter range.
+        fun createRoute(novelId: String, from: Int = 0, to: Int = 0) =
+            "make_audiobook/" + URLEncoder.encode(novelId, "UTF-8") + (if (from > 0 && to >= from) "?from=$from&to=$to" else "")
     }
 
     object CodexGraph : Screen(
@@ -645,6 +664,14 @@ fun NavigationHost(
                 composable(Screen.Charts.route) {
                     com.abhinavxt.novelforge.ui.screens.ChartsScreen(onBack = { navController.popBackStack() })
                 }
+                composable(Screen.AudioExports.route) {
+                    val exportsScope = androidx.compose.runtime.rememberCoroutineScope()
+                    val exportsContext = androidx.compose.ui.platform.LocalContext.current
+                    com.abhinavxt.novelforge.ui.screens.AudioExportsScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenAudio = { novelId -> exportsScope.launch { openExportedAudiobook(exportsContext, navController, novelId) } },
+                    )
+                }
                 composable(Screen.Watches.route) {
                     com.abhinavxt.novelforge.ui.screens.WatchesScreen(
                         onBack = { navController.popBackStack() },
@@ -707,6 +734,9 @@ fun NavigationHost(
                         },
                         onNavigateToDownloads = {
                             navController.navigate(Screen.Downloads.route)
+                        },
+                        onNavigateToAudioExports = {
+                            navController.navigate(Screen.AudioExports.route) { launchSingleTop = true }
                         },
                         onNavigateToForeignImport = {
                             navController.navigate(Screen.ForeignImport.route)
@@ -830,6 +860,14 @@ fun NavigationHost(
                             backStackEntry.arguments?.getString("novelUrl")!!
                         )
 
+                        val detailContext = androidx.compose.ui.platform.LocalContext.current
+                        val detailScope = androidx.compose.runtime.rememberCoroutineScope()
+                        val hasAudiobook by androidx.compose.runtime.remember(novelId) {
+                            val id = com.abhinavxt.novelforge.data.audiobook.AudiobookRepository.idForExport(novelId)
+                            com.abhinavxt.novelforge.data.database.AppDatabase.getDatabase(detailContext.applicationContext)
+                                .audiobookDao().observeImported().map { list -> list.any { it.id == id } }
+                        }.collectAsState(initial = false)
+
                         NovelDetailScreen(
                             novelId = novelId,
                             novelUrl = novelUrl,
@@ -878,10 +916,49 @@ fun NavigationHost(
                             },
                             onCodexClick = {
                                 navController.navigate(Screen.Codex.createRoute(novelId))
-                            }
+                            },
+                            onMakeAudiobook = {
+                                navController.navigate(Screen.MakeAudiobook.createRoute(novelId))
+                            },
+                            onMakeAudiobookRange = { from, to ->
+                                navController.navigate(Screen.MakeAudiobook.createRoute(novelId, from, to))
+                            },
+                            onOpenAudiobook = if (hasAudiobook) {
+                                { detailScope.launch { openExportedAudiobook(detailContext, navController, novelId) } }
+                            } else null
                         )
 
                     }
+                }
+
+                // ── Make audiobook ───────────────────────────────────
+                composable(
+                    route = Screen.MakeAudiobook.route,
+                    arguments = listOf(
+                        navArgument("novelId") { type = NavType.StringType },
+                        navArgument("from") { type = NavType.IntType; defaultValue = 0 },
+                        navArgument("to") { type = NavType.IntType; defaultValue = 0 },
+                    )
+                ) { backStackEntry ->
+                    val novelId = backStackEntry.arguments?.getString("novelId")!!
+                    val rangeFrom = backStackEntry.arguments?.getInt("from") ?: 0
+                    val rangeTo = backStackEntry.arguments?.getInt("to") ?: 0
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    val gateway = androidx.compose.runtime.remember(novelId) {
+                        com.abhinavxt.novelforge.ui.viewmodel.MakeAudiobookGatewayImpl(ctx, repository, ttsManager)
+                    }
+                    com.abhinavxt.novelforge.ui.screens.MakeAudiobookScreen(
+                        novelId = novelId,
+                        gateway = gateway,
+                        onBack = { navController.popBackStack() },
+                        onViewProgress = {
+                            navController.navigate(Screen.AudioExports.route) {
+                                popUpTo(Screen.MakeAudiobook.route) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        },
+                        initialRange = com.abhinavxt.novelforge.ui.viewmodel.MakeAudiobookViewModel.rangeOf(rangeFrom, rangeTo),
+                    )
                 }
 
                 // ── Character Codex ──────────────────────────────────
@@ -1005,13 +1082,26 @@ fun NavigationHost(
                 // ── Audio screens ────────────────────────────────────────
 
                 composable(Screen.AudioLibrary.route) {
+                    val hiddenIds by repository.hiddenNovelIds().collectAsState(initial = null)
+                    val shown by com.abhinavxt.novelforge.data.HiddenLibrary.revealed.collectAsState()
+                    val library by repository.getLibraryNovels().collectAsState(initial = emptyList())
+                    // Until the hidden ids have loaded nothing is offered, so a hidden title never flashes up.
+                    val audioLibraryBooks = androidx.compose.runtime.remember(library, hiddenIds, shown) {
+                        hiddenIds?.let { h ->
+                            com.abhinavxt.novelforge.data.filterHidden(library, { it.id }, h, shown).map { it.id to it.title }
+                        } ?: emptyList()
+                    }
+                    val audioLibraryCovers = androidx.compose.runtime.remember(library) { library.associate { it.id to it.coverUrl } }
                     AudioLibraryScreen(
                         viewModel = audioPlayerViewModel,
                         onNovelClick = { folderName ->
                             navController.navigate(Screen.AudioChapters.createRoute(folderName))
                         },
                         onBookClick = { id -> navController.navigate(Screen.Audiobook.createRoute(id)) },
-                        onBackClick = { navController.popBackStack() }
+                        onBackClick = { navController.popBackStack() },
+                        libraryBooks = audioLibraryBooks,
+                        libraryCovers = audioLibraryCovers,
+                        onMakeAudiobook = { id -> navController.navigate(Screen.MakeAudiobook.createRoute(id)) }
                     )
                 }
 

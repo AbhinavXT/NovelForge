@@ -219,6 +219,15 @@ class TTSManager(private val context: Context) : FocusTarget {
     }
     val modelManager: TTSModelManager by lazy { TTSModelManager(context) }
 
+    /**
+     * Read-only: the Sherpa model folder the reader has resident while it is the active engine and speaking
+     * (null otherwise). The audiobook export uses it to size its own memory budget. Never loads or changes anything.
+     */
+    fun playingSherpaModelId(): String? {
+        val engine = activeEngine // one read: the engine can be swapped from another thread
+        return if (_state.value == TTSState.PLAYING && engine is SherpaOnnxEngine) engine.getCurrentVoiceId() else null
+    }
+
     @Volatile private var activeEngine: TTSEngine = googleEngine
 
     // ── Observable state ─────────────────────────────────────────
@@ -331,15 +340,6 @@ class TTSManager(private val context: Context) : FocusTarget {
             // Wake now and then: a load that times out meanwhile must end the wait, not prolong it.
             kotlinx.coroutines.withTimeoutOrNull(250) { jobs.forEach { it.join() } }
         }
-    }
-
-    /**
-     * What an export would speak with: engine and loaded voice. An export pins this when it starts and stops
-     * if it changes, so one book never mixes voices.
-     */
-    fun exportVoiceKey(): String {
-        val engine = activeEngine
-        return engine.engineId + ":" + (engine.getCurrentVoiceId() ?: "")
     }
 
     private val _activeEngineId = MutableStateFlow(GoogleTTSEngine.ENGINE_ID)

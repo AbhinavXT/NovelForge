@@ -117,7 +117,84 @@ object AudiobookSource {
             }
         }
 
+    /** One file of a parts book. [volume] is 0 for a chapter file, the 1-based volume number for an M4B volume. */
+    data class Part(val uri: String, val volume: Int = 0, val firstOrd: Int = 0, val lastOrd: Int = 0)
+
+    /** A parts book: the files plus the audio [fingerprint] of the export that made them (null when unknown). */
+    data class PartsRoot(
+        val fingerprint: String?, val parts: List<Part>,
+        /** The library book this export belongs to (for its cover), and the voice that read it; null on older entries. */
+        val novelId: String? = null, val voice: String? = null
+    )
+
+    /** Root of a book made of an explicit list of files (an audiobook export: several M4B volumes or chapter files). */
+    const val PARTS_PREFIX = "novelforge-parts:"
+
+    fun partsRoot(parts: PartsRoot): String = PARTS_PREFIX + com.google.gson.Gson().toJson(parts)
+
+    fun partsRoot(uris: List<String>): String = partsRoot(PartsRoot(null, uris.map { Part(it) }))
+
+    /** Tolerant: also reads the older plain list of URIs; malformed input gives an empty book. */
+    fun readParts(root: String): PartsRoot {
+        val json = root.removePrefix(PARTS_PREFIX)
+        return try {
+            val el = com.google.gson.JsonParser.parseString(json)
+            if (el.isJsonArray) {
+                PartsRoot(null, el.asJsonArray.mapNotNull { runCatching { it.asString }.getOrNull() }.map { Part(it) })
+            } else {
+                val gson = com.google.gson.Gson()
+                val raw = gson.fromJson(el, PartsRoot::class.java)
+                val parts: List<Part?>? = raw?.parts
+                PartsRoot(
+                    raw?.fingerprint, parts.orEmpty().filterNotNull().filter { (it.uri as String?) != null },
+                    raw?.novelId, raw?.voice
+                )
+            }
+        } catch (_: Exception) {
+            PartsRoot(null, emptyList())
+        }
+    }
+
+    fun partsFromRoot(root: String): List<String> = readParts(root).parts.map { it.uri }
+
+    private fun partPath(uri: String): String =
+        if (uri.startsWith("file:")) Uri.parse(uri).path.orEmpty() else uri
+
+    private fun resolveParts(context: Context, root: String): ResolvedBook {
+        val tracks = mutableListOf<AudioTrack>()
+        val chapters = mutableListOf<AudioChapter>()
+        for (part in readParts(root).parts) {
+            val uri = part.uri
+            val isContent = uri.startsWith("content:")
+            val path = partPath(uri)
+            val name = if (isContent) displayName(context, Uri.parse(uri)) else File(path).name
+            val title = titleFromFileName(name ?: "Audiobook")
+            val marks = try {
+                if (isContent) {
+                    // Opening proves the file is still there, for every format.
+                    val pfd = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r") ?: continue
+                    pfd.use {
+                        if (name != null && isMp4Family(name)) FileInputStream(it.fileDescriptor).use { s -> Mp4Chapters.read(s.channel) }
+                        else emptyList()
+                    }
+                } else {
+                    val f = File(path)
+                    if (!f.isFile) continue
+                    if (isMp4Family(f.name)) FileInputStream(f).use { Mp4Chapters.read(it.channel) } else emptyList()
+                }
+            } catch (e: Exception) {
+                continue // moved or deleted part: the rest of the book still plays
+            }
+            val index = tracks.size
+            tracks += AudioTrack(uri, title)
+            chapters += chaptersFromMarks(marks, title).map { it.copy(trackIndex = index) }
+        }
+        if (tracks.isEmpty()) throw UserFacingException("This audiobook's files have been moved or deleted.")
+        return ResolvedBook(tracks, chapters)
+    }
+
     private fun resolveFolder(context: Context, root: String): ResolvedBook {
+        if (root.startsWith(PARTS_PREFIX)) return resolveParts(context, root)
         val tracks = if (root.startsWith("content:")) {
             listFolder(context, Uri.parse(root)).map { (name, uri) -> AudioTrack(uri.toString(), titleFromFileName(name)) }
         } else {

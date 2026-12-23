@@ -14,7 +14,7 @@ data class GroupPrefs(
     val isDefault: Boolean get() = hidden.isEmpty() && preferred.isEmpty() && !dedupe
 }
 
-private val GROUP_REGEX = Regex("""\[([^\[\]]+)]\s*$""")
+private val GROUP_REGEX = Regex("""\[([^\[\]]+)\]\s*$""")
 private val NUMBER_REGEX = Regex("""(?i)\bch(?:apter)?\.?\s*(\d+(?:\.\d+)?)""")
 
 /** The scanlator group in a title's trailing brackets ("Ch. 12 - Title [Group]"), or null. */

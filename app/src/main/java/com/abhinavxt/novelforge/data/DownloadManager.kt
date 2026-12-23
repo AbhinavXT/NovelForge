@@ -426,17 +426,22 @@ class DownloadManager(
     /**
      * Queues the chapters that aren't downloaded or queued yet and starts the worker.
      * Asking for a download is an explicit act, so it also lifts a pause; with [explicit] it also lifts the browser-check
-     * hold on the chapters asked for (automatic callers leave holds alone).
+     * hold on the chapters asked for (automatic callers leave holds alone). With [keepPaused] a pause the user set stays:
+     * the chapters are queued and wait for the user to resume (used by automatic callers such as auto-export).
      */
-    suspend fun enqueue(novelId: String, novelTitle: String, chapters: List<Chapter>, explicit: Boolean = false): Int {
+    suspend fun enqueue(
+        novelId: String, novelTitle: String, chapters: List<Chapter>, explicit: Boolean = false, keepPaused: Boolean = false,
+    ): Int {
         val (added, pending) = withContext(Dispatchers.IO) {
             queue.enqueue(novelId, novelTitle, chapters, releaseHolds = explicit) to queue.pendingCount()
         }
         // Even when everything asked for was already queued, pressing Download should get a paused queue going.
         if (added > 0 || pending > 0) {
-            setPaused(false)
-            schedule(ExistingWorkPolicy.KEEP)
-            signalWork()
+            if (!keepPaused) setPaused(false)
+            if (!isPaused) {
+                schedule(ExistingWorkPolicy.KEEP)
+                signalWork()
+            }
         }
         return added
     }

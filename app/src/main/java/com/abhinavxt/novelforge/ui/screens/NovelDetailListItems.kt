@@ -1,5 +1,7 @@
 package com.abhinavxt.novelforge.ui.screens
 
+import androidx.compose.material3.PlainTooltip
+import com.abhinavxt.novelforge.R
 import com.abhinavxt.novelforge.data.displayNumber
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
@@ -46,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,7 +91,6 @@ internal fun ChapterListItem(
     isDownloading: Boolean,
     isExporting: Boolean,
     isAudioExported: Boolean,
-    exportState: com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState,
     isLocalNovel: Boolean,
     isComic: Boolean = false,
     titleMode: com.abhinavxt.novelforge.data.ChapterTitleMode = com.abhinavxt.novelforge.data.ChapterTitleMode.TITLE_AND_NUMBER,
@@ -105,14 +108,10 @@ internal fun ChapterListItem(
     sourceLabel: String? = null,
     onDownload: () -> Unit,
     onExportAudio: () -> Unit,
-    onCancelExport: () -> Unit
+    onCancelExport: () -> Unit,
+    /** Tap on the "audio exported" note: opens the book's audiobook. Null when the book has none, then the tap shows the tip. */
+    onOpenAudiobook: (() -> Unit)? = null
 ) {
-    // Get export progress for this specific chapter
-    val exportProgress = if (isExporting && exportState is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Exporting
-        && exportState.chapterId == chapter.id) {
-        exportState.progress
-    } else null
-
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -212,7 +211,6 @@ internal fun ChapterListItem(
                     modifier = Modifier.size(32.dp)
                 ) {
                     CircularProgressIndicator(
-                        progress = { exportProgress ?: 0f },
                         modifier = Modifier.size(24.dp),
                         strokeWidth = 2.dp,
                         color = MaterialTheme.colorScheme.tertiary
@@ -232,23 +230,27 @@ internal fun ChapterListItem(
                 }
             } else if (isAudioExported) {
                 // Already exported — show completed icon
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = "Audio exported",
-                    modifier = Modifier.size(24.dp),
-                    tint = MaterialTheme.colorScheme.tertiary
-                )
-            } else if (!isComic) {
-                IconButton(
-                    onClick = onExportAudio,
-                    modifier = Modifier.size(32.dp)
-                ) {
+                StatusIconTip(androidx.compose.ui.res.stringResource(R.string.chapter_icon_audio_exported_tip), onTap = onOpenAudiobook) {
                     Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = "Export as audio",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.outline
+                        imageVector = Icons.Default.MusicNote,
+                        contentDescription = androidx.compose.ui.res.stringResource(R.string.chapter_icon_audio_exported),
+                        modifier = Modifier.size(24.dp),
+                        tint = MaterialTheme.colorScheme.tertiary
                     )
+                }
+            } else if (!isComic) {
+                IconTip(androidx.compose.ui.res.stringResource(R.string.chapter_icon_export_audio_tip)) {
+                    IconButton(
+                        onClick = onExportAudio,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.GraphicEq,
+                            contentDescription = androidx.compose.ui.res.stringResource(R.string.chapter_icon_export_audio),
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.outline
+                        )
+                    }
                 }
             }
 
@@ -283,12 +285,14 @@ internal fun ChapterListItem(
                     }
                     chapter.isDownloaded -> {
                         // Downloaded indicator
-                        Icon(
-                            imageVector = Icons.Default.DownloadDone,
-                            contentDescription = "Downloaded",
-                            modifier = Modifier.size(24.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                        StatusIconTip(androidx.compose.ui.res.stringResource(R.string.chapter_icon_downloaded_tip), onTap = onClick) {
+                            Icon(
+                                imageVector = Icons.Default.DownloadDone,
+                                contentDescription = androidx.compose.ui.res.stringResource(R.string.chapter_icon_downloaded),
+                                modifier = Modifier.size(24.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                     else -> {
                         // Download button
@@ -508,6 +512,46 @@ private fun formatBookmarkDate(timestamp: Long): String {
 }
 
 
+/** A long-press explanation for a small status icon. The icon keeps its own contentDescription for screen readers. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun IconTip(text: String, content: @Composable () -> Unit) {
+    androidx.compose.material3.TooltipBox(
+        positionProvider = androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(text) } },
+        state = androidx.compose.material3.rememberTooltipState(),
+        content = content
+    )
+}
+
+/**
+ * A long-press explanation for a status icon that is not a button. The row's own long-press (selection) would swallow
+ * the gesture, so this takes it: long-press shows the tip and does nothing else; a tap runs [onTap], or shows the tip
+ * when there is none.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+internal fun StatusIconTip(text: String, onTap: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    val state = androidx.compose.material3.rememberTooltipState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    androidx.compose.material3.TooltipBox(
+        positionProvider = androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(text) } },
+        state = state,
+        enableUserInput = false,
+    ) {
+        Box(
+            Modifier
+                .size(32.dp)
+                .combinedClickable(
+                    onClick = { if (onTap != null) onTap() else scope.launch { state.show() } },
+                    onLongClick = { scope.launch { state.show() } },
+                ),
+            contentAlignment = Alignment.Center,
+        ) { content() }
+    }
+}
+
 /**
  * Replaces the filter row while chapters are selected: count, selection helpers, then the actions that
  * apply. Mark read/unread name the chapter they act on so the position semantics are visible.
@@ -533,7 +577,9 @@ internal fun ChapterSelectionBar(
     onMarkUnreadFrom: (Chapter) -> Unit,
     onStartReading: (Chapter) -> Unit,
     /** Merged book: choose which source one chapter is read from. Null when the book is not merged. */
-    onReadFrom: ((Chapter) -> Unit)? = null
+    onReadFrom: ((Chapter) -> Unit)? = null,
+    /** Opens Make audiobook for the selection. Null hides the action (comics). */
+    onMakeAudiobook: ((List<Chapter>) -> Unit)? = null
 ) {
     val (highest, lowest) = com.abhinavxt.novelforge.ui.viewmodel.bulkMarkTargets(allChapters, selected.map { it.id }.toSet())
     val toDownload = selected.filter { !it.isDownloaded }
@@ -565,6 +611,13 @@ internal fun ChapterSelectionBar(
             }
             if (canDeleteDownload && toDelete.isNotEmpty()) {
                 AssistChip(onClick = { onDeleteDownload(toDelete) }, label = { Text("Delete download") })
+            }
+            if (selected.isNotEmpty() && onMakeAudiobook != null) {
+                AssistChip(
+                    onClick = { onMakeAudiobook(selected) },
+                    leadingIcon = { Icon(Icons.Default.Headphones, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    label = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.make_audiobook_selected_chapters)) }
+                )
             }
             if (selected.isNotEmpty()) {
                 AssistChip(

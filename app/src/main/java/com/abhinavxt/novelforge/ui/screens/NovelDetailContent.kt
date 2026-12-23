@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
@@ -80,7 +81,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.abhinavxt.novelforge.data.tts.M4BAudiobookBuilder
 import com.abhinavxt.novelforge.AppConfig
 import com.abhinavxt.novelforge.data.NovelDownloadState
 import com.abhinavxt.novelforge.data.database.BookmarkEntity
@@ -107,7 +107,7 @@ internal fun NovelDetailContent(
     downloadingChapters: Set<String>,
     exportingChapters: Set<String>,
     audioExportedChapters: Set<String>,
-    exportState: com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState,
+    exportActivity: com.abhinavxt.novelforge.data.tts.export.QuickExport.Activity? = null,
     bookmarks: List<BookmarkEntity>,
     bookmarkCount: Int,
     highlights: List<com.abhinavxt.novelforge.data.database.HighlightEntity> = emptyList(),
@@ -123,6 +123,11 @@ internal fun NovelDetailContent(
     onDownloadChapter: (Chapter) -> Unit,
     onExportChapterAudio: (Chapter) -> Unit,
     onExportAllAudio: () -> Unit,
+    onMakeAudiobook: () -> Unit = {},
+    /** Opens Make audiobook preset to these 1-based list positions (from the chapter selection). */
+    onMakeAudiobookRange: (from: Int, to: Int) -> Unit = { _, _ -> },
+    /** Opens the book's audiobook in the Audio tab; null when it has none yet. */
+    onOpenAudiobook: (() -> Unit)? = null,
     onExportRangeAudio: (fromChapter: Int, toChapter: Int) -> Unit,
     onCancelExport: () -> Unit,
     availableVoices: List<com.abhinavxt.novelforge.data.tts.VoiceInfo>,
@@ -153,10 +158,6 @@ internal fun NovelDetailContent(
     onGroupByVolumeChange: (Boolean) -> Unit = {},
     onToggleChapterOrder: () -> Unit = {},
     estimatedTimeToFinish: String? = null,
-    m4bBuildState: M4BAudiobookBuilder.BuildState = M4BAudiobookBuilder.BuildState.Idle,
-    onGenerateM4B: () -> Unit = {},
-    onCancelM4B: () -> Unit = {},
-    onResetM4B: () -> Unit = {},
     viewModel: com.abhinavxt.novelforge.ui.viewmodel.NovelDetailViewModel? = null,
     /** Merged book: chapter id to the source name, for chapters a non-main source serves. */
     chapterSources: Map<String, String> = emptyMap(),
@@ -333,6 +334,18 @@ internal fun NovelDetailContent(
             }
         }
 
+        // The audiobook maker is easy to miss in the export row, so it also gets its own button up here.
+        if (!isComic) item {
+            androidx.compose.material3.FilledTonalButton(
+                onClick = onMakeAudiobook,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Icon(Icons.Default.Headphones, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.make_audiobook_action))
+            }
+        }
+
         item {
             NovelDescription(description = novel.description)
         }
@@ -482,7 +495,7 @@ internal fun NovelDetailContent(
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = "Exporting…",
+                                            text = exportActivityText(exportActivity),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.outline
                                         )
@@ -493,117 +506,45 @@ internal fun NovelDetailContent(
                                         ) {
                                             Text("Cancel", style = MaterialTheme.typography.labelSmall)
                                         }
-                                    } else if (exportedCount < totalCount) {
+                                    } else {
                                         TextButton(
-                                            onClick = onExportAllAudio,
+                                            onClick = onMakeAudiobook,
                                             modifier = Modifier.heightIn(min = 28.dp),
                                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                         ) {
-                                            Icon(
-                                                Icons.Default.GraphicEq,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = if (exportedCount == 0) "Export" else "Export (${totalCount - exportedCount})",
+                                                text = androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.make_audiobook_short),
                                                 style = MaterialTheme.typography.labelSmall
                                             )
                                         }
-                                        TextButton(
-                                            onClick = { showExportRangeDialog = true },
-                                            modifier = Modifier.heightIn(min = 28.dp),
-                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                        ) {
-                                            Text("Range", style = MaterialTheme.typography.labelSmall)
+                                        if (exportedCount < totalCount) {
+                                            TextButton(
+                                                onClick = onExportAllAudio,
+                                                modifier = Modifier.heightIn(min = 28.dp),
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.GraphicEq,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = if (exportedCount == 0) "Export" else "Export (${totalCount - exportedCount})",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = { showExportRangeDialog = true },
+                                                modifier = Modifier.heightIn(min = 28.dp),
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                            ) {
+                                                Text("Range", style = MaterialTheme.typography.labelSmall)
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-
-                // M4B Audiobook generation — appears when all chapters are exported
-                val allChaptersExported = audioExportedChapters.size == novel.chapters.size
-                        && novel.chapters.isNotEmpty()
-                if (!isComic && allChaptersExported) {
-                    item {
-                        OutlinedButton(
-                            onClick = {
-                                when (m4bBuildState) {
-                                    is M4BAudiobookBuilder.BuildState.Building -> onCancelM4B()
-                                    is M4BAudiobookBuilder.BuildState.Complete -> onResetM4B()
-                                    is M4BAudiobookBuilder.BuildState.Error -> {
-                                        onResetM4B()
-                                        onGenerateM4B()
-                                    }
-                                    else -> onGenerateM4B()
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.GraphicEq,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            when (m4bBuildState) {
-                                is M4BAudiobookBuilder.BuildState.Idle ->
-                                    Text("Generate M4B Audiobook")
-                                is M4BAudiobookBuilder.BuildState.Building -> {
-                                    val s = m4bBuildState as M4BAudiobookBuilder.BuildState.Building
-                                    Text("${s.phase} ${s.currentChapter}/${s.totalChapters} — Tap to Cancel")
-                                }
-                                is M4BAudiobookBuilder.BuildState.Complete ->
-                                    Text("Audiobook ready! Tap to reset")
-                                is M4BAudiobookBuilder.BuildState.Error -> {
-                                    val s = m4bBuildState as M4BAudiobookBuilder.BuildState.Error
-                                    Text("Error — Tap to retry")
-                                }
-                            }
-                        }
-
-                        // Progress indicator during build
-                        if (m4bBuildState is M4BAudiobookBuilder.BuildState.Building) {
-                            val buildState = m4bBuildState as M4BAudiobookBuilder.BuildState.Building
-                            LinearProgressIndicator(
-                                progress = { buildState.progress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                            )
-                            Text(
-                                text = buildState.phase,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-                            )
-                        }
-
-                        // Show file path on completion
-                        if (m4bBuildState is M4BAudiobookBuilder.BuildState.Complete) {
-                            val completeState = m4bBuildState as M4BAudiobookBuilder.BuildState.Complete
-                            Text(
-                                text = if (completeState.parts > 1) "Saved ${completeState.parts} parts in ${java.io.File(completeState.filePath).parent ?: completeState.filePath.substringBeforeLast('/')}" else "Saved: ${completeState.filePath}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-                            )
-                        }
-
-                        // Show error message
-                        if (m4bBuildState is M4BAudiobookBuilder.BuildState.Error) {
-                            val errorState = m4bBuildState as M4BAudiobookBuilder.BuildState.Error
-                            Text(
-                                text = errorState.message,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
-                            )
                         }
                     }
                 }
@@ -655,7 +596,16 @@ internal fun NovelDetailContent(
                                 onMarkReadUpTo = { onMarkReadUpTo(it); viewModel.clearChapterSelection() },
                                 onMarkUnreadFrom = { onMarkUnreadFrom(it); viewModel.clearChapterSelection() },
                                 onStartReading = { onSetReadingPosition(it); viewModel.clearChapterSelection() },
-                                onReadFrom = onReadFrom?.let { f -> { c -> f(c); viewModel.clearChapterSelection() } }
+                                onReadFrom = onReadFrom?.let { f -> { c -> f(c); viewModel.clearChapterSelection() } },
+                                onMakeAudiobook = if (isComic) null else { chosen ->
+                                    // List positions in the whole book (not the filtered view), min..max.
+                                    val ids = chosen.map { it.id }.toSet()
+                                    val range = com.abhinavxt.novelforge.ui.viewmodel.MakeAudiobookViewModel.rangeOfSelection(
+                                        novel.chapters.withIndex().filter { it.value.id in ids }.map { it.index }
+                                    )
+                                    viewModel.clearChapterSelection()
+                                    if (range != null) onMakeAudiobookRange(range.first, range.last)
+                                }
                             )
                         } else Row(
                             modifier = Modifier
@@ -833,7 +783,6 @@ internal fun NovelDetailContent(
                             isDownloading = chapter.id in downloadingChapters,
                             isExporting = chapter.id in exportingChapters,
                             isAudioExported = chapter.id in audioExportedChapters,
-                            exportState = exportState,
                             isLocalNovel = isLocalNovel,
                             isComic = isComic,
                             titleMode = chapterTitleMode,
@@ -855,7 +804,8 @@ internal fun NovelDetailContent(
                             onLongPress = { viewModel?.longPressChapter(chapter.id, displayedIds) },
                             onDownload = { onDownloadChapter(chapter) },
                             onExportAudio = { onExportChapterAudio(chapter) },
-                            onCancelExport = onCancelExport
+                            onCancelExport = onCancelExport,
+                            onOpenAudiobook = onOpenAudiobook
                         )
                     }
                 }
@@ -1104,5 +1054,19 @@ private fun MoreLikeThis(viewModel: NovelDetailViewModel, novel: Novel, onOpen: 
                 }
             }
         }
+    }
+}
+
+/** The short status next to the spinner while this book has unfinished audio exports. */
+@androidx.compose.runtime.Composable
+private fun exportActivityText(activity: com.abhinavxt.novelforge.data.tts.export.QuickExport.Activity?): String {
+    return when (activity?.phase) {
+        com.abhinavxt.novelforge.data.tts.export.QuickExport.Phase.RUNNING ->
+            androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_export_progress, activity.done, activity.total)
+        com.abhinavxt.novelforge.data.tts.export.QuickExport.Phase.ASSEMBLING ->
+            androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_exports_status_assembling)
+        com.abhinavxt.novelforge.data.tts.export.QuickExport.Phase.PAUSED ->
+            androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_exports_status_paused)
+        else -> androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_export_queued_short)
     }
 }

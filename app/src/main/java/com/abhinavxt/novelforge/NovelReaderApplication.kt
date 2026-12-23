@@ -14,8 +14,6 @@ import com.abhinavxt.novelforge.data.TTSManager
 import com.abhinavxt.novelforge.data.ThemePreferences
 import com.abhinavxt.novelforge.data.UpdateChecker
 import com.abhinavxt.novelforge.data.database.AppDatabase
-import com.abhinavxt.novelforge.data.tts.AudioExporter
-import com.abhinavxt.novelforge.data.tts.M4BAudiobookBuilder
 import com.abhinavxt.novelforge.util.Logger
 import com.abhinavxt.novelforge.util.NetworkMonitor
 import com.abhinavxt.novelforge.widget.WidgetStateRepository
@@ -137,7 +135,7 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
     val ttsManagerIfCreated get() = if (ttsManagerLazy.isInitialized()) ttsManagerLazy.value else null
 
     // Backup manager - depends on repository
-    val backupManager by lazy { BackupManager(this, repository, recDao = database.recommendationDao(), savedSearchDao = database.savedSearchDao()) }
+    val backupManager by lazy { BackupManager(this, repository, recDao = database.recommendationDao(), savedSearchDao = database.savedSearchDao(), audioExportDao = database.audioExportDao()) }
 
     // Theme preferences
     val themePreferences by lazy { ThemePreferences(this) }
@@ -178,22 +176,6 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
     // Chapter pre-fetcher — caches upcoming chapters for instant navigation
     val chapterPrefetcher by lazy { ChapterPrefetcher(repository) }
 
-    // M4B audiobook builder — encodes WAV chapters into chaptered M4B
-    val m4bBuilder by lazy { M4BAudiobookBuilder(this) }
-
-    // ── Audio exporter ──────────────────────────────────────────
-    // App-scoped, same as m4bBuilder above, and for the same reason: it
-    // owns a CoroutineScope that deliberately outlives the ViewModel so
-    // exports keep running in the background.
-    //
-    // It used to be constructed per NovelDetailViewModel, which meant a
-    // user who navigated away mid-export got a FRESH exporter on return --
-    // showing Idle while the old one was still writing files, with its
-    // scope orphaned and its cancel() unreachable. Two exporters could
-    // also fight over the shared progress notification (id 2001).
-    // One instance = state survives navigation and cancel() always works.
-    val audioExporter by lazy { AudioExporter(this, ttsManager) }
-
     // ── Volume key event bus ────────────────────────────────────
     // MainActivity posts here on volume key press; ReaderScreen collects.
     // SharedFlow with replay=0 means events are only received by active collectors.
@@ -215,6 +197,53 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         // First, so everything below can log. Without it Logger stays silent
         // even in debug builds.
         Logger.init(this)
+
+        com.abhinavxt.novelforge.data.tts.export.ExportServices.runnerFactory = { ctx ->
+            com.abhinavxt.novelforge.data.tts.export.ExportWiring.productionRunner(
+                ctx, repository,
+                wifiOnly = { downloadManager.wifiOnly.value },
+            )
+        }
+        com.abhinavxt.novelforge.data.tts.export.ExportServices.memoryGateFactory = { ctx ->
+            val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val factory = com.abhinavxt.novelforge.data.tts.export.ExportSynthFactory.forContext(ctx)
+            com.abhinavxt.novelforge.data.tts.export.ExportMemoryGate(
+                readerPlayingModelId = { ttsManagerIfCreated?.playingSherpaModelId() },
+                modelBytes = { factory.modelBytesOf(it) },
+                memory = { com.abhinavxt.novelforge.data.tts.export.ExportSynthFactory.deviceMemory(am) },
+            )
+        }
+
+        // Jobs parked for the network resume as soon as a usable (and, with Wi-Fi-only, unmetered) network appears.
+        com.abhinavxt.novelforge.data.tts.export.ExportNetworkWatcher(
+            this, appScope,
+            com.abhinavxt.novelforge.data.tts.export.AudioExportQueue.get(this),
+            wifiOnly = { downloadManager.wifiOnly.value },
+        ).start()
+
+        // Audiobook export queue: kick the worker whenever the app comes to the foreground (resumes jobs parked by
+        // Android's foreground-service time limit and any left over from a killed process). The job runner
+        // (ExportJobRunner) is wired through ExportServices.runnerFactory.
+        registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            private var started = 0
+            override fun onActivityStarted(activity: android.app.Activity) {
+                if (started++ == 0) appScope.launch {
+                    try {
+                        com.abhinavxt.novelforge.data.tts.export.AudioExportQueue.get(this@NovelReaderApplication).onAppStart()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Logger.e("NovelReaderApp", "Audio export kick failed", e)
+                    }
+                }
+            }
+            override fun onActivityStopped(activity: android.app.Activity) { if (started > 0) started-- }
+            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
+            override fun onActivityResumed(activity: android.app.Activity) {}
+            override fun onActivityPaused(activity: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
+            override fun onActivityDestroyed(activity: android.app.Activity) {}
+        })
 
         // The Cloudflare solver and the WebView User-Agent need an application context.
         com.abhinavxt.novelforge.data.source.net.WebViewSupport.init(this)
@@ -275,6 +304,14 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         ttsManager.pronunciationManager = pronunciationManager
         ttsManager.textReplacements = textReplacements
         ttsManager.voiceCasting = voiceCasting
+
+        // Export jobs parked for low memory run again once the reader has been quiet for a while.
+        val lowMemoryResumer = com.abhinavxt.novelforge.data.tts.export.LowMemoryResumer(appScope) {
+            com.abhinavxt.novelforge.data.tts.export.AudioExportQueue.get(this@NovelReaderApplication).resumeLowMemory()
+        }
+        appScope.launch {
+            ttsManager.state.collect { lowMemoryResumer.onPlaying(it == com.abhinavxt.novelforge.data.TTSState.PLAYING) }
+        }
         backupManager.pronunciationManager = pronunciationManager
         backupManager.textReplacements = textReplacements
         backupManager.readingStatsTracker = readingStatsTracker
