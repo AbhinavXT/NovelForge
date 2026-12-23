@@ -88,14 +88,6 @@ class ExportJobRunner(
         }
     }
 
-    /**
-     * For the worker to call AFTER it persisted DONE: removes the staged segments of [jobId]. The runner never deletes
-     * them itself, so a crash between assembly and DONE can still be repaired by assembling again.
-     */
-    fun cleanupAfterDone(jobId: String) {
-        segments.delete(jobId)
-    }
-
     private fun Throwable.toOutcome(): JobOutcome {
         toWaitReason()?.let { return JobOutcome.Waiting(it, message) }
         return when (this) {
@@ -143,7 +135,7 @@ class ExportJobRunner(
                 ),
             )
         }
-        stop.stopRequested()?.let { return JobOutcome.Waiting(it) }
+        stop.boundaryRequested()?.let { return JobOutcome.Waiting(it) }
 
         suspend fun saveCounters(charsAdd: Long = 0, synthAdd: Long = 0) {
             val j = dao.getJob(jobId) ?: return
@@ -214,7 +206,7 @@ class ExportJobRunner(
             val toRender = ArrayList<Row>(plan.todo)
             for (row in plan.retag) {
                 currentCoroutineContext().ensureActive()
-                stop.stopRequested()?.let { return JobOutcome.Waiting(it) }
+                stop.boundaryRequested()?.let { return JobOutcome.Waiting(it) }
                 ensureCover()
                 val req = ChapterRenderer.Request(
                     jobId, row.chapterId, row.title, null, job0.title, "", spec, fp, tagFp, tagsFor(row), chapterWord,
@@ -236,7 +228,7 @@ class ExportJobRunner(
 
             for (row in toRender) {
                 currentCoroutineContext().ensureActive()
-                stop.stopRequested()?.let { return JobOutcome.Waiting(it) }
+                stop.boundaryRequested()?.let { return JobOutcome.Waiting(it) }
 
                 val now = clock()
                 if (lastProgress == Long.MIN_VALUE || now - lastProgress >= PROGRESS_INTERVAL_MS) {
@@ -255,6 +247,9 @@ class ExportJobRunner(
                     chapterText.load(job0.novelId, row.chapterId)
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: NetworkRequiredException) {
+                    // Offline, or metered with Wi-Fi-only downloads: park at once instead of failing chapter after chapter.
+                    return JobOutcome.Waiting(ExportWaitReason.NETWORK, e.message)
                 } catch (e: Exception) {
                     loadFailures++
                     val r = row.copy(status = Row.CHAPTER_WAITING_CONTENT, error = e.message ?: e.javaClass.simpleName)

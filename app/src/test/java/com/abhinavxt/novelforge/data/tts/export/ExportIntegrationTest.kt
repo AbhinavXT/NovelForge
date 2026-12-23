@@ -137,17 +137,35 @@ class ExportIntegrationTest {
         assertNotNull(dao.getJob("j")!!.outputsJson)
     }
 
+    private fun doneJob(id: String, spec: ExportSpec, outs: List<ExportOutput>, kind: String = Job.KIND_MANUAL, pos: Int = 0) =
+        Job(id, "novel", "Book", kind, Job.STATUS_DONE, position = pos, specJson = spec.toJson(),
+            outputsJson = ExportOutput.listToJson(outs), finishedAt = pos.toLong())
+
+    private val book = listOf(ExportOutput("a.m4a", 0, 1, 1, 10), ExportOutput("book.m4b", 2, 1, 5, 99), ExportOutput("b.m4a", 0, 2, 2, 10))
+
+    @Test fun autoJobAppendsToMatchingVolumeOnly() = runBlocking {
+        val spec = ExportSpec()
+        dao.upsertJob(doneJob("old", spec, book))
+        val auto = Job("auto", "novel", "Book", Job.KIND_AUTO_NEW_CHAPTERS, Job.STATUS_QUEUED, position = 5, specJson = spec.toJson())
+        assertEquals("book.m4b", ExportWiring.appendableVolume(dao, auto, spec, "Chapter")?.uri)
+        // a different voice, or another output target, must not touch the old file
+        val otherVoice = spec.copy(voice = spec.voice.copy(modelId = "other-voice"))
+        assertEquals(null, ExportWiring.appendableVolume(dao, auto, otherVoice, "Chapter"))
+        val otherTarget = spec.copy(output = OutputSpec(OutputKind.SAF, "content://tree/x"))
+        assertEquals(null, ExportWiring.appendableVolume(dao, auto, otherTarget, "Chapter"))
+    }
+
+    @Test fun manualJobNeverAppends() = runBlocking {
+        val spec = ExportSpec()
+        dao.upsertJob(doneJob("old", spec, book))
+        val manual = Job("m", "novel", "Book", Job.KIND_MANUAL, Job.STATUS_QUEUED, position = 5, specJson = spec.toJson())
+        assertEquals(null, ExportWiring.appendableVolume(dao, manual, spec, "Chapter")) // same voice, other range: still fresh
+    }
+
     @Test fun chapterFileOutputsAreNotBookVolumes() = runBlocking {
-        val outs = listOf(ExportOutput("a.m4a", 0, 1, 1, 10), ExportOutput("book.m4b", 2, 1, 5, 99), ExportOutput("b.m4a", 0, 2, 2, 10))
-        dao.upsertJob(
-            Job("old", "novel", "Book", Job.KIND_MANUAL, Job.STATUS_DONE, position = 0, specJson = "{}", outputsJson = ExportOutput.listToJson(outs)),
-        )
-        dao.upsertJob(
-            Job("chaptersOnly", "novel", "Book", Job.KIND_MANUAL, Job.STATUS_DONE, position = 1, specJson = "{}",
-                outputsJson = ExportOutput.listToJson(listOf(ExportOutput("c.m4a", 0, 1, 1, 1)))),
-        )
-        assertEquals("book.m4b", ExportWiring.highestVolume(dao, "novel", null)?.uri)
-        assertEquals(null, ExportWiring.highestVolume(dao, "novel", "old").also { assertEquals(null, it) })
-        Unit
+        val spec = ExportSpec()
+        dao.upsertJob(doneJob("chaptersOnly", spec, listOf(ExportOutput("c.m4a", 0, 1, 1, 1))))
+        val auto = Job("auto", "novel", "Book", Job.KIND_AUTO_NEW_CHAPTERS, Job.STATUS_QUEUED, position = 5, specJson = spec.toJson())
+        assertEquals(null, ExportWiring.appendableVolume(dao, auto, spec, "Chapter"))
     }
 }

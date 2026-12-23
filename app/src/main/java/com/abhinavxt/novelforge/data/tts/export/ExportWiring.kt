@@ -28,16 +28,31 @@ object ExportWiring {
     }
 
     /**
-     * The highest committed M4B volume of the job's book, from earlier DONE jobs; null if none. Chapter files
-     * (`volume == 0`, from keepChapterFiles) are never book volumes.
+     * The volume an auto-export of new chapters may append to: the highest committed M4B volume of an earlier DONE job
+     * of the same book whose audio fingerprint (voice + audio spec) and output target equal [spec]'s. Null for every
+     * other kind of job (a manual export always builds fresh volumes) and when nothing matches, so a new voice or a
+     * different target never touches the old file. Chapter files (`volume == 0`) are never book volumes.
      */
-    suspend fun highestVolume(dao: AudioExportDao, novelId: String, excludeJobId: String?): ExportOutput? =
-        dao.getJobsForNovel(novelId)
-            .filter { it.status == com.abhinavxt.novelforge.data.database.AudioExportJobEntity.STATUS_DONE && it.id != excludeJobId }
+    suspend fun appendableVolume(
+        dao: AudioExportDao,
+        job: com.abhinavxt.novelforge.data.database.AudioExportJobEntity,
+        spec: ExportSpec,
+        chapterWord: String,
+    ): ExportOutput? {
+        if (job.kind != com.abhinavxt.novelforge.data.database.AudioExportJobEntity.KIND_AUTO_NEW_CHAPTERS) return null
+        val fp = ExportSpecHash.fingerprint(spec, chapterWord)
+        return dao.getJobsForNovel(job.novelId)
+            .filter { it.status == com.abhinavxt.novelforge.data.database.AudioExportJobEntity.STATUS_DONE && it.id != job.id }
+            .filter {
+                val other = ExportSpec.fromJson(it.specJson) ?: return@filter false
+                other.format == ExportFormat.M4B_BOOK && other.output == spec.output &&
+                    ExportSpecHash.fingerprint(other, chapterWord) == fp
+            }
             .sortedBy { it.finishedAt ?: 0L }
             .flatMap { ExportOutput.listFromJson(it.outputsJson) }
             .filter { it.volume >= 1 && it.uri.isNotBlank() }
             .maxByOrNull { it.volume }
+    }
 
     fun buildRunner(
         dao: AudioExportDao,
@@ -58,7 +73,7 @@ object ExportWiring {
             stagingRoot = stagingRoot,
             remuxer = remuxer,
             covers = covers,
-            existingVolume = { req -> highestVolume(dao, req.job.novelId, req.job.id) },
+            existingVolume = { req -> appendableVolume(dao, req.job, req.spec, chapterWord) },
             tagger = volumeTagger,
             chapterTagger = chapterTagger,
             localFree = localFree,
@@ -73,23 +88,19 @@ object ExportWiring {
     fun productionRunner(
         context: Context,
         repository: NovelRepository,
-        /** Model folder the reader is speaking with right now (read-only), or null. */
-        readerModelId: () -> String? = { null },
+        /** The app's "Wi-Fi only downloads" setting. */
+        wifiOnly: () -> Boolean = { false },
     ): ExportJobRunner {
         val app = context.applicationContext
         val db = AppDatabase.getDatabase(app)
         val novels = db.novelDao()
         val chapters = db.chapterDao()
-        val loader = ChapterTextLoader { novelId, chapterId ->
-            // Owner decision "download, then export": fetch a missing chapter first. null = no text (row waits).
-            val row = chapters.getChapterById(chapterId)
-            var text = row?.content?.takeIf { row.isDownloaded }
-            if (text == null && row != null) {
-                repository.downloadChapter(novelId, chapterId, row.url)
-                text = chapters.getChapterById(chapterId)?.content
-            }
-            LoadedChapter(text?.takeIf { it.isNotBlank() }, row?.number)
-        }
+        val loader = ExportChapterLoader(
+            read = { id -> chapters.getChapterById(id)?.let { StoredChapter(it.content, it.isDownloaded, it.url, it.number) } },
+            download = { novelId, id, url -> repository.downloadChapter(novelId, id, url) },
+            network = { ExportChapterLoader.networkKind(app) },
+            wifiOnly = wifiOnly,
+        )
         val covers = CoverLoader { novelId ->
             val novel = novels.getNovelById(novelId)
             val path = effectiveCover(novels.getCustomCover(novelId), novel?.coverUrl)
@@ -97,7 +108,7 @@ object ExportWiring {
         }
         return buildRunner(
             dao = db.audioExportDao(),
-            synths = ExportSynthFactory.forContext(app, readerModelId),
+            synths = ExportSynthFactory.forContext(app),
             segments = ExportServices.segmentStore(app),
             targets = { job, out -> defaultTarget(app, job.title, out) },
             chapterText = loader,

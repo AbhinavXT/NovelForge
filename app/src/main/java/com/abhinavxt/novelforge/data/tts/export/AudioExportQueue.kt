@@ -142,8 +142,19 @@ class AudioExportQueue(
         // The process may have been killed mid-run: nothing is running yet at this point in a fresh process.
         for (j in dao.observeJobs().first()) {
             if (j.status == AudioExportJobEntity.STATUS_WAITING &&
-                (j.waitReason == AudioExportJobEntity.WAIT_TIME_LIMIT || j.waitReason == AudioExportJobEntity.WAIT_LOW_MEMORY)
+                (j.waitReason == AudioExportJobEntity.WAIT_TIME_LIMIT || j.waitReason == AudioExportJobEntity.WAIT_LOW_MEMORY ||
+                    j.waitReason == AudioExportJobEntity.WAIT_NETWORK)
             ) dao.setStatus(j.id, AudioExportJobEntity.STATUS_QUEUED, null, null)
+        }
+        kick()
+    }
+
+    /** The reader stopped speaking: jobs parked for low memory run again. */
+    suspend fun resumeLowMemory() {
+        for (j in dao.observeJobs().first()) {
+            if (j.status == AudioExportJobEntity.STATUS_WAITING && j.waitReason == AudioExportJobEntity.WAIT_LOW_MEMORY) {
+                dao.setStatus(j.id, AudioExportJobEntity.STATUS_QUEUED, null, null)
+            }
         }
         kick()
     }

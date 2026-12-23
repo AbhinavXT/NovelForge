@@ -180,9 +180,18 @@ class ExportJobRunnerTest {
         // segment was rewritten (the 3-byte partial is gone), and the .pcm sidecar removed
         assertTrue(sizes.all { it > 3 })
         assertFalse(File(partial.path + ".pcm").exists())
-        assertTrue(partial.exists()) // the runner keeps segments; the worker calls cleanupAfterDone after persisting DONE
-        runnerForCleanup.cleanupAfterDone("j")
+        assertTrue(partial.exists()) // the runner keeps segments; the worker deletes them after persisting DONE
+        segments.delete("j")
         assertFalse(partial.exists())
+    }
+
+    @Test
+    fun networkRequiredFromLoaderParksAtOnce() = runBlocking {
+        makeJob(ExportSpec(), n = 2)
+        val calls = ArrayList<String>()
+        val out = runner(loader = { _, id -> calls += id; throw NetworkRequiredException("offline") }).run("j", noHooks, noStop)
+        assertEquals(ExportWaitReason.NETWORK, (out as JobOutcome.Waiting).reason)
+        assertEquals(1, calls.size) // no retry per chapter
     }
 
     @Test

@@ -16,7 +16,7 @@ import java.io.OutputStream
 // M4B is written with MIME audio/mp4 and a .m4b name (MediaStore acceptance still to be checked on a device).
 
 /** Why a job is parked. Persisted as the enum name in `audio_export_jobs.waitReason`. */
-enum class ExportWaitReason { USER, TIME_LIMIT, STORAGE_FULL, LOW_MEMORY, CONTENT, CONSTRAINTS, VOICE_MISSING }
+enum class ExportWaitReason { USER, TIME_LIMIT, STORAGE_FULL, LOW_MEMORY, CONTENT, CONSTRAINTS, VOICE_MISSING, NETWORK }
 
 /** A finished output file (chapter file or M4B/WAV volume). `outputsJson` is a list of these. */
 data class ExportOutput(
@@ -109,9 +109,13 @@ open class ExportSynthException(message: String, cause: Throwable? = null) : Exc
 /** The model/voice named by the spec is not installed. The runner parks the job as WAITING(VOICE_MISSING). */
 class VoiceMissingException(message: String, cause: Throwable? = null) : ExportSynthException(message, cause)
 
+/** A missing chapter must be downloaded but the network is off, or metered while downloads are Wi-Fi only. */
+class NetworkRequiredException(message: String) : Exception(message)
+
 /** Wait reason a thrown error maps to, or null if it is not a parkable condition. No string matching of messages. */
 fun Throwable.toWaitReason(): ExportWaitReason? = when {
     this is VoiceMissingException -> ExportWaitReason.VOICE_MISSING
+    this is NetworkRequiredException -> ExportWaitReason.NETWORK
     isNoSpace(this) -> ExportWaitReason.STORAGE_FULL
     else -> null
 }
@@ -253,6 +257,12 @@ class FileSegmentStore(private val root: File) : SegmentStore {
 fun interface StopSignal {
     /** Non-null when the runner should finish/abandon the current chapter and return [JobOutcome.Stopped]. */
     fun stopRequested(): ExportWaitReason?
+
+    /**
+     * Like [stopRequested], called only BETWEEN chapters. Reasons that must never interrupt a chapter in progress
+     * (low memory) are reported here only. Defaults to [stopRequested].
+     */
+    fun boundaryRequested(): ExportWaitReason? = stopRequested()
 }
 
 sealed interface JobOutcome {

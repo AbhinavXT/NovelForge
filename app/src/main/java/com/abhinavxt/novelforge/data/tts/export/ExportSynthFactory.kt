@@ -46,8 +46,6 @@ class ExportSynthFactory(
     private val systemBackend: suspend () -> SystemTtsBackend,
     private val systemTempDir: File,
     private val memory: () -> ExportMemoryPolicy.DeviceMemory,
-    /** Model folder the reader keeps resident right now (null = none); the export's models must fit next to it. */
-    private val readerModelId: () -> String? = { null },
 ) : SynthFactory {
 
     override suspend fun open(voice: VoiceSpec): ExportSynth = when (voice.engine) {
@@ -63,7 +61,6 @@ class ExportSynthFactory(
             narratorBytes = modelBytes(config),
             extraModelBytes = extras.values.map { modelBytes(it) },
             mem = memory(),
-            readerModelBytes = modelBytesOf(readerModelId()),
         )
         val narrator = sherpa.load(config) ?: throw ExportSynthException("Voice $id could not be loaded")
         return SherpaExportSynth(
@@ -107,7 +104,7 @@ class ExportSynthFactory(
         fun modelFileBytes(c: SherpaModelConfig): Long =
             listOfNotNull(c.modelPath, c.vocoderPath, c.voicesPath).sumOf { File(it).length() }
 
-        fun forContext(context: Context, readerModelId: () -> String? = { null }): ExportSynthFactory {
+        fun forContext(context: Context): ExportSynthFactory {
             val app = context.applicationContext
             val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             return ExportSynthFactory(
@@ -115,7 +112,6 @@ class ExportSynthFactory(
                 systemBackend = { AndroidSystemTts.open(app) },
                 systemTempDir = File(app.cacheDir, "export_tts"),
                 memory = { deviceMemory(am) },
-                readerModelId = readerModelId,
             )
         }
     }

@@ -218,7 +218,8 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
 
         com.abhinavxt.novelforge.data.tts.export.ExportServices.runnerFactory = { ctx ->
             com.abhinavxt.novelforge.data.tts.export.ExportWiring.productionRunner(
-                ctx, repository, readerModelId = { ttsManagerIfCreated?.playingSherpaModelId() },
+                ctx, repository,
+                wifiOnly = { downloadManager.wifiOnly.value },
             )
         }
         com.abhinavxt.novelforge.data.tts.export.ExportServices.memoryGateFactory = { ctx ->
@@ -314,6 +315,14 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         ttsManager.pronunciationManager = pronunciationManager
         ttsManager.textReplacements = textReplacements
         ttsManager.voiceCasting = voiceCasting
+
+        // Export jobs parked for low memory run again once the reader has been quiet for a while.
+        val lowMemoryResumer = com.abhinavxt.novelforge.data.tts.export.LowMemoryResumer(appScope) {
+            com.abhinavxt.novelforge.data.tts.export.AudioExportQueue.get(this@NovelReaderApplication).resumeLowMemory()
+        }
+        appScope.launch {
+            ttsManager.state.collect { lowMemoryResumer.onPlaying(it == com.abhinavxt.novelforge.data.TTSState.PLAYING) }
+        }
         backupManager.pronunciationManager = pronunciationManager
         backupManager.textReplacements = textReplacements
         backupManager.readingStatsTracker = readingStatsTracker

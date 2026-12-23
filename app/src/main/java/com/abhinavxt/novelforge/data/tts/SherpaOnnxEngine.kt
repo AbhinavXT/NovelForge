@@ -64,7 +64,7 @@ class SherpaOnnxEngine(
     /** Guards swaps of [ttsWrapper] between model loads and the export reload. */
     private val wrapperLock = Any()
 
-    private var currentModelId: String? = null
+    @Volatile private var currentModelId: String? = null
 
     /** Why the last load failed; reset when a load starts, so it never describes an earlier one. */
     @Volatile var lastFailure: VoiceLoadFailure? = null

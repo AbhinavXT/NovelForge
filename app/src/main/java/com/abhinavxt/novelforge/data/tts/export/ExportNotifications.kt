@@ -62,6 +62,7 @@ fun waitReasonText(reason: ExportWaitReason, message: String? = null): String = 
     ExportWaitReason.LOW_MEMORY -> "Waiting for the reader to stop playing (low memory)."
     ExportWaitReason.CONTENT -> "Some chapters have no text yet."
     ExportWaitReason.CONSTRAINTS -> "Waiting for charging or battery, as set in Audio exports."
+    ExportWaitReason.NETWORK -> message ?: "Waiting for a connection to download chapters."
     ExportWaitReason.VOICE_MISSING -> message ?: "The voice was deleted. Choose another voice."
 }
 
