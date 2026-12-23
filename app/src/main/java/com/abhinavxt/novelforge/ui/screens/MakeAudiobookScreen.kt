@@ -140,8 +140,11 @@ fun MakeAudiobookScreen(
             }
             return@Scaffold
         }
+        val scroll = rememberScrollState()
+        // The "Queued" message and its buttons are at the bottom; bring them into view when the job is queued.
+        LaunchedEffect(s.queued) { if (s.queued) scroll.animateScrollTo(scroll.maxValue) }
         Column(
-            Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            Modifier.padding(padding).verticalScroll(scroll).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(s.title, style = MaterialTheme.typography.titleMedium)
@@ -302,14 +305,17 @@ private fun ChapterSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
         stringResource(R.string.make_audiobook_scope_reading, (s.chapterCount - s.readingPosition + 1).coerceAtLeast(0)),
     ) { vm.setScope(ChapterScope.FROM_READING) }
     RadioRow(s.scope == ChapterScope.RANGE, stringResource(R.string.make_audiobook_scope_range)) { vm.setScope(ChapterScope.RANGE) }
-    // Always shown, so a range is one tap away; typing in a field switches to Range.
+    // Always shown, so a range is one tap away; they show the chapters chosen above, and typing switches to Range.
     run {
+        val chosen = s.selectedPositions()
+        val from = if (s.scope == ChapterScope.RANGE) s.rangeFrom else chosen?.first ?: s.rangeFrom
+        val to = if (s.scope == ChapterScope.RANGE) s.rangeTo else chosen?.last ?: s.rangeTo
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NumberField(s.rangeFrom, stringResource(R.string.make_audiobook_range_from), Modifier.weight(1f)) {
-                vm.setScope(ChapterScope.RANGE); vm.setRange(it, s.rangeTo)
+            NumberField(from, stringResource(R.string.make_audiobook_range_from), Modifier.weight(1f)) {
+                vm.setScope(ChapterScope.RANGE); vm.setRange(it, to)
             }
-            NumberField(s.rangeTo, stringResource(R.string.make_audiobook_range_to, s.chapterCount), Modifier.weight(1f)) {
-                vm.setScope(ChapterScope.RANGE); vm.setRange(s.rangeFrom, it)
+            NumberField(to, stringResource(R.string.make_audiobook_range_to, s.chapterCount), Modifier.weight(1f)) {
+                vm.setScope(ChapterScope.RANGE); vm.setRange(from, it)
             }
         }
         if (s.scope == ChapterScope.RANGE) s.rangeFromTitle?.let { Text("$it", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }

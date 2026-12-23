@@ -115,7 +115,7 @@
     <string name="make_audiobook_scope_reading">From where you\'re reading (%1$d)</string>
     <string name="make_audiobook_scope_range">Range</string>
     <string name="make_audiobook_range_from">From chapter</string>
-    <string name="make_audiobook_range_to">To chapter (max %1$d)</string>
+    <string name="make_audiobook_range_to">To (max %1$d)</string>
     <string name="make_audiobook_format">Format</string>
     <string name="make_audiobook_format_m4b">One audiobook file (M4B)</string>
     <string name="make_audiobook_format_m4a">One file per chapter (M4A)</string>
