@@ -328,6 +328,9 @@ class TTSManagerFallbackTest {
         voiceModelLoaderForTests = loads::load
         try {
             val m = start()
+            // engineLoading turns false the moment the load is declared stuck, a main-looper hop before the
+            // fallback is applied; on a busy machine start() can return inside that gap.
+            waitUntil("fallback after the timeout") { m.fallback.value != null }
             val fb = m.fallback.value
             assertNotNull(fb)
             assertEquals(VoiceLoadFailure.TIMEOUT, fb!!.failure)
