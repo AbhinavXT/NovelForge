@@ -31,17 +31,45 @@ object WavInfoTags {
             .put("LIST".toByteArray()).putInt(size).put("INFO".toByteArray()).put(body.toByteArray()).array()
     }
 
-    /** Appends the INFO chunk to a finished WAV [file] and patches the RIFF size. No-op without tags. */
+    /** Appends the INFO chunk to a finished WAV [file] (replacing an existing LIST/INFO) and patches the RIFF size. */
     fun append(file: File, tags: AudioTags) {
         val chunk = buildChunk(tags)
         if (chunk.isEmpty()) return
         RandomAccessFile(file, "rw").use { raf ->
             require(raf.length() >= 12) { "Not a WAV file" }
+            removeInfo(raf)
             raf.seek(raf.length())
             if (raf.length() % 2L == 1L) raf.write(0)
             raf.write(chunk)
             raf.seek(4)
             raf.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt((raf.length() - 8).toInt()).array())
+        }
+    }
+
+    /** Removes every top-level LIST/INFO chunk by shifting the following bytes down. */
+    private fun removeInfo(raf: RandomAccessFile) {
+        var pos = 12L
+        while (raf.length() - pos >= 8) {
+            raf.seek(pos)
+            val h = ByteArray(12).also { raf.readFully(it, 0, minOf(12L, raf.length() - pos).toInt()) }
+            val id = String(h, 0, 4, Charsets.US_ASCII)
+            val size = ByteBuffer.wrap(h, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+            val total = 8 + size + (size and 1L)
+            val end = minOf(pos + total, raf.length())
+            if (id == "LIST" && String(h, 8, 4, Charsets.US_ASCII) == "INFO") {
+                val buf = ByteArray(1 shl 16)
+                var rd = end; var wr = pos
+                while (rd < raf.length()) {
+                    raf.seek(rd)
+                    val n = raf.read(buf)
+                    if (n <= 0) break
+                    raf.seek(wr); raf.write(buf, 0, n)
+                    rd += n; wr += n
+                }
+                raf.setLength(wr)
+                continue
+            }
+            pos = end
         }
     }
 }

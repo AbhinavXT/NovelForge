@@ -45,4 +45,9 @@ class CoverArtTest {
         val f = java.io.File.createTempFile("cov", ".png").apply { writeBytes(png(50, 50)); deleteOnExit() }
         assertNotNull(CoverArt.fromPath(f.absolutePath)); assertTrue(CoverArt.fromPath("file://" + f.absolutePath) != null)
     }
+
+    @Test fun transparentPngProducesJpeg() {
+        val jpg = CoverArt.fromBytes(png(64, 64))!!
+        assertEquals(0xFF, jpg[0].toInt() and 0xFF); assertEquals(0xD8, jpg[1].toInt() and 0xFF)
+    }
 }

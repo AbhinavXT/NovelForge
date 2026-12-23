@@ -78,4 +78,22 @@ class WavId3Test {
         val t = Id3Writer.build(AudioTags())
         assertEquals(10, t.size)
     }
+
+    @Test(expected = IllegalArgumentException::class) fun id3TooManyChaptersThrows() {
+        Id3Writer.build(tags, List(256) { Id3Writer.Chap("c$it", it * 1000L, it * 1000L + 999) })
+    }
+
+    @Test fun wavInfoReplacedNotDuplicated() {
+        val data = ByteArray(10)
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).put("RIFF".toByteArray()).putInt(36 + data.size)
+            .put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(22050).putInt(44100).putShort(2)
+            .putShort(16).put("data".toByteArray()).putInt(data.size).array()
+        val f = tmp.newFile("b.wav").also { it.writeBytes(header + data) }
+        WavInfoTags.append(f, tags)
+        WavInfoTags.append(f, tags.copy(title = "Second"))
+        val s = String(f.readBytes(), Charsets.ISO_8859_1)
+        assertEquals(1, Regex("LIST").findAll(s).count())
+        assertTrue(s.contains("Second") && !s.contains("Title"))
+        assertEquals(f.length() - 8, ByteBuffer.wrap(f.readBytes()).order(ByteOrder.LITTLE_ENDIAN).getInt(4).toLong())
+    }
 }
