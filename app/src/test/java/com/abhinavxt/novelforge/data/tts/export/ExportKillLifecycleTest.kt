@@ -22,7 +22,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -219,7 +218,6 @@ class ExportKillLifecycleTest {
 
     // ---------------------------------------------------------------- after commit, before DONE
 
-    @Ignore("BUG: rerun after a kill between commit and DONE commits a second copy ('Book_audiobook (2).m4b') and leaves the first as an orphan")
     @Test fun diedAfterCommitBeforeDoneAssemblesAgainWithoutLeavingAnOrphan() = runBlocking {
         enqueue("j")
         keepSegments = true // the real process died before the post-DONE cleanup

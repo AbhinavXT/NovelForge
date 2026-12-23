@@ -148,6 +148,11 @@ class SafTreeTarget(
         false
     }
 
+    override fun findByName(name: String): String? {
+        val dir = folder(create = false) ?: return null
+        return child(dir, name)?.takeIf { !it.isDir }?.uri?.toString()
+    }
+
     override fun openInput(uri: String): InputStream =
         resolver.openInputStream(Uri.parse(uri)) ?: throw FileNotFoundException(uri)
 

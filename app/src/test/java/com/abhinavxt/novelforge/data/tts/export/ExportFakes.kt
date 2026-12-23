@@ -68,6 +68,7 @@ class FakeTarget : OutputTarget {
     }
     override fun abort(temp: TempOutput) { temps -= temp.id }
     override fun exists(uri: String) = uri in files
+    override fun findByName(name: String): String? = if (name in files) name else null
     override fun openInput(uri: String) = files.getValue(uri).inputStream()
     override fun delete(uri: String) = files.remove(uri) != null
     override fun replace(uri: String, temp: TempOutput): String { files[uri] = (temp as T).buf.toByteArray(); return uri }
