@@ -218,7 +218,8 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
 
         com.abhinavxt.novelforge.data.tts.export.ExportServices.runnerFactory = { ctx ->
             com.abhinavxt.novelforge.data.tts.export.ExportWiring.productionRunner(
-                ctx, repository, readerModelId = { ttsManagerIfCreated?.playingSherpaModelId() },
+                ctx, repository,
+                wifiOnly = { downloadManager.wifiOnly.value },
             )
         }
         com.abhinavxt.novelforge.data.tts.export.ExportServices.memoryGateFactory = { ctx ->

@@ -44,7 +44,11 @@ object ExportMemoryPolicy {
         narratorBytes: Long,
         extraModelBytes: List<Long>,
         mem: DeviceMemory,
-        /** File size of the model the reader keeps resident (0 = none); the export's models must fit next to it. */
+        /**
+         * File size of a model the reader keeps resident that [DeviceMemory.availBytes] does NOT already exclude
+         * (0 = none). The production factory passes 0: ActivityManager's availMem is measured while the reader's model
+         * is loaded, so it is already counted; subtracting it again would double-count.
+         */
         readerModelBytes: Long = 0,
     ): CastPlan {
         var room = mem.availBytes - RESERVE_BYTES

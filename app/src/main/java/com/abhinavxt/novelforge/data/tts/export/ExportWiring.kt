@@ -88,23 +88,19 @@ object ExportWiring {
     fun productionRunner(
         context: Context,
         repository: NovelRepository,
-        /** Model folder the reader is speaking with right now (read-only), or null. */
-        readerModelId: () -> String? = { null },
+        /** The app's "Wi-Fi only downloads" setting. */
+        wifiOnly: () -> Boolean = { false },
     ): ExportJobRunner {
         val app = context.applicationContext
         val db = AppDatabase.getDatabase(app)
         val novels = db.novelDao()
         val chapters = db.chapterDao()
-        val loader = ChapterTextLoader { novelId, chapterId ->
-            // Owner decision "download, then export": fetch a missing chapter first. null = no text (row waits).
-            val row = chapters.getChapterById(chapterId)
-            var text = row?.content?.takeIf { row.isDownloaded }
-            if (text == null && row != null) {
-                repository.downloadChapter(novelId, chapterId, row.url)
-                text = chapters.getChapterById(chapterId)?.content
-            }
-            LoadedChapter(text?.takeIf { it.isNotBlank() }, row?.number)
-        }
+        val loader = ExportChapterLoader(
+            read = { id -> chapters.getChapterById(id)?.let { StoredChapter(it.content, it.isDownloaded, it.url, it.number) } },
+            download = { novelId, id, url -> repository.downloadChapter(novelId, id, url) },
+            network = { ExportChapterLoader.networkKind(app) },
+            wifiOnly = wifiOnly,
+        )
         val covers = CoverLoader { novelId ->
             val novel = novels.getNovelById(novelId)
             val path = effectiveCover(novels.getCustomCover(novelId), novel?.coverUrl)
@@ -112,7 +108,7 @@ object ExportWiring {
         }
         return buildRunner(
             dao = db.audioExportDao(),
-            synths = ExportSynthFactory.forContext(app, readerModelId),
+            synths = ExportSynthFactory.forContext(app),
             segments = ExportServices.segmentStore(app),
             targets = { job, out -> defaultTarget(app, job.title, out) },
             chapterText = loader,

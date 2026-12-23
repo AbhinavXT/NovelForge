@@ -62,6 +62,7 @@ data class AudioExportJobEntity(
         const val WAIT_CONTENT = "CONTENT"
         const val WAIT_CONSTRAINTS = "CONSTRAINTS"
         const val WAIT_VOICE_MISSING = "VOICE_MISSING"
+        const val WAIT_NETWORK = "NETWORK"
 
         /** Statuses that still occupy the queue (not finished, not dead). */
         val ACTIVE_STATUSES = listOf(
