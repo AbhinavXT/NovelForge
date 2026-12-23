@@ -1030,37 +1030,54 @@ Rules whose entry contains no letters or digits are treated as symbols and match
 
 ## Audiobook generation
 
-Generate an `.m4b` audiobook from any novel in your library.
+Turn any novel in your library into an audiobook: one chaptered `.m4b` file, or one audio file per chapter. Everything is made on the phone with the voices you have installed, in the background, through a queue that survives closing the app.
 
-**Audiobook exports screen:** Settings → **Audiobook exports** (also opened by tapping an export notification). Shows the running export with progress, chapter x of y and time left, then the queue in order (use the arrows to reorder), paused and waiting jobs with a plain reason (no network, low memory, missing voice, Android's time limit, the charging rule…), failed jobs with the error, and finished ones with **Open in Audio tab**. Each job can be paused, resumed or removed (removing a running export asks first); **Clear finished** empties the history. Two switches, **Only while charging** and **Only when battery isn't low**, apply to all exports. An export waiting for a connection continues by itself when a network returns (only an unmetered one if Wi-Fi-only is on).
+**Start:** the book's detail screen → **Audiobook** (beside the chapter counts). The quick buttons next to it work through the same queue: **Export** makes the whole book, **Range** makes the chapters you pick, and the audio button on a chapter row makes that one chapter. Every tap answers at once ("Queued 12 chapters") and the row shows progress ("Exporting 12/300") with **Cancel**.
 
-**Start:** novel detail screen → menu → "Export as M4B".
+### Make audiobook screen
 
-You'll be asked:
+- **Voice and preview.** Pick any installed voice (Piper, Kokoro or a system voice). **Preview** speaks a short sample with that voice and the speed you set, using the same speech engine the export uses, so what you hear is what you get. If the reader is speaking and a preview would not fit in memory, it asks you to pause read-aloud. **Use this book's character voices** applies the book's [cast](#character-voices) when you choose the voice the reader uses.
+- **Speed, and presets.** Speed, pitch and pauses start from the reader's speech settings. **Standard**, **Bedtime** (slower, longer pauses, even volume) and **Commute** (faster, silence trimmed, even volume) set them in one tap.
+- **Chapters.** All, from where you are reading, or a range by position in the chapter list (the first and last chapter's title are shown as you type).
+- **Format.** One audiobook file (M4B), or one file per chapter as M4A, WAV or MP3. **Quality** is 64 kbps by default, which is plenty for speech; 128 kbps doubles the size.
+- **Listening cleanup**, all on by default: announce the chapter title ("Chapter 12."), skip a title line repeated in the text, skip translator and author notes, skip links and site watermarks, and turn separators (`***`, `---`) into a pause. **Preview cleaned text** shows the first downloaded chapter as it will be read, with the skipped parts struck through. The stored chapter text is never changed.
+- **Audio polish.** **Even out volume between chapters** (levels each chapter and limits peaks) and **Trim long silences** (shortens pauses inside chapters, keeping a short natural gap). Both are off unless you turn them on or pick a preset.
+- **Book details.** Title, author, narrator, year and genre are written into the files as tags, together with the book's cover (as album art in M4B, M4A and MP3 files; WAV files carry the text tags only) and a track number per chapter file. Title and author start from the book.
+- **Save to.** `Music/NovelForge/<book>/` by default, or any folder you choose (Android's folder picker; the access is kept). If the chosen folder becomes unreachable, the screen says so and you choose again. On Android 7 to 9, saving to Music asks for storage permission first.
+- **File names.** Patterns for the book file and the chapter files, with the tokens `{book} {author} {n} {n:000} {chapter} {voice} {part} {date}`. The defaults reproduce the names earlier versions used.
+- **Estimate.** Before you start it shows about how long the audio will be, how big, roughly how long it takes on this phone, and whether it fits in the free space. It is marked rough when only some chapters are downloaded.
+- **Remember for this book** keeps these settings for the book; the quick buttons on the book screen then use them too (the voice is always the one currently chosen on the book screen). **Create audiobook** puts the job on the queue and you can leave the screen.
 
-- **Chapter range** - all, or a contiguous range
-- **Voice** - any installed voice: Piper, Kokoro or a system TTS voice (system voices sound robotic, so Piper or Kokoro is usually the better choice)
-- **Speed and pitch** - same controls as the reader's TTS
+Chapters that are not downloaded are fetched just before they are made; a chapter with no text yet makes the job wait ("A chapter has no text yet"). Nothing is made while the text is missing and nothing is skipped silently.
 
-The export runs in the background and keeps going if you leave the app: a notification shows progress and has a **Cancel** button. Cancelling an M4B build stops at once and leaves any existing audiobook of the same name untouched. When done, the M4B lands in `Music/NovelForge/<novel>/`, next to the chapter files.
+### Queue, progress and resume
 
-**Big books.** An M4B holds at most 255 chapter markers, so a longer book is written as several volumes (`<novel>_audiobook - Part 1.m4b`, `Part 2`, ...) of up to 255 chapters each, every one with its own chapter list. **Merge as Audiobook** (Audio tab, WAV) writes straight to the destination with no temporary copy, and splits a book into `... - Part N.wav` files of under 4 GB each, since a WAV cannot be larger; a book that fits stays one file with the usual name. Chapters are always taken in reading order (1, 2, ... 10, 10.5, 11, ... 1000), also in the Audio list. Before either build starts, NovelForge checks free space and, if it will not fit, says how much is needed and how much is free. Cancelling or a failure removes the unfinished files.
+**Audiobook exports** (Settings → **Audiobook exports**, also opened by tapping an export notification) shows the running export with chapter x of y and time left, then the queue in order (reorder with the arrows), paused and waiting jobs with a plain reason (no network, low memory, missing voice, not enough space, Android's time limit, the charging rule…), failed jobs with the error, and finished ones with **Open in Audio tab**. Each job can be paused, resumed or removed (removing a running export asks first); **Clear finished** empties the history. **Only while charging** and **Only when battery isn't low** apply to all exports. An export waiting for a connection continues by itself when a network returns (only an unmetered one if Wi-Fi-only is on).
 
-**M4B specifics:**
+Every finished chapter is saved as it goes, so an export that is stopped, paused, killed or interrupted by a restart carries on from the next unfinished chapter instead of starting again. Android limits how long one export can run at a stretch; when it pauses for that reason it continues the next time you open the app. Reading aloud while an export runs is fine; on a low-memory phone with a large voice, the export pauses while you listen and continues afterwards. Cancelling stops at the next chapter boundary and leaves earlier output untouched.
 
-- Container is MP4, audio is AAC (LC profile), 128 kbps mono, at the voice's own sample rate (chapters must share one, so build from a single voice). This is what audiobook players expect.
-- Chapter markers (Nero `chpl` atoms) are written, so apps like Smart Audiobook Player and BookFunnel show the correct chapter boundaries.
-- File size depends on total runtime. As a rough rule: ~1 MB per minute of audio. A 200-chapter novel can be 8+ hours = 500+ MB. The app warns before generating very large files.
+### What you get
 
-**Chapter export format:** chapter audio is exported as WAV by default. In the reader's TTS settings, "Audio export format" can be switched to AAC, which writes `.m4a` files (AAC-LC, mono, 64 kbps) about 4 times smaller than WAV. The choice is part of backup and restore. The audio library lists both. "Merge as Audiobook" only merges WAV files; for AAC chapters, build an M4B, which accepts `.m4a` and `.wav` chapters (if a chapter exists in both formats, the WAV is used).
+- **M4B book:** MP4 container, AAC mono at the voice's sample rate, with chapter markers (Nero `chpl`) so players such as Smart Audiobook Player show real chapter titles. Big books are written as several volumes (`<book>_audiobook - Part 1.m4b`, `Part 2`…) of up to 255 chapters each, every one with its own chapter list and under 4 GB.
+- **Chapter files:** M4A (AAC), WAV or MP3 (encoded with the bundled jump3r encoder), one file per chapter.
+- Before starting, NovelForge checks free space and, if the job will not fit, says how much is needed and how much is free. A cancelled or failed job removes its unfinished files.
+- Chapters are always taken in reading order (1, 2, … 10, 10.5, 11, …).
+- **Audio tab:** a finished export is added to **Generated by NovelForge**, one entry per book. Another range or an appended chapter updates that entry instead of adding a second one; a different voice or format replaces its tracks.
+- **Exported marks:** chapters that have audio show a music note on the book screen and are counted next to the downloaded count; **Export** and **Range** skip them for the current voice. Chapters exported by earlier versions are recognised by their file names, so they keep showing as exported.
+- **Chapter export format setting:** in the reader's speech settings, **Audio export format** chooses WAV or AAC (`.m4a`) for the quick **Range** and chapter-button exports when the book has no saved format of its own. It is part of backup and restore.
+- **Merge as Audiobook** (Audio tab) still joins WAV chapter files into one WAV (several `... - Part N.wav` files of under 4 GB each when needed).
 
-**Export from the novel screen:** Export and Range start at once and show "Exporting..." with Cancel; each chapter's text is loaded just before it is converted (downloaded chapters are used as they are, others are fetched), so a long book no longer looks idle at the start. The export keeps the voice it started with and stops if you change the voice meanwhile. When it ends, a message says how many chapters were saved (or that the export was cancelled, or that there is no connection); it stops after several chapters in a row can't be fetched, and says so if there is nothing left to export.
+### Auto-export new chapters
 
-**Auto-export new chapters:** on the Make audiobook screen, **Auto-export new chapters** saves the current settings for the book and, whenever an update check finds new chapters, downloads them (honouring Wi-Fi-only) and adds one export job for them to the queue; further checks add to that job while it waits. With the same voice and folder, an audiobook (M4B) file gets the new chapters appended to its last volume (a new volume starts past 255 chapters); with a different voice or folder a new file is made. While it is on, changes you make to the settings are saved for the book. A paused download queue stays paused (the export waits for the text). Switching it off keeps the saved settings and cancels this book's waiting auto-export job (a running one is stopped).
+On the Make audiobook screen, **Auto-export new chapters** saves the current settings for the book and, whenever an update check finds new chapters, downloads them (honouring Wi-Fi-only) and adds one export job for them to the queue; further checks add to that job while it waits. With the same voice and folder, an audiobook (M4B) gets the new chapters appended to its last volume without re-encoding (a new volume starts past 255 chapters); with a different voice or folder a new file is made. While it is on, changes you make to the settings are saved for the book. A paused download queue stays paused (the export waits for the text). Switching it off keeps the saved settings and cancels this book's waiting auto-export job (a running one is stopped).
 
-**Export speed:** Piper and Kokoro exports use more CPU cores on phones that have several fast ones. Very long sentences are split to fit a system voice's input limit. The gain depends on the phone.
+### Backup
 
-The export uses Android's `MediaCodec` for AAC encoding and `MediaMuxer` for the MP4 container - no FFmpeg dependency, no native binaries beyond what Sherpa-ONNX needs for the voice model itself.
+The per-book audiobook settings (voice, format, cleanup, polish, naming, details and the auto-export switch) and the queue's charging and battery switches are included in [backups](#backup-and-restore). The output folder is not (re-pick it after a restore), nor are the queue itself or the audio files.
+
+### Under the hood
+
+The speech comes from the export's own synthesiser, never the reader's active engine, so a voice change in the reader does not affect a running export. AAC encoding uses Android's `MediaCodec`, the MP4 container uses `MediaMuxer`; the only added code is the pure-Java jump3r MP3 encoder (LGPL). Piper and Kokoro exports use more CPU cores on phones that have several fast ones, and very long sentences are split to fit a system voice's input limit.
 
 ---
 
@@ -1208,7 +1225,7 @@ The file can be saved to Drive, Dropbox, anywhere.
 - The text of imported books. A restore without chapter text brings them back [archived](#archiving-imported-books): opening one reads its text from the file, if the file is still on the device. Books that were archived when the backup was made stay archived.
 - The full-text search index and the codex (both are derived from downloaded content, so they rebuild after you re-download - the search index automatically, the codex with one tap of the scan button)
 - Voice models (re-download from Settings → Voice models)
-- Generated audiobooks (regenerate if needed)
+- Generated audiobook files (regenerate if needed). The per-book audiobook settings are included; the queue and output folders are not
 
 These are excluded because they're large and re-derivable. Including voice models would push backups to 500 MB+.
 
