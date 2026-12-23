@@ -63,7 +63,8 @@ class ExportJobRunner(
     private val synths: SynthFactory,
     private val encoders: EncoderFactory,
     private val segments: SegmentStore,
-    private val targets: (OutputSpec) -> OutputTarget,
+    /** Opens the output target for a job (the job supplies the book folder name). */
+    private val targets: (Job, OutputSpec) -> OutputTarget,
     private val chapterText: ChapterTextLoader,
     private val covers: CoverLoader = CoverLoader { null },
     private val assembly: BookAssembly? = null,
@@ -109,7 +110,7 @@ class ExportJobRunner(
         val rows0 = dao.getChapters(jobId)
         if (rows0.isEmpty()) return JobOutcome.Failed("There are no chapters to export")
         val isBook = spec.format == ExportFormat.M4B_BOOK
-        val target = targets(spec.output)
+        val target = targets(job0, spec.output)
         target.sweepTemps(jobId)
 
         val fp = ExportSpecHash.fingerprint(spec, chapterWord)

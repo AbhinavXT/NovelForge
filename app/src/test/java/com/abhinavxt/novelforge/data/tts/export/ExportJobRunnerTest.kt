@@ -63,7 +63,7 @@ class ExportJobRunnerTest {
         loader: ChapterTextLoader = ChapterTextLoader { _, id -> LoadedChapter(texts[id], null) },
         factory: SynthFactory = SynthFactory { synth() },
     ) = ExportJobRunner(
-        dao, factory, FakeEncoders(), segments, { target }, loader, assembly = assembly, tagger = noTags,
+        dao, factory, FakeEncoders(), segments, { _, _ -> target }, loader, assembly = assembly, tagger = noTags,
         io = Dispatchers.Unconfined,
     )
 
@@ -139,7 +139,7 @@ class ExportJobRunnerTest {
         dao.updateJob(job.copy(specJson = chaptersSpec.copy(meta = ExportMeta(author = "New Author")).toJson()))
         val synth = FakeSynth()
         val r = ExportJobRunner(
-            dao, { synth }, FakeEncoders(), segments, { target }, { _, id -> LoadedChapter(texts[id]) },
+            dao, { synth }, FakeEncoders(), segments, { _, _ -> target }, { _, id -> LoadedChapter(texts[id]) },
             tagger = { _, _, t -> tagged += t }, io = Dispatchers.Unconfined,
         )
         assertTrue(r.run("j", noHooks, noStop) is JobOutcome.Done)

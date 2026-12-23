@@ -62,4 +62,6 @@
     <string name="audio_export_voice_changed">The voice changed during the export, so it stopped to keep one voice for the whole book. Export again to continue with the new voice.</string>
     <string name="voice_failure_library">the speech library couldn\'t be loaded</string>
     <string name="voice_failure_other">an unexpected error</string>
+    <!-- Spoken before each chapter title in audiobook exports, e.g. "Chapter 12." -->
+    <string name="audio_export_chapter_word">Chapter</string>
 </resources>
