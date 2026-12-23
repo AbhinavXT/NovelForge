@@ -45,7 +45,7 @@ class LibraryRegistrar(
                 // A different edition, or M4B volumes (which are the book as it now is): the new files are the entry.
                 fresh.sortedWith(compareBy({ it.volume }, { it.firstOrd }))
             }
-            audiobooks.registerExport(novelId, spec.meta.title.ifBlank { title }, spec.meta.author, merged, fp)
+            audiobooks.registerExport(novelId, spec.meta.title.ifBlank { title }, spec.meta.author, merged, fp, spec.voice.label.takeIf { it.isNotBlank() })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

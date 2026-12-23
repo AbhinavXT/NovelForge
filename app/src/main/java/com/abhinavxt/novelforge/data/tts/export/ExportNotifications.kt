@@ -94,6 +94,16 @@ class ExportNotifications(private val context: Context) : ExportNotifier {
         )
     }
 
+    /** Tap on a finished export: MainActivity opens that book's player in the Audio tab. */
+    private fun openFinished(jobId: String): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java)
+            .putExtra(EXTRA_OPEN_AUDIOBOOK_JOB, jobId)
+            .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return PendingIntent.getActivity(
+            context, jobId.hashCode() xor 0x5A5A, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     private fun action(jobId: String, act: String): PendingIntent = PendingIntent.getBroadcast(
         context, jobId.hashCode() xor act.hashCode(),
         Intent(context, ExportActionReceiver::class.java).setAction(act).putExtra(EXTRA_JOB_ID, jobId),
@@ -156,7 +166,7 @@ class ExportNotifications(private val context: Context) : ExportNotifier {
                 .setContentText(if (mb > 0) "$mb MB · tap to open" else "Tap to open")
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setAutoCancel(true)
-                .setContentIntent(open(jobId))
+                .setContentIntent(openFinished(jobId))
                 .build()
         )
     }
@@ -206,6 +216,8 @@ class ExportNotifications(private val context: Context) : ExportNotifier {
         const val EXTRA_JOB_ID = "export_job_id"
         /** MainActivity should open the Audio exports queue (T11 handles it). */
         const val EXTRA_OPEN_AUDIO_EXPORTS = "open_audio_exports"
+        /** Value is the finished job's id; MainActivity opens the audiobook that job made. */
+        const val EXTRA_OPEN_AUDIOBOOK_JOB = "open_audiobook_job"
     }
 }
 

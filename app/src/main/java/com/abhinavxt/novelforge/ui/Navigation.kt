@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui
 
+import kotlinx.coroutines.launch
 import com.abhinavxt.novelforge.widget.ShortcutTarget
 import android.net.Uri
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -663,9 +664,11 @@ fun NavigationHost(
                     com.abhinavxt.novelforge.ui.screens.ChartsScreen(onBack = { navController.popBackStack() })
                 }
                 composable(Screen.AudioExports.route) {
+                    val exportsScope = androidx.compose.runtime.rememberCoroutineScope()
+                    val exportsContext = androidx.compose.ui.platform.LocalContext.current
                     com.abhinavxt.novelforge.ui.screens.AudioExportsScreen(
                         onBack = { navController.popBackStack() },
-                        onOpenAudio = { navController.navigate(Screen.AudioLibrary.route) },
+                        onOpenAudio = { novelId -> exportsScope.launch { openExportedAudiobook(exportsContext, navController, novelId) } },
                     )
                 }
                 composable(Screen.Watches.route) {
@@ -1070,6 +1073,7 @@ fun NavigationHost(
                             com.abhinavxt.novelforge.data.filterHidden(library, { it.id }, h, shown).map { it.id to it.title }
                         } ?: emptyList()
                     }
+                    val audioLibraryCovers = androidx.compose.runtime.remember(library) { library.associate { it.id to it.coverUrl } }
                     AudioLibraryScreen(
                         viewModel = audioPlayerViewModel,
                         onNovelClick = { folderName ->
@@ -1078,6 +1082,7 @@ fun NavigationHost(
                         onBookClick = { id -> navController.navigate(Screen.Audiobook.createRoute(id)) },
                         onBackClick = { navController.popBackStack() },
                         libraryBooks = audioLibraryBooks,
+                        libraryCovers = audioLibraryCovers,
                         onMakeAudiobook = { id -> navController.navigate(Screen.MakeAudiobook.createRoute(id)) }
                     )
                 }
