@@ -48,7 +48,7 @@ class BookAssemblerTest {
     }
 
     private fun spec(keep: Boolean = false) = ExportSpec(keepChapterFiles = keep)
-    private fun job() = Job("j", "novel", "Book", Job.KIND_MANUAL, Job.STATUS_ASSEMBLING, position = 0, specJson = "{}")
+    private fun job(id: String = "j") = Job(id, "novel", "Book", Job.KIND_MANUAL, Job.STATUS_ASSEMBLING, position = 0, specJson = "{}")
 
     /** Segment i has i*1000+1000 bytes and a duration (gap-free) of (bytes - 500) ms so length = bytes. */
     private fun rows(n: Int, startOrd: Int = 1) = (0 until n).map { i ->
@@ -59,8 +59,8 @@ class BookAssemblerTest {
         Row("j", "id$ord", ord, "Chapter $ord", Row.CHAPTER_DONE, f.path, (size - 500).toLong(), 22050, size.toLong(), "h")
     }
 
-    private fun req(rows: List<Row>, spec: ExportSpec = spec(), stop: StopSignal = StopSignal { null }, parts: MutableList<Pair<Int, Int>> = ArrayList()) =
-        AssemblyRequest(job(), spec, rows, target, stop) { p, t -> parts += p to t }
+    private fun req(rows: List<Row>, spec: ExportSpec = spec(), stop: StopSignal = StopSignal { null }, parts: MutableList<Pair<Int, Int>> = ArrayList(), jobId: String = "j") =
+        AssemblyRequest(job(jobId), spec, rows, target, stop) { p, t -> parts += p to t }
 
     private fun assembler(
         remuxer: SegmentRemuxer = FakeRemuxer(),
@@ -277,5 +277,54 @@ class BookAssemblerTest {
 
     @Test fun emptyChapterListIsRejected() {
         try { runBlocking { assembler().assemble(req(emptyList())) }; fail() } catch (e: IOException) { }
+    }
+
+    // ---- one job never overwrites another job's file
+
+    private fun partial() = ExportSpec(chapters = ChapterSelection(SelectionMode.RANGE, 20, 21))
+
+    @Test fun partialRangeNameIncludesTheRange() = runBlocking {
+        val outs = assembler().assemble(req(rows(2, startOrd = 20), partial()))
+        assertEquals("Book_ch20-21_audiobook.m4b", outs.single().uri)
+    }
+
+    @Test fun wholeBookKeepsThePlainName() = runBlocking {
+        val outs = assembler().assemble(req(rows(2)))
+        assertEquals("Book_audiobook.m4b", outs.single().uri)
+    }
+
+    @Test fun aDifferentRangeDoesNotOverwriteAnEarlierExport() = runBlocking {
+        val first = assembler().assemble(req(rows(2, startOrd = 20), partial(), jobId = "a")).single().uri
+        val firstBytes = target.files.getValue(first).copyOf()
+        val second = assembler().assemble(
+            req(rows(1, startOrd = 21), ExportSpec(chapters = ChapterSelection(SelectionMode.RANGE, 21, 21)), jobId = "b")
+        ).single().uri
+        assertTrue(first != second)
+        assertEquals(2, target.files.size)
+        assertTrue(target.files.getValue(first).contentEquals(firstBytes))
+    }
+
+    @Test fun anotherJobWithTheSameNameGetsANumberedFile() = runBlocking {
+        val a = assembler().assemble(req(rows(2), jobId = "a")).single().uri
+        val b = assembler().assemble(req(rows(2), jobId = "b")).single().uri
+        assertEquals("Book_audiobook.m4b", a)
+        assertEquals("Book_audiobook (2).m4b", b)
+        assertEquals(2, target.files.size)
+    }
+
+    @Test fun theSameJobRerunReplacesItsOwnFile() = runBlocking {
+        val a = assembler().assemble(req(rows(2), jobId = "a")).single().uri
+        // the process died after the commit: the rerun assembles again under the same job id
+        val again = assembler().assemble(req(rows(2), jobId = "a")).single().uri
+        assertEquals(a, again)
+        assertEquals(1, target.files.size)
+    }
+
+    @Test fun rerunOfAJobThatAlreadyDodgedAnotherFileReplacesItsOwnNumberedFile() = runBlocking {
+        assembler().assemble(req(rows(2), jobId = "a"))
+        val b = assembler().assemble(req(rows(2), jobId = "b")).single().uri
+        val again = assembler().assemble(req(rows(2), jobId = "b")).single().uri
+        assertEquals(b, again)
+        assertEquals(2, target.files.size)
     }
 }
