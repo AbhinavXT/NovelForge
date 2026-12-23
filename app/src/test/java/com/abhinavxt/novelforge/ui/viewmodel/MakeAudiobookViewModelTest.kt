@@ -24,6 +24,8 @@ import org.junit.Test
 private class FakeGateway : MakeAudiobookGateway {
     var book: BookInfo? = BookInfo("Book", "Author", (1..10).map { ChapterRef("c$it", "Chapter $it") }, "c4", 3000)
     var saved: AudioBookSettingsEntity? = null
+    val cancelledAuto = mutableListOf<String>()
+    var saves = 0
     var voiceList = listOf(
         VoiceOption("sherpa:piper-a", "Piper A", ExportEngine.SHERPA, "piper-a"),
         VoiceOption("google:en-x", "System X", ExportEngine.SYSTEM, "en-x"),
@@ -46,7 +48,8 @@ private class FakeGateway : MakeAudiobookGateway {
 
     override suspend fun loadBook(novelId: String): BookInfo? { loadError?.let { throw it }; return book }
     override suspend fun savedSettings(novelId: String) = saved
-    override suspend fun saveSettings(settings: AudioBookSettingsEntity) { saved = settings }
+    override suspend fun saveSettings(settings: AudioBookSettingsEntity) { saved = settings; saves++ }
+    override suspend fun cancelAutoExport(novelId: String) { cancelledAuto += novelId }
     override suspend fun voices() = voiceList
     override fun currentVoiceKey() = current
     override fun voiceDefaults() = VoiceDefaults(1.1f, 1f, 0, 600)
@@ -296,6 +299,38 @@ class MakeAudiobookViewModelTest {
         // a fresh screen shows what was stored
         runBlocking { v.setAutoExportNow(true) }
         assertTrue(loaded(g).first.state.value.autoExport)
+    }
+
+    @Test fun autoExport_off_cancelsTheBooksAutoJob_onDoesNot() {
+        val (v, g) = loaded()
+        runBlocking { v.setAutoExportNow(true) }
+        assertTrue(g.cancelledAuto.isEmpty())
+        runBlocking { v.setAutoExportNow(false) }
+        assertEquals(listOf("n1"), g.cancelledAuto)
+    }
+
+    @Test fun autoExport_on_savesLaterEditsToTheSpec_andKeepsRecordedOutputs() {
+        val g = FakeGateway().also { it.permissionNeeded = false }
+        val v = MakeAudiobookViewModel("n1", g, CoroutineScope(Dispatchers.Unconfined), clock = { 42L }, newId = { "job1" }, autoSaveDelayMs = 0)
+        runBlocking { v.loadNow() }
+        runBlocking { v.setAutoExportNow(true) }
+        g.saved = g.saved!!.copy(lastOutputsJson = "recorded") // the worker recorded outputs meanwhile
+        v.setFormat(ExportFormat.M4A_CHAPTERS)
+        v.setSpeed(1.5f)
+        runBlocking { v.saveAutoSpecNow() }
+        val spec = ExportSpec.fromJson(g.saved!!.specJson)!!
+        assertEquals(ExportFormat.M4A_CHAPTERS, spec.format)
+        assertEquals(1.5f, spec.voice.speed)
+        assertTrue(g.saved!!.autoExport)
+        assertEquals("recorded", g.saved!!.lastOutputsJson)
+    }
+
+    @Test fun edits_withAutoExportOff_saveNothing() {
+        val g = FakeGateway().also { it.permissionNeeded = false }
+        val v = MakeAudiobookViewModel("n1", g, CoroutineScope(Dispatchers.Unconfined), clock = { 42L }, newId = { "job1" }, autoSaveDelayMs = 0)
+        runBlocking { v.loadNow() }
+        v.setFormat(ExportFormat.M4A_CHAPTERS)
+        assertEquals(0, g.saves)
     }
 
     @Test fun autoExport_on_withoutAUsableSpec_isRefusedWithAnError() {
