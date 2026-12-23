@@ -59,16 +59,22 @@ object ExportWiring {
         chapterWord: String,
         remuxer: SegmentRemuxer = MediaMuxerRemuxer(),
         encoders: EncoderFactory = DefaultEncoderFactory(),
+        volumeTagger: VolumeTagger = Mp4VolumeTagger,
+        chapterTagger: ChapterTagger = DefaultChapterTagger,
+        localFree: (File) -> Long? = { FreeSpace.ofPath(it) },
     ): ExportJobRunner {
         val assembler = BookAssembler(
             stagingRoot = stagingRoot,
             remuxer = remuxer,
             covers = covers,
             existingVolume = { req -> highestVolume(dao, req.job.novelId, req.job.id) },
+            tagger = volumeTagger,
+            chapterTagger = chapterTagger,
+            localFree = localFree,
         )
         return ExportJobRunner(
             dao = dao, synths = synths, encoders = encoders, segments = segments, targets = targets,
-            chapterText = chapterText, covers = covers, assembly = assembler, chapterWord = chapterWord,
+            chapterText = chapterText, covers = covers, assembly = assembler, tagger = chapterTagger, chapterWord = chapterWord,
         )
     }
 
