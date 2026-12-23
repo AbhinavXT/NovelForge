@@ -148,6 +148,14 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
             "codex/$novelId" + (name?.let { "?name=${URLEncoder.encode(it, "UTF-8")}" } ?: "")
     }
 
+    object MakeAudiobook : Screen(
+        route = "make_audiobook/{novelId}",
+        title = "Make audiobook",
+        icon = Icons.Default.MenuBook
+    ) {
+        fun createRoute(novelId: String) = "make_audiobook/" + URLEncoder.encode(novelId, "UTF-8")
+    }
+
     object CodexGraph : Screen(
         route = "codex_graph/{novelId}",
         title = "Relationship Graph",
@@ -878,10 +886,30 @@ fun NavigationHost(
                             },
                             onCodexClick = {
                                 navController.navigate(Screen.Codex.createRoute(novelId))
+                            },
+                            onMakeAudiobook = {
+                                navController.navigate(Screen.MakeAudiobook.createRoute(novelId))
                             }
                         )
 
                     }
+                }
+
+                // ── Make audiobook ───────────────────────────────────
+                composable(
+                    route = Screen.MakeAudiobook.route,
+                    arguments = listOf(navArgument("novelId") { type = NavType.StringType })
+                ) { backStackEntry ->
+                    val novelId = backStackEntry.arguments?.getString("novelId")!!
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    val gateway = androidx.compose.runtime.remember(novelId) {
+                        com.abhinavxt.novelforge.ui.viewmodel.MakeAudiobookGatewayImpl(ctx, repository, ttsManager)
+                    }
+                    com.abhinavxt.novelforge.ui.screens.MakeAudiobookScreen(
+                        novelId = novelId,
+                        gateway = gateway,
+                        onBack = { navController.popBackStack() },
+                    )
                 }
 
                 // ── Character Codex ──────────────────────────────────

@@ -1,0 +1,360 @@
+package com.abhinavxt.novelforge.ui.screens
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.abhinavxt.novelforge.R
+import com.abhinavxt.novelforge.data.tts.export.ExportFormat
+import com.abhinavxt.novelforge.data.tts.export.OutputKind
+import com.abhinavxt.novelforge.ui.viewmodel.AudiobookPreset
+import com.abhinavxt.novelforge.ui.viewmodel.ChapterScope
+import com.abhinavxt.novelforge.ui.viewmodel.MakeAudiobookGateway
+import com.abhinavxt.novelforge.ui.viewmodel.MakeAudiobookState
+import com.abhinavxt.novelforge.ui.viewmodel.MakeAudiobookViewModel
+import com.abhinavxt.novelforge.ui.viewmodel.MakeError
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MakeAudiobookScreen(
+    novelId: String,
+    gateway: MakeAudiobookGateway,
+    onBack: () -> Unit,
+    viewModel: MakeAudiobookViewModel = viewModel(factory = MakeAudiobookViewModel.factory(novelId, gateway)),
+) {
+    val s by viewModel.state.collectAsState()
+    val context = LocalContext.current
+    LaunchedEffect(viewModel) { viewModel.load() }
+    // The preview must not outlive the screen.
+    DisposableEffect(viewModel) { onDispose { viewModel.stopPreview() } }
+
+    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+                viewModel.setFolder(uri.toString())
+            } catch (e: SecurityException) {
+                viewModel.folderAccessFailed(e.message)
+            }
+        }
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        viewModel.onStoragePermissionResult(it)
+    }
+    LaunchedEffect(s.permissionNeeded) {
+        if (s.permissionNeeded) permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.make_audiobook_title)) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.make_audiobook_back))
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        if (s.loading) {
+            Column(Modifier.padding(padding).fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator()
+            }
+            return@Scaffold
+        }
+        Column(
+            Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(s.title, style = MaterialTheme.typography.titleMedium)
+            VoiceSection(s, viewModel)
+            ChapterSection(s, viewModel)
+            FormatSection(s, viewModel)
+            CleanupSection(s, viewModel)
+            OutputSection(s, viewModel) { folderLauncher.launch(null) }
+            EstimateSection(s)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = s.remember, onCheckedChange = viewModel::setRemember)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.make_audiobook_remember))
+            }
+            s.error?.let { ErrorText(it, s) }
+            if (s.queued) {
+                Text(stringResource(R.string.make_audiobook_queued), color = MaterialTheme.colorScheme.primary)
+                OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.make_audiobook_done))
+                }
+            } else {
+                Button(
+                    onClick = viewModel::create,
+                    enabled = !s.working && s.voiceKey != null,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(if (s.working) R.string.make_audiobook_working else R.string.make_audiobook_create))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErrorText(e: MakeError, s: MakeAudiobookState) {
+    val unknown = stringResource(R.string.make_audiobook_err_unknown)
+    val detail = s.errorDetail ?: unknown
+    val msg = when (e) {
+        MakeError.NO_BOOK -> stringResource(R.string.make_audiobook_err_no_book)
+        MakeError.NO_VOICE -> stringResource(R.string.make_audiobook_err_no_voice)
+        MakeError.NO_CHAPTERS -> stringResource(R.string.make_audiobook_err_no_chapters)
+        MakeError.BAD_RANGE -> stringResource(R.string.make_audiobook_err_range, s.chapterCount)
+        MakeError.BAD_NAMING -> stringResource(R.string.make_audiobook_err_naming)
+        MakeError.NO_FOLDER -> stringResource(R.string.make_audiobook_err_folder_missing)
+        MakeError.PERMISSION_DENIED -> stringResource(R.string.make_audiobook_err_permission)
+        MakeError.ENQUEUE_FAILED -> stringResource(R.string.make_audiobook_err_enqueue, detail)
+        MakeError.PREVIEW_FAILED -> stringResource(R.string.make_audiobook_err_preview, detail)
+        MakeError.FOLDER_ACCESS -> stringResource(R.string.make_audiobook_err_folder_access)
+    }
+    Text(msg, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+private fun SectionTitle(res: Int) = Text(stringResource(res), style = MaterialTheme.typography.titleSmall)
+
+@Composable
+private fun VoiceSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
+    SectionTitle(R.string.make_audiobook_voice)
+    if (s.voices.isEmpty()) {
+        Text(stringResource(R.string.make_audiobook_no_voices), color = MaterialTheme.colorScheme.error)
+        return
+    }
+    Column(Modifier.fillMaxWidth()) {
+        s.voices.forEach { v ->
+            Row(
+                Modifier.fillMaxWidth().selectable(selected = v.key == s.voiceKey, role = Role.RadioButton) { vm.selectVoice(v.key) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = v.key == s.voiceKey, onClick = null)
+                Spacer(Modifier.width(8.dp))
+                Text(v.label, modifier = Modifier.padding(vertical = 8.dp))
+            }
+        }
+    }
+    OutlinedButton(onClick = vm::togglePreview) {
+        Icon(if (s.previewing) Icons.Default.Stop else Icons.Default.PlayArrow, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(stringResource(if (s.previewing) R.string.make_audiobook_preview_stop else R.string.make_audiobook_preview))
+    }
+    if (s.castAvailable) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = s.useCast, onCheckedChange = vm::setUseCast)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.make_audiobook_character_voices))
+        }
+    }
+    Text(stringResource(R.string.make_audiobook_speed, s.speed))
+    Slider(value = s.speed, onValueChange = vm::setSpeed, valueRange = 0.5f..2f)
+    SectionTitle(R.string.make_audiobook_presets)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AudiobookPreset.entries.forEach { p ->
+            FilterChip(
+                selected = false, onClick = { vm.applyPreset(p) },
+                label = {
+                    Text(
+                        stringResource(
+                            when (p) {
+                                AudiobookPreset.STANDARD -> R.string.make_audiobook_preset_standard
+                                AudiobookPreset.BEDTIME -> R.string.make_audiobook_preset_bedtime
+                                AudiobookPreset.COMMUTE -> R.string.make_audiobook_preset_commute
+                            }
+                        )
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChapterSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
+    SectionTitle(R.string.make_audiobook_chapters)
+    RadioRow(s.scope == ChapterScope.ALL, stringResource(R.string.make_audiobook_scope_all, s.chapterCount)) { vm.setScope(ChapterScope.ALL) }
+    RadioRow(
+        s.scope == ChapterScope.FROM_READING,
+        stringResource(R.string.make_audiobook_scope_reading, (s.chapterCount - s.readingPosition + 1).coerceAtLeast(0)),
+    ) { vm.setScope(ChapterScope.FROM_READING) }
+    RadioRow(s.scope == ChapterScope.RANGE, stringResource(R.string.make_audiobook_scope_range)) { vm.setScope(ChapterScope.RANGE) }
+    if (s.scope == ChapterScope.RANGE) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NumberField(s.rangeFrom, stringResource(R.string.make_audiobook_range_from), Modifier.weight(1f)) { vm.setRange(it, s.rangeTo) }
+            NumberField(s.rangeTo, stringResource(R.string.make_audiobook_range_to, s.chapterCount), Modifier.weight(1f)) { vm.setRange(s.rangeFrom, it) }
+        }
+    }
+}
+
+@Composable
+private fun NumberField(value: Int, label: String, modifier: Modifier, onChange: (Int) -> Unit) {
+    OutlinedTextField(
+        value = if (value > 0) value.toString() else "",
+        onValueChange = { t -> onChange(t.filter { it.isDigit() }.take(6).toIntOrNull() ?: 0) },
+        label = { Text(label) }, singleLine = true, modifier = modifier,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+    )
+}
+
+@Composable
+private fun RadioRow(selected: Boolean, label: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = selected, onClick = null)
+        Spacer(Modifier.width(8.dp))
+        Text(label, modifier = Modifier.padding(vertical = 8.dp))
+    }
+}
+
+@Composable
+private fun SwitchRow(checked: Boolean, label: String, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun FormatSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
+    SectionTitle(R.string.make_audiobook_format)
+    RadioRow(s.format == ExportFormat.M4B_BOOK, stringResource(R.string.make_audiobook_format_m4b)) { vm.setFormat(ExportFormat.M4B_BOOK) }
+    RadioRow(s.format == ExportFormat.M4A_CHAPTERS, stringResource(R.string.make_audiobook_format_m4a)) { vm.setFormat(ExportFormat.M4A_CHAPTERS) }
+    RadioRow(s.format == ExportFormat.WAV_CHAPTERS, stringResource(R.string.make_audiobook_format_wav)) { vm.setFormat(ExportFormat.WAV_CHAPTERS) }
+    if (s.mp3Available) {
+        RadioRow(s.format == ExportFormat.MP3_CHAPTERS, stringResource(R.string.make_audiobook_format_mp3)) { vm.setFormat(ExportFormat.MP3_CHAPTERS) }
+    }
+    if (s.format != ExportFormat.WAV_CHAPTERS) {
+        Text(stringResource(R.string.make_audiobook_bitrate, s.bitrateKbps))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(64, 96, 128).forEach { k ->
+                FilterChip(selected = s.bitrateKbps == k, onClick = { vm.setBitrate(k) }, label = { Text("$k") })
+            }
+        }
+        Text(stringResource(R.string.make_audiobook_bitrate_hint), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun CleanupSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
+    SectionTitle(R.string.make_audiobook_cleanup)
+    val c = s.cleanup
+    SwitchRow(c.announceChapterTitles, stringResource(R.string.make_audiobook_cleanup_announce)) { vm.setCleanup(c.copy(announceChapterTitles = it)) }
+    SwitchRow(c.skipRepeatedTitle, stringResource(R.string.make_audiobook_cleanup_repeat)) { vm.setCleanup(c.copy(skipRepeatedTitle = it)) }
+    SwitchRow(c.skipTranslatorNotes, stringResource(R.string.make_audiobook_cleanup_notes)) { vm.setCleanup(c.copy(skipTranslatorNotes = it)) }
+    SwitchRow(c.skipLinksAndWatermarks, stringResource(R.string.make_audiobook_cleanup_links)) { vm.setCleanup(c.copy(skipLinksAndWatermarks = it)) }
+    SwitchRow(c.separatorsToPause, stringResource(R.string.make_audiobook_cleanup_separators)) { vm.setCleanup(c.copy(separatorsToPause = it)) }
+    SectionTitle(R.string.make_audiobook_audio)
+    val p = s.polish
+    SwitchRow(p.normalizeLoudness, stringResource(R.string.make_audiobook_level)) { vm.setPolish(p.copy(normalizeLoudness = it, peakLimiter = it)) }
+    SwitchRow(p.trimSilence, stringResource(R.string.make_audiobook_trim)) { vm.setPolish(p.copy(trimSilence = it)) }
+}
+
+@Composable
+private fun OutputSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel, pickFolder: () -> Unit) {
+    SectionTitle(R.string.make_audiobook_output)
+    RadioRow(s.outputKind == OutputKind.MEDIASTORE_MUSIC, stringResource(R.string.make_audiobook_folder_default)) { vm.useDefaultFolder() }
+    RadioRow(
+        s.outputKind == OutputKind.SAF,
+        s.treeUri?.let { stringResource(R.string.make_audiobook_folder_current, folderName(it)) }
+            ?: stringResource(R.string.make_audiobook_folder_choose),
+    ) { pickFolder() }
+    if (s.outputKind == OutputKind.SAF) {
+        OutlinedButton(onClick = pickFolder) { Text(stringResource(R.string.make_audiobook_folder_choose)) }
+    }
+    SectionTitle(R.string.make_audiobook_naming)
+    OutlinedTextField(
+        value = s.bookPattern, onValueChange = vm::setBookPattern, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.make_audiobook_naming_book)) },
+    )
+    OutlinedTextField(
+        value = s.chapterPattern, onValueChange = vm::setChapterPattern, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.make_audiobook_naming_chapter)) },
+    )
+    Text(stringResource(R.string.make_audiobook_naming_tokens), style = MaterialTheme.typography.bodySmall)
+}
+
+private fun folderName(tree: String): String =
+    Uri.decode(tree).substringAfterLast(':').substringAfterLast('/').ifBlank { tree }
+
+@Composable
+private fun EstimateSection(s: MakeAudiobookState) {
+    val context = LocalContext.current
+    val e = s.estimate
+    if (e == null || e.audioSeconds <= 0) {
+        Text(stringResource(R.string.make_audiobook_estimate_none), style = MaterialTheme.typography.bodyMedium)
+        return
+    }
+    Text(
+        stringResource(
+            R.string.make_audiobook_estimate, duration(e.audioSeconds),
+            Formatter.formatFileSize(context, e.bytes), duration(e.makeSeconds),
+        ),
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    s.freeBytes?.let { free ->
+        val low = e.bytes > free
+        Text(
+            if (low) stringResource(R.string.make_audiobook_estimate_low_space, Formatter.formatFileSize(context, free))
+            else stringResource(R.string.make_audiobook_estimate_free, Formatter.formatFileSize(context, free)),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (low) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+private fun duration(seconds: Long): String {
+    val m = (seconds + 30) / 60
+    return if (m < 60) "$m min" else "${m / 60} h ${m % 60} min"
+}

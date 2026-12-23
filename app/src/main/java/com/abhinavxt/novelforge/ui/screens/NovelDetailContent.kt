@@ -123,6 +123,7 @@ internal fun NovelDetailContent(
     onDownloadChapter: (Chapter) -> Unit,
     onExportChapterAudio: (Chapter) -> Unit,
     onExportAllAudio: () -> Unit,
+    onMakeAudiobook: () -> Unit = {},
     onExportRangeAudio: (fromChapter: Int, toChapter: Int) -> Unit,
     onCancelExport: () -> Unit,
     availableVoices: List<com.abhinavxt.novelforge.data.tts.VoiceInfo>,
@@ -493,7 +494,18 @@ internal fun NovelDetailContent(
                                         ) {
                                             Text("Cancel", style = MaterialTheme.typography.labelSmall)
                                         }
-                                    } else if (exportedCount < totalCount) {
+                                    } else {
+                                        TextButton(
+                                            onClick = onMakeAudiobook,
+                                            modifier = Modifier.heightIn(min = 28.dp),
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                        ) {
+                                            Text(
+                                                text = androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.make_audiobook_short),
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                      if (exportedCount < totalCount) {
                                         TextButton(
                                             onClick = onExportAllAudio,
                                             modifier = Modifier.heightIn(min = 28.dp),
@@ -517,6 +529,7 @@ internal fun NovelDetailContent(
                                         ) {
                                             Text("Range", style = MaterialTheme.typography.labelSmall)
                                         }
+                                      }
                                     }
                                 }
                             }

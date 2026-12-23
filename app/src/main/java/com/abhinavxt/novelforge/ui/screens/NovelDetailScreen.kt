@@ -71,6 +71,7 @@ fun NovelDetailScreen(
     onBackClick: () -> Unit,
     onChapterClick: (chapterId: String, chapterUrl: String) -> Unit,
     onCodexClick: () -> Unit = {},
+    onMakeAudiobook: () -> Unit = {},
     onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
     onOpenNovel: (novelId: String, novelUrl: String) -> Unit = { _, _ -> },
     onOpenTag: (tag: String, contentType: String) -> Unit = { _, _ -> },
@@ -854,6 +855,7 @@ fun NovelDetailScreen(
                         onUndoChapterDelete = { chapter -> viewModel.undoDeleteChapterDownload(chapter.id) },
                         onExportChapterAudio = { chapter -> viewModel.exportChapterAudio(chapter) },
                         onExportAllAudio = { viewModel.exportAllChaptersAudio() },
+                        onMakeAudiobook = onMakeAudiobook,
                         onExportRangeAudio = { from, to ->
                             viewModel.exportChapterRangeAudio(from, to)
                         },
