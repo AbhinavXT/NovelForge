@@ -59,6 +59,9 @@ object ExportServices {
     /** Builds the real [JobRunner] (ExportJobRunner, T8a). Null until wired: the worker then leaves jobs queued. */
     @Volatile var runnerFactory: ((Context) -> JobRunner)? = null
 
+    /** Builds the [ExportMemoryGate] the worker polls; null = never pause for memory. */
+    @Volatile var memoryGateFactory: ((Context) -> ExportMemoryGate)? = null
+
     fun segmentStore(context: Context): SegmentStore {
         val root = File(context.getExternalFilesDir(null) ?: context.filesDir, "audio_export")
         return FileSegmentStore(root)

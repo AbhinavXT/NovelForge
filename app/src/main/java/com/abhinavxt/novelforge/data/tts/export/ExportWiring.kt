@@ -10,15 +10,6 @@ import com.abhinavxt.novelforge.data.tts.AudioExporter
 import com.abhinavxt.novelforge.data.effectiveCover
 import java.io.File
 
-/**
- * PLACEHOLDER until T4 (the real Sherpa/system-voice synth factory) lands: every job that reaches the render step
- * parks as WAITING(VOICE_MISSING) instead of crashing. Replace the `synths` argument of [ExportWiring.buildRunner].
- */
-object UnavailableSynthFactory : SynthFactory {
-    override suspend fun open(voice: VoiceSpec): ExportSynth =
-        throw VoiceMissingException("The audiobook voice engine is not available yet")
-}
-
 /** Glue that builds the production [ExportJobRunner]. Pieces are parameters so tests can swap fakes in. */
 object ExportWiring {
 
@@ -79,7 +70,12 @@ object ExportWiring {
     }
 
     /** Production runner (database, repository, device storage). */
-    fun productionRunner(context: Context, repository: NovelRepository): ExportJobRunner {
+    fun productionRunner(
+        context: Context,
+        repository: NovelRepository,
+        /** Model folder the reader is speaking with right now (read-only), or null. */
+        readerModelId: () -> String? = { null },
+    ): ExportJobRunner {
         val app = context.applicationContext
         val db = AppDatabase.getDatabase(app)
         val novels = db.novelDao()
@@ -97,11 +93,11 @@ object ExportWiring {
         val covers = CoverLoader { novelId ->
             val novel = novels.getNovelById(novelId)
             val path = effectiveCover(novels.getCustomCover(novelId), novel?.coverUrl)
-            CoverArt.fromPath(path)
+            NovelCovers.resolve(path, fetch = { url -> CoilCoverFetcher.fetch(app, url) })
         }
         return buildRunner(
             dao = db.audioExportDao(),
-            synths = UnavailableSynthFactory,
+            synths = ExportSynthFactory.forContext(app, readerModelId),
             segments = ExportServices.segmentStore(app),
             targets = { job, out -> defaultTarget(app, job.title, out) },
             chapterText = loader,

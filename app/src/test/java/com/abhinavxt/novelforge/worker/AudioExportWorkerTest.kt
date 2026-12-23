@@ -82,6 +82,7 @@ class AudioExportWorkerTest {
     }
 
     private var promoteFails = false
+    private var lowMemory = false
 
     private fun install(runner: JobRunner?) {
         AudioExportWorker.depsProvider = {
@@ -91,6 +92,7 @@ class AudioExportWorkerTest {
                 clock = { 1_000L },
                 stopReasonOf = { stopReason },
                 promote = { _, _ -> if (promoteFails) throw IllegalStateException("ForegroundServiceStartNotAllowed") },
+                lowMemory = { lowMemory },
             )
         }
     }
@@ -244,6 +246,22 @@ class AudioExportWorkerTest {
         runWorker()
         val a = dao.getJob("a")!!
         assertEquals("PAUSED", a.status); assertEquals("USER", a.waitReason)
+        assertEquals("DONE", status("b"))
+    }
+
+    @Test fun `low memory signal parks the running job as LOW_MEMORY and the queue moves on`() = runBlocking {
+        dao.upsertJob(job("a", 1)); dao.upsertJob(job("b", 2))
+        install(JobRunner { id, _, stop ->
+            if (id == "a") {
+                lowMemory = true
+                val r = stop.stopRequested() ?: error("low memory not seen")
+                lowMemory = false
+                JobOutcome.Waiting(r)
+            } else JobOutcome.Done()
+        })
+        runWorker()
+        val a = dao.getJob("a")!!
+        assertEquals("WAITING", a.status); assertEquals("LOW_MEMORY", a.waitReason)
         assertEquals("DONE", status("b"))
     }
 

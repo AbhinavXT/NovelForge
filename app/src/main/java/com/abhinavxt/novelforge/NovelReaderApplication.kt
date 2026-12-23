@@ -217,7 +217,18 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         Logger.init(this)
 
         com.abhinavxt.novelforge.data.tts.export.ExportServices.runnerFactory = { ctx ->
-            com.abhinavxt.novelforge.data.tts.export.ExportWiring.productionRunner(ctx, repository)
+            com.abhinavxt.novelforge.data.tts.export.ExportWiring.productionRunner(
+                ctx, repository, readerModelId = { ttsManagerIfCreated?.playingSherpaModelId() },
+            )
+        }
+        com.abhinavxt.novelforge.data.tts.export.ExportServices.memoryGateFactory = { ctx ->
+            val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val factory = com.abhinavxt.novelforge.data.tts.export.ExportSynthFactory.forContext(ctx)
+            com.abhinavxt.novelforge.data.tts.export.ExportMemoryGate(
+                readerPlayingModelId = { ttsManagerIfCreated?.playingSherpaModelId() },
+                modelBytes = { factory.modelBytesOf(it) },
+                memory = { com.abhinavxt.novelforge.data.tts.export.ExportSynthFactory.deviceMemory(am) },
+            )
         }
 
         // Audiobook export queue: kick the worker whenever the app comes to the foreground (resumes jobs parked by

@@ -219,6 +219,13 @@ class TTSManager(private val context: Context) : FocusTarget {
     }
     val modelManager: TTSModelManager by lazy { TTSModelManager(context) }
 
+    /**
+     * Read-only: the Sherpa model folder the reader has resident while it is the active engine and speaking
+     * (null otherwise). The audiobook export uses it to size its own memory budget. Never loads or changes anything.
+     */
+    fun playingSherpaModelId(): String? =
+        if (_state.value == TTSState.PLAYING && activeEngine is SherpaOnnxEngine) (activeEngine as SherpaOnnxEngine).getCurrentVoiceId() else null
+
     @Volatile private var activeEngine: TTSEngine = googleEngine
 
     // ── Observable state ─────────────────────────────────────────
