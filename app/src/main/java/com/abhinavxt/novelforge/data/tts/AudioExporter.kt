@@ -171,6 +171,15 @@ class AudioExporter(
     // ── State ────────────────────────────────────────────────────
 
     sealed interface ExportState {
+        companion object {
+            private val stamps = java.util.concurrent.atomic.AtomicLong()
+            /**
+             * Makes every message a distinct value: the state is a StateFlow, which drops a value equal to the current
+             * one, so an identical message while the last was still on screen (a second tap on Range) showed nothing.
+             */
+            fun nextStamp(): Long = stamps.incrementAndGet()
+        }
+
         object Idle : ExportState
         data class Exporting(
             val chapterId: String,
@@ -179,9 +188,9 @@ class AudioExporter(
             val totalSentences: Int
         ) : ExportState
         data class Completed(val chapterId: String, val filePath: String) : ExportState
-        data class Error(val chapterId: String, val message: String) : ExportState
+        data class Error(val chapterId: String, val message: String, val stamp: Long = nextStamp()) : ExportState
         /** Final summary of a bulk export; one state so it cannot overwrite or be overwritten by per-chapter ones. */
-        data class Message(val text: String, val isError: Boolean) : ExportState
+        data class Message(val text: String, val isError: Boolean, val stamp: Long = nextStamp()) : ExportState
     }
 
     private val _exportState = MutableStateFlow<ExportState>(ExportState.Idle)
@@ -563,6 +572,9 @@ class AudioExporter(
             _exportState.value = ExportState.Error("", msg)
             return
         }
+        // Show "Exporting..." and Cancel now: the voice may still be loading, and nothing else would move until it is done.
+        val firstId = chapters.firstOrNull { it.chapterId !in alreadyExported }?.chapterId
+        if (firstId != null) _exportingChapters.update { it + firstId }
         val job = exportScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val saved = bulkSaved.open(coroutineContext[Job]!!)
             // The whole book in one voice: pinned once the voice has settled, checked before and after each chapter.
@@ -605,7 +617,10 @@ class AudioExporter(
             _exportState.value = ExportState.Message(summaryText(result), isError = result.unavailable > 0 || result.failedExports > 0)
             onAllDone?.invoke()
         }
-        job.invokeOnCompletion { bulkSaved.close(job) }
+        job.invokeOnCompletion {
+            bulkSaved.close(job)
+            if (firstId != null) _exportingChapters.update { it - firstId }
+        }
         trackForeground(job)
         job.start()
     }

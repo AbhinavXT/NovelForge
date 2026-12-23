@@ -940,17 +940,30 @@ internal fun NovelDetailContent(
                 onDownloadRange(from, to)
                 showDownloadRangeDialog = false
             },
+            chapterTitleAt = { novel.chapters.getOrNull(it - 1)?.title },
             onDismiss = { showDownloadRangeDialog = false }
         )
     }
 
     // Export Range Dialog
     if (showExportRangeDialog) {
+        val res = androidx.compose.ui.platform.LocalContext.current.resources
         DownloadRangeDialog(
             totalChapters = novel.chapters.size,
             title = "Export Chapters as Audio",
             confirmLabel = "Export",
             description = "Export a range of chapters as audio files. Already exported chapters are skipped.",
+            chapterTitleAt = { novel.chapters.getOrNull(it - 1)?.title },
+            initialFrom = com.abhinavxt.novelforge.data.tts.positionOfChapterNumber(
+                novel.chapters, { it.number }, currentChapterNumber, hasProgress
+            ) ?: 1,
+            selectionSummary = { from, to ->
+                val counts = com.abhinavxt.novelforge.data.tts.countRangeExport(
+                    novel.chapters, { it.id }, audioExportedChapters, from, to
+                )
+                if (counts.alreadyExported == 0) res.getQuantityString(com.abhinavxt.novelforge.R.plurals.audio_export_range_count, counts.toExport, counts.toExport)
+                else res.getQuantityString(com.abhinavxt.novelforge.R.plurals.audio_export_range_count_done, counts.toExport, counts.toExport, counts.alreadyExported)
+            },
             onConfirm = { from, to ->
                 onExportRangeAudio(from, to)
                 showExportRangeDialog = false

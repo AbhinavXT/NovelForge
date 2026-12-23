@@ -362,6 +362,8 @@ class TTSManagerFallbackTest {
             assertNull(m.fallback.value)
             m.setVoice(VoiceInfo(amy, "Piper: Amy", engineId = SherpaOnnxEngine.ENGINE_ID))
             waitUntil("pick to time out") { m.fallback.value != null }
+            // The load counts as over a moment after its fallback is applied, never before.
+            waitUntil("engine to settle") { !m.engineLoading }
             idle()
             assertEquals(VoiceLoadFailure.TIMEOUT, m.fallback.value!!.failure)
             assertEquals(ryan, m.fallback.value!!.preferredVoiceId)

@@ -491,6 +491,7 @@ class TTSManager(private val context: Context) : FocusTarget {
         try {
             // A newer choice was made while this one was queued: nothing to load.
             if (choiceGeneration.get() != generation) return
+            var timedOut = false
             val load = managerScope.async { loadSherpaModel(modelId) }
             val timeoutMs = voiceLoadTimeoutMsForTests ?: VOICE_LOAD_TIMEOUT_MS
             // A timed-out load gives null here; a finished one gives Result, whose value is null on success.
@@ -500,7 +501,7 @@ class TTSManager(private val context: Context) : FocusTarget {
                 // until this one really ends, so the engine still never loads two models at once.
                 Logger.w("TTSManager", "Voice load timed out after $timeoutMs ms")
                 handedOff = true
-                hungVoiceLoad = true
+                timedOut = true
                 load.invokeOnCompletion { hungVoiceLoad = false; voiceLoadMutex.unlock() }
                 VoiceLoadFailure.TIMEOUT
             }
@@ -516,6 +517,13 @@ class TTSManager(private val context: Context) : FocusTarget {
                 }
             }
             finished.await()
+            if (timedOut) {
+                // Only now, with the fallback applied, does the engine count as "not loading": setting this
+                // earlier let engineLoading read false while there was still no fallback.
+                hungVoiceLoad = true
+                // The stuck load may have ended meanwhile, and its completion handler has already cleared the flag.
+                if (!load.isActive) hungVoiceLoad = false
+            }
         } finally {
             if (!handedOff) voiceLoadMutex.unlock()
         }

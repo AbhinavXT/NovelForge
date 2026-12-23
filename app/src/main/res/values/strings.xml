@@ -29,6 +29,15 @@
     <string name="audio_export_reason_source">the source returned an error</string>
     <string name="audio_export_reason_no_text">no text was found</string>
     <string name="audio_export_stopped">Export stopped: %1$s. Try again when it is fixed.</string>
+    <string name="range_position_hint">Numbers are positions in the chapter list, oldest first.</string>
+    <plurals name="audio_export_range_count">
+        <item quantity="one">%d chapter to export</item>
+        <item quantity="other">%d chapters to export</item>
+    </plurals>
+    <plurals name="audio_export_range_count_done">
+        <item quantity="one">%1$d chapter to export (%2$d already exported)</item>
+        <item quantity="other">%1$d chapters to export (%2$d already exported)</item>
+    </plurals>
     <plurals name="audio_export_saved">
         <item quantity="one">Saved %d chapter.</item>
         <item quantity="other">Saved %d chapters.</item>

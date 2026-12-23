@@ -23,6 +23,8 @@ import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.data.model.Novel
 import com.abhinavxt.novelforge.R
 import com.abhinavxt.novelforge.data.tts.AudioExporter
+import com.abhinavxt.novelforge.data.tts.NothingToExport
+import com.abhinavxt.novelforge.data.tts.nothingToExportReason
 import com.abhinavxt.novelforge.data.tts.selectChaptersToExport
 import com.abhinavxt.novelforge.data.tts.M4BAudiobookBuilder
 import com.abhinavxt.novelforge.util.Logger
@@ -1057,7 +1059,7 @@ class NovelDetailViewModel(
     fun exportAllChaptersAudio() = startBulkAudioExport(null)
 
     /**
-     * Export a range of chapters (by chapter number) as audio.
+     * Export the chapters at list positions [fromChapter]..[toChapter] (1-based, as the Range dialog shows them) as audio.
      * Works like exportAllChaptersAudio but only for chapters in the range.
      */
     fun exportChapterRangeAudio(fromChapter: Int, toChapter: Int) =
@@ -1077,14 +1079,16 @@ class NovelDetailViewModel(
         val queue = selectChaptersToExport(
             chapters = novel.chapters,
             idOf = { it.id },
-            numberOf = { it.number },
             alreadyExported = exported,
             range = range
         )
         if (queue.isEmpty()) {
-            val inRange = if (range == null) novel.chapters else novel.chapters.filter { it.number in range }
+            val inRange = if (range == null) novel.chapters.size else novel.chapters.indices.count { it + 1 in range }
             audioExporter.reportError(
-                if (inRange.isEmpty()) R.string.audio_export_none_in_range else R.string.audio_export_all_done
+                when (nothingToExportReason(queue.size, inRange)) {
+                    NothingToExport.NONE_IN_RANGE -> R.string.audio_export_none_in_range
+                    else -> R.string.audio_export_all_done
+                }
             )
             return
         }
