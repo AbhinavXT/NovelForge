@@ -7,7 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.abhinavxt.novelforge.data.tts.GoogleTTSEngine
 import com.abhinavxt.novelforge.data.tts.SherpaOnnxEngine
 import com.abhinavxt.novelforge.data.tts.VoiceInfo
-import kotlinx.coroutines.runBlocking
+import com.abhinavxt.novelforge.data.tts.VoiceLoadFailure
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,11 +22,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * The chosen neural voice failing to load at startup. There are no native speech libraries on the JVM, so
- * a model folder that looks valid fails with an Error (UnsatisfiedLinkError or similar), which is the case
- * that used to escape and leave the app stuck.
+ * The chosen neural voice failing to load. There are no native speech libraries on the JVM, so a model folder
+ * that looks valid fails with an Error (UnsatisfiedLinkError or similar), the case that used to escape.
+ * Loads finish on the main thread, so tests wait by idling the main looper, never by blocking it.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -35,6 +37,7 @@ class TTSManagerFallbackTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val prefs = context.getSharedPreferences("tts_prefs", Context.MODE_PRIVATE)
     private val ryan = "vits-piper-en_US-ryan-medium"
+    private val amy = "vits-piper-en_US-amy-medium"
     private val managers = mutableListOf<TTSManager>()
 
     @Before fun setUp() {
@@ -47,91 +50,138 @@ class TTSManagerFallbackTest {
         managers.forEach { runCatching { it.shutdown() } }
     }
 
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun waitUntil(what: String, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + 10_000
+        while (true) {
+            idle()
+            if (cond()) return
+            if (System.currentTimeMillis() > end) throw AssertionError("timed out waiting for $what")
+            Thread.sleep(10)
+        }
+    }
+
     private fun start(): TTSManager {
         val m = TTSManager(context)
         managers += m
-        runBlocking { m.awaitStartupLoad() }
-        shadowOf(Looper.getMainLooper()).idle()
+        waitUntil("startup load") { !m.engineLoading }
         return m
     }
 
     /** A folder the engine recognises as a Piper model, so loading gets as far as the native library. */
-    private fun fakeModel(id: String = ryan) {
+    private fun fakeModel(id: String) {
         val dir = File(context.filesDir, "tts_models/$id").apply { mkdirs() }
         File(dir, "$id.onnx").writeText("x")
         File(dir, "tokens.txt").writeText("a 1")
         File(dir, "espeak-ng-data").mkdirs()
     }
 
-    private fun waitUntil(what: String, cond: () -> Boolean) {
-        val end = System.currentTimeMillis() + 10_000
-        while (!cond()) {
-            shadowOf(Looper.getMainLooper()).idle()
-            if (System.currentTimeMillis() > end) throw AssertionError("timed out waiting for $what")
-            Thread.sleep(10)
-        }
-    }
-
-    @Test fun `a missing model folder falls back without touching the saved choice`() {
-        val m = start()
-        val fb = m.fallback.value
-        assertNotNull(fb)
-        assertEquals(ryan, fb!!.preferredVoiceId)
-        assertFalse("a missing folder may be storage that is not ready yet", fb.permanent)
-        assertEquals(GoogleTTSEngine.ENGINE_ID, m.activeEngineId.value)
+    private fun assertSavedChoiceIsRyan(m: TTSManager) {
         assertEquals(SherpaOnnxEngine.ENGINE_ID, m.settings.value.engineId)
         assertEquals(ryan, m.settings.value.voiceName)
         assertEquals(SherpaOnnxEngine.ENGINE_ID, prefs.getString("tts_engine", null))
         assertEquals(ryan, prefs.getString("tts_voice", null))
-        assertFalse(m.engineLoading)
+    }
+
+    @Test fun `a missing model folder with no other voices falls back, temporarily, keeping the saved choice`() {
+        val m = start()
+        val fb = m.fallback.value
+        assertNotNull(fb)
+        assertEquals(ryan, fb!!.preferredVoiceId)
+        assertEquals(VoiceLoadFailure.MODEL_MISSING, fb.failure)
+        assertFalse("storage may not be ready yet", fb.permanent)
+        assertEquals(GoogleTTSEngine.ENGINE_ID, m.activeEngineId.value)
+        assertSavedChoiceIsRyan(m)
         assertNotEquals(TTSState.LOADING, m.state.value)
     }
 
+    @Test fun `a deleted voice, with other voices present, is a permanent failure and is not retried`() {
+        fakeModel(amy)
+        val m = start()
+        assertEquals(VoiceLoadFailure.MODEL_DELETED, m.fallback.value!!.failure)
+        assertTrue(m.fallback.value!!.permanent)
+        assertFalse(m.retryPreferredVoice())
+    }
+
     @Test fun `an Error thrown by the native load still falls back`() {
-        fakeModel()
+        fakeModel(ryan)
         val m = start()
         val fb = m.fallback.value
         assertNotNull("an Error during load must reach the fallback", fb)
+        assertEquals(VoiceLoadFailure.LIBRARY, fb!!.failure)
         assertEquals(GoogleTTSEngine.ENGINE_ID, m.activeEngineId.value)
-        assertEquals(SherpaOnnxEngine.ENGINE_ID, prefs.getString("tts_engine", null))
-        assertEquals(ryan, prefs.getString("tts_voice", null))
+        assertSavedChoiceIsRyan(m)
         assertFalse(m.engineLoading)
+    }
+
+    @Test fun `the reason shown is a string resource, not engine text`() {
+        val m = start()
+        assertEquals(context.getString(VoiceLoadFailure.MODEL_MISSING.reasonRes), m.fallback.value!!.reason)
+        assertTrue(m.voiceNotice.value!!.contains(m.fallback.value!!.reason))
     }
 
     @Test fun `the fallback posts a notice that is kept until acknowledged`() {
         val m = start()
-        val notice = m.voiceNotice.value
-        assertNotNull(notice)
+        assertNotNull(m.voiceNotice.value)
         assertTrue(prefs.contains("tts_voice_notice"))
         m.acknowledgeVoiceNotice()
         assertNull(m.voiceNotice.value)
         assertFalse(prefs.contains("tts_voice_notice"))
     }
 
-    @Test fun `the next start tries the chosen voice again`() {
-        val first = start()
-        val firstReason = first.fallback.value!!.reason
-        first.shutdown()
-        // Storage is back: the model folder exists now. The next start must load the saved voice, not give up.
-        fakeModel()
-        val second = start()
-        val secondReason = second.fallback.value!!.reason
-        assertNotEquals("the second start must have attempted the load again", firstReason, secondReason)
-        assertEquals(SherpaOnnxEngine.ENGINE_ID, second.settings.value.engineId)
+    @Test fun `a notice from an earlier run is not shown before this run's load`() {
+        prefs.edit().putString("tts_engine", GoogleTTSEngine.ENGINE_ID).putString("tts_voice_notice", "old").commit()
+        val m = start()
+        assertNull(m.voiceNotice.value)
     }
 
-    @Test fun `a retry runs and ends in fallback again without leaving loading set`() {
+    @Test fun `the next start tries the chosen voice again`() {
+        val first = start()
+        assertEquals(VoiceLoadFailure.MODEL_MISSING, first.fallback.value!!.failure)
+        first.shutdown()
+        // Storage is back: the model folder exists now. The next start must load the saved voice, not give up.
+        fakeModel(ryan)
+        val second = start()
+        assertEquals(VoiceLoadFailure.LIBRARY, second.fallback.value!!.failure)
+        assertSavedChoiceIsRyan(second)
+    }
+
+    @Test fun `a failed retry neither leaves loading set nor repeats the notice`() {
         val m = start()
+        m.acknowledgeVoiceNotice()
         assertTrue(m.retryPreferredVoice())
         waitUntil("retry to end") { !m.engineLoading }
         assertNotNull(m.fallback.value)
+        assertNull("one notice per failure, not per retry", m.voiceNotice.value)
         assertNotEquals(TTSState.LOADING, m.state.value)
+    }
+
+    @Test fun `concurrent retries start one load`() {
+        val m = start()
+        val started = AtomicInteger()
+        val go = CountDownLatch(1)
+        // The main thread is held here, so no load can finish while the threads race.
+        val threads = List(8) { Thread { go.await(); if (m.retryPreferredVoice()) started.incrementAndGet() } }
+        threads.forEach { it.start() }
+        go.countDown()
+        threads.forEach { it.join() }
+        assertEquals(1, started.get())
+        waitUntil("retry to end") { !m.engineLoading }
+    }
+
+    @Test fun `read-aloud waits for a running retry instead of speaking with the stand-in voice`() {
+        val m = start()
+        assertTrue(m.retryPreferredVoice())
+        m.speakText("One. Two.")
+        assertEquals(TTSState.LOADING, m.state.value)
+        waitUntil("retry to end") { !m.engineLoading }
     }
 
     @Test fun `picking a system voice clears the fallback and saves the active engine`() {
         val m = start()
         m.setVoice(VoiceInfo("en-us-x-sfg-local", "US English", engineId = GoogleTTSEngine.ENGINE_ID))
-        shadowOf(Looper.getMainLooper()).idle()
+        idle()
         assertNull(m.fallback.value)
         assertNull(m.voiceNotice.value)
         assertEquals(GoogleTTSEngine.ENGINE_ID, m.settings.value.engineId)
@@ -139,18 +189,37 @@ class TTSManagerFallbackTest {
         assertEquals(m.activeEngineId.value, m.settings.value.engineId)
     }
 
-    @Test fun `picking a neural voice that fails to load leaves no mismatch and no loading state`() {
+    @Test fun `picking another neural voice in fallback loads that voice and reports its failure`() {
+        // Ryan (saved) is gone; Amy exists. The pick must try Amy itself, not the saved or the first model.
+        fakeModel(amy)
+        val m = start()
+        assertEquals(VoiceLoadFailure.MODEL_DELETED, m.fallback.value!!.failure)
+        m.acknowledgeVoiceNotice()
+        m.setVoice(VoiceInfo(amy, "Piper: Amy", engineId = SherpaOnnxEngine.ENGINE_ID))
+        waitUntil("pick and restore to end") { !m.engineLoading }
+        // Amy was tried (the native library is what failed, not a missing folder) and the user was told.
+        val notice = m.voiceNotice.value
+        assertNotNull("a failed pick must be reported", notice)
+        assertTrue(notice!!.contains("Piper: Amy"))
+        assertTrue(notice.contains(context.getString(VoiceLoadFailure.LIBRARY.reasonRes)))
+        // The pick did not take: the saved choice is unchanged, and read-aloud is on the system voice.
+        assertSavedChoiceIsRyan(m)
+        assertEquals(GoogleTTSEngine.ENGINE_ID, m.activeEngineId.value)
+        assertNotEquals(TTSState.LOADING, m.state.value)
+    }
+
+    @Test fun `a failed neural pick while the system voice is chosen keeps it and leaves no mismatch`() {
         prefs.edit().putString("tts_engine", GoogleTTSEngine.ENGINE_ID).putString("tts_voice", null).commit()
-        fakeModel()
+        fakeModel(ryan)
         val m = start()
         assertNull(m.fallback.value)
         m.setVoice(VoiceInfo(ryan, "Piper: Ryan", engineId = SherpaOnnxEngine.ENGINE_ID))
-        waitUntil("switch to end") { m.state.value != TTSState.LOADING }
-        assertEquals(TTSState.ERROR, m.state.value)
-        // The pick did not take: saved and active engine still agree.
+        waitUntil("pick to end") { !m.engineLoading }
+        assertNotEquals(TTSState.LOADING, m.state.value)
+        assertNotNull(m.voiceNotice.value)
+        assertNull("a failed pick is not a fallback: the saved voice works", m.fallback.value)
         assertEquals(GoogleTTSEngine.ENGINE_ID, m.settings.value.engineId)
         assertEquals(m.activeEngineId.value, m.settings.value.engineId)
-        assertFalse(m.engineLoading)
     }
 
     @Test fun `settings changes from several threads are not lost`() {

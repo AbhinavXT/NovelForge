@@ -50,4 +50,13 @@
     <string name="audio_export_voice_loading">The voice \"%1$s\" is still loading. Try again in a moment.</string>
     <string name="voice_fallback_notice">%1$s couldn\'t be loaded (%2$s), so read-aloud is using the system voice for now. It will be tried again next time the app starts, or choose another voice in Settings.</string>
     <string name="voice_fallback_unnamed">The chosen voice</string>
+    <string name="voice_pick_failed">%1$s couldn\'t be loaded (%2$s). Your previous voice is kept.</string>
+    <string name="voice_failure_no_models">no voices are downloaded, or storage isn\'t ready</string>
+    <string name="voice_failure_missing">its files can\'t be reached right now</string>
+    <string name="voice_failure_deleted">it is no longer downloaded</string>
+    <string name="voice_failure_unreadable">its files are incomplete or damaged</string>
+    <string name="voice_failure_create">the speech engine couldn\'t open it</string>
+    <string name="voice_failure_memory">not enough memory</string>
+    <string name="voice_failure_library">the speech library couldn\'t be loaded</string>
+    <string name="voice_failure_other">an unexpected error</string>
 </resources>

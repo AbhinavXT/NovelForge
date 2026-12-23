@@ -20,7 +20,7 @@ class VoiceFallbackTest {
 
     private fun outcome(load: (() -> Unit, (String) -> Unit) -> Unit): List<String> {
         val calls = mutableListOf<String>()
-        guardedLoad(load, onReady = { calls += "ready" }, onError = { calls += "error:$it" })
+        guardedLoad<String>(load, onReady = { calls += "ready" }, onError = { calls += "error:$it" }, fromThrowable = ::loadFailureReason)
         return calls
     }
 
@@ -42,6 +42,18 @@ class VoiceFallbackTest {
     @Test fun `exactly one callback even when the load calls back and then throws`() {
         assertEquals(listOf("ready"), outcome { ok, _ -> ok(); throw OutOfMemoryError() })
         assertEquals(listOf("error:a"), outcome { _, err -> err("a"); err("b") })
+    }
+
+    @Test fun `thrown errors map to failure kinds, memory retryable and a missing library not`() {
+        assertEquals(VoiceLoadFailure.OUT_OF_MEMORY, VoiceLoadFailure.of(OutOfMemoryError()))
+        assertFalse(VoiceLoadFailure.OUT_OF_MEMORY.permanent)
+        assertEquals(VoiceLoadFailure.LIBRARY, VoiceLoadFailure.of(UnsatisfiedLinkError()))
+        assertTrue(VoiceLoadFailure.LIBRARY.permanent)
+        assertEquals(VoiceLoadFailure.OTHER, VoiceLoadFailure.of(IllegalStateException()))
+    }
+
+    @Test fun `every failure kind has a user-facing reason`() {
+        VoiceLoadFailure.values().forEach { assertTrue(context.getString(it.reasonRes).isNotBlank()) }
     }
 
     @Test fun `the voice notice is kept until acknowledged, across restarts`() {

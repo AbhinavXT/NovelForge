@@ -66,8 +66,8 @@ class SherpaOnnxEngine(
 
     private var currentModelId: String? = null
 
-    /** Whether the last failed load cannot succeed by retrying (unusable model files), as opposed to memory or storage. */
-    @Volatile var lastFailurePermanent: Boolean = false
+    /** Why the last load failed; reset when a load starts, so it never describes an earlier one. */
+    @Volatile var lastFailure: VoiceLoadFailure? = null
         private set
     private var currentSpeakerId: Int = 0
 
@@ -307,11 +307,12 @@ class SherpaOnnxEngine(
     // ── Lifecycle ────────────────────────────────────────────────
 
     override fun initialize(onReady: () -> Unit, onError: (String) -> Unit) {
+        lastFailure = null
         val models = getDownloadedModels()
         if (models.isEmpty()) {
             Logger.w(TAG, "No models downloaded yet")
             // Storage may only be unavailable for now: not permanent.
-            lastFailurePermanent = false
+            lastFailure = VoiceLoadFailure.NO_MODELS
             onError("No TTS models downloaded. Please download a model first.")
             return
         }
@@ -327,10 +328,13 @@ class SherpaOnnxEngine(
      * Load a specific model. Can be called to switch models at runtime.
      */
     fun loadModel(modelId: String, onReady: () -> Unit = {}, onError: (String) -> Unit = {}) {
+        lastFailure = null
         val modelDir = File(modelsDir, modelId)
         if (!modelDir.exists()) {
-            // A missing folder can be storage that is not mounted yet; try again next time.
-            lastFailurePermanent = false
+            // With other voices present the storage is fine and this one was deleted; with none readable the
+            // storage may just not be ready yet, so it is worth trying again.
+            val othersPresent = modelsDir.listFiles()?.any { it.isDirectory } == true
+            lastFailure = if (othersPresent) VoiceLoadFailure.MODEL_DELETED else VoiceLoadFailure.MODEL_MISSING
             onError("Model directory not found: ${modelDir.absolutePath}")
             return
         }
@@ -342,7 +346,7 @@ class SherpaOnnxEngine(
         val error: String? = try {
             val modelConfig = detectModelConfig(modelDir)
             if (modelConfig == null) {
-                lastFailurePermanent = true
+                lastFailure = VoiceLoadFailure.MODEL_UNREADABLE
                 "Could not detect model type in: ${modelDir.name}"
             } else {
                 val created = SherpaOnnxWrapper.create(modelConfig)
@@ -354,7 +358,7 @@ class SherpaOnnxEngine(
                 releaseWhenIdle(extraModels.takeAll() + listOfNotNull(oldMain?.takeIf { it !== created }))
                 if (created == null) {
                     isReady = false  // the old model was just replaced by nothing
-                    lastFailurePermanent = true
+                    lastFailure = VoiceLoadFailure.CREATE_FAILED
                     "Failed to create Sherpa-ONNX TTS instance for: ${modelDir.name}"
                 } else {
                     sampleRate = created.sampleRate
@@ -366,7 +370,7 @@ class SherpaOnnxEngine(
         } catch (t: Throwable) {
             Logger.e(TAG, "Error loading model $modelId", t)
             isReady = false
-            lastFailurePermanent = false
+            lastFailure = VoiceLoadFailure.of(t)
             "Error loading model: ${loadFailureReason(t)}"
         }
         if (error != null) onError(error) else onReady()
