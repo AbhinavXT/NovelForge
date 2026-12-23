@@ -203,7 +203,19 @@ private fun VoiceSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
         return
     }
     Column(Modifier.fillMaxWidth()) {
-        s.voices.forEach { v ->
+        // The chosen voice first, then neural (Piper/Kokoro) voices, then system voices, so nothing needs a long scroll.
+        val selected = s.voices.firstOrNull { it.key == s.voiceKey }
+        val rest = s.voices.filter { it.key != s.voiceKey }
+        val neural = rest.filter { it.engine == com.abhinavxt.novelforge.data.tts.export.ExportEngine.SHERPA }
+        val system = rest - neural.toSet()
+        val ordered = listOfNotNull(selected) + neural + system
+        ordered.forEach { v ->
+            if (v === neural.firstOrNull()) {
+                Text(stringResource(R.string.make_audiobook_voices_neural), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            }
+            if (v === system.firstOrNull()) {
+                Text(stringResource(R.string.make_audiobook_voices_system), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            }
             Row(
                 Modifier.fillMaxWidth().selectable(selected = v.key == s.voiceKey, role = Role.RadioButton) { vm.selectVoice(v.key) },
                 verticalAlignment = Alignment.CenterVertically,
@@ -384,7 +396,7 @@ private fun EstimateSection(s: MakeAudiobookState) {
     )
     if (s.estimateApprox) {
         Text(
-            stringResource(R.string.make_audiobook_estimate_approx, s.downloadedChapters, s.chapterCount),
+            stringResource(R.string.make_audiobook_estimate_approx, s.downloadedChapters, s.rangeChapters),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

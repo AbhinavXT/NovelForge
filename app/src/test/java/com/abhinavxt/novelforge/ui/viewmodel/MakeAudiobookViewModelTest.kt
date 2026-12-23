@@ -58,6 +58,8 @@ private class FakeGateway : MakeAudiobookGateway {
     override fun needsStoragePermission(output: OutputSpec) = permissionNeeded && output.kind == OutputKind.MEDIASTORE_MUSIC
     override fun treeAccessible(treeUri: String): Boolean { treeChecks++; return treeOk }
     override fun freeBytes(output: OutputSpec): Long? = 1_000_000_000L
+    var fromPositions = mutableListOf<Int>()
+    override suspend fun firstChapterFrom(novelId: String, position: Int): FirstChapter? { fromPositions += position; return firstChapter(novelId) }
     override suspend fun firstChapter(novelId: String) = firstText?.let { FirstChapter("Chapter 1: Start", 1, it) }
     override fun chapterWord() = "Chapter"
     override fun previewBlockedByMemory(voice: VoiceSpec) = blockPreview
@@ -144,6 +146,24 @@ class MakeAudiobookViewModelTest {
         runBlocking { v.createNow() }
         assertEquals(listOf("c3", "c4", "c5"), g.rows.single().map { it.chapterId })
         assertEquals(3, spec(g).chapters.from)
+    }
+
+    @Test fun estimateIsExactWhenTheRangeIsFullyDownloaded() {
+        val g = FakeGateway().also { it.permissionNeeded = false }
+        g.book = g.book!!.copy(downloadedChapters = 5, downloadedIds = setOf("c3", "c4", "c5", "c6", "c7"))
+        val (v, _) = loaded(g)
+        assertTrue(v.state.value.estimateApprox) // whole book: 5 of 10
+        v.setScope(ChapterScope.RANGE); v.setRange(3, 5)
+        val s = v.state.value
+        assertFalse(s.estimateApprox)
+        assertEquals(3, s.downloadedChapters); assertEquals(3, s.rangeChapters)
+    }
+
+    @Test fun cleanedTextPreviewUsesTheFirstChapterOfTheRange() {
+        val (v, g) = loaded()
+        v.setScope(ChapterScope.RANGE); v.setRange(4, 6)
+        runBlocking { v.openCleanedNow() }
+        assertEquals(listOf(4), g.fromPositions)
     }
 
     @Test fun badRange_isInlineError_nothingEnqueued() {
