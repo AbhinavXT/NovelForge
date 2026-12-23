@@ -941,7 +941,7 @@ fun SettingsScreen(
 
             // ── Updates Section ──────────────────────────────────
             val context = androidx.compose.ui.platform.LocalContext.current
-            com.abhinavxt.novelforge.ui.components.UpdateSettingsSection()
+            com.abhinavxt.novelforge.ui.components.UpdateSettingsSection(onOpenAudioExports = onNavigateToAudioExports)
 
             // Download over Wi-Fi only
             val downloadManager = (context.applicationContext as com.abhinavxt.novelforge.NovelReaderApplication).downloadManager

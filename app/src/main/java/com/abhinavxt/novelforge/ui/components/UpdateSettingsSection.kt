@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.ui.components
 
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,7 +43,7 @@ val LocalOpenUpdateErrors = androidx.compose.runtime.staticCompositionLocalOf<((
 
 /** The "Chapter Updates" block of Settings: checking, smart update, auto-download and its limits. */
 @Composable
-fun UpdateSettingsSection() {
+fun UpdateSettingsSection(onOpenAudioExports: (() -> Unit)? = null) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(W.PREFS_NAME, Context.MODE_PRIVATE) }
     var enabled by remember { mutableStateOf(prefs.getBoolean(W.PREF_ENABLED, false)) }
@@ -82,6 +83,15 @@ fun UpdateSettingsSection() {
         enabled = it
         prefs.edit().putBoolean(W.PREF_ENABLED, it).apply()
         W.schedule(context, it, interval)
+    }
+
+    if (onOpenAudioExports != null) {
+        androidx.compose.material3.ListItem(
+            headlineContent = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.settings_audiobook_pointer)) },
+            supportingContent = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.settings_audiobook_pointer_sub)) },
+            colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+            modifier = Modifier.clickable(onClick = onOpenAudioExports)
+        )
     }
 
     if (!enabled) return

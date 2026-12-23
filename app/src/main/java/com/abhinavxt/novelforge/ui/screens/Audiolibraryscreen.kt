@@ -1,5 +1,6 @@
 package com.abhinavxt.novelforge.ui.screens
 
+import androidx.compose.foundation.clickable
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,7 +71,10 @@ fun AudioLibraryScreen(
     viewModel: AudioPlayerViewModel,
     onNovelClick: (String) -> Unit,  // folderName
     onBookClick: (String) -> Unit,   // audiobook id
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    /** Library books as (novelId, title), for "Make from a book in your library" and for linking cards to their book. */
+    libraryBooks: List<Pair<String, String>> = emptyList(),
+    onMakeAudiobook: (novelId: String) -> Unit = {}
 ) {
     val novels by viewModel.novels.collectAsState()
     val books by viewModel.audiobooks.collectAsState()
@@ -78,6 +82,7 @@ fun AudioLibraryScreen(
     val snackbar = remember { SnackbarHostState() }
     var showAddMenu by remember { mutableStateOf(false) }
     var bookToRemove by remember { mutableStateOf<AudiobookEntity?>(null) }
+    var showBookPicker by remember { mutableStateOf(false) }
 
     // Providers often label .m4b as octet-stream, so that type is offered too.
     val filePicker = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -117,14 +122,21 @@ fun AudioLibraryScreen(
                         }
                         DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
                             DropdownMenuItem(
-                                text = { Text("Add audiobook file") },
+                                text = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_add_from_library)) },
+                                onClick = {
+                                    showAddMenu = false
+                                    showBookPicker = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_add_import_files)) },
                                 onClick = {
                                     showAddMenu = false
                                     filePicker.launch(arrayOf("audio/*", "application/octet-stream"))
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Add audiobook folder") },
+                                text = { Text("Import an audio folder") },
                                 onClick = {
                                     showAddMenu = false
                                     folderPicker.launch(null)
@@ -186,7 +198,9 @@ fun AudioLibraryScreen(
                             book = book,
                             playbackState = playbackState,
                             onClick = { onBookClick(book.id) },
-                            onRemove = { bookToRemove = book }
+                            onRemove = { bookToRemove = book },
+                            linkedNovelId = matchLibraryBook(book.title, libraryBooks),
+                            onMakeAudiobook = onMakeAudiobook
                         )
                     }
                 }
@@ -198,11 +212,38 @@ fun AudioLibraryScreen(
                         novel = novel,
                         playbackState = playbackState,
                         onClick = { onNovelClick(novel.folderName) },
-                        onDelete = { viewModel.deleteNovel(novel) }
+                        onDelete = { viewModel.deleteNovel(novel) },
+                        linkedNovelId = matchLibraryBook(novel.displayName, libraryBooks) ?: matchLibraryBook(novel.folderName, libraryBooks),
+                        onMakeAudiobook = onMakeAudiobook
                     )
                 }
             }
         }
+    }
+
+    if (showBookPicker) {
+        AlertDialog(
+            onDismissRequest = { showBookPicker = false },
+            title = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_pick_book_title)) },
+            text = {
+                if (libraryBooks.isEmpty()) {
+                    Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_pick_book_empty))
+                } else {
+                    LazyColumn {
+                        items(libraryBooks, key = { it.first }) { (id, title) ->
+                            androidx.compose.material3.ListItem(
+                                headlineContent = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                modifier = Modifier.clickable {
+                                    showBookPicker = false
+                                    onMakeAudiobook(id)
+                                }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = { OutlinedButton(onClick = { showBookPicker = false }) { Text("Cancel") } }
+        )
     }
 
     bookToRemove?.let { book ->
@@ -236,7 +277,9 @@ private fun AudiobookCard(
     book: AudiobookEntity,
     playbackState: AudiobookPlaybackState,
     onClick: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    linkedNovelId: String? = null,
+    onMakeAudiobook: (String) -> Unit = {}
 ) {
     val isCurrent = playbackState.bookId == book.id && playbackState.isPlaying
     var menu by remember { mutableStateOf(false) }
@@ -282,6 +325,16 @@ private fun AudiobookCard(
                     Icon(Icons.Default.MoreVert, contentDescription = "More options for ${book.title}")
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (linkedNovelId != null) {
+                        DropdownMenuItem(
+                            text = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_menu_make_audiobook)) },
+                            onClick = { menu = false; onMakeAudiobook(linkedNovelId) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_menu_export_settings)) },
+                            onClick = { menu = false; onMakeAudiobook(linkedNovelId) }
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Remove from Audio") },
                         onClick = {
@@ -300,8 +353,11 @@ private fun AudioNovelCard(
     novel: AudioNovel,
     playbackState: AudiobookPlaybackState,
     onClick: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    linkedNovelId: String? = null,
+    onMakeAudiobook: (String) -> Unit = {}
 ) {
+    var menu by remember { mutableStateOf(false) }
     val isCurrentlyPlaying = playbackState.bookId != null && playbackState.bookId == generatedBookId(novel)
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -363,6 +419,24 @@ private fun AudioNovelCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+
+            if (linkedNovelId != null) {
+                Box {
+                    IconButton(onClick = { menu = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "More options for ${novel.displayName}")
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_menu_make_audiobook)) },
+                            onClick = { menu = false; onMakeAudiobook(linkedNovelId) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.audio_menu_export_settings)) },
+                            onClick = { menu = false; onMakeAudiobook(linkedNovelId) }
+                        )
+                    }
                 }
             }
 
@@ -697,3 +771,11 @@ private fun AudioChapterItem(
 /** Id of the folder book the player uses for a generated novel (see AudioPlayerViewModel.playGenerated). */
 private fun generatedBookId(novel: AudioNovel): String? =
     novel.chapters.firstOrNull()?.let { java.io.File(it.filePath).parent }?.let(AudiobookRepository::idFor)
+
+/** The library book whose title equals [title] ignoring case, punctuation and spacing (generated folders are sanitised titles). */
+internal fun matchLibraryBook(title: String, books: List<Pair<String, String>>): String? {
+    fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+    val key = norm(title)
+    if (key.isEmpty()) return null
+    return books.firstOrNull { norm(it.second) == key }?.first
+}

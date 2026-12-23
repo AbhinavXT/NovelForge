@@ -1,5 +1,7 @@
 package com.abhinavxt.novelforge.ui.screens
 
+import androidx.compose.material3.PlainTooltip
+import com.abhinavxt.novelforge.R
 import com.abhinavxt.novelforge.data.displayNumber
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
@@ -224,23 +227,27 @@ internal fun ChapterListItem(
                 }
             } else if (isAudioExported) {
                 // Already exported — show completed icon
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = "Audio exported",
-                    modifier = Modifier.size(24.dp),
-                    tint = MaterialTheme.colorScheme.tertiary
-                )
-            } else if (!isComic) {
-                IconButton(
-                    onClick = onExportAudio,
-                    modifier = Modifier.size(32.dp)
-                ) {
+                IconTip(androidx.compose.ui.res.stringResource(R.string.chapter_icon_audio_exported_tip)) {
                     Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = "Export as audio",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.outline
+                        imageVector = Icons.Default.MusicNote,
+                        contentDescription = androidx.compose.ui.res.stringResource(R.string.chapter_icon_audio_exported),
+                        modifier = Modifier.size(24.dp),
+                        tint = MaterialTheme.colorScheme.tertiary
                     )
+                }
+            } else if (!isComic) {
+                IconTip(androidx.compose.ui.res.stringResource(R.string.chapter_icon_export_audio_tip)) {
+                    IconButton(
+                        onClick = onExportAudio,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.GraphicEq,
+                            contentDescription = androidx.compose.ui.res.stringResource(R.string.chapter_icon_export_audio),
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.outline
+                        )
+                    }
                 }
             }
 
@@ -275,12 +282,14 @@ internal fun ChapterListItem(
                     }
                     chapter.isDownloaded -> {
                         // Downloaded indicator
-                        Icon(
-                            imageVector = Icons.Default.DownloadDone,
-                            contentDescription = "Downloaded",
-                            modifier = Modifier.size(24.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                        IconTip(androidx.compose.ui.res.stringResource(R.string.chapter_icon_downloaded_tip)) {
+                            Icon(
+                                imageVector = Icons.Default.DownloadDone,
+                                contentDescription = androidx.compose.ui.res.stringResource(R.string.chapter_icon_downloaded),
+                                modifier = Modifier.size(24.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                     else -> {
                         // Download button
@@ -500,6 +509,18 @@ private fun formatBookmarkDate(timestamp: Long): String {
 }
 
 
+/** A long-press explanation for a small status icon. The icon keeps its own contentDescription for screen readers. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun IconTip(text: String, content: @Composable () -> Unit) {
+    androidx.compose.material3.TooltipBox(
+        positionProvider = androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(text) } },
+        state = androidx.compose.material3.rememberTooltipState(),
+        content = content
+    )
+}
+
 /**
  * Replaces the filter row while chapters are selected: count, selection helpers, then the actions that
  * apply. Mark read/unread name the chapter they act on so the position semantics are visible.
@@ -525,7 +546,9 @@ internal fun ChapterSelectionBar(
     onMarkUnreadFrom: (Chapter) -> Unit,
     onStartReading: (Chapter) -> Unit,
     /** Merged book: choose which source one chapter is read from. Null when the book is not merged. */
-    onReadFrom: ((Chapter) -> Unit)? = null
+    onReadFrom: ((Chapter) -> Unit)? = null,
+    /** Opens Make audiobook for the selection. Null hides the action (comics). */
+    onMakeAudiobook: ((List<Chapter>) -> Unit)? = null
 ) {
     val (highest, lowest) = com.abhinavxt.novelforge.ui.viewmodel.bulkMarkTargets(allChapters, selected.map { it.id }.toSet())
     val toDownload = selected.filter { !it.isDownloaded }
@@ -557,6 +580,13 @@ internal fun ChapterSelectionBar(
             }
             if (canDeleteDownload && toDelete.isNotEmpty()) {
                 AssistChip(onClick = { onDeleteDownload(toDelete) }, label = { Text("Delete download") })
+            }
+            if (selected.isNotEmpty() && onMakeAudiobook != null) {
+                AssistChip(
+                    onClick = { onMakeAudiobook(selected) },
+                    leadingIcon = { Icon(Icons.Default.Headphones, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    label = { Text(androidx.compose.ui.res.stringResource(com.abhinavxt.novelforge.R.string.make_audiobook_selected_chapters)) }
+                )
             }
             if (selected.isNotEmpty()) {
                 AssistChip(
