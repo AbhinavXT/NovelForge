@@ -30,6 +30,10 @@ interface AudioExportDao {
     @Query("SELECT * FROM audio_export_jobs WHERE novelId = :novelId ORDER BY createdAt DESC")
     suspend fun getJobsForNovel(novelId: String): List<AudioExportJobEntity>
 
+    /** Auto-export jobs parked until their new chapters are downloaded. */
+    @Query("SELECT * FROM audio_export_jobs WHERE kind = 'AUTO_NEW_CHAPTERS' AND status = 'WAITING' AND waitReason = 'CONTENT'")
+    suspend fun getAutoJobsWaitingForContent(): List<AudioExportJobEntity>
+
     /**
      * The next job the runner should pick up: the lowest queue position among QUEUED jobs only.
      * RUNNING/ASSEMBLING jobs are never returned, so after a process kill the queue owner must reset them to QUEUED.

@@ -84,6 +84,22 @@ object ExportWiring {
         )
     }
 
+    /** Production auto-exporter: chapters from the repository, downloads through the app's download queue. */
+    fun autoExporter(context: Context, repository: NovelRepository, downloads: com.abhinavxt.novelforge.data.DownloadManager): AutoExporter {
+        val app = context.applicationContext
+        return AutoExporter(
+            dao = AppDatabase.getDatabase(app).audioExportDao(),
+            chapters = { id -> repository.getChaptersOnce(id).map { AutoChapter(it.id, it.title, it.isDownloaded) } },
+            download = { novelId, title, ids ->
+                val wanted = ids.toSet()
+                val list = repository.getChaptersOnce(novelId).filter { it.id in wanted }
+                downloads.enqueue(novelId, title, list)
+                // The worker may have nothing to do (e.g. all already queued); the queue is woken when downloads land.
+            },
+            kick = { AudioExportQueue.get(app).kick() },
+        )
+    }
+
     /** Production runner (database, repository, device storage). */
     fun productionRunner(
         context: Context,
