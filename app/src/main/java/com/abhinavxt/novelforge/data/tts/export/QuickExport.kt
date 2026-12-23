@@ -91,6 +91,49 @@ object QuickExport {
         )
     }
 
+    /**
+     * Whether two voices make the same audio: engine, model or system voice, speaker and the character-voice mapping.
+     * A job made with character voices and one made without are different audio.
+     */
+    fun sameVoice(a: VoiceSpec, b: VoiceSpec): Boolean =
+        a.engine == b.engine && a.modelId == b.modelId && a.speakerId == b.speakerId &&
+            a.systemVoiceName == b.systemVoiceName && a.castKey == b.castKey && a.castJson == b.castJson
+
+    /** What a whole-book export does given the chapters an earlier audiobook already covers. */
+    sealed interface BookDecision {
+        data object Build : BookDecision
+        data object AlreadyBuilt : BookDecision
+        /** Only [positions] are missing, all after what the book covers: they are added to its last volume. */
+        data class Append(val positions: List<Int>) : BookDecision
+    }
+
+    /**
+     * Chapters (by id) an earlier finished M4B of this book covers, for exactly this audio ([spec]'s fingerprint) and
+     * output. [rowsOf] gives a job's chapter rows.
+     */
+    fun coveredByBook(jobs: List<AudioExportJobEntity>, spec: ExportSpec, chapterWord: String, rowsOf: (String) -> List<AudioExportChapterEntity>): Set<String> {
+        val fp = ExportSpecHash.fingerprint(spec, chapterWord)
+        val covered = HashSet<String>()
+        for (j in jobs) {
+            if (j.status != AudioExportJobEntity.STATUS_DONE && j.status != AudioExportJobEntity.STATUS_ARCHIVED) continue
+            val other = ExportSpec.fromJson(j.specJson) ?: continue
+            if (other.format != ExportFormat.M4B_BOOK || other.output != spec.output || ExportSpecHash.fingerprint(other, chapterWord) != fp) continue
+            rowsOf(j.id).filter {
+                it.status == AudioExportChapterEntity.CHAPTER_DONE || it.status == AudioExportChapterEntity.CHAPTER_SKIPPED_EMPTY
+            }.mapTo(covered) { it.chapterId }
+        }
+        return covered
+    }
+
+    fun bookDecision(chapters: List<Pair<String, String>>, covered: Set<String>): BookDecision {
+        if (covered.isEmpty()) return BookDecision.Build
+        val missing = chapters.indices.filter { chapters[it].first !in covered }
+        if (missing.isEmpty()) return BookDecision.AlreadyBuilt
+        val lastCovered = chapters.indices.lastOrNull { chapters[it].first in covered } ?: return BookDecision.Build
+        // New chapters go on the end of the book; a gap in the middle needs a rebuild instead.
+        return if (missing.first() > lastCovered) BookDecision.Append(missing.map { it + 1 }) else BookDecision.Build
+    }
+
     /** What the job queue says about one book. */
     data class Status(
         /** Chapters with audio from a queue job (for the current voice). */
@@ -108,23 +151,28 @@ object QuickExport {
     /**
      * Reads [rows] and [jobs] of one book. A chapter counts as exported when its row is DONE and either its job is DONE
      * (the book file exists) or the job makes chapter files (each is on disk as soon as its row is DONE); a chapter skipped
-     * for having no text counts once its job is DONE. Only jobs made with [voiceLabel] count (null: any voice).
+     * for having no text counts once its job is DONE. Only jobs made with the same voice identity as [voice] count (see [sameVoice]; null: any voice).
      */
-    fun status(rows: List<NovelExportRow>, jobs: List<AudioExportJobEntity>, voiceLabel: String?): Status {
+    fun status(rows: List<NovelExportRow>, jobs: List<AudioExportJobEntity>, voice: VoiceSpec?): Status {
         val specs = HashMap<String, ExportSpec?>()
         fun specOf(id: String): ExportSpec? = specs.getOrPut(id) { jobs.firstOrNull { it.id == id }?.let { ExportSpec.fromJson(it.specJson) } }
         val exported = HashSet<String>()
         val queued = HashSet<String>()
         for (r in rows) {
             val jobDone = r.jobStatus == AudioExportJobEntity.STATUS_DONE || r.jobStatus == AudioExportJobEntity.STATUS_ARCHIVED
+            val active = r.jobStatus in AudioExportJobEntity.ACTIVE_STATUSES
+            val waiting = r.chapterStatus == AudioExportChapterEntity.CHAPTER_PENDING ||
+                r.chapterStatus == AudioExportChapterEntity.CHAPTER_WAITING_CONTENT
+            val finishedRow = r.chapterStatus == AudioExportChapterEntity.CHAPTER_DONE ||
+                r.chapterStatus == AudioExportChapterEntity.CHAPTER_SKIPPED_EMPTY
+            val spec = specOf(r.jobId)
             when {
-                r.jobStatus in AudioExportJobEntity.ACTIVE_STATUSES &&
-                    (r.chapterStatus == AudioExportChapterEntity.CHAPTER_PENDING ||
-                        r.chapterStatus == AudioExportChapterEntity.CHAPTER_WAITING_CONTENT) -> queued += r.chapterId
+                // A book file is not there until the job is done, so its finished rows (also while it is being put together) still wait.
+                active && (waiting || (finishedRow && spec != null && !spec.format.perChapter)) -> queued += r.chapterId
                 r.chapterStatus == AudioExportChapterEntity.CHAPTER_DONE ||
                     (jobDone && r.chapterStatus == AudioExportChapterEntity.CHAPTER_SKIPPED_EMPTY) -> {
-                    val spec = specOf(r.jobId) ?: continue
-                    if ((jobDone || spec.format.perChapter) && (voiceLabel == null || spec.voice.label == voiceLabel)) exported += r.chapterId
+                    if (spec == null) continue
+                    if ((jobDone || spec.format.perChapter) && (voice == null || sameVoice(spec.voice, voice))) exported += r.chapterId
                 }
             }
         }
@@ -143,19 +191,25 @@ object QuickExport {
 
     /** What happened to a job the page was watching. */
     sealed interface Outcome {
-        data class Finished(val chapters: Int) : Outcome
+        /** [book]: one audiobook file was made (otherwise chapter files). */
+        data class Finished(val chapters: Int, val book: Boolean) : Outcome
+        data class Cancelled(val saved: Int) : Outcome
         data class Failed(val error: String?) : Outcome
         data class Waiting(val reason: String?) : Outcome
     }
 
     /**
      * The message for a job whose status went from [before] to [job]'s current one, or null when there is nothing to say
-     * (no change, a pause the user asked for, a cancel, or a job that was already finished when the page opened).
+     * (no change, a pause the user asked for, or a job that was already finished when the page opened).
      */
     fun outcome(before: String?, job: AudioExportJobEntity): Outcome? {
         if (before == null || before == job.status || before !in AudioExportJobEntity.ACTIVE_STATUSES) return null
         return when (job.status) {
-            AudioExportJobEntity.STATUS_DONE -> Outcome.Finished(job.doneChapters.coerceAtLeast(job.totalChapters))
+            AudioExportJobEntity.STATUS_DONE -> Outcome.Finished(
+                job.doneChapters.coerceAtLeast(job.totalChapters),
+                ExportSpec.fromJson(job.specJson)?.format?.perChapter == false,
+            )
+            AudioExportJobEntity.STATUS_CANCELLED -> Outcome.Cancelled(job.doneChapters)
             AudioExportJobEntity.STATUS_FAILED -> Outcome.Failed(job.error)
             AudioExportJobEntity.STATUS_WAITING ->
                 if (job.waitReason == ExportWaitReason.CONSTRAINTS.name || job.waitReason == ExportWaitReason.TIME_LIMIT.name) null

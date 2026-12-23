@@ -39,7 +39,9 @@ object ExportWiring {
         spec: ExportSpec,
         chapterWord: String,
     ): ExportOutput? {
-        if (job.kind != com.abhinavxt.novelforge.data.database.AudioExportJobEntity.KIND_AUTO_NEW_CHAPTERS) return null
+        if (job.kind != com.abhinavxt.novelforge.data.database.AudioExportJobEntity.KIND_AUTO_NEW_CHAPTERS &&
+            job.kind != com.abhinavxt.novelforge.data.database.AudioExportJobEntity.KIND_APPEND_CHAPTERS
+        ) return null
         val fp = ExportSpecHash.fingerprint(spec, chapterWord)
         return dao.getJobsForNovel(job.novelId)
             .filter {

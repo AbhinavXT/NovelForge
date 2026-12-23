@@ -149,6 +149,7 @@ class AudioExportQueue(
 
     /** Clears one finished job: a done one is archived, a failed or cancelled one is deleted with its segments. */
     suspend fun removeFinished(id: String) {
+        if (dao.getJob(id)?.status == AudioExportJobEntity.STATUS_ARCHIVED) return
         segments.delete(id)
         if (dao.archiveJob(id) == 0) dao.deleteJob(id)
     }

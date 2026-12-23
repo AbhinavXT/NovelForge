@@ -32,7 +32,8 @@ data class ExportJobRow(
     val isFinished get() = job.status in FINISHED
     companion object {
         val FINISHED = setOf(
-            AudioExportJobEntity.STATUS_DONE, AudioExportJobEntity.STATUS_FAILED, AudioExportJobEntity.STATUS_CANCELLED
+            AudioExportJobEntity.STATUS_DONE, AudioExportJobEntity.STATUS_FAILED, AudioExportJobEntity.STATUS_CANCELLED,
+            AudioExportJobEntity.STATUS_ARCHIVED
         )
     }
 }

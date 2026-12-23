@@ -432,10 +432,20 @@ fun NovelDetailScreen(
     LaunchedEffect(viewModel) {
         viewModel.exportMessages.collect { msg ->
             val res = exportContext.resources
+            if (msg is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.AlreadyBuilt) {
+                val r = snackbarHostState.showSnackbar(
+                    res.getString(com.abhinavxt.novelforge.R.string.audio_export_already_built),
+                    actionLabel = res.getString(com.abhinavxt.novelforge.R.string.audio_export_anyway),
+                    duration = androidx.compose.material3.SnackbarDuration.Long,
+                )
+                if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) viewModel.exportAllChaptersAudio(force = true)
+                return@collect
+            }
             val text = when (msg) {
                 is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.Res -> res.getString(msg.id, *msg.args.toTypedArray())
                 is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.Plural -> res.getQuantityString(msg.id, msg.count, msg.count)
                 is com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.Waiting -> res.getString(waitReasonText(msg.reason))
+                com.abhinavxt.novelforge.ui.viewmodel.ExportMessage.AlreadyBuilt -> return@collect
             }
             snackbarHostState.showSnackbar(text)
         }

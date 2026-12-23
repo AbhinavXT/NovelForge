@@ -195,4 +195,19 @@ class AudioExportDaoTest {
         val found = com.abhinavxt.novelforge.data.tts.export.ExportWiring.appendableVolume(dao, auto, spec, "Chapter")
         assertEquals("content://v1", found?.uri)
     }
+
+    @Test
+    fun anAppendJobStartedFromTheBookPageFindsTheLastVolumeToo() = runBlocking {
+        val spec = com.abhinavxt.novelforge.data.tts.export.ExportSpec()
+        val out = com.abhinavxt.novelforge.data.tts.export.ExportOutput("content://v1", 1, 1, 10, 100)
+        dao.upsertJob(
+            job("done", 1, AudioExportJobEntity.STATUS_DONE).copy(
+                specJson = spec.toJson(), outputsJson = com.abhinavxt.novelforge.data.tts.export.ExportOutput.listToJson(listOf(out)), finishedAt = 5
+            )
+        )
+        val append = job("app", 2).copy(kind = AudioExportJobEntity.KIND_APPEND_CHAPTERS, specJson = spec.toJson())
+        assertEquals("content://v1", com.abhinavxt.novelforge.data.tts.export.ExportWiring.appendableVolume(dao, append, spec, "Chapter")?.uri)
+        val manual = append.copy(kind = AudioExportJobEntity.KIND_MANUAL)
+        assertNull(com.abhinavxt.novelforge.data.tts.export.ExportWiring.appendableVolume(dao, manual, spec, "Chapter"))
+    }
 }

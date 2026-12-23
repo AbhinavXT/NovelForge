@@ -1012,7 +1012,14 @@ class NovelDetailViewModel(
                 .collect { (observed, voice) ->
                     for (job in observed.jobs) {
                         when (val o = QuickExport.outcome(lastStatus[job.id], job)) {
-                            is QuickExport.Outcome.Finished -> _exportMessages.trySend(ExportMessage.Plural(R.plurals.audio_export_finished, o.chapters))
+                            is QuickExport.Outcome.Finished -> _exportMessages.trySend(
+                                if (o.book) ExportMessage.Res(R.string.audio_export_book_ready)
+                                else ExportMessage.Plural(R.plurals.audio_export_saved, o.chapters)
+                            )
+                            is QuickExport.Outcome.Cancelled -> _exportMessages.trySend(
+                                if (o.saved > 0) ExportMessage.Plural(R.plurals.audio_export_cancelled_saved, o.saved)
+                                else ExportMessage.Res(R.string.audio_export_cancelled)
+                            )
                             is QuickExport.Outcome.Failed -> _exportMessages.trySend(
                                 o.error?.takeIf { it.isNotBlank() }?.let { ExportMessage.Res(R.string.audio_export_failed, listOf(it)) }
                                     ?: ExportMessage.Res(R.string.audio_exports_status_failed_unknown)
@@ -1023,7 +1030,7 @@ class NovelDetailViewModel(
                         lastStatus[job.id] = job.status
                     }
                     _exportStatus.value = withContext(Dispatchers.Default) {
-                        QuickExport.status(observed.rows, observed.jobs, voice?.displayName)
+                        QuickExport.status(observed.rows, observed.jobs, voice?.let { quickExporter.currentVoiceSpec(novelId) })
                     }
                 }
         }
@@ -1057,7 +1064,7 @@ class NovelDetailViewModel(
     fun exportChapterAudio(chapter: Chapter) = startQuickExport(QuickExport.Request.Single(chapter.id))
 
     /** Queues the whole book: the book's saved audiobook settings if it has any, otherwise one M4B. Chapters already queued are not made twice. */
-    fun exportAllChaptersAudio() = startQuickExport(QuickExport.Request.Whole)
+    fun exportAllChaptersAudio(force: Boolean = false) = startQuickExport(QuickExport.Request.Whole, force)
 
     /** Queues the chapters at list positions [fromChapter]..[toChapter] (1-based, as the Range dialog shows them) as chapter files. */
     fun exportChapterRangeAudio(fromChapter: Int, toChapter: Int) =
@@ -1067,7 +1074,7 @@ class NovelDetailViewModel(
      * Puts the job on the export queue and says so at once. The queue's worker loads each chapter's text just before it
      * is made, so nothing is fetched here and the tap never waits on the network.
      */
-    private fun startQuickExport(request: QuickExport.Request) {
+    private fun startQuickExport(request: QuickExport.Request, force: Boolean = false) {
         val currentState = _uiState.value
         if (currentState !is NovelDetailUiState.Success) return
         val novel = currentState.novel
@@ -1078,11 +1085,14 @@ class NovelDetailViewModel(
                     novelId = novelId, title = novel.title, author = novel.author,
                     chapters = novel.chapters.map { it.id to it.title },
                     request = request,
-                    exported = audioExportedChapters.value, queued = exportingChapters.value,
+                    exported = audioExportedChapters.value, queued = exportingChapters.value, force = force,
                 )
                 _exportMessages.trySend(
                     when (result) {
-                        is QuickExporter.Result.Queued -> ExportMessage.Plural(R.plurals.audio_export_queued, result.chapters)
+                        is QuickExporter.Result.Queued ->
+                            if (result.appended) ExportMessage.Plural(R.plurals.audio_export_appended, result.chapters)
+                            else ExportMessage.Plural(R.plurals.audio_export_queued, result.chapters)
+                        QuickExporter.Result.AlreadyBuilt -> ExportMessage.AlreadyBuilt
                         is QuickExporter.Result.Nothing -> ExportMessage.Res(
                             when (result.why) {
                                 NothingToExport.NONE_IN_RANGE -> R.string.audio_export_none_in_range
@@ -1301,4 +1311,6 @@ sealed interface ExportMessage {
     data class Plural(@androidx.annotation.PluralsRes val id: Int, val count: Int) : ExportMessage
     /** A job is parked for [reason] (an `ExportWaitReason` name). */
     data class Waiting(val reason: String?) : ExportMessage
+    /** The book already has an audiobook with this audio; the screen offers to export anyway. */
+    data object AlreadyBuilt : ExportMessage
 }

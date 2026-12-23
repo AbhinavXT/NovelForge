@@ -1032,7 +1032,9 @@ Rules whose entry contains no letters or digits are treated as symbols and match
 
 Turn any novel in your library into an audiobook: one chaptered `.m4b` file, or one audio file per chapter. Everything is made on the phone with the voices you have installed, in the background, through a queue that survives closing the app.
 
-**Start:** the book's detail screen → **Audiobook** (beside the chapter counts). The quick buttons next to it work through the same queue: **Export** makes the whole book, **Range** makes the chapters you pick, and the audio button on a chapter row makes that one chapter. Every tap answers at once ("Queued 12 chapters") and the row shows progress ("Exporting 12/300") with **Cancel**.
+**Start:** the book's detail screen → **Audiobook** (beside the chapter counts). The quick buttons next to it work through the same queue: **Export** makes the whole book, **Range** makes the chapters you pick, and the audio button on a chapter row makes that one chapter. Every tap answers at once ("Queued 12 chapters") and the row shows progress ("Exporting 12/300") with **Cancel**. When the job ends, a message says so: "Audiobook ready" or "Saved N chapters", "Export cancelled" (with how many chapters were saved), or the plain reason it failed or is stuck.
+
+**Export on a book that already has an audiobook.** If a finished audiobook with the same audio (voice, character voices, speed, cleanup, polish, quality and folder) covers every chapter, **Export** says "This book already has an audiobook in this voice" and offers **Export anyway**. If chapters were added after it, **Export** queues only the new chapters and adds them to the last volume without re-encoding. If the new chapters aren't at the end of the book, or the audio settings differ, it builds a new audiobook. A chapter counts as having audio only for the same voice and the same character-voice setting.
 
 ### Make audiobook screen
 

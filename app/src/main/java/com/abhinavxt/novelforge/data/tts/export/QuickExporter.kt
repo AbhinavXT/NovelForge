@@ -28,8 +28,10 @@ class QuickExporter(
     private val dao = AppDatabase.getDatabase(app).audioExportDao()
 
     sealed interface Result {
-        data class Queued(val chapters: Int) : Result
+        data class Queued(val chapters: Int, val appended: Boolean = false) : Result
         data class Nothing(val why: NothingToExport) : Result
+        /** The book already has an audiobook (same audio) covering every chapter; nothing was queued. */
+        data object AlreadyBuilt : Result
         /** No voice is chosen (or none is installed). */
         data object NoVoice : Result
         /** Android 7-9 needs the storage permission, which the Make audiobook screen asks for. */
@@ -54,14 +56,34 @@ class QuickExporter(
         request: QuickExport.Request,
         exported: Set<String>,
         queued: Set<String>,
+        /** Build a whole new audiobook even though one with the same audio exists. */
+        force: Boolean = false,
     ): Result {
-        val voice = currentVoice(novelId) ?: return Result.NoVoice
+        val voice = currentVoiceSpec(novelId) ?: return Result.NoVoice
         val saved = dao.getBookSettings(novelId)?.let { ExportSpec.fromJson(it.specJson) }?.let(::withUsableOutput)
         val chapterFormat = if (tts.exportFormat == "aac") ExportFormat.M4A_CHAPTERS else ExportFormat.WAV_CHAPTERS
         val format = QuickExport.formatFor(request, saved, chapterFormat)
-        val plan = QuickExport.plan(chapters, request, format, exported, queued)
+        var plan = QuickExport.plan(chapters, request, format, exported, queued)
         plan.nothing?.let { return Result.Nothing(it) }
-        val spec = QuickExport.buildSpec(saved, voice, plan.selection, format, title, author)
+        var spec = QuickExport.buildSpec(saved, voice, plan.selection, format, title, author)
+        var kind = AudioExportJobEntity.KIND_MANUAL
+        if (request == QuickExport.Request.Whole && format == ExportFormat.M4B_BOOK && !force) {
+            val word = app.getString(com.abhinavxt.novelforge.R.string.audio_export_chapter_word)
+            val bookJobs = dao.getJobsForNovel(novelId)
+            val rowsByJob = bookJobs.associate { it.id to dao.getChapters(it.id) }
+            val covered = QuickExport.coveredByBook(bookJobs, spec, word) { rowsByJob[it].orEmpty() }
+            when (val d = QuickExport.bookDecision(chapters, covered)) {
+                QuickExport.BookDecision.Build -> {}
+                QuickExport.BookDecision.AlreadyBuilt -> return Result.AlreadyBuilt
+                is QuickExport.BookDecision.Append -> {
+                    // Only the new chapters, added to the last volume (same path as auto-export of new chapters).
+                    val sel = ChapterSelection(SelectionMode.IDS, ids = d.positions.map { chapters[it - 1].first })
+                    plan = QuickExport.Plan(d.positions, sel, null)
+                    spec = spec.copy(chapters = sel)
+                    kind = AudioExportJobEntity.KIND_APPEND_CHAPTERS
+                }
+            }
+        }
         if (needsStoragePermission(spec.output)) return Result.NeedsPermission
         val jobId = UUID.randomUUID().toString()
         val rows = plan.positions.map { pos ->
@@ -70,12 +92,12 @@ class QuickExporter(
         val lengths = repository.getDownloadedLengths(novelId)
         val avg = if (lengths.chapters > 0) lengths.chars / lengths.chapters else DEFAULT_CHARS
         val job = AudioExportJobEntity(
-            id = jobId, novelId = novelId, title = title, kind = AudioExportJobEntity.KIND_MANUAL,
+            id = jobId, novelId = novelId, title = title, kind = kind,
             status = AudioExportJobEntity.STATUS_QUEUED, position = 0, specJson = spec.toJson(),
             totalChapters = rows.size, totalChars = rows.size * avg.coerceAtLeast(1), createdAt = System.currentTimeMillis(),
         )
         AudioExportQueue.get(app).enqueue(job, rows)
-        return Result.Queued(rows.size)
+        return Result.Queued(rows.size, appended = kind == AudioExportJobEntity.KIND_APPEND_CHAPTERS)
     }
 
     /** Stops the book's unfinished jobs: a running one at its next chapter, the others at once. */
@@ -85,7 +107,7 @@ class QuickExporter(
     }
 
     /** The reader's current voice with its settings and the book's character voices; null when there is none. */
-    private fun currentVoice(novelId: String): VoiceSpec? {
+    fun currentVoiceSpec(novelId: String): VoiceSpec? {
         val v = tts.currentVoice.value ?: return null
         val sherpa = v.engineId == SherpaOnnxEngine.ENGINE_ID
         val speaker = if (sherpa && tts.activeEngineId.value == SherpaOnnxEngine.ENGINE_ID) tts.sherpaEngine.getCurrentSpeakerIdValue() else 0
