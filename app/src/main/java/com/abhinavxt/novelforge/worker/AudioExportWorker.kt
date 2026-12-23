@@ -125,9 +125,13 @@ class AudioExportWorker(
             } catch (e: CancellationException) {
                 withContext(NonCancellable) { onCancelled(deps, job) }
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Errors too (ExceptionInInitializerError, NoClassDefFoundError, OOM): never report a silent success.
                 Logger.e(TAG, "Export job failed", e)
-                JobOutcome.Failed(e.message ?: e.javaClass.simpleName)
+                val msg = if (e is Exception) e.message ?: e.javaClass.simpleName
+                else "Export failed unexpectedly (${e.javaClass.simpleName}${e.message?.let { ": $it" }.orEmpty()}). Please try again or report this."
+                runCatching { deps.notifier.failed(job.id, job.title, msg) }
+                JobOutcome.Failed(msg)
             }
 
             if (isStopped) {
