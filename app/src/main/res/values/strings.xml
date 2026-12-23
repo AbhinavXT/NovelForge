@@ -64,4 +64,40 @@
     <string name="voice_failure_other">an unexpected error</string>
     <!-- Spoken before each chapter title in audiobook exports, e.g. "Chapter 12." -->
     <string name="audio_export_chapter_word">Chapter</string>
+    <!-- Audiobook exports screen -->
+    <string name="audio_exports_title">Audiobook exports</string>
+    <string name="audio_exports_settings_subtitle">The audiobook queue, progress and when exports may run</string>
+    <string name="audio_exports_empty">No audiobook exports yet.\nOpen a book and choose \"Make audiobook\" to start one.</string>
+    <string name="audio_exports_only_charging">Only while charging</string>
+    <string name="audio_exports_battery_not_low">Only when battery isn\'t low</string>
+    <string name="audio_exports_clear_finished">Clear finished</string>
+    <string name="audio_exports_pause">Pause</string>
+    <string name="audio_exports_resume">Resume</string>
+    <string name="audio_exports_retry">Retry</string>
+    <string name="audio_exports_remove">Remove</string>
+    <string name="audio_exports_move_up">Move up</string>
+    <string name="audio_exports_move_down">Move down</string>
+    <string name="audio_exports_open_audio">Open in Audio tab</string>
+    <string name="audio_exports_back">Back</string>
+    <string name="audio_exports_status_running">Making audio · %1$d%%</string>
+    <string name="audio_exports_status_assembling">Putting the audiobook together…</string>
+    <string name="audio_exports_status_queued">Waiting for its turn</string>
+    <string name="audio_exports_status_paused">Paused</string>
+    <string name="audio_exports_status_done">Finished</string>
+    <string name="audio_exports_status_cancelled">Cancelled</string>
+    <string name="audio_exports_status_failed">Failed: %1$s</string>
+    <string name="audio_exports_status_failed_unknown">Failed</string>
+    <string name="audio_exports_chapter_progress">Chapter %1$d of %2$d</string>
+    <string name="audio_exports_saved_to">Saved to %1$s</string>
+    <string name="audio_exports_wait_user">Paused by you</string>
+    <string name="audio_exports_wait_time_limit">Android limits how long an export can run at a stretch. It continues the next time you open the app.</string>
+    <string name="audio_exports_wait_storage_full">Not enough free space. Free some up, then resume.</string>
+    <string name="audio_exports_wait_low_memory">Paused to keep the phone responsive. It continues when you stop listening.</string>
+    <string name="audio_exports_wait_content">A chapter has no text yet. Download it, then resume.</string>
+    <string name="audio_exports_wait_constraints">Waiting for the charging or battery condition you chose.</string>
+    <string name="audio_exports_wait_voice_missing">The voice for this export was deleted. Install it again, then resume.</string>
+    <string name="audio_exports_wait_network">Waiting for a connection. It continues when you are back online.</string>
+    <string name="audio_exports_wait_unknown">Waiting</string>
+    <string name="audio_exports_remove_running_title">Stop this export?</string>
+    <string name="audio_exports_remove_running_body">\"%1$s\" is being made right now. Removing it stops the export and discards the unfinished audiobook.</string>
 </resources>

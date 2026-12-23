@@ -114,6 +114,12 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
         icon = Icons.Default.Search
     )
 
+    object AudioExports : Screen(
+        route = "audio_exports",
+        title = "Audiobook exports",
+        icon = Icons.Default.LibraryMusic
+    )
+
     object Watches : Screen(
         route = "watches",
         title = "Saved searches",
@@ -645,6 +651,12 @@ fun NavigationHost(
                 composable(Screen.Charts.route) {
                     com.abhinavxt.novelforge.ui.screens.ChartsScreen(onBack = { navController.popBackStack() })
                 }
+                composable(Screen.AudioExports.route) {
+                    com.abhinavxt.novelforge.ui.screens.AudioExportsScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenAudio = { navController.navigate(Screen.AudioLibrary.route) },
+                    )
+                }
                 composable(Screen.Watches.route) {
                     com.abhinavxt.novelforge.ui.screens.WatchesScreen(
                         onBack = { navController.popBackStack() },
@@ -707,6 +719,9 @@ fun NavigationHost(
                         },
                         onNavigateToDownloads = {
                             navController.navigate(Screen.Downloads.route)
+                        },
+                        onNavigateToAudioExports = {
+                            navController.navigate(Screen.AudioExports.route)
                         },
                         onNavigateToForeignImport = {
                             navController.navigate(Screen.ForeignImport.route)
