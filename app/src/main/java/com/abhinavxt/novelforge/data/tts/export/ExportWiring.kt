@@ -70,7 +70,12 @@ object ExportWiring {
     }
 
     /** Production runner (database, repository, device storage). */
-    fun productionRunner(context: Context, repository: NovelRepository): ExportJobRunner {
+    fun productionRunner(
+        context: Context,
+        repository: NovelRepository,
+        /** Model folder the reader is speaking with right now (read-only), or null. */
+        readerModelId: () -> String? = { null },
+    ): ExportJobRunner {
         val app = context.applicationContext
         val db = AppDatabase.getDatabase(app)
         val novels = db.novelDao()
@@ -88,7 +93,7 @@ object ExportWiring {
         val covers = CoverLoader { novelId ->
             val novel = novels.getNovelById(novelId)
             val path = effectiveCover(novels.getCustomCover(novelId), novel?.coverUrl)
-            CoverArt.fromPath(path)
+            NovelCovers.resolve(path, fetch = { url -> CoilCoverFetcher.fetch(app, url) })
         }
         return buildRunner(
             dao = db.audioExportDao(),
