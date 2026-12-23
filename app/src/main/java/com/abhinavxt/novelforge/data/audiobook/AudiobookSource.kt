@@ -117,30 +117,64 @@ object AudiobookSource {
             }
         }
 
+    /** One file of a parts book. [volume] is 0 for a chapter file, the 1-based volume number for an M4B volume. */
+    data class Part(val uri: String, val volume: Int = 0, val firstOrd: Int = 0, val lastOrd: Int = 0)
+
+    /** A parts book: the files plus the audio [fingerprint] of the export that made them (null when unknown). */
+    data class PartsRoot(val fingerprint: String?, val parts: List<Part>)
+
     /** Root of a book made of an explicit list of files (an audiobook export: several M4B volumes or chapter files). */
     const val PARTS_PREFIX = "novelforge-parts:"
 
-    fun partsRoot(uris: List<String>): String = PARTS_PREFIX + com.google.gson.Gson().toJson(uris)
+    fun partsRoot(parts: PartsRoot): String = PARTS_PREFIX + com.google.gson.Gson().toJson(parts)
 
-    fun partsFromRoot(root: String): List<String> = try {
-        (com.google.gson.Gson().fromJson(root.removePrefix(PARTS_PREFIX), Array<String>::class.java) ?: emptyArray()).toList()
-    } catch (_: Exception) {
-        emptyList()
+    fun partsRoot(uris: List<String>): String = partsRoot(PartsRoot(null, uris.map { Part(it) }))
+
+    /** Tolerant: also reads the older plain list of URIs; malformed input gives an empty book. */
+    fun readParts(root: String): PartsRoot {
+        val json = root.removePrefix(PARTS_PREFIX)
+        return try {
+            val el = com.google.gson.JsonParser.parseString(json)
+            if (el.isJsonArray) {
+                PartsRoot(null, el.asJsonArray.mapNotNull { runCatching { it.asString }.getOrNull() }.map { Part(it) })
+            } else {
+                val gson = com.google.gson.Gson()
+                val raw = gson.fromJson(el, PartsRoot::class.java)
+                val parts: List<Part?>? = raw?.parts
+                PartsRoot(raw?.fingerprint, parts.orEmpty().filterNotNull().filter { (it.uri as String?) != null })
+            }
+        } catch (_: Exception) {
+            PartsRoot(null, emptyList())
+        }
     }
+
+    fun partsFromRoot(root: String): List<String> = readParts(root).parts.map { it.uri }
+
+    private fun partPath(uri: String): String =
+        if (uri.startsWith("file:")) Uri.parse(uri).path.orEmpty() else uri
 
     private fun resolveParts(context: Context, root: String): ResolvedBook {
         val tracks = mutableListOf<AudioTrack>()
         val chapters = mutableListOf<AudioChapter>()
-        for (uri in partsFromRoot(root)) {
+        for (part in readParts(root).parts) {
+            val uri = part.uri
             val isContent = uri.startsWith("content:")
-            val name = if (isContent) displayName(context, Uri.parse(uri)) else File(uri).name
+            val path = partPath(uri)
+            val name = if (isContent) displayName(context, Uri.parse(uri)) else File(path).name
             val title = titleFromFileName(name ?: "Audiobook")
             val marks = try {
-                if (name == null || !isMp4Family(name)) emptyList()
-                else if (isContent) {
+                if (isContent) {
+                    // Opening proves the file is still there, for every format.
                     val pfd = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r") ?: continue
-                    pfd.use { FileInputStream(it.fileDescriptor).use { s -> Mp4Chapters.read(s.channel) } }
-                } else FileInputStream(File(uri)).use { Mp4Chapters.read(it.channel) }
+                    pfd.use {
+                        if (name != null && isMp4Family(name)) FileInputStream(it.fileDescriptor).use { s -> Mp4Chapters.read(s.channel) }
+                        else emptyList()
+                    }
+                } else {
+                    val f = File(path)
+                    if (!f.isFile) continue
+                    if (isMp4Family(f.name)) FileInputStream(f).use { Mp4Chapters.read(it.channel) } else emptyList()
+                }
             } catch (e: Exception) {
                 continue // moved or deleted part: the rest of the book still plays
             }

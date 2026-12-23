@@ -95,24 +95,32 @@ class AudiobookRepository(
     suspend fun openGenerated(pathOrFolder: String, isFolder: Boolean): String =
         store(pathOrFolder, isFolder, ORIGIN_GENERATED, AudiobookSource.titleFromFileName(File(pathOrFolder).name), null)
 
+    /** The parts the novel's export entry holds now, or null when it has none. */
+    suspend fun exportParts(novelId: String): AudiobookSource.PartsRoot? =
+        dao.get(idForExport(novelId))?.takeIf { it.rootUri.startsWith(AudiobookSource.PARTS_PREFIX) }
+            ?.let { AudiobookSource.readParts(it.rootUri) }
+
     /**
      * Puts a finished export in the Audio tab as an imported book (so the existing list and player handle it).
-     * One file is a plain file book; several make a book with one track per file ([AudiobookSource.partsRoot]).
-     * Re-registering the same novel updates the entry and keeps its resume position.
+     * The entry is a parts book: one track per file, carrying the audio [fingerprint] of the edition it holds.
+     * Re-registering the same novel updates the entry; the resume position survives while its track still exists.
      */
-    suspend fun registerExport(novelId: String, title: String, author: String?, uris: List<String>): String? {
-        if (uris.isEmpty()) return null
+    suspend fun registerExport(
+        novelId: String, title: String, author: String?, parts: List<AudiobookSource.Part>, fingerprint: String?
+    ): String? {
+        if (parts.isEmpty()) return null
         val id = idForExport(novelId)
-        val single = uris.size == 1
         val old = dao.get(id)
+        val uris = parts.map { it.uri }
         val fresh = AudiobookEntity(
             id = id, title = title, author = author?.takeIf { it.isNotBlank() },
-            rootUri = if (single) uris[0] else AudiobookSource.partsRoot(uris), isFolder = !single,
+            rootUri = AudiobookSource.partsRoot(AudiobookSource.PartsRoot(fingerprint, parts)), isFolder = true,
             origin = ORIGIN_IMPORTED, trackUri = null, addedAt = System.currentTimeMillis()
         )
+        val keep = old?.trackUri != null && old.trackUri in uris
         dao.upsert(
             if (old == null) fresh else fresh.copy(
-                trackUri = old.trackUri.takeIf { it in uris }, positionMs = if (old.trackUri in uris) old.positionMs else 0,
+                trackUri = if (keep) old.trackUri else null, positionMs = if (keep) old.positionMs else 0,
                 speed = old.speed, addedAt = old.addedAt, lastPlayedAt = old.lastPlayedAt
             )
         )

@@ -24,9 +24,11 @@ object AudioExportBackup {
         }
     }.toMap()
 
+    /** Fills only keys the device does not have yet, like per-book rows. */
     fun writePrefs(sp: SharedPreferences, values: Map<String, String>) {
         val ed = sp.edit()
         for ((k, raw) in values) {
+            if (sp.contains(k)) continue
             val body = raw.drop(2)
             when (raw.take(2)) {
                 "b:" -> ed.putBoolean(k, body.toBooleanStrictOrNull() ?: continue)

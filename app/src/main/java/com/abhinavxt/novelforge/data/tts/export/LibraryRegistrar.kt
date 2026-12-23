@@ -28,20 +28,24 @@ class LibraryRegistrar(
         try {
             val novelId = jobs.getJob(jobId)?.novelId ?: return
             val id = AudiobookRepository.idForExport(novelId)
-            val known = audiobooks.get(id)?.let { e ->
-                if (e.rootUri.startsWith(AudiobookSource.PARTS_PREFIX)) AudiobookSource.partsFromRoot(e.rootUri) else listOf(e.rootUri)
-            }.orEmpty()
             val fresh = outputs.filter { exists(it.uri) }
-            val freshUris = fresh.map { it.uri }.toSet()
-            val ordered = if (fresh.any { it.volume == 0 }) {
-                // Chapter files accumulate across ranges: older ones that still exist stay, ahead of the new ones.
-                val kept = known.filter { it !in freshUris && exists(it) }
-                (kept + fresh.sortedBy { it.firstOrd }.map { it.uri }).distinct()
+                .map { AudiobookSource.Part(it.uri, it.volume, it.firstOrd, it.lastOrd) }
+            if (fresh.isEmpty()) return
+            val fp = fingerprint(spec)
+            val old = audiobooks.exportParts(novelId)
+            val merged = if (old != null && old.fingerprint == fp && fresh.all { it.volume == 0 }) {
+                // Same edition, chapter files: a new file replaces kept ones it overlaps (same name or same chapters).
+                val uris = fresh.map { it.uri }.toSet()
+                val kept = old.parts.filter { k ->
+                    k.volume == 0 && k.uri !in uris && exists(k.uri) &&
+                        fresh.none { f -> k.firstOrd <= f.lastOrd && f.firstOrd <= k.lastOrd }
+                }
+                (kept + fresh).sortedWith(compareBy({ it.firstOrd }, { it.lastOrd }))
             } else {
-                // The job's volumes are the book as it now is (an append rewrites the last one).
-                fresh.sortedWith(compareBy({ it.volume }, { it.firstOrd })).map { it.uri }
+                // A different edition, or M4B volumes (which are the book as it now is): the new files are the entry.
+                fresh.sortedWith(compareBy({ it.volume }, { it.firstOrd }))
             }
-            audiobooks.registerExport(novelId, spec.meta.title.ifBlank { title }, spec.meta.author, ordered)
+            audiobooks.registerExport(novelId, spec.meta.title.ifBlank { title }, spec.meta.author, merged, fp)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -50,6 +54,13 @@ class LibraryRegistrar(
     }
 
     companion object {
+        /** What decides whether two exports sound the same: voice, cast, delivery, cleanup, polish, container and bitrate. */
+        fun fingerprint(spec: ExportSpec): String {
+            val raw = listOf(spec.voice.copy(label = ""), spec.cleanup, spec.polish, spec.format, spec.bitrateKbps).joinToString("|")
+            return java.security.MessageDigest.getInstance("SHA-1").digest(raw.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+        }
+
         fun defaultExists(context: Context, uri: String): Boolean = try {
             if (uri.startsWith("content:")) {
                 context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.use { true } ?: false

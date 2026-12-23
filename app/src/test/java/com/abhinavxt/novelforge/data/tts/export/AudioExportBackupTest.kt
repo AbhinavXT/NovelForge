@@ -34,4 +34,22 @@ class AudioExportBackupTest {
         AudioExportBackup.writePrefs(b, m)
         assertEquals(a.all, b.all)
     }
+
+    @Test
+    fun restoreFillsOnlyMissingPrefs() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        val sp = ctx.getSharedPreferences("c", Context.MODE_PRIVATE)
+        sp.edit().putBoolean("keep", true).apply()
+        AudioExportBackup.writePrefs(sp, mapOf("keep" to "b:false", "new" to "b:true", "bad" to "i:x", "odd" to "q"))
+        assertEquals(true, sp.getBoolean("keep", false))
+        assertEquals(true, sp.getBoolean("new", false))
+        assertEquals(false, sp.contains("bad") || sp.contains("odd"))
+    }
+
+    @Test
+    fun olderBackupWithoutTheKeysParses() {
+        val data = com.google.gson.Gson().fromJson("{\"version\":3}", com.abhinavxt.novelforge.data.BackupData::class.java)
+        assertNull(data.audioBookSettings)
+        assertNull(data.audioExportPrefs)
+    }
 }

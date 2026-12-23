@@ -50,64 +50,107 @@ class LibraryRegistrarTest {
 
     private suspend fun entries() = repo.observeImported().first()
 
+    private suspend fun parts() = AudiobookSource.readParts(entries().single().rootUri)
+    private suspend fun uris() = parts().parts.map { it.uri }
+
     @Test
-    fun singleVolumeBecomesFileBook() = runBlocking {
+    fun singleVolumeBecomesOneTrackBook() = runBlocking {
         reg.onJobDone("j1", "My Book", spec, listOf(o("file:///m/b.m4b", 1, 1, 9)))
         val e = entries().single()
         assertEquals("My Book", e.title)
         assertEquals("Some Author", e.author)
-        assertEquals("file:///m/b.m4b", e.rootUri)
-        assertEquals(false, e.isFolder)
+        assertEquals(listOf("file:///m/b.m4b"), uris())
         assertEquals(AudiobookRepository.idForExport("n1"), e.id)
+        assertEquals(LibraryRegistrar.fingerprint(spec), parts().fingerprint)
     }
 
     @Test
-    fun severalVolumesBecomeOnePartsBook() = runBlocking {
+    fun severalVolumesAreOrderedByVolume() = runBlocking {
         reg.onJobDone("j1", "My Book", spec, listOf(o("file:///m/b2.m4b", 2, 5, 9), o("file:///m/b1.m4b", 1, 1, 4)))
-        val e = entries().single()
-        assertEquals(true, e.isFolder)
-        assertEquals(listOf("file:///m/b1.m4b", "file:///m/b2.m4b"), AudiobookSource.partsFromRoot(e.rootUri))
+        assertEquals(listOf("file:///m/b1.m4b", "file:///m/b2.m4b"), uris())
     }
 
     @Test
-    fun reRegisterIsIdempotentAndKeepsPosition() = runBlocking {
+    fun reRegisterIsIdempotentAndKeepsPositionOnExistingTrack() = runBlocking {
         val outs = listOf(o("file:///m/b.m4b", 1, 1, 9))
         reg.onJobDone("j1", "My Book", spec, outs)
-        repo.savePosition(AudiobookRepository.idForExport("n1"), null, 5000, 1.5f)
+        repo.savePosition(AudiobookRepository.idForExport("n1"), "file:///m/b.m4b", 5000, 1.5f)
         reg.onJobDone("j1", "My Book", spec, outs)
         val e = entries().single()
         assertEquals(1.5f, e.speed, 0f)
+        assertEquals(5000L, e.positionMs)
+        assertEquals("file:///m/b.m4b", e.trackUri)
     }
 
     @Test
-    fun appendUpdatesSameEntry() = runBlocking {
+    fun appendReplacesVolumesAndResetsPositionOfGoneTrack() = runBlocking {
         reg.onJobDone("j1", "My Book", spec, listOf(o("file:///m/b1.m4b", 1, 1, 4)))
-        present -= "file:///m/b1.m4b" // append replaced volume 1 under a new URI
+        repo.savePosition(AudiobookRepository.idForExport("n1"), "file:///m/b1.m4b", 900, 1f)
+        present -= "file:///m/b1.m4b"
         reg.onJobDone("j1", "My Book", spec, listOf(o("file:///m/b1v2.m4b", 1, 1, 6), o("file:///m/b2.m4b", 2, 7, 9)))
-        val e = entries().single()
-        assertEquals(listOf("file:///m/b1v2.m4b", "file:///m/b2.m4b"), AudiobookSource.partsFromRoot(e.rootUri))
+        assertEquals(listOf("file:///m/b1v2.m4b", "file:///m/b2.m4b"), uris())
+        assertEquals(0L, entries().single().positionMs)
     }
 
     @Test
-    fun chapterFilesAccumulateAcrossRanges() = runBlocking {
+    fun voiceChangeReplacesTheEdition() = runBlocking {
         reg.onJobDone("j1", "My Book", spec, listOf(o("file:///m/c1.m4a", 0, 1), o("file:///m/c2.m4a", 0, 2)))
-        reg.onJobDone("j1", "My Book", spec, listOf(o("file:///m/c3.m4a", 0, 3)))
+        val other = spec.copy(voice = spec.voice.copy(speakerId = 7))
+        reg.onJobDone("j1", "My Book", other, listOf(o("file:///n/c3.m4a", 0, 3)))
+        assertEquals(listOf("file:///n/c3.m4a"), uris())
+        assertEquals(LibraryRegistrar.fingerprint(other), parts().fingerprint)
+    }
+
+    @Test
+    fun m4bToChapterFilesAndBack() = runBlocking {
+        val chapters = spec.copy(format = ExportFormat.M4A_CHAPTERS)
+        reg.onJobDone("j1", "My Book", spec, listOf(o("file:///m/b1.m4b", 1, 1, 9)))
+        reg.onJobDone("j1", "My Book", chapters, listOf(o("file:///m/c1.m4a", 0, 1)))
+        assertEquals(listOf("file:///m/c1.m4a"), uris())
+        reg.onJobDone("j1", "My Book", spec, listOf(o("file:///m/b1.m4b", 1, 1, 9)))
+        assertEquals(listOf("file:///m/b1.m4b"), uris())
+    }
+
+    @Test
+    fun earlierRangeAfterLaterRangeIsSortedByChapter() = runBlocking {
+        val spec2 = spec.copy(format = ExportFormat.M4A_CHAPTERS)
+        reg.onJobDone("j1", "My Book", spec2, listOf(o("file:///m/c5.m4a", 0, 5), o("file:///m/c6.m4a", 0, 6)))
+        reg.onJobDone("j1", "My Book", spec2, listOf(o("file:///m/c1.m4a", 0, 1), o("file:///m/c2.m4a", 0, 2)))
         assertEquals(
-            listOf("file:///m/c1.m4a", "file:///m/c2.m4a", "file:///m/c3.m4a"),
-            AudiobookSource.partsFromRoot(entries().single().rootUri)
+            listOf("file:///m/c1.m4a", "file:///m/c2.m4a", "file:///m/c5.m4a", "file:///m/c6.m4a"), uris()
         )
     }
 
     @Test
-    fun missingFilesAreSkippedAndNothingLeftMeansNoEntry() = runBlocking {
+    fun sameChapterRerenderedUnderNewNameReplacesOldFile() = runBlocking {
+        val spec2 = spec.copy(format = ExportFormat.M4A_CHAPTERS)
+        reg.onJobDone("j1", "My Book", spec2, listOf(o("file:///m/c1.m4a", 0, 1), o("file:///m/c2.m4a", 0, 2)))
+        reg.onJobDone("j1", "My Book", spec2, listOf(o("file:///m/c1 (2).m4a", 0, 1)))
+        assertEquals(listOf("file:///m/c1 (2).m4a", "file:///m/c2.m4a"), uris())
+        // Same file name again: still one track.
+        reg.onJobDone("j1", "My Book", spec2, listOf(o("file:///m/c1 (2).m4a", 0, 1)))
+        assertEquals(listOf("file:///m/c1 (2).m4a", "file:///m/c2.m4a"), uris())
+    }
+
+    @Test
+    fun missingFilesAreSkipped() = runBlocking {
         val a = o("file:///m/c1.m4a", 0, 1)
         val b = o("file:///m/c2.m4a", 0, 2)
         present -= a.uri
         reg.onJobDone("j1", "My Book", spec, listOf(a, b))
-        assertEquals("file:///m/c2.m4a", entries().single().rootUri)
+        assertEquals(listOf("file:///m/c2.m4a"), uris())
+    }
+
+    @Test
+    fun nothingLeftOnDiskMeansNoEntryAndKeepsTheOldOne() = runBlocking {
+        val a = o("file:///m/c1.m4a", 0, 1)
         present.clear()
-        reg.onJobDone("j2", "x", spec, listOf(a))
-        assertNull(null)
+        reg.onJobDone("j1", "My Book", spec, listOf(a))
+        assertEquals(0, entries().size)
+        reg.onJobDone("j1", "My Book", spec, listOf(o("file:///m/c1.m4a", 0, 1)))
+        present.clear()
+        reg.onJobDone("j1", "My Book", spec, listOf(a))
+        assertEquals(listOf("file:///m/c1.m4a"), uris())
     }
 
     @Test
