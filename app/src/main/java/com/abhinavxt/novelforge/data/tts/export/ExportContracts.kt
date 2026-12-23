@@ -256,8 +256,8 @@ fun interface StopSignal {
 }
 
 sealed interface JobOutcome {
-    /** All chapters done and outputs assembled; `outputsJson` and counters are already persisted. */
-    data object Done : JobOutcome
+    /** All chapters done and outputs assembled. [outputs] are the final files; the worker persists DONE and fires hooks. */
+    data class Done(val outputs: List<ExportOutput> = emptyList()) : JobOutcome
 
     /** Parked with checkpoints kept. [reason] is persisted to `waitReason`; status becomes WAITING (PAUSED for USER). */
     data class Waiting(val reason: ExportWaitReason, val message: String? = null) : JobOutcome
