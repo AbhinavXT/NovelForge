@@ -10,15 +10,6 @@ import com.abhinavxt.novelforge.data.tts.AudioExporter
 import com.abhinavxt.novelforge.data.effectiveCover
 import java.io.File
 
-/**
- * PLACEHOLDER until T4 (the real Sherpa/system-voice synth factory) lands: every job that reaches the render step
- * parks as WAITING(VOICE_MISSING) instead of crashing. Replace the `synths` argument of [ExportWiring.buildRunner].
- */
-object UnavailableSynthFactory : SynthFactory {
-    override suspend fun open(voice: VoiceSpec): ExportSynth =
-        throw VoiceMissingException("The audiobook voice engine is not available yet")
-}
-
 /** Glue that builds the production [ExportJobRunner]. Pieces are parameters so tests can swap fakes in. */
 object ExportWiring {
 
@@ -101,7 +92,7 @@ object ExportWiring {
         }
         return buildRunner(
             dao = db.audioExportDao(),
-            synths = UnavailableSynthFactory,
+            synths = ExportSynthFactory.forContext(app),
             segments = ExportServices.segmentStore(app),
             targets = { job, out -> defaultTarget(app, job.title, out) },
             chapterText = loader,

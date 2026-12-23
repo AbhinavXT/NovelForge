@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
@@ -362,7 +363,8 @@ class ExportJobRunner(
             dao.getJob(jobId)?.let { dao.updateJob(it.copy(outputsJson = ExportOutput.listToJson(outputs))) }
             return JobOutcome.Done(outputs)
         } finally {
-            synth?.let { runCatching { it.close() } }
+            // Native model release can take a while: off the caller's thread, and even when the job is cancelled.
+            synth?.let { s -> withContext(NonCancellable + io) { runCatching { s.close() } } }
             target.sweepTemps(jobId)
         }
     }
