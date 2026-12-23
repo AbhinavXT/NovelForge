@@ -139,8 +139,14 @@ interface AudioExportDao {
     @Query("DELETE FROM audio_export_jobs WHERE id = :id")
     suspend fun deleteJob(id: String)
 
-    @Query("DELETE FROM audio_export_jobs WHERE status IN ('DONE', 'FAILED', 'CANCELLED')")
-    suspend fun deleteFinishedJobs()
+    @Query("DELETE FROM audio_export_jobs WHERE status IN ('FAILED', 'CANCELLED')")
+    suspend fun deleteFailedJobs()
+
+    @Query("UPDATE audio_export_jobs SET status = 'ARCHIVED' WHERE status = 'DONE'")
+    suspend fun archiveDoneJobs()
+
+    @Query("UPDATE audio_export_jobs SET status = 'ARCHIVED' WHERE id = :id AND status = 'DONE'")
+    suspend fun archiveJob(id: String): Int
 
     // ---- chapter checkpoints ----
 

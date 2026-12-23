@@ -52,6 +52,8 @@ data class AudioExportJobEntity(
         const val STATUS_WAITING = "WAITING"
         const val STATUS_ASSEMBLING = "ASSEMBLING"
         const val STATUS_DONE = "DONE"
+        /** A finished job the user cleared from the queue: kept so what it exported is still known; never run or shown. */
+        const val STATUS_ARCHIVED = "ARCHIVED"
         const val STATUS_FAILED = "FAILED"
         const val STATUS_CANCELLED = "CANCELLED"
 

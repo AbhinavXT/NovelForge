@@ -116,7 +116,7 @@ object QuickExport {
         val exported = HashSet<String>()
         val queued = HashSet<String>()
         for (r in rows) {
-            val jobDone = r.jobStatus == AudioExportJobEntity.STATUS_DONE
+            val jobDone = r.jobStatus == AudioExportJobEntity.STATUS_DONE || r.jobStatus == AudioExportJobEntity.STATUS_ARCHIVED
             when {
                 r.jobStatus in AudioExportJobEntity.ACTIVE_STATUSES &&
                     (r.chapterStatus == AudioExportChapterEntity.CHAPTER_PENDING ||

@@ -98,13 +98,13 @@ class AudioExportsViewModelTest {
         assertEquals("RUNNING", dao.getJob("r")!!.status) // the worker writes CANCELLED
     }
 
-    @Test fun removeQueuedCancelsAndRemoveFinishedDeletes() = runBlocking {
+    @Test fun removeQueuedCancelsAndRemoveFinishedArchives() = runBlocking {
         dao.upsertJob(job("q", "QUEUED", 0))
         dao.upsertJob(job("d", "DONE", 1))
         val vm = vm()
         vm.remove("q"); vm.remove("d"); settle()
         assertEquals("CANCELLED", dao.getJob("q")!!.status)
-        assertNull(dao.getJob("d"))
+        assertEquals("ARCHIVED", dao.getJob("d")!!.status)
     }
 
     @Test fun removingFinishedJobsDeletesStagedSegments() = runBlocking {
@@ -113,17 +113,20 @@ class AudioExportsViewModelTest {
         val d = stage("d"); val f = stage("f"); val q = stage("q")
         dao.upsertJob(job("d", "DONE", 0)); dao.upsertJob(job("f", "FAILED", 1)); dao.upsertJob(job("q", "QUEUED", 2))
         vm().remove("d"); settle()
-        assertFalse(d.exists()); assertNull(dao.getJob("d"))
+        assertFalse(d.exists()); assertEquals("ARCHIVED", dao.getJob("d")!!.status) // done jobs are archived, not deleted
         vm().clearFinished(); settle()
         assertFalse(f.exists()); assertTrue(q.exists()); assertNull(dao.getJob("f"))
     }
 
-    @Test fun clearFinishedKeepsActiveJobs() = runBlocking {
+    @Test fun clearFinishedArchivesDoneAndDeletesFailed() = runBlocking {
         dao.upsertJob(job("q", "QUEUED", 0))
         dao.upsertJob(job("d", "DONE", 1))
         dao.upsertJob(job("f", "FAILED", 2))
         vm().clearFinished(); settle()
-        assertEquals(listOf("q"), dao.allJobIdsInOrder())
+        // The finished job is archived (so what it exported is remembered); the failed one is deleted.
+        assertEquals(listOf("q", "d"), dao.allJobIdsInOrder())
+        assertEquals("ARCHIVED", dao.getJob("d")!!.status)
+        assertEquals(listOf("q"), vm().rows.first().map { it.job.id })
     }
 
     @Test fun settingsTogglesPersist() {

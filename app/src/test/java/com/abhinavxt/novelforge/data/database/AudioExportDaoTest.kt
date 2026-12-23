@@ -118,11 +118,11 @@ class AudioExportDaoTest {
     }
 
     @Test
-    fun deleteFinishedJobsCascadesAndKeepsActive() = runBlocking {
-        dao.upsertJob(job("done", 0, AudioExportJobEntity.STATUS_DONE))
+    fun deleteFailedJobsCascadesAndKeepsActive() = runBlocking {
+        dao.upsertJob(job("done", 0, AudioExportJobEntity.STATUS_FAILED))
         dao.upsertJob(job("live", 1))
         dao.upsertChapters(listOf(chapter("done", "c1", 1), chapter("live", "c1", 1)))
-        dao.deleteFinishedJobs()
+        dao.deleteFailedJobs()
         assertNull(dao.getJob("done"))
         assertEquals(0, dao.getChapters("done").size)
         assertEquals(1, dao.getChapters("live").size)
@@ -157,5 +157,42 @@ class AudioExportDaoTest {
         val rows = dao.observeChapterRowsForNovel("n").first()
         assertEquals(listOf(NovelExportRow("j1", "c1", AudioExportChapterEntity.CHAPTER_DONE, AudioExportJobEntity.STATUS_DONE)), rows)
         assertEquals(listOf("j1"), dao.observeJobsForNovel("n").first().map { it.id })
+    }
+
+    @Test
+    fun archivingKeepsFinishedJobsAndTheirChaptersWhileFailedOnesAreDeleted() = runBlocking {
+        dao.upsertJob(job("done", 1, AudioExportJobEntity.STATUS_DONE))
+        dao.upsertJob(job("bad", 2, AudioExportJobEntity.STATUS_FAILED))
+        dao.upsertJob(job("old", 3, AudioExportJobEntity.STATUS_CANCELLED))
+        dao.upsertChapters(listOf(chapter("done", "c1", 1, AudioExportChapterEntity.CHAPTER_DONE)))
+        dao.archiveDoneJobs()
+        dao.deleteFailedJobs()
+        assertEquals(listOf("done"), dao.observeJobs().first().map { it.id })
+        assertEquals(AudioExportJobEntity.STATUS_ARCHIVED, dao.getJob("done")!!.status)
+        // Exported marks survive the clear.
+        val rows = dao.observeChapterRowsForNovel("n").first()
+        val status = com.abhinavxt.novelforge.data.tts.export.QuickExport.status(
+            rows, dao.observeJobsForNovel("n").first().map { it.copy(specJson = com.abhinavxt.novelforge.data.tts.export.ExportSpec().toJson()) }, null
+        )
+        assertEquals(setOf("c1"), status.exported)
+        // Archived jobs are never claimed or runnable.
+        assertNull(dao.nextRunnable())
+        assertEquals(0, dao.claimJob("done"))
+        assertEquals(0, dao.archiveJob("bad"))
+    }
+
+    @Test
+    fun anArchivedBookStillOffersItsLastVolumeForAppending() = runBlocking {
+        val spec = com.abhinavxt.novelforge.data.tts.export.ExportSpec()
+        val out = com.abhinavxt.novelforge.data.tts.export.ExportOutput("content://v1", 1, 1, 10, 100)
+        dao.upsertJob(
+            job("done", 1, AudioExportJobEntity.STATUS_DONE).copy(
+                specJson = spec.toJson(), outputsJson = com.abhinavxt.novelforge.data.tts.export.ExportOutput.listToJson(listOf(out)), finishedAt = 5
+            )
+        )
+        dao.archiveDoneJobs()
+        val auto = job("auto", 2).copy(kind = AudioExportJobEntity.KIND_AUTO_NEW_CHAPTERS, specJson = spec.toJson())
+        val found = com.abhinavxt.novelforge.data.tts.export.ExportWiring.appendableVolume(dao, auto, spec, "Chapter")
+        assertEquals("content://v1", found?.uri)
     }
 }

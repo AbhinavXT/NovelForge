@@ -42,7 +42,10 @@ object ExportWiring {
         if (job.kind != com.abhinavxt.novelforge.data.database.AudioExportJobEntity.KIND_AUTO_NEW_CHAPTERS) return null
         val fp = ExportSpecHash.fingerprint(spec, chapterWord)
         return dao.getJobsForNovel(job.novelId)
-            .filter { it.status == com.abhinavxt.novelforge.data.database.AudioExportJobEntity.STATUS_DONE && it.id != job.id }
+            .filter {
+                (it.status == com.abhinavxt.novelforge.data.database.AudioExportJobEntity.STATUS_DONE ||
+                    it.status == com.abhinavxt.novelforge.data.database.AudioExportJobEntity.STATUS_ARCHIVED) && it.id != job.id
+            }
             .filter {
                 val other = ExportSpec.fromJson(it.specJson) ?: return@filter false
                 other.format == ExportFormat.M4B_BOOK && other.output == spec.output &&
