@@ -5,7 +5,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /** Planning at audiobook scale, spec JSON compatibility, file-name edge cases and cleaner false positives. */
@@ -215,7 +214,6 @@ class ExportEdgeCasesTest {
         taken.forEach { assertSafeName(it) }
     }
 
-    @Ignore("BUG: NamingPattern keeps bare Windows device names (CON, NUL, COM1...) from {chapter}/{book}; breaks copies to FAT/Windows")
     @Test fun windowsReservedDeviceNamesAreNotProducedAsBareNames() {
         val reserved = setOf("CON", "PRN", "AUX", "NUL", "COM1", "COM9", "LPT1", "LPT9")
         for (r in reserved) {
@@ -224,7 +222,6 @@ class ExportEdgeCasesTest {
         }
     }
 
-    @Ignore("BUG: NamingPattern literal() keeps U+202E bidi override from a user pattern, enabling spoofed file names")
     @Test fun bidiOverrideCharactersNeverSurviveInAFileName() {
         val name = NamingPattern.render("{chapter}\u202E.gpj", NamingPattern.Values(chapter = "x"))
         assertFalse(name.any { it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' })
