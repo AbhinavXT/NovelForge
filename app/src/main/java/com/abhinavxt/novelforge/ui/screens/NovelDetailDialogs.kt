@@ -32,9 +32,13 @@ internal fun DownloadRangeDialog(
     onDismiss: () -> Unit,
     title: String = "Download Chapters",
     confirmLabel: String = "Download",
-    description: String = "Download a range of chapters (1–$totalChapters). Already downloaded chapters are skipped."
+    description: String = "Download a range of chapters (1–$totalChapters). Already downloaded chapters are skipped.",
+    /** List position the From field starts at; the default is the first chapter. */
+    initialFrom: Int = 1,
+    /** Replaces the "N chapters selected" line, e.g. to leave out chapters that need no work. */
+    selectionSummary: ((from: Int, to: Int) -> String)? = null
 ) {
-    var fromText by remember { mutableStateOf("1") }
+    var fromText by remember { mutableStateOf(initialFrom.coerceIn(1, totalChapters.coerceAtLeast(1)).toString()) }
     var toText by remember { mutableStateOf(totalChapters.toString()) }
 
     AlertDialog(
@@ -72,7 +76,7 @@ internal fun DownloadRangeDialog(
                 val count = to - from + 1
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "$count chapter${if (count != 1) "s" else ""} selected",
+                    text = selectionSummary?.invoke(from, to) ?: "$count chapter${if (count != 1) "s" else ""} selected",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
