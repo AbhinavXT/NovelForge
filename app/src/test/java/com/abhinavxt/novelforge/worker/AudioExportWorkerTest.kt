@@ -1,0 +1,313 @@
+package com.abhinavxt.novelforge.worker
+
+import android.app.Application
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.ForegroundInfo
+import androidx.work.ListenableWorker
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.testing.WorkManagerTestInitHelper
+import com.abhinavxt.novelforge.data.database.AppDatabase
+import com.abhinavxt.novelforge.data.database.AudioExportDao
+import com.abhinavxt.novelforge.data.database.AudioExportJobEntity
+import com.abhinavxt.novelforge.data.tts.export.AudioExportQueue
+import com.abhinavxt.novelforge.data.tts.export.ExportHooks
+import com.abhinavxt.novelforge.data.tts.export.ExportNotifier
+import com.abhinavxt.novelforge.data.tts.export.ExportOutput
+import com.abhinavxt.novelforge.data.tts.export.ExportQueuePrefs
+import com.abhinavxt.novelforge.data.tts.export.ExportRunState
+import com.abhinavxt.novelforge.data.tts.export.ExportSpec
+import com.abhinavxt.novelforge.data.tts.export.ExportWaitReason
+import com.abhinavxt.novelforge.data.tts.export.FileSegmentStore
+import com.abhinavxt.novelforge.data.tts.export.JobOutcome
+import com.abhinavxt.novelforge.data.tts.export.JobProgress
+import com.abhinavxt.novelforge.data.tts.export.JobRunner
+import com.abhinavxt.novelforge.data.tts.export.StopSignal
+import com.abhinavxt.novelforge.data.tts.export.exportForegroundType
+import com.abhinavxt.novelforge.data.tts.export.formatEta
+import com.abhinavxt.novelforge.data.tts.export.resetStaleForWorkerStart
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class AudioExportWorkerTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private lateinit var db: AppDatabase
+    private lateinit var dao: AudioExportDao
+
+    private class FakeNotifier : ExportNotifier {
+        val events = mutableListOf<String>()
+        override fun foregroundInfo(jobId: String, title: String, progress: JobProgress?): ForegroundInfo {
+            events += "fg:$jobId"
+            return ForegroundInfo(1, android.app.Notification())
+        }
+        override fun progress(jobId: String, title: String, progress: JobProgress) { events += "progress:$jobId" }
+        override fun done(jobId: String, title: String, outputs: List<ExportOutput>) { events += "done:$jobId" }
+        override fun failed(jobId: String, title: String, message: String) { events += "failed:$jobId" }
+        override fun paused(jobId: String, title: String, reason: ExportWaitReason, message: String?) { events += "paused:$jobId:$reason" }
+        override fun clearProgress() {}
+    }
+
+    private val notifier = FakeNotifier()
+    private var stopReason = WorkInfo.STOP_REASON_NOT_STOPPED
+
+    @Before fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        dao = db.audioExportDao()
+        ExportRunState.reset()
+        context.getSharedPreferences(ExportQueuePrefs.PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context, Configuration.Builder().build())
+    }
+
+    @After fun tearDown() {
+        db.close()
+        ExportRunState.reset()
+    }
+
+    private fun install(runner: JobRunner?) {
+        AudioExportWorker.depsProvider = {
+            AudioExportDeps(
+                dao = dao, runner = runner, notifier = notifier,
+                segments = FileSegmentStore(File(context.cacheDir, "seg")),
+                clock = { 1_000L },
+                stopReasonOf = { stopReason },
+            )
+        }
+    }
+
+    private fun job(id: String, position: Int, status: String = AudioExportJobEntity.STATUS_QUEUED, wait: String? = null) =
+        AudioExportJobEntity(
+            id = id, novelId = "n", title = "Book $id", kind = AudioExportJobEntity.KIND_MANUAL, status = status,
+            waitReason = wait, position = position, specJson = ExportSpec().toJson(), createdAt = 1,
+        )
+
+    private fun runWorker(): ListenableWorker.Result = runBlocking {
+        TestListenableWorkerBuilder<AudioExportWorker>(context).build().doWork()
+    }
+
+    private fun status(id: String) = runBlocking { dao.getJob(id)!!.status }
+
+    private val doneRunner = JobRunner { _, _, _ -> JobOutcome.Done }
+
+    private fun JobRunner(f: suspend (String, ExportHooks, StopSignal) -> JobOutcome) = object : JobRunner {
+        override suspend fun run(jobId: String, hooks: ExportHooks, stop: StopSignal) = f(jobId, hooks, stop)
+    }
+
+    // ---- run ----
+
+    @Test fun `runs queued jobs in position order one at a time and marks them done`() = runBlocking {
+        dao.upsertJob(job("b", 2)); dao.upsertJob(job("a", 1)); dao.upsertJob(job("c", 3, AudioExportJobEntity.STATUS_PAUSED, "USER"))
+        val order = mutableListOf<String>()
+        var active = 0
+        var maxActive = 0
+        install(JobRunner { id, _, _ ->
+            active++; maxActive = maxOf(maxActive, active)
+            order += id
+            assertEquals(id, ExportRunState.currentJobId)
+            active--
+            JobOutcome.Done
+        })
+        assertEquals(ListenableWorker.Result.success(), runWorker())
+        assertEquals(listOf("a", "b"), order)
+        assertEquals(1, maxActive)
+        assertEquals("DONE", status("a")); assertEquals("DONE", status("b"))
+        assertEquals("PAUSED", status("c")) // paused jobs are never picked up
+        assertNull(ExportRunState.currentJobId)
+        assertEquals(listOf("fg:a", "fg:b"), notifier.events.filter { it.startsWith("fg") })
+    }
+
+    @Test fun `hooks reach the notifier and the failed outcome is persisted`() = runBlocking {
+        dao.upsertJob(job("a", 1)); dao.upsertJob(job("b", 2))
+        install(JobRunner { id, hooks, _ ->
+            hooks.onProgress(JobProgress(id, "Book", 1, 2, "Ch 1", 600))
+            if (id == "a") {
+                hooks.onJobDone(id, "Book a", ExportSpec(), emptyList()); JobOutcome.Done
+            } else {
+                hooks.onJobStopped(id, "Book b", JobOutcome.Failed("boom")); JobOutcome.Failed("boom")
+            }
+        })
+        runWorker()
+        assertTrue("progress:a" in notifier.events && "done:a" in notifier.events && "failed:b" in notifier.events)
+        val b = dao.getJob("b")!!
+        assertEquals("FAILED", b.status); assertEquals("boom", b.error); assertEquals(1_000L, b.finishedAt)
+    }
+
+    @Test fun `runner exception fails the job but the queue continues`() = runBlocking {
+        dao.upsertJob(job("a", 1)); dao.upsertJob(job("b", 2))
+        install(JobRunner { id, _, _ -> if (id == "a") error("kaput") else JobOutcome.Done })
+        runWorker()
+        assertEquals("FAILED", status("a")); assertEquals("DONE", status("b"))
+    }
+
+    @Test fun `no runner wired leaves the queue untouched`() = runBlocking {
+        dao.upsertJob(job("a", 1))
+        install(null)
+        assertEquals(ListenableWorker.Result.failure(), runWorker())
+        assertEquals("QUEUED", status("a"))
+    }
+
+    // ---- stale state ----
+
+    @Test fun `stale RUNNING and ASSEMBLING reset to queued and run again`() = runBlocking {
+        dao.upsertJob(job("a", 1, AudioExportJobEntity.STATUS_RUNNING))
+        dao.upsertJob(job("b", 2, AudioExportJobEntity.STATUS_ASSEMBLING))
+        dao.upsertJob(job("c", 3, AudioExportJobEntity.STATUS_WAITING, "STORAGE_FULL"))
+        assertEquals(2, dao.resetStaleForWorkerStart())
+        assertEquals("QUEUED", status("a")); assertEquals("QUEUED", status("b")); assertEquals("WAITING", status("c"))
+    }
+
+    @Test fun `waiting for constraints becomes runnable when the worker starts, time limit does not`() = runBlocking {
+        dao.upsertJob(job("a", 1, AudioExportJobEntity.STATUS_WAITING, "CONSTRAINTS"))
+        dao.upsertJob(job("b", 2, AudioExportJobEntity.STATUS_WAITING, "TIME_LIMIT"))
+        install(doneRunner)
+        runWorker()
+        assertEquals("DONE", status("a")); assertEquals("WAITING", status("b"))
+    }
+
+    @Test fun `app start resumes time-limited jobs only`() = runBlocking {
+        dao.upsertJob(job("a", 1, AudioExportJobEntity.STATUS_WAITING, "TIME_LIMIT"))
+        dao.upsertJob(job("b", 2, AudioExportJobEntity.STATUS_WAITING, "VOICE_MISSING"))
+        dao.upsertJob(job("c", 3, AudioExportJobEntity.STATUS_PAUSED, "USER"))
+        install(JobRunner { _, _, _ -> JobOutcome.Waiting(ExportWaitReason.USER) }) // test WM may run it right away
+        AudioExportQueue(context, dao).onAppStart()
+        assertEquals("WAITING", status("b")); assertEquals("PAUSED", status("c"))
+        assertTrue(status("a") != "WAITING")
+    }
+
+    // ---- stop reasons ----
+
+    @Test fun `foreground service timeout parks the job as TIME_LIMIT and is rethrown`() = runBlocking {
+        dao.upsertJob(job("a", 1)); dao.upsertJob(job("b", 2))
+        stopReason = WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT
+        install(JobRunner { _, _, _ -> throw CancellationException("stopped") })
+        var thrown: Throwable? = null
+        try { runWorker() } catch (e: CancellationException) { thrown = e }
+        assertTrue(thrown != null)
+        val a = dao.getJob("a")!!
+        assertEquals("WAITING", a.status); assertEquals("TIME_LIMIT", a.waitReason)
+        assertEquals("QUEUED", status("b"))
+        assertTrue(notifier.events.any { it == "paused:a:TIME_LIMIT" })
+    }
+
+    @Test fun `charging constraint stop parks as CONSTRAINTS then runs once constraints hold again`() = runBlocking {
+        dao.upsertJob(job("a", 1))
+        stopReason = WorkInfo.STOP_REASON_CONSTRAINT_CHARGING
+        var first = true
+        install(JobRunner { _, _, _ -> if (first) { first = false; throw CancellationException() } else JobOutcome.Done })
+        try { runWorker() } catch (_: CancellationException) {}
+        assertEquals("WAITING", status("a")); assertEquals("CONSTRAINTS", dao.getJob("a")!!.waitReason)
+        stopReason = WorkInfo.STOP_REASON_NOT_STOPPED
+        runWorker()
+        assertEquals("DONE", status("a"))
+    }
+
+    @Test fun `system preemption requeues the job and a second run finishes it`() = runBlocking {
+        dao.upsertJob(job("a", 1))
+        stopReason = WorkInfo.STOP_REASON_PREEMPT
+        var first = true
+        install(JobRunner { _, _, _ -> if (first) { first = false; throw CancellationException() } else JobOutcome.Done })
+        try { runWorker() } catch (_: CancellationException) {}
+        assertEquals("QUEUED", status("a"))
+        stopReason = WorkInfo.STOP_REASON_NOT_STOPPED
+        assertEquals(ListenableWorker.Result.success(), runWorker())
+        assertEquals("DONE", status("a"))
+    }
+
+    @Test fun `user pause of the running job parks it as PAUSED and the queue moves on`() = runBlocking {
+        dao.upsertJob(job("a", 1)); dao.upsertJob(job("b", 2))
+        install(JobRunner { id, _, stop ->
+            if (id == "a") {
+                AudioExportQueue(context, dao).pause("a")
+                JobOutcome.Waiting(stop.stopRequested() ?: error("pause not seen"))
+            } else JobOutcome.Done
+        })
+        runWorker()
+        val a = dao.getJob("a")!!
+        assertEquals("PAUSED", a.status); assertEquals("USER", a.waitReason)
+        assertEquals("DONE", status("b"))
+    }
+
+    @Test fun `removing the running job cancels it and keeps CANCELLED`() = runBlocking {
+        dao.upsertJob(job("a", 1))
+        install(JobRunner { _, _, stop ->
+            AudioExportQueue(context, dao).remove("a")
+            JobOutcome.Waiting(stop.stopRequested()!!)
+        })
+        runWorker()
+        assertEquals("CANCELLED", status("a"))
+    }
+
+    // ---- queue operations and constraints ----
+
+    @Test fun `enqueue appends at the end, pause and resume change status, reorder rewrites positions`() = runBlocking {
+        context.getSharedPreferences(ExportQueuePrefs.PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(ExportQueuePrefs.KEY_CHARGING, true).commit() // keeps the test worker from running
+        val q = AudioExportQueue(context, dao)
+        q.enqueue(job("a", 0), emptyList()); q.enqueue(job("b", 0), emptyList())
+        assertEquals(listOf("a", "b"), dao.allJobIdsInOrder())
+        q.pause("a"); assertEquals("PAUSED", status("a"))
+        q.resume("a"); assertEquals("QUEUED", status("a"))
+        q.reorder(listOf("b", "a")); assertEquals(listOf("b", "a"), dao.allJobIdsInOrder())
+        q.remove("b"); assertEquals("CANCELLED", status("b"))
+    }
+
+    @Test fun `global charging and battery settings become work constraints`() = runBlocking {
+        val sp = context.getSharedPreferences(ExportQueuePrefs.PREFS, Context.MODE_PRIVATE)
+        sp.edit().putBoolean(ExportQueuePrefs.KEY_CHARGING, true).putBoolean(ExportQueuePrefs.KEY_BATTERY, true).commit()
+        val q = AudioExportQueue(context, dao)
+        q.enqueue(job("a", 0), emptyList())
+        val info = WorkManager.getInstance(context).getWorkInfosForUniqueWork(AudioExportWorker.UNIQUE_WORK).get().single()
+        assertTrue(info.constraints.requiresCharging()); assertTrue(info.constraints.requiresBatteryNotLow())
+        assertEquals(WorkInfo.State.ENQUEUED, info.state)
+        assertEquals("QUEUED", status("a"))
+    }
+
+    @Test fun `no constraints when the settings are off, and nothing is scheduled for an empty queue`() = runBlocking {
+        val q = AudioExportQueue(context, dao)
+        q.kick()
+        assertTrue(WorkManager.getInstance(context).getWorkInfosForUniqueWork(AudioExportWorker.UNIQUE_WORK).get().isEmpty())
+        assertFalse(AudioExportQueue.constraints(false, false).requiresCharging())
+    }
+
+    // ---- pure helpers ----
+
+    @Test fun `stop reasons map to park or requeue`() {
+        assertEquals(StopDecision.Park(ExportWaitReason.TIME_LIMIT), decideStop(WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT))
+        assertEquals(StopDecision.Park(ExportWaitReason.CONSTRAINTS), decideStop(WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW))
+        assertEquals(StopDecision.Park(ExportWaitReason.USER), decideStop(WorkInfo.STOP_REASON_CANCELLED_BY_APP))
+        assertEquals(StopDecision.Requeue, decideStop(WorkInfo.STOP_REASON_PREEMPT))
+        assertEquals(StopDecision.Requeue, decideStop(WorkInfo.STOP_REASON_TIMEOUT))
+        assertEquals(StopDecision.Requeue, decideStop(WorkInfo.STOP_REASON_UNKNOWN))
+    }
+
+    @Test fun `foreground type per API`() {
+        assertEquals(0, exportForegroundType(28))
+        assertEquals(0x1, exportForegroundType(29)); assertEquals(0x1, exportForegroundType(34))
+        assertEquals(0x2000, exportForegroundType(35)); assertEquals(0x2000, exportForegroundType(36))
+    }
+
+    @Test fun `eta text`() {
+        assertNull(formatEta(null))
+        assertEquals("about 5 min left", formatEta(300))
+        assertEquals("about 1 h 20 min left", formatEta(4800))
+        assertEquals("about 2 h left", formatEta(7200))
+        assertEquals("almost done", formatEta(0))
+    }
+}
