@@ -214,7 +214,7 @@ interface AudioEncoder {
     }
 }
 
-/** One encoder per output format (MP3 arrives with T14). Throws IllegalArgumentException for M4B_BOOK (assembler). */
+/** One encoder per output format (MP3 via jump3r). Throws IllegalArgumentException for M4B_BOOK (assembler). */
 fun interface EncoderFactory {
     fun forFormat(f: ExportFormat): AudioEncoder
 }
