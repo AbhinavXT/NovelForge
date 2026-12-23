@@ -16,14 +16,19 @@ import com.abhinavxt.novelforge.data.tts.VoiceCasting
 import com.abhinavxt.novelforge.data.tts.SherpaOnnxEngine
 import com.abhinavxt.novelforge.data.tts.SpokenOffsetMap
 import com.abhinavxt.novelforge.data.tts.TTSEngine
+import com.abhinavxt.novelforge.R
 import com.abhinavxt.novelforge.data.tts.TTSModelManager
 import com.abhinavxt.novelforge.data.tts.VoiceInfo
+import com.abhinavxt.novelforge.data.tts.FallbackState
+import com.abhinavxt.novelforge.data.tts.VoiceLoadFailure
+import com.abhinavxt.novelforge.data.tts.guardedLoad
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import java.io.File
 
 enum class TTSState {
@@ -101,6 +106,28 @@ private data class TextSegment(
 /** Whether a finished startup Sherpa load should still take over: only if the saved choice is still Sherpa. */
 internal fun shouldActivateStartupSherpa(currentEngineId: String): Boolean =
     currentEngineId == SherpaOnnxEngine.ENGINE_ID
+
+/**
+ * Settings after the user picks a voice. A pick is applied only once its engine is active (setVoice switches
+ * first), so the saved engine is the active one: saved and speaking engine can never disagree after a pick.
+ */
+internal fun settingsAfterVoicePick(s: TTSSettings, voiceId: String, activeEngineId: String): TTSSettings =
+    s.copy(voiceName = voiceId, engineId = activeEngineId)
+
+/** A saved engine id this version knows; anything else (old or corrupt preferences) means the system engine. */
+internal fun knownEngineId(id: String?): String =
+    if (id == SherpaOnnxEngine.ENGINE_ID) id else GoogleTTSEngine.ENGINE_ID
+
+/** How long loading a neural voice may take before it counts as failed. */
+internal const val VOICE_LOAD_TIMEOUT_MS = 60_000L
+
+/** Tests only: replaces the native model load (null result = loaded). Set before creating a TTSManager. */
+@androidx.annotation.VisibleForTesting
+@Volatile internal var voiceModelLoaderForTests: ((modelId: String?) -> VoiceLoadFailure?)? = null
+
+/** Tests only: replaces [VOICE_LOAD_TIMEOUT_MS]. */
+@androidx.annotation.VisibleForTesting
+@Volatile internal var voiceLoadTimeoutMsForTests: Long? = null
 
 class TTSManager(private val context: Context) : FocusTarget {
 
@@ -272,15 +299,47 @@ class TTSManager(private val context: Context) : FocusTarget {
     /** Last paragraph written, so a save happens per paragraph, not per sentence. */
     private var lastPersistedParagraph = -1
 
-    /** The startup Sherpa model load, while it runs; null when none was needed. */
-    @Volatile private var startupLoad: kotlinx.coroutines.Job? = null
-    /** A speak request parked until [startupLoad] finishes. */
+    /**
+     * Neural voice loads (at startup, a retry, or a voice the user picked) not yet completed, queued ones
+     * included; guarded by [voiceLoadLock]. Their bodies run one at a time under [voiceLoadMutex], so the
+     * engine never loads two models at once.
+     */
+    private val runningVoiceLoads = mutableSetOf<kotlinx.coroutines.Job>()
+    private val voiceLoadLock = Any()
+    private val voiceLoadMutex = kotlinx.coroutines.sync.Mutex()
+
+    /** Bumped by every voice choice the user makes; a load started for an older choice is ignored. */
+    private val choiceGeneration = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** A speak request parked until the voice loads finish. */
     private var pendingSpeak: kotlinx.coroutines.Job? = null
     @Volatile private var isShutDown = false
 
-    /** Suspends (without blocking a thread) until the startup model load, if any, has finished. */
-    suspend fun awaitStartupLoad() {
-        startupLoad?.join()
+    /**
+     * True while a timed-out native load still runs. It holds [voiceLoadMutex] until it really ends, which may
+     * be never; meanwhile nothing waits on loads queued behind it: read-aloud and exports go by the fallback.
+     */
+    @Volatile private var hungVoiceLoad = false
+
+    private fun voiceLoadsRunning(): Boolean =
+        !hungVoiceLoad && synchronized(voiceLoadLock) { runningVoiceLoads.isNotEmpty() }
+
+    /** Suspends (without blocking a thread) until no neural voice load is running or queued, or one is hung. */
+    suspend fun awaitVoiceLoad() {
+        while (voiceLoadsRunning()) {
+            val jobs = synchronized(voiceLoadLock) { runningVoiceLoads.toList() }
+            // Wake now and then: a load that times out meanwhile must end the wait, not prolong it.
+            kotlinx.coroutines.withTimeoutOrNull(250) { jobs.forEach { it.join() } }
+        }
+    }
+
+    /**
+     * What an export would speak with: engine and loaded voice. An export pins this when it starts and stops
+     * if it changes, so one book never mixes voices.
+     */
+    fun exportVoiceKey(): String {
+        val engine = activeEngine
+        return engine.engineId + ":" + (engine.getCurrentVoiceId() ?: "")
     }
 
     private val _activeEngineId = MutableStateFlow(GoogleTTSEngine.ENGINE_ID)
@@ -327,10 +386,37 @@ class TTSManager(private val context: Context) : FocusTarget {
     @Deprecated("Use availableVoices instead for engine-agnostic voice list")
     val androidVoicesLegacy: StateFlow<List<Voice>> = _androidVoices.asStateFlow()
 
+    // Declared before init: the startup load below runs on another thread and may use them at once.
+    /** Guards every change to [_settings] with its save, from whatever thread, so no update is lost or saved stale. */
+    private val settingsLock = Any()
+
+    private val voiceNotices = com.abhinavxt.novelforge.data.tts.VoiceNoticeStore(prefs)
+
+    /**
+     * The one-time notice that the chosen voice could not be loaded. Kept until [acknowledgeVoiceNotice]
+     * is called after it has been shown, so it survives leaving the screen and restarts.
+     */
+    val voiceNotice: StateFlow<String?> get() = voiceNotices.notice
+    fun acknowledgeVoiceNotice() = voiceNotices.acknowledge()
+
+    private val _fallback = MutableStateFlow<FallbackState?>(null)
+
+    /** Non-null while the chosen voice could not be loaded and read-aloud uses the system voice instead. */
+    val fallback: StateFlow<FallbackState?> = _fallback.asStateFlow()
+
+    /** True while the system engine is being started for a switch to it. */
+    @Volatile private var googleSwitching = false
+
+    /** An engine activation held back because read-aloud was speaking; applied when playback stops. */
+    private var pendingActivation: (() -> Unit)? = null
+
     // ── Init ─────────────────────────────────────────────────────
 
     init {
         loadSavedSettings()
+        // A notice left from an earlier run is stale: this start loads the chosen voice again and posts a new
+        // one if it still fails, so nothing from before the load is shown.
+        voiceNotices.acknowledge()
 
         val savedEngineId = _settings.value.engineId
 
@@ -354,102 +440,308 @@ class TTSManager(private val context: Context) : FocusTarget {
             }
         )
 
-        // If user had Sherpa selected, try to initialize it too
-        // Loading the model reads and parses it natively (seconds on a slow device), and this constructor
-        // can run on the main thread during Application.onCreate, so it goes to the IO scope.
+        // If the user chose a neural voice, load it. Loading reads and parses the model natively (seconds on a
+        // slow device), and this constructor can run on the main thread during Application.onCreate, so it goes
+        // to the IO scope. A failure never changes the saved choice: read-aloud falls back to the system voice
+        // for this session (see [fallback]) and the next start tries the chosen voice again.
         if (savedEngineId == SherpaOnnxEngine.ENGINE_ID) {
-            startupLoad = managerScope.launch {
-                sherpaEngine.initialize(
-                    onReady = {
-                        if (shouldActivateStartupSherpa(_settings.value.engineId)) {
-                            Logger.d("TTSManager", "Sherpa-ONNX ready")
-                            activateEngine(sherpaEngine)
-                        } else {
-                            Logger.d("TTSManager", "Sherpa-ONNX ready, but the user chose another engine meanwhile")
-                            refreshVoiceList()
-                        }
-                    },
-                    onError = { error ->
-                        Logger.w("TTSManager", "Sherpa-ONNX init failed: $error, falling back to Google")
-                        // Fall back to Google, unless the user already picked something else
-                        if (shouldActivateStartupSherpa(_settings.value.engineId)) activateEngine(googleEngine)
+            launchVoiceLoad(LoadKind.PREFERRED, _settings.value.voiceName)
+        }
+    }
+
+    private enum class LoadKind {
+        /** The saved voice: at startup, or again after a failed pick of another voice unloaded it. */
+        PREFERRED,
+        /** The saved voice again after a fallback, asked for by an export. */
+        RETRY,
+        /** A voice the user picked; becomes the saved one only if it loads. */
+        PICK
+    }
+
+    /**
+     * Loads a neural voice on the IO scope and finishes on the main thread. [modelId] null loads whichever
+     * model is available. A RETRY is refused while any load is running or queued; other kinds queue. Loads
+     * run one at a time, and each counts as loading from the moment it is queued until its result is applied.
+     * Returns whether a load was queued.
+     */
+    private fun launchVoiceLoad(kind: LoadKind, modelId: String?, pick: VoiceInfo? = null): Boolean {
+        val generation = choiceGeneration.get()
+        synchronized(voiceLoadLock) {
+            if (kind == LoadKind.RETRY && runningVoiceLoads.isNotEmpty()) return false
+            val job = managerScope.launch { runVoiceLoad(kind, modelId, pick, generation) }
+            runningVoiceLoads += job
+            // Runs at once if the job has already finished, so the set never keeps a finished job.
+            job.invokeOnCompletion { synchronized(voiceLoadLock) { runningVoiceLoads -= job } }
+        }
+        return true
+    }
+
+    private suspend fun runVoiceLoad(kind: LoadKind, modelId: String?, pick: VoiceInfo?, generation: Long) {
+        voiceLoadMutex.lock()
+        var handedOff = false
+        try {
+            // A newer choice was made while this one was queued: nothing to load.
+            if (choiceGeneration.get() != generation) return
+            var timedOut = false
+            val load = managerScope.async { loadSherpaModel(modelId) }
+            val timeoutMs = voiceLoadTimeoutMsForTests ?: VOICE_LOAD_TIMEOUT_MS
+            // A timed-out load gives null here; a finished one gives Result, whose value is null on success.
+            val outcome = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { Result.success(load.await()) }
+            val failure = if (outcome != null) outcome.getOrNull() else run {
+                // Native loading cannot be interrupted. Report the failure now, but keep later loads waiting
+                // until this one really ends, so the engine still never loads two models at once.
+                Logger.w("TTSManager", "Voice load timed out after $timeoutMs ms")
+                handedOff = true
+                timedOut = true
+                load.invokeOnCompletion { hungVoiceLoad = false; voiceLoadMutex.unlock() }
+                VoiceLoadFailure.TIMEOUT
+            }
+            // Activation and settings changes happen on the main thread; the job ends only after them, so
+            // nobody sees "no load running" before the result is in place.
+            val finished = kotlinx.coroutines.CompletableDeferred<Unit>()
+            handler.post {
+                try {
+                    if (choiceGeneration.get() == generation) finishVoiceLoad(kind, modelId, pick, failure)
+                    else supersededLoadFinished(kind)
+                } finally {
+                    finished.complete(Unit)
+                }
+            }
+            finished.await()
+            if (timedOut) {
+                // Only now, with the fallback applied, does the engine count as "not loading": setting this
+                // earlier let engineLoading read false while there was still no fallback.
+                hungVoiceLoad = true
+                // The stuck load may have ended meanwhile, and its completion handler has already cleared the flag.
+                if (!load.isActive) hungVoiceLoad = false
+            }
+        } finally {
+            if (!handedOff) voiceLoadMutex.unlock()
+        }
+    }
+
+    /** Main thread. A load whose choice was replaced by a newer one: apply nothing, only tidy the state. */
+    private fun supersededLoadFinished(kind: LoadKind) {
+        if (kind == LoadKind.PICK && !voiceLoadsPendingBesidesCurrent()) clearPickLoading()
+        refreshVoiceList()
+    }
+
+    /** True if more than the load now finishing is running or queued. */
+    private fun voiceLoadsPendingBesidesCurrent(): Boolean = synchronized(voiceLoadLock) { runningVoiceLoads.size > 1 }
+
+    /** Ends the "loading" a pick showed, unless read-aloud is in a chapter or waiting to start one. */
+    private fun clearPickLoading() {
+        if (!playbackActive() && _state.value == TTSState.LOADING && pendingSpeak == null) _state.value = TTSState.IDLE
+    }
+
+    /** Loads [modelId] (or any model when null) and returns why it failed, or null when it loaded. Never throws. */
+    private fun loadSherpaModel(modelId: String?): VoiceLoadFailure? {
+        voiceModelLoaderForTests?.let { fake ->
+            return try { fake(modelId) } catch (t: Throwable) { VoiceLoadFailure.of(t) }
+        }
+        var failure: VoiceLoadFailure? = VoiceLoadFailure.OTHER
+        try {
+            guardedLoad<VoiceLoadFailure>(
+                load = { ok, err ->
+                    val reportErr: (String) -> Unit = { msg ->
+                        Logger.w("TTSManager", "Sherpa-ONNX load failed: $msg")
+                        err(sherpaEngine.lastFailure ?: VoiceLoadFailure.OTHER)
                     }
-                )
-                // shutdown() may have run while the model was loading and found nothing to release.
-                if (isShutDown) sherpaEngine.shutdown()
+                    if (modelId != null) sherpaEngine.loadModel(modelId, ok, reportErr)
+                    else sherpaEngine.initialize(ok, reportErr)
+                },
+                onReady = { failure = null },
+                onError = { failure = it },
+                fromThrowable = { VoiceLoadFailure.of(it) }
+            )
+        } catch (t: Throwable) {
+            // Even reaching the engine can fail (its lazy creation); that is a failed load too.
+            failure = VoiceLoadFailure.of(t)
+        } finally {
+            // shutdown() may have run while the model was loading and found nothing to release.
+            if (isShutDown) runCatching { sherpaEngine.shutdown() }
+        }
+        return failure
+    }
+
+    /** Main thread. Applies a finished load: activation, the saved choice, fallback and notices. */
+    private fun finishVoiceLoad(kind: LoadKind, modelId: String?, pick: VoiceInfo?, failure: VoiceLoadFailure?) {
+        if (isShutDown) return
+        val prefersSherpa = _settings.value.engineId == SherpaOnnxEngine.ENGINE_ID
+        if (kind == LoadKind.PICK) {
+            clearPickLoading()
+            if (failure == null) {
+                // The user's own pick: it becomes the saved choice and ends any fallback.
+                updateSettings {
+                    it.copy(engineId = SherpaOnnxEngine.ENGINE_ID, voiceName = sherpaEngine.getCurrentVoiceId() ?: modelId)
+                }
+                clearFallback()
+                activateWhenIdle(sherpaEngine)
+                pick?.let { _currentVoice.value = it }
+                // Same engine mid-read: carry on in the new voice from the current sentence.
+                if (_state.value == TTSState.PLAYING && activeEngine === sherpaEngine) {
+                    activeEngine.stop()
+                    speakCurrentSentence()
+                }
+            } else {
+                val name = pick?.displayName ?: voiceName(modelId)
+                voiceNotices.post(context.getString(R.string.voice_pick_failed, name, context.getString(failure.reasonRes)))
+                // The failed load may have unloaded the voice in use. A saved neural voice is loaded again
+                // (falling back if that fails too), unless it is already known to be unloadable; otherwise the
+                // system voice simply stays.
+                if (prefersSherpa && failure == VoiceLoadFailure.TIMEOUT) {
+                    // The engine is still busy with the stuck load: no reload this session. The saved voice
+                    // counts as failed too, so exports explain rather than wait.
+                    val saved = _settings.value.voiceName
+                    _fallback.value = FallbackState(saved, voiceName(saved), failure, context.getString(failure.reasonRes))
+                    activateWhenIdle(googleEngine)
+                } else if (prefersSherpa && (!sherpaEngine.isReady || sherpaEngine.getCurrentVoiceId() != _settings.value.voiceName)) {
+                    if (_activeEngineId.value == SherpaOnnxEngine.ENGINE_ID) activateWhenIdle(googleEngine)
+                    val known = _fallback.value
+                    if (known == null || !known.permanent || known.preferredVoiceId != _settings.value.voiceName) {
+                        launchVoiceLoad(LoadKind.PREFERRED, _settings.value.voiceName)
+                    }
+                }
+            }
+            return
+        }
+        // PREFERRED or RETRY: only matters if the saved choice is still a neural voice.
+        if (!prefersSherpa) {
+            refreshVoiceList()
+            return
+        }
+        if (failure == null) {
+            Logger.d("TTSManager", "Sherpa-ONNX ready")
+            clearFallback()
+            activateWhenIdle(sherpaEngine)
+        } else {
+            val previous = _fallback.value
+            val name = voiceName(modelId)
+            _fallback.value = FallbackState(modelId, name, failure, context.getString(failure.reasonRes))
+            activateWhenIdle(googleEngine)
+            // Once per failure: a retry that fails again for the same voice does not repeat the notice.
+            if (previous == null || previous.preferredVoiceId != modelId) {
+                voiceNotices.post(context.getString(R.string.voice_fallback_notice, name, context.getString(failure.reasonRes)))
             }
         }
+    }
+
+    private fun clearFallback() {
+        _fallback.value = null
+        voiceNotices.acknowledge()
+    }
+
+    private fun voiceName(id: String?): String =
+        _availableVoices.value.find { it.id == id }?.displayName
+            ?: runCatching { sherpaEngine.getAvailableVoices() }.getOrNull()?.find { it.id == id }?.displayName
+            ?: id ?: context.getString(R.string.voice_fallback_unnamed)
+
+    /** Read-aloud is speaking or holds a place in a chapter (paused, or generating its next sentence). */
+    private fun playbackActive(): Boolean = when (_state.value) {
+        TTSState.PLAYING, TTSState.PAUSED -> true
+        TTSState.LOADING -> pendingSpeak == null && segments.isNotEmpty()
+        else -> false
+    }
+
+    /** Main thread. Never switches engines under active playback: holds the switch until playback stops. */
+    private fun activateWhenIdle(engine: TTSEngine) {
+        if (playbackActive()) {
+            pendingActivation = { activateEngine(engine) }
+        } else {
+            pendingActivation = null
+            if (activeEngine !== engine || !_engineReady.value) activateEngine(engine) else refreshVoiceList()
+        }
+    }
+
+    /** Applies an engine change held back by [activateWhenIdle], once playback has stopped. Any thread. */
+    private fun applyPendingActivation() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { applyPendingActivation() }
+            return
+        }
+        if (playbackActive()) return
+        val pending = pendingActivation ?: return
+        pendingActivation = null
+        pending()
+    }
+
+    /** True while a voice is loading (startup, a retry, a pick) or the system engine is starting for a switch. */
+    val engineLoading: Boolean
+        get() = voiceLoadsRunning() || googleSwitching
+
+    /**
+     * Tries the chosen voice again after a fallback that may be temporary (memory, storage). Does nothing when
+     * there is no fallback, the failure is permanent, a load is already running, or read-aloud is in use.
+     * Safe to call from any thread: at most one load runs. Returns whether a retry started.
+     */
+    fun retryPreferredVoice(): Boolean {
+        val fb = _fallback.value ?: return false
+        if (fb.permanent || isShutDown) return false
+        if (_state.value == TTSState.PLAYING || _state.value == TTSState.PAUSED) return false
+        if (_settings.value.engineId != SherpaOnnxEngine.ENGINE_ID) return false
+        return launchVoiceLoad(LoadKind.RETRY, _settings.value.voiceName)
     }
 
     // ── Engine switching ─────────────────────────────────────────
 
     /**
-     * Switch to a different TTS engine.
-     * Stops any current playback first.
+     * Switch to a different TTS engine: the user's choice. Stops any current playback first. A neural engine
+     * is loaded with the saved neural voice when there is one, else any downloaded voice.
      */
     fun switchEngine(engineId: String, onReady: () -> Unit = {}, onError: (String) -> Unit = {}) {
-        if (engineId == _activeEngineId.value && activeEngine.isReady) {
+        if (engineId == _activeEngineId.value && activeEngine.isReady && _fallback.value == null) {
             onReady()
             return
         }
-
-        stop()
-
-        val engine = when (engineId) {
-            GoogleTTSEngine.ENGINE_ID -> googleEngine
-            SherpaOnnxEngine.ENGINE_ID -> sherpaEngine
-            else -> {
-                onError("Unknown engine: $engineId")
-                return
-            }
-        }
-
-        if (engine.isReady) {
-            activateEngine(engine)
-            _settings.value = _settings.value.copy(engineId = engineId)
-            saveSettings()
-            onReady()
-        } else {
-            _state.value = TTSState.LOADING
-            val ready = {
-                activateEngine(engine)
-                _settings.value = _settings.value.copy(engineId = engineId)
-                saveSettings()
-                onReady()
-            }
-            val failed = { error: String ->
-                Logger.e("TTSManager", "Engine $engineId init failed: $error")
-                _state.value = TTSState.ERROR
-                onError(error)
-            }
-            if (engine is SherpaOnnxEngine) {
-                // Model loading is slow native work: never on the main thread, and reuse the startup load.
-                managerScope.launch {
-                    startupLoad?.join()
-                    if (engine.isReady) {
-                        handler.post { ready() }
-                    } else {
-                        engine.initialize(
-                            onReady = { handler.post { ready() } },
-                            onError = { error -> handler.post { failed(error) } }
-                        )
-                    }
-                    if (isShutDown) engine.shutdown()
+        when (engineId) {
+            // A neural engine is chosen by picking one of its voices: see setVoice.
+            SherpaOnnxEngine.ENGINE_ID -> onError("Pick a voice to use the on-device engine")
+            GoogleTTSEngine.ENGINE_ID -> {
+                choiceGeneration.incrementAndGet()
+                stop()
+                val chosen = {
+                    activateEngine(googleEngine)
+                    updateSettings { it.copy(engineId = GoogleTTSEngine.ENGINE_ID) }
+                    clearFallback()
                 }
-            } else {
-                engine.initialize(onReady = ready, onError = failed)
+                if (googleEngine.isReady) {
+                    chosen()
+                    onReady()
+                } else {
+                    googleSwitching = true
+                    _state.value = TTSState.LOADING
+                    guardedLoad<String>(
+                        load = { ok, err -> googleEngine.initialize(ok, err) },
+                        onReady = {
+                            googleSwitching = false
+                            if (_state.value == TTSState.LOADING) _state.value = TTSState.IDLE
+                            chosen()
+                            onReady()
+                        },
+                        onError = { error ->
+                            googleSwitching = false
+                            Logger.e("TTSManager", "Engine $engineId init failed: $error")
+                            _state.value = TTSState.ERROR
+                            onError(error)
+                        },
+                        fromThrowable = { com.abhinavxt.novelforge.data.tts.loadFailureReason(it) }
+                    )
+                }
             }
+            else -> onError("Unknown engine: $engineId")
         }
     }
 
+    /** Main thread. Makes [engine] the one that speaks. A neural engine already has the right model loaded. */
     private fun activateEngine(engine: TTSEngine) {
         activeEngine = engine
         _activeEngineId.value = engine.engineId
         _engineReady.value = true
 
-        // Restore saved voice from preferences
+        // Restore the saved system voice. Never for the neural engine: setVoice there loads a model, natively
+        // and with no way to report a failure; its loads go through launchVoiceLoad.
         val savedVoiceName = _settings.value.voiceName
-        if (savedVoiceName != null) {
+        if (savedVoiceName != null && engine is GoogleTTSEngine) {
             try {
                 engine.setVoice(savedVoiceName)
                 Logger.d("TTSManager", "Restored saved voice: $savedVoiceName")
@@ -482,8 +774,13 @@ class TTSManager(private val context: Context) : FocusTarget {
         _availableVoices.value = allVoices
 
         // Update current voice
-        val currentId = activeEngine.getCurrentVoiceId()
-        _currentVoice.value = allVoices.find { it.id == currentId }
+        _currentVoice.value = com.abhinavxt.novelforge.data.tts.resolveCurrentVoice(
+            all = allVoices,
+            activeCurrentId = activeEngine.getCurrentVoiceId(),
+            activeEngineId = _activeEngineId.value,
+            savedEngineId = _settings.value.engineId,
+            savedVoiceId = _settings.value.voiceName
+        )
 
         // Legacy Android Voice support
         if (activeEngine is GoogleTTSEngine) {
@@ -521,8 +818,7 @@ class TTSManager(private val context: Context) : FocusTarget {
         val sentencePause = prefs.getLong("tts_sentence_pause", 0L)
         val paragraphPause = prefs.getLong("tts_paragraph_pause", 0L)
         val volume = prefs.getFloat("tts_volume", 1.0f)
-        val engineId = prefs.getString("tts_engine", GoogleTTSEngine.ENGINE_ID)
-            ?: GoogleTTSEngine.ENGINE_ID
+        val engineId = knownEngineId(prefs.getString("tts_engine", GoogleTTSEngine.ENGINE_ID))
         val continueOnExit = prefs.getBoolean("tts_continue_on_exit", true)
         val highlightWords = prefs.getBoolean("tts_highlight_words", true)
 
@@ -539,6 +835,14 @@ class TTSManager(private val context: Context) : FocusTarget {
         )
     }
 
+    private fun updateSettings(change: (TTSSettings) -> TTSSettings) {
+        synchronized(settingsLock) {
+            _settings.value = change(_settings.value)
+            saveSettings()
+        }
+    }
+
+    /** Call only inside [updateSettings]. */
     private fun saveSettings() {
         prefs.edit()
             .putFloat("tts_speed", _settings.value.speed)
@@ -600,13 +904,13 @@ class TTSManager(private val context: Context) : FocusTarget {
     ) {
         // Before the startup-load wait below: the audiobook must stop on the tap, not when the model is ready.
         pauseAudiobook()
-        val loading = startupLoad
-        if (loading != null && loading.isActive) {
-            // The user's engine is still loading: wait for it so the first line is not spoken by the wrong one.
+        if (voiceLoadsRunning()) {
+            // A voice is still loading or queued (startup, retry or a pick): wait for all of it so the first line
+            // is not spoken by the wrong one, and so the engine never changes under playback.
             _state.value = TTSState.LOADING
             pendingSpeak?.cancel()
             pendingSpeak = managerScope.launch {
-                loading.join()
+                awaitVoiceLoad()
                 val self = coroutineContext[kotlinx.coroutines.Job]
                 handler.post {
                     // A stop() or a newer speakText() since the post supersedes this request.
@@ -621,6 +925,8 @@ class TTSManager(private val context: Context) : FocusTarget {
         // A direct request replaces any parked one.
         pendingSpeak?.cancel()
         pendingSpeak = null
+        // Nothing is speaking between chapters or after an error: an engine change held back can happen now.
+        if (!playbackActive()) applyPendingActivation()
         if (!activeEngine.isReady) {
             Logger.e("TTSManager", "Active engine not ready")
             if (_state.value == TTSState.LOADING) _state.value = TTSState.IDLE
@@ -808,6 +1114,7 @@ class TTSManager(private val context: Context) : FocusTarget {
             onError = { error ->
                 Logger.e("TTSManager", "Utterance error: $error")
                 _state.value = TTSState.ERROR
+                applyPendingActivation()
             }
         )
     }
@@ -950,6 +1257,7 @@ class TTSManager(private val context: Context) : FocusTarget {
      */
     private fun handOffToUi() {
         _state.value = TTSState.IDLE
+        applyPendingActivation()
         _shouldAutoContinue.value = true
         TTSForegroundService.updateNotification(
             context,
@@ -1049,6 +1357,8 @@ class TTSManager(private val context: Context) : FocusTarget {
         nowPlayingCoverUrl = null
         lastPushedChapter = null
         TTSForegroundService.stop(context)
+        // Playback has stopped: an engine change held back while it ran can happen now.
+        applyPendingActivation()
     }
 
     fun stop() {
@@ -1073,6 +1383,7 @@ class TTSManager(private val context: Context) : FocusTarget {
         lastPushedChapter = null
 
         TTSForegroundService.stop(context)
+        applyPendingActivation()
     }
 
     fun skipToNext() {
@@ -1108,9 +1419,8 @@ class TTSManager(private val context: Context) : FocusTarget {
     // ── Settings setters ─────────────────────────────────────────
 
     fun setHighlightWords(enabled: Boolean) {
-        _settings.value = _settings.value.copy(highlightWords = enabled)
+        updateSettings { it.copy(highlightWords = enabled) }
         if (!enabled) _currentWordRange.value = null
-        saveSettings()
     }
 
     /**
@@ -1119,13 +1429,11 @@ class TTSManager(private val context: Context) : FocusTarget {
      * realistic thing to happen.
      */
     fun setContinueOnExit(enabled: Boolean) {
-        _settings.value = _settings.value.copy(continueOnExit = enabled)
-        saveSettings()
+        updateSettings { it.copy(continueOnExit = enabled) }
     }
 
     fun setSpeed(speed: Float) {
-        _settings.value = _settings.value.copy(speed = speed.coerceIn(0.5f, 2.0f))
-        saveSettings()
+        updateSettings { it.copy(speed = speed.coerceIn(0.5f, 2.0f)) }
 
         if (_state.value == TTSState.PLAYING) {
             activeEngine.stop()
@@ -1134,8 +1442,7 @@ class TTSManager(private val context: Context) : FocusTarget {
     }
 
     fun setPitch(pitch: Float) {
-        _settings.value = _settings.value.copy(pitch = pitch.coerceIn(0.5f, 2.0f))
-        saveSettings()
+        updateSettings { it.copy(pitch = pitch.coerceIn(0.5f, 2.0f)) }
 
         if (_state.value == TTSState.PLAYING) {
             activeEngine.stop()
@@ -1156,18 +1463,15 @@ class TTSManager(private val context: Context) : FocusTarget {
     }.also { prefs.registerOnSharedPreferenceChangeListener(it) }
 
     fun setSentencePause(pauseMs: Long) {
-        _settings.value = _settings.value.copy(sentencePauseMs = pauseMs.coerceIn(0L, 2000L))
-        saveSettings()
+        updateSettings { it.copy(sentencePauseMs = pauseMs.coerceIn(0L, 2000L)) }
     }
 
     fun setParagraphPause(pauseMs: Long) {
-        _settings.value = _settings.value.copy(paragraphPauseMs = pauseMs.coerceIn(0L, 3000L))
-        saveSettings()
+        updateSettings { it.copy(paragraphPauseMs = pauseMs.coerceIn(0L, 3000L)) }
     }
 
     override fun setVolume(volume: Float) {
-        _settings.value = _settings.value.copy(volume = volume.coerceIn(0f, 1f))
-        saveSettings()
+        updateSettings { it.copy(volume = volume.coerceIn(0f, 1f)) }
 
         if (_state.value == TTSState.PLAYING) {
             activeEngine.stop()
@@ -1247,6 +1551,21 @@ class TTSManager(private val context: Context) : FocusTarget {
     // ── Voice selection ──────────────────────────────────────────
 
     fun setVoice(voiceInfo: VoiceInfo) {
+        // The latest pick wins: a load still running for an earlier one will not save or activate it.
+        choiceGeneration.incrementAndGet()
+        if (voiceInfo.engineId == SherpaOnnxEngine.ENGINE_ID) {
+            if (hungVoiceLoad) {
+                // Another neural load would only queue behind the stuck one: say so instead.
+                voiceNotices.post(context.getString(R.string.voice_still_loading))
+                return
+            }
+            // A neural voice is loaded first and becomes the saved choice only if that works; a failure is
+            // reported and the current voice stays. Changing engine stops read-aloud, as a switch always has.
+            if (_activeEngineId.value != SherpaOnnxEngine.ENGINE_ID) stop()
+            if (!playbackActive()) _state.value = TTSState.LOADING
+            launchVoiceLoad(LoadKind.PICK, voiceInfo.id, voiceInfo)
+            return
+        }
         // If the voice belongs to a different engine, switch first
         if (voiceInfo.engineId.isNotBlank() && voiceInfo.engineId != _activeEngineId.value) {
             Logger.d("TTSManager", "Voice belongs to ${voiceInfo.engineId}, switching engine…")
@@ -1265,10 +1584,14 @@ class TTSManager(private val context: Context) : FocusTarget {
     }
 
     private fun applyVoice(voiceInfo: VoiceInfo) {
+        // A neural pick may still show "loading"; this pick replaced it.
+        clearPickLoading()
         activeEngine.setVoice(voiceInfo.id)
         _currentVoice.value = voiceInfo
-        _settings.value = _settings.value.copy(voiceName = voiceInfo.id)
-        saveSettings()
+        updateSettings { settingsAfterVoicePick(it, voiceInfo.id, _activeEngineId.value) }
+        // The user's own pick replaces the voice that could not be loaded.
+        _fallback.value = null
+        voiceNotices.acknowledge()
         Logger.d("TTSManager", "Voice set to: ${voiceInfo.displayName}")
 
         if (_state.value == TTSState.PLAYING) {
@@ -1283,9 +1606,12 @@ class TTSManager(private val context: Context) : FocusTarget {
      */
     fun setVoice(voice: Voice) {
         if (activeEngine is GoogleTTSEngine) {
+            choiceGeneration.incrementAndGet()
+            clearPickLoading()
             (activeEngine as GoogleTTSEngine).setAndroidVoice(voice)
-            _settings.value = _settings.value.copy(voiceName = voice.name)
-            saveSettings()
+            updateSettings { settingsAfterVoicePick(it, voice.name, GoogleTTSEngine.ENGINE_ID) }
+            _fallback.value = null
+            voiceNotices.acknowledge()
 
             val displayName = (activeEngine as GoogleTTSEngine).getVoiceDisplayName(voice)
             _currentVoice.value = VoiceInfo(

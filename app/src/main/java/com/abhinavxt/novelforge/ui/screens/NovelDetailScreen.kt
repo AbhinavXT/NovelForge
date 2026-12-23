@@ -417,6 +417,16 @@ fun NovelDetailScreen(
         cbzEligible = viewModel.cbzEligibleCount()
     }
 
+    // One-time notice when the chosen voice could not be loaded. Acknowledged only once the snackbar has run its
+    // course: leaving the screen cancels this effect first, and the saved notice is shown next time instead.
+    val voiceNotice by ttsManager.voiceNotice.collectAsState()
+    LaunchedEffect(voiceNotice) {
+        voiceNotice?.let {
+            snackbarHostState.showSnackbar(it, withDismissAction = true, duration = androidx.compose.material3.SnackbarDuration.Long)
+            ttsManager.acknowledgeVoiceNotice()
+        }
+    }
+
     // Show snackbar for export completion/error
     LaunchedEffect(exportState) {
         when (val state = exportState) {
@@ -426,6 +436,10 @@ fun NovelDetailScreen(
             }
             is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Error -> {
                 snackbarHostState.showSnackbar(state.message)
+                viewModel.audioExporter.resetState()
+            }
+            is com.abhinavxt.novelforge.data.tts.AudioExporter.ExportState.Message -> {
+                snackbarHostState.showSnackbar(state.text)
                 viewModel.audioExporter.resetState()
             }
             else -> {}
@@ -703,6 +717,7 @@ fun NovelDetailScreen(
                 title = "Export as CBZ",
                 confirmLabel = "Choose folder",
                 description = "Export a range of chapters. Chapters that are not downloaded are skipped.",
+                chapterTitleAt = { (uiState as? NovelDetailUiState.Success)?.novel?.chapters?.getOrNull(it - 1)?.title },
                 onConfirm = { from, to ->
                     showCbzRange = false
                     cbzRange = from to to
@@ -851,7 +866,8 @@ fun NovelDetailScreen(
                         onDownloadNext = { count -> viewModel.downloadNextUnread(count) },
                         onDownloadRange = { from, to ->
                             viewModel.enqueueDownload(
-                                state.novel.chapters.filter { it.number in from..to && !it.isDownloaded }
+                                // from/to are list positions (what the dialog shows), not chapter numbers
+                                state.novel.chapters.filterIndexed { index, c -> index + 1 in from..to && !c.isDownloaded }
                             )
                         },
                         onDeleteBookmark = { bookmarkId -> viewModel.deleteBookmark(bookmarkId) },

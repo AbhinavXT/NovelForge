@@ -21,7 +21,11 @@ import com.abhinavxt.novelforge.data.recs.RecCandidate
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.data.model.Chapter
 import com.abhinavxt.novelforge.data.model.Novel
+import com.abhinavxt.novelforge.R
 import com.abhinavxt.novelforge.data.tts.AudioExporter
+import com.abhinavxt.novelforge.data.tts.NothingToExport
+import com.abhinavxt.novelforge.data.tts.nothingToExportReason
+import com.abhinavxt.novelforge.data.tts.selectChaptersToExport
 import com.abhinavxt.novelforge.data.tts.M4BAudiobookBuilder
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CancellationException
@@ -1020,6 +1024,7 @@ class NovelDetailViewModel(
                 val content = repository.getChapterContent(novelId, chapter.id, chapter.url)
                 if (content.isNullOrBlank()) {
                     Logger.e("NovelDetailVM", "No content for chapter: ${chapter.title}")
+                    audioExporter.reportError(R.string.audio_export_chapter_text, chapter.title)
                     return@launch
                 }
 
@@ -1038,8 +1043,11 @@ class NovelDetailViewModel(
                         if (success) refreshAudioExportStatus()
                     }
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Logger.e("NovelDetailVM", "Audio export failed", e)
+                audioExporter.reportError(R.string.audio_export_failed, e.message ?: "")
             }
         }
     }
@@ -1048,129 +1056,61 @@ class NovelDetailViewModel(
      * Export ALL chapters as audio sequentially. Skips already-exported chapters.
      * Runs in AudioExporter's own scope so it survives screen navigation.
      */
-    fun exportAllChaptersAudio() {
-        val currentState = _uiState.value
-        if (currentState !is NovelDetailUiState.Success) return
-
-        viewModelScope.launch {
-            val novel = currentState.novel
-            val exported = _audioExportedChapters.value
-            val voiceName = ttsManager.currentVoice.value?.displayName ?: "default"
-            val speakerId = if (ttsManager.sherpaEngine.isReady)
-                ttsManager.sherpaEngine.getCurrentSpeakerIdValue() else 0
-
-            // Pre-fetch content for all unexported chapters
-            val chaptersToExport = mutableListOf<AudioExporter.ExportChapterInfo>()
-            for (chapter in novel.chapters) {
-                // See note on the catch below: without this the loop runs to
-                // completion after the ViewModel is cleared.
-                ensureActive()
-                if (chapter.id in exported) continue
-                try {
-                    val content = repository.getChapterContent(novelId, chapter.id, chapter.url)
-                    if (!content.isNullOrBlank()) {
-                        chaptersToExport.add(
-                            AudioExporter.ExportChapterInfo(
-                                chapterId = chapter.id,
-                                chapterTitle = chapter.title,
-                                content = content
-                            )
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    // Must rethrow. viewModelScope is cancelled the moment the
-                    // user leaves this screen; swallowing it here let the loop
-                    // spin through every remaining chapter and then still reach
-                    // audioExporter.launchExportAll() below -- which is a plain
-                    // (non-suspending) call, so it ran even though the coroutine
-                    // was already cancelled. Result: a background export the
-                    // user never asked for, from a screen they already left,
-                    // built from whatever partial content had been collected.
-                    throw e
-                } catch (e: Exception) {
-                    Logger.w("NovelDetailVM", "Failed to fetch content for ${chapter.title}", e)
-                }
-            }
-
-            // Launch in AudioExporter's own scope
-            audioExporter.launchExportAll(
-                chapters = chaptersToExport,
-                novelTitle = novel.title,
-                voiceName = voiceName,
-                speakerId = speakerId,
-                cast = ttsManager.castFor(novelId),
-                alreadyExported = exported,
-                onEachComplete = { chapterId ->
-                    _audioExportedChapters.value = _audioExportedChapters.value + chapterId
-                },
-                onAllDone = {
-                    refreshAudioExportStatus()
-                }
-            )
-        }
-    }
+    fun exportAllChaptersAudio() = startBulkAudioExport(null)
 
     /**
-     * Export a range of chapters (by chapter number) as audio.
+     * Export the chapters at list positions [fromChapter]..[toChapter] (1-based, as the Range dialog shows them) as audio.
      * Works like exportAllChaptersAudio but only for chapters in the range.
      */
-    fun exportChapterRangeAudio(fromChapter: Int, toChapter: Int) {
+    fun exportChapterRangeAudio(fromChapter: Int, toChapter: Int) =
+        startBulkAudioExport(fromChapter..toChapter)
+
+    /**
+     * Queues the chapters and returns at once. Chapter text is loaded by the exporter just before
+     * each chapter, so "Exporting..." and Cancel show immediately; fetching every chapter's text
+     * up front made the button look dead for a minute or more on a long book.
+     */
+    private fun startBulkAudioExport(range: IntRange?) {
         val currentState = _uiState.value
         if (currentState !is NovelDetailUiState.Success) return
 
-        viewModelScope.launch {
-            val novel = currentState.novel
-            val exported = _audioExportedChapters.value
-            val voiceName = ttsManager.currentVoice.value?.displayName ?: "default"
-            val speakerId = if (ttsManager.sherpaEngine.isReady)
-                ttsManager.sherpaEngine.getCurrentSpeakerIdValue() else 0
-
-            val chaptersToExport = mutableListOf<AudioExporter.ExportChapterInfo>()
-            for (chapter in novel.chapters) {
-                ensureActive()
-                if (chapter.number !in fromChapter..toChapter) continue
-                if (chapter.id in exported) continue
-                try {
-                    val content = repository.getChapterContent(novelId, chapter.id, chapter.url)
-                    if (!content.isNullOrBlank()) {
-                        chaptersToExport.add(
-                            AudioExporter.ExportChapterInfo(
-                                chapterId = chapter.id,
-                                chapterTitle = chapter.title,
-                                content = content
-                            )
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    // Must rethrow. viewModelScope is cancelled the moment the
-                    // user leaves this screen; swallowing it here let the loop
-                    // spin through every remaining chapter and then still reach
-                    // audioExporter.launchExportAll() below -- which is a plain
-                    // (non-suspending) call, so it ran even though the coroutine
-                    // was already cancelled. Result: a background export the
-                    // user never asked for, from a screen they already left,
-                    // built from whatever partial content had been collected.
-                    throw e
-                } catch (e: Exception) {
-                    Logger.w("NovelDetailVM", "Failed to fetch content for ${chapter.title}", e)
-                }
-            }
-
-            audioExporter.launchExportAll(
-                chapters = chaptersToExport,
-                novelTitle = novel.title,
-                voiceName = voiceName,
-                speakerId = speakerId,
-                cast = ttsManager.castFor(novelId),
-                alreadyExported = exported,
-                onEachComplete = { chapterId ->
-                    _audioExportedChapters.value = _audioExportedChapters.value + chapterId
-                },
-                onAllDone = {
-                    refreshAudioExportStatus()
+        val novel = currentState.novel
+        val exported = _audioExportedChapters.value
+        val queue = selectChaptersToExport(
+            chapters = novel.chapters,
+            idOf = { it.id },
+            alreadyExported = exported,
+            range = range
+        )
+        if (queue.isEmpty()) {
+            val inRange = if (range == null) novel.chapters.size else novel.chapters.indices.count { it + 1 in range }
+            audioExporter.reportError(
+                when (nothingToExportReason(queue.size, inRange)) {
+                    NothingToExport.NONE_IN_RANGE -> R.string.audio_export_none_in_range
+                    else -> R.string.audio_export_all_done
                 }
             )
+            return
         }
+        val byId = queue.associateBy { it.id }
+
+        audioExporter.launchExportAll(
+            chapters = queue.map { AudioExporter.ExportChapterInfo(it.id, it.title) },
+            novelTitle = novel.title,
+            voiceName = ttsManager.currentVoice.value?.displayName ?: "default",
+            speakerId = if (ttsManager.sherpaEngine.isReady) ttsManager.sherpaEngine.getCurrentSpeakerIdValue() else 0,
+            cast = ttsManager.castFor(novelId),
+            alreadyExported = exported,
+            loadContent = { chapterId ->
+                byId[chapterId]?.let { repository.getChapterContent(novelId, it.id, it.url) }
+            },
+            onEachComplete = { chapterId ->
+                _audioExportedChapters.value = _audioExportedChapters.value + chapterId
+            },
+            onAllDone = {
+                refreshAudioExportStatus()
+            }
+        )
     }
 
     /**

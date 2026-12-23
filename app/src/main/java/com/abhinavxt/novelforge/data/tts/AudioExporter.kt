@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import com.abhinavxt.novelforge.MainActivity
 import com.abhinavxt.novelforge.R
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -169,6 +171,15 @@ class AudioExporter(
     // ── State ────────────────────────────────────────────────────
 
     sealed interface ExportState {
+        companion object {
+            private val stamps = java.util.concurrent.atomic.AtomicLong()
+            /**
+             * Makes every message a distinct value: the state is a StateFlow, which drops a value equal to the current
+             * one, so an identical message while the last was still on screen (a second tap on Range) showed nothing.
+             */
+            fun nextStamp(): Long = stamps.incrementAndGet()
+        }
+
         object Idle : ExportState
         data class Exporting(
             val chapterId: String,
@@ -177,13 +188,18 @@ class AudioExporter(
             val totalSentences: Int
         ) : ExportState
         data class Completed(val chapterId: String, val filePath: String) : ExportState
-        data class Error(val chapterId: String, val message: String) : ExportState
+        data class Error(val chapterId: String, val message: String, val stamp: Long = nextStamp()) : ExportState
+        /** Final summary of a bulk export; one state so it cannot overwrite or be overwritten by per-chapter ones. */
+        data class Message(val text: String, val isError: Boolean, val stamp: Long = nextStamp()) : ExportState
     }
 
     private val _exportState = MutableStateFlow<ExportState>(ExportState.Idle)
     val exportState: StateFlow<ExportState> = _exportState.asStateFlow()
 
     // Track which chapters are currently exporting
+    /** Chapters saved by the bulk export in progress; reported if it is cancelled. */
+    private val bulkSaved = BulkSavedCounters()
+
     private val _exportingChapters = MutableStateFlow<Set<String>>(emptySet())
     val exportingChapters: StateFlow<Set<String>> = _exportingChapters.asStateFlow()
 
@@ -271,11 +287,15 @@ class AudioExporter(
         speakerId: Int = 0,
         speed: Float = 1.0f,
         /** Character voices; when set it decides each line's voice instead of [speakerId]. */
-        cast: VoiceCast? = null
+        cast: VoiceCast? = null,
+        /** A bulk export owns the "exporting" marker for this chapter (it is set before the text loads). */
+        bulk: Boolean = false,
+        /** The voice a bulk export started with ([TTSManager.exportVoiceKey]); null pins the voice found now. */
+        pinnedVoice: String? = null
     ): Boolean = withContext(Dispatchers.Default) {
 
-        // The startup model load may still be running; the engine choice is only settled after it.
-        ttsManager.awaitStartupLoad()
+        // A voice load (startup, retry or a pick) may still be running; the engine is only settled after it.
+        ttsManager.awaitVoiceLoad()
         val sherpaEngine = ttsManager.sherpaEngine
         val googleEngine = ttsManager.googleEngine
         val activeEngineId = ttsManager.activeEngineId.value
@@ -287,13 +307,23 @@ class AudioExporter(
         val useGoogle = activeEngineId == GoogleTTSEngine.ENGINE_ID
                 && googleEngine.isReady
 
+        voiceProblem(activeEngineId, voiceName)?.let { msg ->
+            _exportState.value = ExportState.Error(chapterId, msg)
+            return@withContext false
+        }
+        val pin = pinnedVoice ?: ttsManager.exportVoiceKey()
+        if (ttsManager.exportVoiceKey() != pin) {
+            _exportState.value = ExportState.Error(chapterId, context.getString(R.string.audio_export_voice_changed))
+            return@withContext false
+        }
+
         if (!useSherpa && !useGoogle) {
             _exportState.value = ExportState.Error(chapterId,
                 "No TTS engine ready. Please select a voice first.")
             return@withContext false
         }
 
-        _exportingChapters.value = _exportingChapters.value + chapterId
+        _exportingChapters.update { it + chapterId }
 
         var googleCastUsed = false
         try {
@@ -333,6 +363,8 @@ class AudioExporter(
 
                     for ((index, entry) in units.withIndex()) {
                         ensureActive()
+                        // One chapter, one voice: a voice picked meanwhile must not take over half-way.
+                        if (ttsManager.exportVoiceKey() != pin) throw VoiceChangedException()
 
                         val progress = sentencesDone.toFloat() / sentences.size
                         val shown = minOf(sentencesDone + 1, sentences.size)
@@ -456,7 +488,8 @@ class AudioExporter(
                 if (filePath != null) {
                     Logger.d(TAG, "Export complete: $filePath (${totalPcmBytes / 1024}KB PCM)")
                     Logger.d(TAG, "Export timing: ${System.currentTimeMillis() - startedAt} ms for ${totalPcmBytes / 2.0 / sampleRate} s of audio")
-                    _exportState.value = ExportState.Completed(chapterId, filePath)
+                    // A bulk export ends with its own summary; a per-chapter "saved" would race with it.
+                    if (!bulk) _exportState.value = ExportState.Completed(chapterId, filePath)
                     showExportCompleteNotification(chapterTitle)
                     return@withContext true
                 } else {
@@ -472,16 +505,21 @@ class AudioExporter(
 
         } catch (e: CancellationException) {
             Logger.d(TAG, "Export cancelled for: $chapterTitle")
-            _exportState.value = ExportState.Idle
+            // cancel() has already published the "cancelled" message; resetting here would erase it.
             dismissExportNotification()
             throw e
+        } catch (e: VoiceChangedException) {
+            Logger.w(TAG, "Voice changed during export of: $chapterTitle")
+            _exportState.value = ExportState.Error(chapterId, context.getString(R.string.audio_export_voice_changed))
+            dismissExportNotification()
+            return@withContext false
         } catch (e: Exception) {
             Logger.e(TAG, "Export failed for: $chapterTitle", e)
             _exportState.value = ExportState.Error(chapterId, "Export failed: ${e.message}")
             dismissExportNotification()
             return@withContext false
         } finally {
-            _exportingChapters.value = _exportingChapters.value - chapterId
+            if (!bulk) _exportingChapters.update { it - chapterId }
         }
     }
 
@@ -525,36 +563,66 @@ class AudioExporter(
         speed: Float = 1.0f,
         cast: VoiceCast? = null,
         alreadyExported: Set<String> = emptySet(),
+        /** Fetches the text of a chapter whose [ExportChapterInfo.content] is empty; runs just before that chapter. */
+        loadContent: (suspend (chapterId: String) -> String?)? = null,
         onEachComplete: ((String) -> Unit)? = null,
         onAllDone: (() -> Unit)? = null
     ) {
-        exportScope.launch {
-            withFastSynthesis { for (info in chapters) {
-                if (info.chapterId in alreadyExported) continue
-                if (info.content.isBlank()) continue
-
-                try {
-                    val success = exportChapter(
-                        chapterId = info.chapterId,
-                        novelTitle = novelTitle,
-                        chapterTitle = info.chapterTitle,
-                        voiceName = voiceName,
-                        text = info.content,
-                        speakerId = speakerId,
-                        speed = speed,
-                        cast = cast
-                    )
-                    if (success) {
-                        onEachComplete?.invoke(info.chapterId)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Logger.e(TAG, "Export failed for ${info.chapterTitle}", e)
-                }
-            } }
+        voiceProblem(ttsManager.activeEngineId.value, voiceName)?.let { msg ->
+            _exportState.value = ExportState.Error("", msg)
+            return
+        }
+        // Show "Exporting..." and Cancel now: the voice may still be loading, and nothing else would move until it is done.
+        val firstId = chapters.firstOrNull { it.chapterId !in alreadyExported }?.chapterId
+        if (firstId != null) _exportingChapters.update { it + firstId }
+        val job = exportScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            val saved = bulkSaved.open(coroutineContext[Job]!!)
+            // The whole book in one voice: pinned once the voice has settled, checked before and after each chapter.
+            ttsManager.awaitVoiceLoad()
+            val pin = ttsManager.exportVoiceKey()
+            var voiceChanged = false
+            val result = try { withFastSynthesis {
+                runBulkExport(
+                    chapters = chapters,
+                    alreadyExported = alreadyExported,
+                    loadContent = loadContent,
+                    setExporting = { id, on ->
+                        _exportingChapters.update { if (on) it + id else it - id }
+                    },
+                    export = { info, text -> exportWithPinnedVoice(pin, ttsManager::exportVoiceKey, { voiceChanged = true }) {
+                        exportChapter(
+                            chapterId = info.chapterId,
+                            novelTitle = novelTitle,
+                            chapterTitle = info.chapterTitle,
+                            voiceName = voiceName,
+                            text = text,
+                            speakerId = speakerId,
+                            speed = speed,
+                            cast = cast,
+                            bulk = true,
+                            pinnedVoice = pin
+                        )
+                    } },
+                    onEachComplete = { id -> saved.incrementAndGet(); onEachComplete?.invoke(id) },
+                    isOnline = ::isOnline
+                )
+            } } catch (e: CancellationException) {
+                if (!voiceChanged) throw e
+                val n = saved.get()
+                val savedText = if (n > 0) context.resources.getQuantityString(R.plurals.audio_export_saved, n, n) + " " else ""
+                _exportState.value = ExportState.Message(savedText + context.getString(R.string.audio_export_voice_changed), isError = true)
+                onAllDone?.invoke()
+                return@launch
+            }
+            _exportState.value = ExportState.Message(summaryText(result), isError = result.unavailable > 0 || result.failedExports > 0)
             onAllDone?.invoke()
-        }.also(::trackForeground)
+        }
+        job.invokeOnCompletion {
+            bulkSaved.close(job)
+            if (firstId != null) _exportingChapters.update { it - firstId }
+        }
+        trackForeground(job)
+        job.start()
     }
 
     /** Keep [ExportForegroundService] up for as long as [job] runs (including if it is cancelled). */
@@ -567,19 +635,76 @@ class AudioExporter(
         }
     }
 
-    /** Data class for batch export */
+    /** Data class for batch export. Leave [content] empty to have it loaded just before the chapter is exported. */
     data class ExportChapterInfo(
         val chapterId: String,
         val chapterTitle: String,
-        val content: String
+        val content: String = ""
     )
+
+    /** Tells the user why an export did not start; shown as a message on the novel screen. */
+    fun reportError(@StringRes messageRes: Int, vararg args: Any) {
+        _exportState.value = ExportState.Error("", context.getString(messageRes, *args))
+    }
+
+    /**
+     * Why the chosen voice cannot export right now, or null when it can. Exports never use a stand-in voice:
+     * while the chosen one is in fallback the export refuses with the reason, and a retry of the chosen voice
+     * starts (unless the failure is permanent), so trying again a moment later can succeed.
+     */
+    private fun voiceProblem(activeEngineId: String, voiceName: String): String? {
+        val fallback = ttsManager.fallback.value
+        val status = exportVoiceStatus(ttsManager.settings.value.engineId, activeEngineId, ttsManager.engineLoading, fallback != null)
+        return when (status) {
+            ExportVoiceStatus.READY -> null
+            ExportVoiceStatus.LOADING -> context.getString(
+                R.string.audio_export_voice_loading, ttsManager.currentVoice.value?.displayName ?: voiceName
+            )
+            ExportVoiceStatus.FALLBACK -> {
+                val fb = fallback ?: return null
+                ttsManager.retryPreferredVoice()
+                context.getString(R.string.audio_export_voice_fallback, fb.preferredVoiceName, fb.reason)
+            }
+        }
+    }
+
+    private fun isOnline(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
+        // INTERNET only: VALIDATED is briefly false on new networks and false behind captive portals. This is
+        // asked only after a load returned nothing; with a network present, the load's own error decides.
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    private fun summaryText(r: BulkExportResult): String {
+        val res = context.resources
+        if (r.unavailable == 0) {
+            val saved = res.getQuantityString(R.plurals.audio_export_saved, r.saved, r.saved)
+            return if (r.failedExports > 0) saved + " " + res.getQuantityString(R.plurals.audio_export_convert_failed, r.failedExports, r.failedExports) else saved
+        }
+        val reason = context.getString(when (r.failure) {
+            ExportFailure.OFFLINE -> R.string.audio_export_reason_offline
+            ExportFailure.SOURCE_ERROR -> R.string.audio_export_reason_source
+            else -> R.string.audio_export_reason_no_text
+        })
+        val head = if (r.aborted) context.getString(R.string.audio_export_stopped, reason)
+        else res.getQuantityString(R.plurals.audio_export_unavailable, r.unavailable, r.unavailable, r.firstUnavailable.orEmpty(), reason)
+        return if (r.saved > 0) res.getQuantityString(R.plurals.audio_export_saved, r.saved, r.saved) + " " + head else head
+    }
 
     /**
      * Cancel any in-progress export.
      */
     fun cancel() {
+        val wasRunning = synchronized(exportJobs) { exportJobs.isNotEmpty() }
+        // Read before cancelling: a cancelled job drops its counter when it completes.
+        val saved = bulkSaved.total()
         synchronized(exportJobs) { exportJobs.toList() }.forEach { it.cancel() }
-        _exportState.value = ExportState.Idle
+        _exportState.value = if (!wasRunning) ExportState.Idle else ExportState.Message(
+            if (saved > 0) context.resources.getQuantityString(R.plurals.audio_export_cancelled_saved, saved, saved)
+            else context.getString(R.string.audio_export_cancelled),
+            isError = false
+        )
         _exportingChapters.value = emptySet()
         dismissExportNotification()
     }
@@ -890,3 +1015,6 @@ class AudioExporter(
 
     private fun sanitizeFilename(name: String) = sanitizeName(name)
 }
+
+/** The voice changed while an export was running; the export stops rather than mix voices. */
+class VoiceChangedException : IllegalStateException("The voice changed during the export")
