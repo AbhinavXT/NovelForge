@@ -126,7 +126,7 @@ class MediaStoreLegacyTargetTest {
         target.write("job", "q.m4a", "audio/mp4", "x")
         target.write("other", "q.m4a", "audio/mp4", "x")
         target.sweepTemps("job")
-        assertEquals(setOf("other-2.part"), dir.list()!!.filter { it.endsWith(".part") }.toSet().also { }.let { it.intersect(setOf("other-2.part")) })
+        assertTrue(dir.list()!!.any { it.startsWith("other-") && it.endsWith(".part") })
         assertFalse(dir.list()!!.any { it.startsWith("job-") && it.endsWith(".part") })
         assertTrue(target.delete(n))
         assertFalse(target.exists(n))

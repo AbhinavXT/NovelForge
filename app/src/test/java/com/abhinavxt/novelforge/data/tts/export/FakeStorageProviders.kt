@@ -90,9 +90,15 @@ class FakeDocsProvider : ContentProvider() {
     private fun idOf(f: File) = if (f == root) "root" else f.relativeTo(root).path
 
     override fun query(uri: Uri, projection: Array<String>?, selection: String?, selectionArgs: Array<String>?, sortOrder: String?): Cursor? {
-        val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        val cols = projection ?: arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
         val c = MatrixCursor(cols)
-        fun row(f: File) = c.addRow(arrayOf(idOf(f), if (f == root) "root" else f.name, if (f.isDirectory) DocumentsContract.Document.MIME_TYPE_DIR else "audio/mp4"))
+        fun row(f: File) = c.addRow(cols.map {
+            when (it) {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID -> idOf(f)
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME -> if (f == root) "root" else f.name
+                else -> if (f.isDirectory) DocumentsContract.Document.MIME_TYPE_DIR else "audio/mp4"
+            }
+        })
         if (uri.pathSegments.contains("children")) {
             fileOf(DocumentsContract.getDocumentId(uri)).listFiles()?.sortedBy { it.name }?.forEach { row(it) }
         } else {
