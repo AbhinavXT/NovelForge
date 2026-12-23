@@ -52,7 +52,7 @@ class ExportSynthTest {
 
     private val mem = { ExportMemoryPolicy.DeviceMemory(4L shl 30, 256, false) }
     private fun factory(src: SherpaModelSource, backend: SystemTtsBackend? = null) =
-        ExportSynthFactory(src, { backend ?: FakeSystem() }, tmp.root, mem)
+        ExportSynthFactory(src, { backend ?: FakeSys() }, tmp.root, mem)
 
     // ---- factory mapping ----
 
@@ -83,12 +83,12 @@ class ExportSynthTest {
     }
 
     @Test fun systemVoiceMissingIsMissing() = runBlocking {
-        try { factory(FakeSource(emptySet(), mutableMapOf()), FakeSystem(voices = setOf("en-a"))).open(VoiceSpec(engine = ExportEngine.SYSTEM, systemVoiceName = "en-zz")); fail() }
+        try { factory(FakeSource(emptySet(), mutableMapOf()), FakeSys(voices = setOf("en-a"))).open(VoiceSpec(engine = ExportEngine.SYSTEM, systemVoiceName = "en-zz")); fail() }
         catch (e: VoiceMissingException) { }
     }
 
     @Test fun systemSpecProbesRate() = runBlocking {
-        val sys = FakeSystem(voices = setOf("en-a"), rate = 24000)
+        val sys = FakeSys(voices = setOf("en-a"), rate = 24000)
         val s = factory(FakeSource(emptySet(), mutableMapOf()), sys).open(VoiceSpec(engine = ExportEngine.SYSTEM, systemVoiceName = "en-a"))
         assertEquals(24000, s.sampleRate)
         s.close()
@@ -96,7 +96,7 @@ class ExportSynthTest {
     }
 
     @Test fun systemEngineErrorShutsBackendDown() = runBlocking {
-        val sys = FakeSystem(ok = false)
+        val sys = FakeSys(ok = false)
         try { factory(FakeSource(emptySet(), mutableMapOf()), sys).open(VoiceSpec(engine = ExportEngine.SYSTEM)); fail() }
         catch (e: ExportSynthException) { assertTrue(sys.shutdown) }
     }
@@ -131,7 +131,7 @@ class ExportSynthTest {
         assertEquals(1, x.calls.size)
         assertEquals(0, n.calls.size)
         assertEquals(100, pcm.size) // 200 samples @2000 -> 100 @1000
-        assertTrue(pcm.all { it.toInt() == 16383 })
+        assertTrue(pcm.drop(40).dropLast(40).all { Math.abs(it - 16383) < 200 }) // low-pass leaves the middle of a constant intact
     }
 
     @Test fun missingCastModelReadsAsNarratorAndIsNotRetried() = runBlocking {
@@ -179,7 +179,7 @@ class ExportSynthTest {
 
     // ---- system synth + wav ----
 
-    private class FakeSystem(
+    class FakeSys(
         val voices: Set<String> = setOf("en-a", "en-b"),
         val rate: Int = 16000,
         val ok: Boolean = true,
@@ -188,7 +188,7 @@ class ExportSynthTest {
         var selected: String? = null
         var shutdown = false
         override val voiceNames get() = voices
-        override fun setVoice(name: String): Boolean { if (name !in voices) return false; selected = name; return true }
+        override suspend fun setVoice(name: String): Boolean { if (name !in voices) return false; selected = name; return true }
         override suspend fun synthesizeToWav(text: String, file: File, speed: Float, pitch: Float): Boolean {
             calls += selected to text
             if (!ok) return false
@@ -223,7 +223,7 @@ class ExportSynthTest {
     }
 
     @Test fun systemSynthGroupsSentencesWithoutPauseAndSelectsCastVoice() = runBlocking {
-        val sys = FakeSystem()
+        val sys = FakeSys()
         val s = SystemExportSynth.create(sys, VoiceSpec(engine = ExportEngine.SYSTEM, systemVoiceName = "en-a"), tmp.root, dispatcher = Dispatchers.Unconfined)
         sys.calls.clear() // drop the rate probe
         val pcm = s.synthesize("One. Two.", "en-b")
@@ -235,11 +235,82 @@ class ExportSynthTest {
     }
 
     @Test fun systemSynthPausesAndResamplesCastVoice() = runBlocking {
-        val sys = FakeSystem(rate = 16000)
+        val sys = FakeSys(rate = 16000)
         val s = SystemExportSynth.create(sys, VoiceSpec(engine = ExportEngine.SYSTEM, sentencePauseMs = 100), tmp.root, dispatcher = Dispatchers.Unconfined)
         sys.calls.clear()
         val pcm = s.synthesize("One. Two.")
         assertEquals(2, sys.calls.size)
         assertEquals(1600 * 2 + 1600, pcm.size)
+    }
+}
+
+class ExportSynthRobustnessTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private class HangingSystem : SystemTtsBackend {
+        var shutdown = false
+        override val voiceNames = setOf("v")
+        override suspend fun setVoice(name: String) = true
+        override suspend fun synthesizeToWav(text: String, file: File, speed: Float, pitch: Float): Boolean {
+            kotlinx.coroutines.delay(Long.MAX_VALUE); return true
+        }
+        override fun shutdown() { shutdown = true }
+    }
+
+    @Test fun hungEngineAtOpenFailsWithSynthException() = runBlocking {
+        val b = HangingSystem()
+        try { SystemExportSynth.create(b, VoiceSpec(engine = ExportEngine.SYSTEM), tmp.root, timeoutFor = { 50 }); fail() }
+        catch (e: ExportSynthException) { assertTrue(b.shutdown) }
+    }
+
+    @Test fun hungEngineMidJobFailsWithSynthException() = runBlocking {
+        var hang = false
+        val inner = ExportSynthTest.Companion
+        val b = object : SystemTtsBackend {
+            override val voiceNames = setOf("v")
+            override suspend fun setVoice(name: String) = true
+            override suspend fun synthesizeToWav(text: String, file: File, speed: Float, pitch: Float): Boolean {
+                if (hang) kotlinx.coroutines.delay(Long.MAX_VALUE)
+                file.writeBytes(inner.wav(8000, ShortArray(800) { 5 })); return true
+            }
+            override fun shutdown() {}
+        }
+        val s = SystemExportSynth.create(b, VoiceSpec(engine = ExportEngine.SYSTEM), tmp.root, timeoutFor = { 100 })
+        hang = true
+        try { s.synthesize("Hello."); fail() } catch (e: ExportSynthException) { }
+    }
+
+    @Test fun timeoutScalesWithLengthAndIsCapped() {
+        assertEquals(30_000L + 50 * 100, systemTimeoutMs(100))
+        assertEquals(300_000L, systemTimeoutMs(1_000_000))
+    }
+
+    @Test fun staleTempWavsAreSweptAtCreate() = runBlocking {
+        val stale = File(tmp.root, "export_sys_99.wav").apply { writeText("x") }
+        val keep = File(tmp.root, "other.txt").apply { writeText("x") }
+        SystemExportSynth.create(ExportSynthTest.FakeSys(), VoiceSpec(engine = ExportEngine.SYSTEM), tmp.root, dispatcher = Dispatchers.Unconfined).close()
+        assertTrue(!stale.exists() && keep.exists())
+    }
+
+    @Test fun longSentenceIsSplitAtWords() = runBlocking {
+        val sys = ExportSynthTest.FakeSys()
+        val s = SystemExportSynth.create(sys, VoiceSpec(engine = ExportEngine.SYSTEM), tmp.root, maxInput = 20, dispatcher = Dispatchers.Unconfined)
+        sys.calls.clear()
+        s.synthesize("alpha beta gamma delta epsilon zeta eta theta")
+        assertTrue(sys.calls.size >= 3)
+        assertTrue(sys.calls.all { it.second.length <= 20 })
+        assertEquals("alpha beta gamma delta epsilon zeta eta theta", sys.calls.joinToString(" ") { it.second })
+    }
+
+    @Test fun downsamplingRemovesToneAboveNewNyquist() {
+        val from = 16000; val to = 8000
+        val tone = FloatArray(from) { (0.8 * Math.sin(2 * Math.PI * 6000 * it / from)).toFloat() } // above 4 kHz Nyquist
+        val out = SynthText.resample(tone, from, to)
+        val rms = Math.sqrt(out.drop(100).dropLast(100).sumOf { (it * it).toDouble() } / (out.size - 200))
+        assertTrue("alias rms $rms", rms < 0.02)
+        val low = FloatArray(from) { (0.8 * Math.sin(2 * Math.PI * 1000 * it / from)).toFloat() }
+        val lo = SynthText.resample(low, from, to)
+        val lrms = Math.sqrt(lo.drop(100).dropLast(100).sumOf { (it * it).toDouble() } / (lo.size - 200))
+        assertTrue("speech band kept $lrms", lrms > 0.5)
     }
 }

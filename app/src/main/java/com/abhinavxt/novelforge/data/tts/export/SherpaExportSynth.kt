@@ -2,7 +2,6 @@ package com.abhinavxt.novelforge.data.tts.export
 
 import com.abhinavxt.novelforge.data.tts.GeneratedAudioData
 import com.abhinavxt.novelforge.data.tts.ModelLru
-import com.abhinavxt.novelforge.data.tts.Resample
 import com.abhinavxt.novelforge.data.tts.SherpaOnnxWrapper
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CoroutineDispatcher
@@ -67,7 +66,7 @@ class SherpaExportSynth(
                     generate(s, castKey)
                 }
                 if (pcm == null) {
-                    if (s.any { it.isLetterOrDigit() }) throw ExportSynthException("Voice produced no audio for: ${s.take(40)}")
+                    if (s.any { it.isLetterOrDigit() }) throw ExportSynthException("Voice produced no audio (native error, see log) for: ${s.take(40)}")
                     continue
                 }
                 if (i > 0 && out.size > 0 && pause > 0) out.addSilence(pause)
@@ -95,7 +94,7 @@ class SherpaExportSynth(
             throw ExportSynthException("Synthesis failed: ${e.message}", e)
         } ?: return null
         if (data.samples.isEmpty()) return null
-        val f = if (data.sampleRate != sampleRate) Resample.linear(data.samples, data.sampleRate, sampleRate) else data.samples
+        val f = if (data.sampleRate != sampleRate) SynthText.resample(data.samples, data.sampleRate, sampleRate) else data.samples
         return SynthText.toShorts(f)
     }
 
@@ -108,6 +107,10 @@ class SherpaExportSynth(
         return v
     }
 
+    /**
+     * Releases the models. Blocks until a running native generate call returns (up to one sentence), so call it off the
+     * main thread: use [closeAsync] from a coroutine. Idempotent.
+     */
     override fun close() {
         lock.withLock {
             if (closed) return
@@ -116,4 +119,7 @@ class SherpaExportSynth(
             narrator.release()
         }
     }
+
+    /** [close] on the IO dispatcher. */
+    suspend fun closeAsync() = withContext(Dispatchers.IO) { close() }
 }

@@ -54,3 +54,22 @@ class ExportMemoryPolicyTest {
         assertTrue(ExportMemoryPolicy.shouldPause(true, kokoro, mem(4000, low = true)))
     }
 }
+
+class ExportMemoryPolicyReaderTest {
+    private val mb = 1024L * 1024
+    private fun mem(availMb: Long) = ExportMemoryPolicy.DeviceMemory(availMb * mb, 256, false)
+
+    @Test fun narratorMustFitNextToReaderModel() {
+        // reserve 350 + narrator 130 = 480 needed.
+        assertTrue(ExportMemoryPolicy.planCast(60 * mb, emptyList(), mem(600)).narratorFits)
+        assertFalse(ExportMemoryPolicy.planCast(60 * mb, emptyList(), mem(600), readerModelBytes = 60 * mb).narratorFits) // 600-350-130=120 < 130
+        assertTrue(ExportMemoryPolicy.planCast(60 * mb, emptyList(), mem(700), readerModelBytes = 60 * mb).narratorFits)
+    }
+
+    @Test fun readerModelShrinksCastBudget() {
+        val without = ExportMemoryPolicy.planCast(60 * mb, listOf(60 * mb, 60 * mb), mem(900))
+        val with = ExportMemoryPolicy.planCast(60 * mb, listOf(60 * mb, 60 * mb), mem(900), readerModelBytes = 100 * mb)
+        assertEquals(2, without.maxResidentExtras)
+        assertEquals(1, with.maxResidentExtras)
+    }
+}

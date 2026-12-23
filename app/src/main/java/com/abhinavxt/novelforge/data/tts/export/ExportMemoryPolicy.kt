@@ -13,7 +13,12 @@ object ExportMemoryPolicy {
     )
 
     /** How many character-voice models may stay loaded next to the narrator. */
-    data class CastPlan(val maxResidentExtras: Int, val oneAtATime: Boolean)
+    data class CastPlan(
+        val maxResidentExtras: Int,
+        val oneAtATime: Boolean,
+        /** False when the narrator model does not fit next to the reader's resident model; callers may wait or warn. */
+        val narratorFits: Boolean = true,
+    )
 
     /** Rough resident size of a model: ONNX weights are mapped plus runtime buffers. */
     const val RSS_FACTOR = 1.5
@@ -35,10 +40,19 @@ object ExportMemoryPolicy {
      * as the budget allows, at least one so a cast job always works (then models are swapped one at a time).
      * The narrator stays loaded either way.
      */
-    fun planCast(narratorBytes: Long, extraModelBytes: List<Long>, mem: DeviceMemory): CastPlan {
-        if (extraModelBytes.isEmpty()) return CastPlan(0, false)
-        var budget = mem.availBytes - RESERVE_BYTES - residentBytes(narratorBytes)
-        if (mem.lowRam || mem.memoryClassMb in 1..128) budget /= 2
+    fun planCast(
+        narratorBytes: Long,
+        extraModelBytes: List<Long>,
+        mem: DeviceMemory,
+        /** File size of the model the reader keeps resident (0 = none); the export's models must fit next to it. */
+        readerModelBytes: Long = 0,
+    ): CastPlan {
+        var room = mem.availBytes - RESERVE_BYTES
+        if (readerModelBytes > 0) room -= residentBytes(readerModelBytes)
+        if (mem.lowRam || mem.memoryClassMb in 1..128) room /= 2
+        val narratorFits = room >= residentBytes(narratorBytes)
+        if (extraModelBytes.isEmpty()) return CastPlan(0, false, narratorFits)
+        var budget = room - residentBytes(narratorBytes)
         var fit = 0
         for (b in extraModelBytes.sortedDescending().take(MAX_EXTRAS)) {
             // Largest first: if the biggest ones fit, any subset does.
@@ -47,10 +61,13 @@ object ExportMemoryPolicy {
         }
         val wanted = minOf(extraModelBytes.size, MAX_EXTRAS)
         val resident = fit.coerceAtLeast(1).coerceAtMost(wanted)
-        return CastPlan(resident, oneAtATime = resident < wanted)
+        return CastPlan(resident, oneAtATime = resident < wanted, narratorFits = narratorFits)
     }
 
     /**
+     * NOT yet called by the export code: the runner/worker (integration) must call this before each chapter with the
+     * reader's playing state and park the job as WAITING(LOW_MEMORY) when it returns true.
+     *
      * True when the job should wait (WAITING(LOW_MEMORY)) before the next chapter: the reader is speaking, the export
      * model is heavy and memory is short (design: lowRam or avail < 2 x model).
      */

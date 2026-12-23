@@ -4,13 +4,14 @@ import android.content.Context
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import com.abhinavxt.novelforge.data.tts.Resample
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -24,7 +25,7 @@ interface SystemTtsBackend {
     val voiceNames: Set<String>
 
     /** Selects a voice for the following calls. False if unknown. */
-    fun setVoice(name: String): Boolean
+    suspend fun setVoice(name: String): Boolean
 
     /** Writes [text] as a WAV file. False on engine error. Must stop and return on cancellation. */
     suspend fun synthesizeToWav(text: String, file: File, speed: Float, pitch: Float): Boolean
@@ -33,6 +34,9 @@ interface SystemTtsBackend {
 }
 
 /** PCM from the WAV files `TextToSpeech.synthesizeToFile` writes. */
+/** How long one engine call may take before the job treats the engine as hung: 30 s + 50 ms per char, at most 5 min. */
+internal fun systemTimeoutMs(chars: Int): Long = (30_000L + 50L * chars).coerceAtMost(300_000L)
+
 internal object WavPcm {
     class Audio(val sampleRate: Int, val samples: ShortArray)
 
@@ -76,7 +80,9 @@ class SystemExportSynth private constructor(
     private val tempDir: File,
     private val maxInput: Int,
     private val dispatcher: CoroutineDispatcher,
+    private val timeoutFor: (Int) -> Long,
 ) : ExportSynth {
+    private val names: Set<String> = backend.voiceNames
     private var current: String? = voice.systemVoiceName
     private var closed = false
     private val seq = AtomicLong()
@@ -88,7 +94,7 @@ class SystemExportSynth private constructor(
         if (sentences.isEmpty()) return ShortArray(0)
         // With no pause between sentences several share one call (fewer engine round trips).
         val units = if (voice.sentencePauseMs > 0) sentences else group(sentences)
-        val key = castKey?.takeIf { it.isNotBlank() && it in backend.voiceNames }
+        val key = castKey?.takeIf { it.isNotBlank() && it in names }
         selectVoice(key ?: voice.systemVoiceName)
         val out = PcmBuilder()
         val pause = SynthText.silence(voice.sentencePauseMs, sampleRate)
@@ -104,7 +110,7 @@ class SystemExportSynth private constructor(
     private fun group(sentences: List<String>): List<String> {
         val out = ArrayList<String>()
         val cur = StringBuilder()
-        for (s in sentences) {
+        for (s in sentences.flatMap { hardSplit(it, maxInput) }) {
             if (cur.isNotEmpty() && cur.length + 1 + s.length > maxInput) { out += cur.toString(); cur.clear() }
             if (cur.isNotEmpty()) cur.append(' ')
             cur.append(s)
@@ -113,7 +119,21 @@ class SystemExportSynth private constructor(
         return out
     }
 
-    private fun selectVoice(name: String?) {
+    /** A sentence longer than [max] is cut at word boundaries (hard cut only for a word longer than [max]). */
+    private fun hardSplit(sentence: String, max: Int): List<String> {
+        if (sentence.length <= max) return listOf(sentence)
+        val out = ArrayList<String>()
+        var rest = sentence
+        while (rest.length > max) {
+            val cut = rest.lastIndexOf(' ', max).takeIf { it > 0 } ?: max
+            out += rest.substring(0, cut).trim()
+            rest = rest.substring(cut).trim()
+        }
+        if (rest.isNotEmpty()) out += rest
+        return out.filter { it.isNotEmpty() }
+    }
+
+    private suspend fun selectVoice(name: String?) {
         if (name == null || name == current) return
         if (backend.setVoice(name)) current = name
     }
@@ -121,7 +141,11 @@ class SystemExportSynth private constructor(
     private suspend fun one(text: String): ShortArray? {
         val file = File(tempDir, "export_sys_${seq.incrementAndGet()}.wav")
         try {
-            val ok = backend.synthesizeToWav(text, file, voice.speed, voice.pitch)
+            val ok = try {
+                withTimeout(timeoutFor(text.length)) { backend.synthesizeToWav(text, file, voice.speed, voice.pitch) }
+            } catch (e: TimeoutCancellationException) {
+                throw ExportSynthException("System voice did not answer in time", e)
+            }
             if (!ok) {
                 if (text.any { it.isLetterOrDigit() }) throw ExportSynthException("System voice failed for: ${text.take(40)}")
                 return null
@@ -129,7 +153,7 @@ class SystemExportSynth private constructor(
             val audio = withContext(dispatcher) { if (file.exists()) WavPcm.parse(file.readBytes()) else null }
             if (audio == null || audio.samples.isEmpty()) return null
             return if (audio.sampleRate == sampleRate) audio.samples
-            else SynthText.toShorts(Resample.linear(shortsToFloat(audio.samples), audio.sampleRate, sampleRate))
+            else SynthText.toShorts(SynthText.resample(shortsToFloat(audio.samples), audio.sampleRate, sampleRate))
         } finally {
             file.delete()
         }
@@ -156,21 +180,28 @@ class SystemExportSynth private constructor(
             tempDir: File,
             maxInput: Int = 3900,
             dispatcher: CoroutineDispatcher = Dispatchers.IO,
+            timeoutFor: (Int) -> Long = ::systemTimeoutMs,
         ): SystemExportSynth {
             try {
                 voice.systemVoiceName?.let { name ->
                     if (name !in backend.voiceNames || !backend.setVoice(name)) throw VoiceMissingException("System voice $name is not installed")
                 }
                 tempDir.mkdirs()
+                tempDir.listFiles { f -> f.name.startsWith("export_sys_") && f.name.endsWith(".wav") }?.forEach { it.delete() }
                 val probe = File(tempDir, "export_sys_probe.wav")
                 val rate = try {
-                    if (!backend.synthesizeToWav(PROBE, probe, voice.speed, voice.pitch)) throw ExportSynthException("System voice did not answer")
+                    val ok = try {
+                        withTimeout(timeoutFor(PROBE.length)) { backend.synthesizeToWav(PROBE, probe, voice.speed, voice.pitch) }
+                    } catch (e: TimeoutCancellationException) {
+                        throw ExportSynthException("System voice did not answer in time", e)
+                    }
+                    if (!ok) throw ExportSynthException("System voice did not answer")
                     withContext(dispatcher) { WavPcm.parse(probe.readBytes())?.sampleRate }
                         ?: throw ExportSynthException("System voice wrote unreadable audio")
                 } finally {
                     probe.delete()
                 }
-                return SystemExportSynth(backend, voice, rate, tempDir, maxInput, dispatcher)
+                return SystemExportSynth(backend, voice, rate, tempDir, maxInput, dispatcher, timeoutFor)
             } catch (e: Throwable) {
                 backend.shutdown()
                 throw e
@@ -179,27 +210,39 @@ class SystemExportSynth private constructor(
     }
 }
 
-/** The real backend. Device-only: needs the TTS service. TextToSpeech is created and driven on the main thread. */
-class AndroidSystemTts private constructor(private val tts: TextToSpeech) : SystemTtsBackend {
+/**
+ * The real backend. Device-only: needs the TTS service. TextToSpeech is created and driven on the main thread
+ * (voice selection included); [voiceNames] is a snapshot taken at [open].
+ */
+class AndroidSystemTts private constructor(
+    private val tts: TextToSpeech,
+    override val voiceNames: Set<String>,
+) : SystemTtsBackend {
     private val waiting = ConcurrentHashMap<String, (Boolean) -> Unit>()
+    private val abandoned = ConcurrentHashMap<String, File>() // cancelled utterances: delete the file once the engine is done
     private val ids = AtomicLong()
 
     init {
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) { utteranceId?.let { waiting.remove(it) }?.invoke(true) }
+            override fun onDone(utteranceId: String?) = finish(utteranceId, true)
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) { utteranceId?.let { waiting.remove(it) }?.invoke(false) }
-            override fun onError(utteranceId: String?, errorCode: Int) { utteranceId?.let { waiting.remove(it) }?.invoke(false) }
+            override fun onError(utteranceId: String?) = finish(utteranceId, false)
+            override fun onError(utteranceId: String?, errorCode: Int) = finish(utteranceId, false)
+            // Engine process killed / utterance interrupted: without this the call would never return.
+            override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId, false)
         })
     }
 
-    override val voiceNames: Set<String>
-        get() = runCatching { tts.voices?.map { it.name }?.toSet() }.getOrNull().orEmpty()
+    private fun finish(id: String?, ok: Boolean) {
+        id ?: return
+        waiting.remove(id)?.invoke(ok)
+        abandoned.remove(id)?.delete()
+    }
 
-    override fun setVoice(name: String): Boolean {
-        val v = runCatching { tts.voices?.firstOrNull { it.name == name } }.getOrNull() ?: return false
-        return tts.setVoice(v) == TextToSpeech.SUCCESS
+    override suspend fun setVoice(name: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        val v = runCatching { tts.voices?.firstOrNull { it.name == name } }.getOrNull() ?: return@withContext false
+        tts.setVoice(v) == TextToSpeech.SUCCESS
     }
 
     override suspend fun synthesizeToWav(text: String, file: File, speed: Float, pitch: Float): Boolean =
@@ -213,32 +256,51 @@ class AndroidSystemTts private constructor(private val tts: TextToSpeech) : Syst
                     waiting.remove(id)
                     cont.resume(false)
                 }
-                cont.invokeOnCancellation { waiting.remove(id); tts.stop() }
+                cont.invokeOnCancellation {
+                    waiting.remove(id)
+                    abandoned[id] = file
+                    tts.stop()
+                }
             }
         }
 
     override fun shutdown() {
         waiting.clear()
         runCatching { tts.shutdown() }
+        abandoned.values.forEach { it.delete() }
     }
 
     companion object {
-        /** Binds the user's default system engine (or the platform default). Throws [ExportSynthException] if it fails. */
-        suspend fun open(context: Context): AndroidSystemTts = withContext(Dispatchers.Main.immediate) {
+        /**
+         * Binds the user's default system engine (or the platform default). Throws [ExportSynthException] if it fails or
+         * does not come up within [timeoutMs].
+         */
+        suspend fun open(context: Context, timeoutMs: Long = 30_000L): AndroidSystemTts = withContext(Dispatchers.Main.immediate) {
             val app = context.applicationContext
             val engine = runCatching {
                 android.provider.Settings.Secure.getString(app.contentResolver, "tts_default_synth")
             }.getOrNull()
-            suspendCancellableCoroutine { cont ->
-                var created: TextToSpeech? = null
-                val listener = TextToSpeech.OnInitListener { status ->
-                    val t = created
-                    if (!cont.isActive) { t?.shutdown(); return@OnInitListener }
-                    if (status == TextToSpeech.SUCCESS && t != null) cont.resume(AndroidSystemTts(t))
-                    else { t?.shutdown(); cont.resumeWith(Result.failure(ExportSynthException("System TTS could not start"))) }
+            var created: TextToSpeech? = null
+            try {
+                withTimeout(timeoutMs) {
+                    suspendCancellableCoroutine { cont ->
+                        val listener = TextToSpeech.OnInitListener { status ->
+                            val t = created
+                            if (!cont.isActive) return@OnInitListener
+                            if (status == TextToSpeech.SUCCESS && t != null) {
+                                val names = runCatching { t.voices?.map { it.name }?.toSet() }.getOrNull().orEmpty()
+                                cont.resume(AndroidSystemTts(t, names))
+                            } else cont.resumeWith(Result.failure(ExportSynthException("System TTS could not start")))
+                        }
+                        created = if (engine != null) TextToSpeech(app, listener, engine) else TextToSpeech(app, listener)
+                    }
                 }
-                created = if (engine != null) TextToSpeech(app, listener, engine) else TextToSpeech(app, listener)
-                cont.invokeOnCancellation { created?.shutdown() }
+            } catch (e: TimeoutCancellationException) {
+                created?.shutdown()
+                throw ExportSynthException("System TTS did not start in time", e)
+            } catch (e: Throwable) {
+                created?.shutdown()
+                throw e
             }
         }
     }
