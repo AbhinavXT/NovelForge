@@ -106,7 +106,8 @@ class AudiobookRepository(
      * Re-registering the same novel updates the entry; the resume position survives while its track still exists.
      */
     suspend fun registerExport(
-        novelId: String, title: String, author: String?, parts: List<AudiobookSource.Part>, fingerprint: String?
+        novelId: String, title: String, author: String?, parts: List<AudiobookSource.Part>, fingerprint: String?,
+        voice: String? = null
     ): String? {
         if (parts.isEmpty()) return null
         val id = idForExport(novelId)
@@ -114,7 +115,7 @@ class AudiobookRepository(
         val uris = parts.map { it.uri }
         val fresh = AudiobookEntity(
             id = id, title = title, author = author?.takeIf { it.isNotBlank() },
-            rootUri = AudiobookSource.partsRoot(AudiobookSource.PartsRoot(fingerprint, parts)), isFolder = true,
+            rootUri = AudiobookSource.partsRoot(AudiobookSource.PartsRoot(fingerprint, parts, novelId, voice)), isFolder = true,
             origin = ORIGIN_IMPORTED, trackUri = null, addedAt = System.currentTimeMillis()
         )
         val keep = old?.trackUri != null && old.trackUri in uris

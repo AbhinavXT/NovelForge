@@ -74,6 +74,7 @@ fun NovelDetailScreen(
     onCodexClick: () -> Unit = {},
     onMakeAudiobook: () -> Unit = {},
     onMakeAudiobookRange: (from: Int, to: Int) -> Unit = { _, _ -> },
+    onOpenAudiobook: (() -> Unit)? = null,
     onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
     onOpenNovel: (novelId: String, novelUrl: String) -> Unit = { _, _ -> },
     onOpenTag: (tag: String, contentType: String) -> Unit = { _, _ -> },
@@ -882,6 +883,7 @@ fun NovelDetailScreen(
                         onExportAllAudio = { viewModel.exportAllChaptersAudio() },
                         onMakeAudiobook = onMakeAudiobook,
                         onMakeAudiobookRange = onMakeAudiobookRange,
+                        onOpenAudiobook = onOpenAudiobook,
                         onExportRangeAudio = { from, to ->
                             viewModel.exportChapterRangeAudio(from, to)
                         },

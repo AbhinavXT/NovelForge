@@ -121,7 +121,11 @@ object AudiobookSource {
     data class Part(val uri: String, val volume: Int = 0, val firstOrd: Int = 0, val lastOrd: Int = 0)
 
     /** A parts book: the files plus the audio [fingerprint] of the export that made them (null when unknown). */
-    data class PartsRoot(val fingerprint: String?, val parts: List<Part>)
+    data class PartsRoot(
+        val fingerprint: String?, val parts: List<Part>,
+        /** The library book this export belongs to (for its cover), and the voice that read it; null on older entries. */
+        val novelId: String? = null, val voice: String? = null
+    )
 
     /** Root of a book made of an explicit list of files (an audiobook export: several M4B volumes or chapter files). */
     const val PARTS_PREFIX = "novelforge-parts:"
@@ -141,7 +145,10 @@ object AudiobookSource {
                 val gson = com.google.gson.Gson()
                 val raw = gson.fromJson(el, PartsRoot::class.java)
                 val parts: List<Part?>? = raw?.parts
-                PartsRoot(raw?.fingerprint, parts.orEmpty().filterNotNull().filter { (it.uri as String?) != null })
+                PartsRoot(
+                    raw?.fingerprint, parts.orEmpty().filterNotNull().filter { (it.uri as String?) != null },
+                    raw?.novelId, raw?.voice
+                )
             }
         } catch (_: Exception) {
             PartsRoot(null, emptyList())

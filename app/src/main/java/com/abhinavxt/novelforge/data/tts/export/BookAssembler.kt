@@ -86,7 +86,10 @@ class BookAssembler(
             if (request.spec.format == ExportFormat.M4B_BOOK) m4b(run) else wav(run)
             run.outputs.toList()
         } catch (t: Throwable) {
-            if (!run.appended) withContext(NonCancellable) { run.committed.forEach { runCatching { request.target.delete(it) } } }
+            if (!run.appended) withContext(NonCancellable) {
+                run.committed.forEach { runCatching { request.target.delete(it) } }
+                runCatching { reservations(run).delete() } // nothing is left committed, so nothing stays reserved
+            }
             throw t
         } finally {
             withContext(NonCancellable) { stage.deleteRecursively() }
@@ -199,14 +202,20 @@ class BookAssembler(
                 val uri = commitFile(run, out, ex!!.uri, null, spec.format.mime, replace = true)
                 run.outputs += ExportOutput(uri, v.volume, first, slice.last().ord, size)
             } else {
+                val whole = spec.chapters.mode == SelectionMode.ALL
+                val pattern = if (!whole && spec.naming.bookPattern == NamingPattern.DEFAULT_BOOK) NamingPattern.DEFAULT_BOOK_RANGE
+                else spec.naming.bookPattern
                 var name = NamingPattern.render(
-                    spec.naming.bookPattern,
-                    NamingPattern.Values(book = job.title, author = spec.meta.author, voice = spec.voice.label, part = part, date = today()),
+                    pattern,
+                    NamingPattern.Values(
+                        book = job.title, author = spec.meta.author, voice = spec.voice.label, part = part, date = today(),
+                        range = if (whole) "" else NamingPattern.rangeText(rows.first().ord, rows.last().ord),
+                    ),
                 )
                 if (orphan) name += " (ch ${slice.first().ord}\u2013${slice.last().ord})"
                 name = NamingPattern.uniqueName(name, taken)
                 taken += name
-                val uri = commitFile(run, out, null, name + "." + spec.format.extension, spec.format.mime, replace = false)
+                val uri = commitFile(run, out, null, reserveName(run, name + "." + spec.format.extension), spec.format.mime, replace = false)
                 run.outputs += ExportOutput(uri, v.volume, first, slice.last().ord, size)
             }
             out.delete()
@@ -247,6 +256,33 @@ class BookAssembler(
             run.outputs += ExportOutput(uri, 0, r.ord, r.ord, size)
             copy.delete()
         }
+    }
+
+    /** Lives with the job's saved segments, which outlive a killed process and are removed once the job is done. */
+    private fun reservations(run: Run): File {
+        val dir = run.request.chapters.firstNotNullOfOrNull { it.fileUri?.let(::File)?.parentFile } ?: stagingRoot
+        return File(dir, ".names-" + run.request.job.id.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+    }
+
+    /**
+     * The file name this job publishes [wanted] under. A file already carrying the name belongs to another export unless
+     * this job reserved that very name in an earlier attempt (a run killed after the commit), so it is only replaced in
+     * that case; otherwise the name gets " (2)", " (3)"... The reservation is written BEFORE the commit and survives a kill.
+     */
+    private fun reserveName(run: Run, wanted: String): String {
+        val file = reservations(run)
+        val mine = if (file.isFile) file.readLines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap() else emptyMap()
+        mine[wanted]?.let { return it }
+        val target = run.request.target
+        val dot = wanted.lastIndexOf('.')
+        val stem = if (dot > 0) wanted.substring(0, dot) else wanted
+        val ext = if (dot > 0) wanted.substring(dot) else ""
+        var candidate = wanted
+        var n = 2
+        while (target.findByName(candidate) != null) candidate = "$stem ($n)$ext".also { n++ }
+        file.parentFile?.mkdirs()
+        file.appendText("$wanted\t$candidate\n")
+        return candidate
     }
 
     /** Streams the local [file] into a temp output and commits it (or replaces [replaceUri]). Records new URIs for rollback. */
@@ -322,7 +358,7 @@ class BookAssembler(
                 taken,
             )
             taken += name
-            val finalName = name + "." + spec.format.extension
+            val finalName = reserveName(run, name + "." + spec.format.extension)
             val temp = target.createTemp(job.id, finalName, spec.format.mime)
             try {
                 BufferedOutputStream(temp.stream(), COPY_BUFFER).use { out ->

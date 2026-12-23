@@ -60,6 +60,7 @@ import com.abhinavxt.novelforge.data.UpdateChecker
 import com.abhinavxt.novelforge.data.source.NovelUrlResolver
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.worker.UpdateCheckerWorker
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -344,6 +345,16 @@ private fun handleDeepLink(intent: Intent, navController: NavHostController): Bo
     if (intent.getBooleanExtra(com.abhinavxt.novelforge.worker.SavedSearchWorker.EXTRA_OPEN_WATCHES, false)) {
         intent.removeExtra(com.abhinavxt.novelforge.worker.SavedSearchWorker.EXTRA_OPEN_WATCHES)
         navController.navigate(com.abhinavxt.novelforge.ui.Screen.Watches.route)
+        return true
+    }
+
+    // ── 1a'''. Finished audiobook export notification → that book's player
+    intent.getStringExtra(com.abhinavxt.novelforge.data.tts.export.ExportNotifications.EXTRA_OPEN_AUDIOBOOK_JOB)?.let { jobId ->
+        intent.removeExtra(com.abhinavxt.novelforge.data.tts.export.ExportNotifications.EXTRA_OPEN_AUDIOBOOK_JOB)
+        val ctx = navController.context
+        kotlinx.coroutines.MainScope().launch {
+            com.abhinavxt.novelforge.ui.openExportedAudiobookForJob(ctx, navController, jobId)
+        }
         return true
     }
 

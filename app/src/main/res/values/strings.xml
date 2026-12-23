@@ -112,9 +112,9 @@
     <string name="make_audiobook_preset_commute">Commute</string>
     <string name="make_audiobook_chapters">Chapters</string>
     <string name="make_audiobook_scope_all">All (%1$d)</string>
-    <string name="make_audiobook_scope_reading">From where I am (%1$d)</string>
+    <string name="make_audiobook_scope_reading">From where you\'re reading (%1$d)</string>
     <string name="make_audiobook_scope_range">Range</string>
-    <string name="make_audiobook_range_from">From</string>
+    <string name="make_audiobook_range_from">From chapter</string>
     <string name="make_audiobook_range_to">To (max %1$d)</string>
     <string name="make_audiobook_format">Format</string>
     <string name="make_audiobook_format_m4b">One audiobook file (M4B)</string>
@@ -150,7 +150,8 @@
     <string name="make_audiobook_err_save">Could not save the setting: %1$s</string>
     <string name="make_audiobook_create">Create audiobook</string>
     <string name="make_audiobook_working">Adding to the queue…</string>
-    <string name="make_audiobook_queued">Queued. Progress shows in the notification; you can leave this screen.</string>
+    <string name="make_audiobook_queued">Queued. You can follow it in the notification or in Audiobook exports. When it\'s done it will be in the Audio tab.</string>
+    <string name="make_audiobook_view_progress">View progress</string>
     <string name="make_audiobook_done">Done</string>
     <string name="make_audiobook_err_no_book">This book could not be found.</string>
     <string name="make_audiobook_err_no_voice">Choose a voice first.</string>

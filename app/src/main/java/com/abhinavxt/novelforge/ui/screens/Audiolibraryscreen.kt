@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
@@ -74,10 +76,15 @@ fun AudioLibraryScreen(
     onBackClick: () -> Unit,
     /** Library books as (novelId, title), for "Make from a book in your library" and for linking cards to their book. */
     libraryBooks: List<Pair<String, String>> = emptyList(),
+    /** novelId -> cover url, for the cover of an audiobook made in NovelForge. */
+    libraryCovers: Map<String, String?> = emptyMap(),
     onMakeAudiobook: (novelId: String) -> Unit = {}
 ) {
-    val novels by viewModel.novels.collectAsState()
-    val books by viewModel.audiobooks.collectAsState()
+    val allNovels by viewModel.novels.collectAsState()
+    val allBooks by viewModel.audiobooks.collectAsState()
+    val books = remember(allBooks) { exportsFirst(allBooks) }
+    val (novels, foldedNovels) = remember(allNovels, allBooks) { splitLegacyFolders(allNovels, allBooks) }
+    var showChapterFiles by remember { mutableStateOf(false) }
     val playbackState by viewModel.playbackState.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     var showAddMenu by remember { mutableStateOf(false) }
@@ -156,7 +163,7 @@ fun AudioLibraryScreen(
             )
         }
     ) { padding ->
-        if (novels.isEmpty() && books.isEmpty()) {
+        if (novels.isEmpty() && books.isEmpty() && foldedNovels.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -199,7 +206,8 @@ fun AudioLibraryScreen(
                             playbackState = playbackState,
                             onClick = { onBookClick(book.id) },
                             onRemove = { bookToRemove = book },
-                            linkedNovelId = matchLibraryBook(book.title, libraryBooks),
+                            linkedNovelId = exportInfo(book)?.novelId ?: matchLibraryBook(book.title, libraryBooks),
+                            coverUrl = (exportInfo(book)?.novelId ?: matchLibraryBook(book.title, libraryBooks))?.let { libraryCovers[it] },
                             onMakeAudiobook = onMakeAudiobook
                         )
                     }
@@ -216,6 +224,35 @@ fun AudioLibraryScreen(
                         linkedNovelId = matchLibraryBook(novel.displayName, libraryBooks) ?: matchLibraryBook(novel.folderName, libraryBooks),
                         onMakeAudiobook = onMakeAudiobook
                     )
+                }
+                if (foldedNovels.isNotEmpty()) {
+                    item(key = "chapter_files_toggle") {
+                        androidx.compose.material3.ListItem(
+                            headlineContent = { Text("Chapter files") },
+                            supportingContent = {
+                                Text("${foldedNovels.sumOf { it.chapters.size }} files of books above, one per chapter")
+                            },
+                            trailingContent = {
+                                Icon(
+                                    if (showChapterFiles) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (showChapterFiles) "Hide chapter files" else "Show chapter files"
+                                )
+                            },
+                            modifier = Modifier.clickable { showChapterFiles = !showChapterFiles }
+                        )
+                    }
+                    if (showChapterFiles) {
+                        items(foldedNovels, key = { "folded_" + it.folderName }) { novel ->
+                            AudioNovelCard(
+                                novel = novel,
+                                playbackState = playbackState,
+                                onClick = { onNovelClick(novel.folderName) },
+                                onDelete = { viewModel.deleteNovel(novel) },
+                                linkedNovelId = matchLibraryBook(novel.displayName, libraryBooks) ?: matchLibraryBook(novel.folderName, libraryBooks),
+                                onMakeAudiobook = onMakeAudiobook
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -279,9 +316,11 @@ private fun AudiobookCard(
     onClick: () -> Unit,
     onRemove: () -> Unit,
     linkedNovelId: String? = null,
+    coverUrl: String? = null,
     onMakeAudiobook: (String) -> Unit = {}
 ) {
     val isCurrent = playbackState.bookId == book.id && playbackState.isPlaying
+    val made = remember(book.rootUri) { exportInfo(book) }
     var menu by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier
@@ -295,12 +334,16 @@ private fun AudiobookCard(
                 .padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = if (isCurrent) Icons.Default.GraphicEq else Icons.Default.AudioFile,
-                contentDescription = null,
-                modifier = Modifier.size(28.dp),
-                tint = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (made != null && coverUrl != null) {
+                com.abhinavxt.novelforge.ui.components.NovelCover(coverUrl = coverUrl, width = 48.dp, height = 68.dp)
+            } else {
+                Icon(
+                    imageVector = if (isCurrent) Icons.Default.GraphicEq else Icons.Default.AudioFile,
+                    contentDescription = null,
+                    modifier = Modifier.size(28.dp),
+                    tint = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Spacer(modifier = Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -309,7 +352,8 @@ private fun AudiobookCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                val sub = AudioPlayerViewModel.chapterLabel(playbackState, book.id) ?: book.author
+                val sub = if (made != null) madeInLabel(made.voice)
+                else AudioPlayerViewModel.chapterLabel(playbackState, book.id) ?: book.author
                 if (sub != null) {
                     Text(
                         text = sub,

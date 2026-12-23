@@ -75,7 +75,7 @@ fun waitReasonText(reason: String?): Int = when (runCatching { ExportWaitReason.
 @Composable
 fun AudioExportsScreen(
     onBack: () -> Unit,
-    onOpenAudio: () -> Unit = {},
+    onOpenAudio: (novelId: String) -> Unit = {},
     viewModel: AudioExportsViewModel = viewModel(factory = AudioExportsViewModel.provideFactory(LocalContext.current)),
 ) {
     val rows by viewModel.rows.collectAsState(initial = emptyList())
@@ -127,7 +127,7 @@ fun AudioExportsScreen(
                     onRemove = { if (row.isRunning) confirmRemove = row.job else viewModel.remove(row.job.id) },
                     onUp = { viewModel.move(row.job.id, -1) },
                     onDown = { viewModel.move(row.job.id, 1) },
-                    onOpenAudio = onOpenAudio,
+                    onOpenAudio = { onOpenAudio(row.job.novelId) },
                 )
             }
         }

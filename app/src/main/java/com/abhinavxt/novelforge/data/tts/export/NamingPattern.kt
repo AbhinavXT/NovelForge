@@ -1,7 +1,7 @@
 package com.abhinavxt.novelforge.data.tts.export
 
 /**
- * Expands file-name patterns. Tokens: `{book} {author} {n} {n:000} {chapter} {voice} {part} {date}`.
+ * Expands file-name patterns. Tokens: `{book} {author} {n} {n:000} {chapter} {voice} {part} {date} {range}`.
  * `[ ... ]` is an optional group, dropped entirely when every token inside it is empty (used for the part suffix).
  *
  * Token *values* are sanitised exactly like the legacy exporter (`AudioExporter.sanitizeName`); literal text in the
@@ -12,7 +12,13 @@ object NamingPattern {
     const val DEFAULT_CHAPTER = "{chapter}_{voice}"
     const val DEFAULT_BOOK = "{book}_audiobook[ - Part {part}]"
 
-    val KNOWN_TOKENS = setOf("book", "author", "n", "chapter", "voice", "part", "date")
+    /** Default book name of a partial-range export: the range keeps it from overwriting another export of the book. */
+    const val DEFAULT_BOOK_RANGE = "{book}_ch{range}_audiobook[ - Part {part}]"
+
+    val KNOWN_TOKENS = setOf("book", "author", "n", "chapter", "voice", "part", "date", "range")
+
+    /** "20-21", or "21" for one chapter. */
+    fun rangeText(first: Int, last: Int): String = if (first == last) "$first" else "$first-$last"
 
     private val TOKEN = Regex("\\{([a-zA-Z]+)(?::(0+))?\\}")
     private val GROUP = Regex("\\[([^\\[\\]]*)\\]")
@@ -31,6 +37,7 @@ object NamingPattern {
         val voice: String = "",
         val part: Int? = null,
         val date: String = "",
+        val range: String = "",
     )
 
     /** Returns the unknown token names used in [pattern] (for live validation in the dialog). */
@@ -98,6 +105,7 @@ object NamingPattern {
             "chapter" -> sanitize(v.chapter)
             "voice" -> sanitize(v.voice)
             "date" -> sanitize(v.date)
+            "range" -> sanitize(v.range)
             "n" -> v.n?.toString()?.padStart(width, '0') ?: ""
             "part" -> v.part?.toString() ?: ""
             else -> ""
