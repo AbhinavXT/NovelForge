@@ -80,6 +80,7 @@ fun MakeAudiobookScreen(
     novelId: String,
     gateway: MakeAudiobookGateway,
     onBack: () -> Unit,
+    onViewProgress: () -> Unit = onBack,
     initialRange: IntRange? = null,
     viewModel: MakeAudiobookViewModel = viewModel(factory = MakeAudiobookViewModel.factory(novelId, gateway, initialRange)),
 ) {
@@ -157,6 +158,9 @@ fun MakeAudiobookScreen(
             s.error?.let { ErrorText(it, s) }
             if (s.queued) {
                 Text(stringResource(R.string.make_audiobook_queued), color = MaterialTheme.colorScheme.primary)
+                Button(onClick = onViewProgress, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.make_audiobook_view_progress))
+                }
                 OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.make_audiobook_done))
                 }
@@ -298,13 +302,18 @@ private fun ChapterSection(s: MakeAudiobookState, vm: MakeAudiobookViewModel) {
         stringResource(R.string.make_audiobook_scope_reading, (s.chapterCount - s.readingPosition + 1).coerceAtLeast(0)),
     ) { vm.setScope(ChapterScope.FROM_READING) }
     RadioRow(s.scope == ChapterScope.RANGE, stringResource(R.string.make_audiobook_scope_range)) { vm.setScope(ChapterScope.RANGE) }
-    if (s.scope == ChapterScope.RANGE) {
+    // Always shown, so a range is one tap away; typing in a field switches to Range.
+    run {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NumberField(s.rangeFrom, stringResource(R.string.make_audiobook_range_from), Modifier.weight(1f)) { vm.setRange(it, s.rangeTo) }
-            NumberField(s.rangeTo, stringResource(R.string.make_audiobook_range_to, s.chapterCount), Modifier.weight(1f)) { vm.setRange(s.rangeFrom, it) }
+            NumberField(s.rangeFrom, stringResource(R.string.make_audiobook_range_from), Modifier.weight(1f)) {
+                vm.setScope(ChapterScope.RANGE); vm.setRange(it, s.rangeTo)
+            }
+            NumberField(s.rangeTo, stringResource(R.string.make_audiobook_range_to, s.chapterCount), Modifier.weight(1f)) {
+                vm.setScope(ChapterScope.RANGE); vm.setRange(s.rangeFrom, it)
+            }
         }
-        s.rangeFromTitle?.let { Text("$it", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
-        s.rangeToTitle?.takeIf { it != s.rangeFromTitle }?.let { Text("… $it", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+        if (s.scope == ChapterScope.RANGE) s.rangeFromTitle?.let { Text("$it", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+        if (s.scope == ChapterScope.RANGE) s.rangeToTitle?.takeIf { it != s.rangeFromTitle }?.let { Text("… $it", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
     }
 }
 

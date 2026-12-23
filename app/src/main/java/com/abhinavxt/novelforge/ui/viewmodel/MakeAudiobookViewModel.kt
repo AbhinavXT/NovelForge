@@ -258,6 +258,7 @@ class MakeAudiobookViewModel(
             downloadedChapters = b.downloadedChapters,
             autoExport = saved?.autoExport == true,
         )
+        s = s.copy(scope = defaultScope(readingPos, b.chapters.size))
         if (spec != null) s = applySaved(s, spec, voices)
         s = applyInitialRange(s)
         s = restoreHandle(s)
@@ -711,6 +712,10 @@ class MakeAudiobookViewModel(
         fun factory(novelId: String, gateway: MakeAudiobookGateway, initialRange: IntRange? = null) = viewModelFactory {
             initializer { MakeAudiobookViewModel(novelId, gateway, handle = createSavedStateHandle(), initialRange = initialRange) }
         }
+
+        /** Starts from where the reader is when they are past chapter 1 (a whole book is a long job); otherwise the whole book. */
+        fun defaultScope(readingPosition: Int, chapterCount: Int): ChapterScope =
+            if (readingPosition in 2..chapterCount) ChapterScope.FROM_READING else ChapterScope.ALL
 
         /** Nav args to a range: both must be positive and ordered, otherwise null (whole book). */
         fun rangeOf(from: Int, to: Int): IntRange? = if (from >= 1 && to >= from) from..to else null

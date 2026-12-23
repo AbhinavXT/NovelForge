@@ -22,7 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private class FakeGateway : MakeAudiobookGateway {
-    var book: BookInfo? = BookInfo("Book", "Author", (1..10).map { ChapterRef("c$it", "Chapter $it") }, "c4", 3000)
+    var book: BookInfo? = BookInfo("Book", "Author", (1..10).map { ChapterRef("c$it", "Chapter $it") }, "c1", 3000)
     var saved: AudioBookSettingsEntity? = null
     val cancelledAuto = mutableListOf<String>()
     var saves = 0
@@ -128,8 +128,16 @@ class MakeAudiobookViewModelTest {
         assertEquals(AudioExportJobEntity.KIND_MANUAL, g.jobs.single().kind)
     }
 
+    @Test fun readerPastChapterOne_startsOnFromReading() {
+        val g = FakeGateway().also { it.permissionNeeded = false; it.book = it.book!!.copy(readingChapterId = "c4") }
+        val (v, _) = loaded(g)
+        assertEquals(ChapterScope.FROM_READING, v.state.value.scope)
+        assertEquals(4, v.state.value.readingPosition)
+    }
+
     @Test fun fromReadingPosition_startsAtCurrentChapter() {
-        val (v, g) = loaded()
+        val g = FakeGateway().also { it.permissionNeeded = false; it.book = it.book!!.copy(readingChapterId = "c4") }
+        val (v, _) = loaded(g)
         v.setScope(ChapterScope.FROM_READING)
         runBlocking { v.createNow() }
         val sp = spec(g)

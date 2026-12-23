@@ -939,6 +939,12 @@ fun NavigationHost(
                         novelId = novelId,
                         gateway = gateway,
                         onBack = { navController.popBackStack() },
+                        onViewProgress = {
+                            navController.navigate(Screen.AudioExports.route) {
+                                popUpTo(Screen.MakeAudiobook.route) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        },
                         initialRange = com.abhinavxt.novelforge.ui.viewmodel.MakeAudiobookViewModel.rangeOf(rangeFrom, rangeTo),
                     )
                 }
