@@ -210,6 +210,11 @@ class AudioExportWorker(
                         com.abhinavxt.novelforge.data.tts.export.ExportWiring.recordOutputs(dao, current.novelId, spec, outs, deps.chapterWord, deps.clock())
                     }
                 }.onFailure { Logger.e(TAG, "Could not record outputs", it) }
+                // The finished-notification and the Audio-tab entry: the runner leaves these to us, after DONE is persisted.
+                runCatching {
+                    val spec = ExportSpec.fromJson(current.specJson)
+                    if (spec != null) hooks(deps, job).onJobDone(job.id, job.title, spec, ExportOutput.listFromJson(outputsJson))
+                }.onFailure { if (it is CancellationException) throw it; Logger.e(TAG, "Done hook failed", it) }
                 // Only after DONE is persisted: a crash before this can still re-assemble from the segments.
                 runCatching { deps.afterDone(job.id) }.onFailure { Logger.e(TAG, "Segment cleanup failed", it) }
             }
@@ -247,7 +252,7 @@ class AudioExportWorker(
             extra?.onChapterDone(jobId, chapterId, ord)
         }
         override suspend fun onJobDone(jobId: String, title: String, spec: ExportSpec, outputs: List<ExportOutput>) {
-            deps.notifier.done(jobId, title, outputs)
+            runCatching { deps.notifier.done(jobId, title, outputs) }.onFailure { Logger.e(TAG, "Done notification failed", it) }
             extra?.onJobDone(jobId, title, spec, outputs)
         }
         override suspend fun onJobStopped(jobId: String, title: String, outcome: JobOutcome) {

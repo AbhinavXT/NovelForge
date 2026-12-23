@@ -131,6 +131,8 @@ class ChapterRenderer(
         val replaceUri: String? = null,
         /** Output file name without extension (per-chapter formats only). */
         val fileName: String,
+        /** Called after each synthesised piece with (spoken characters so far, synthesis ms so far); the caller throttles. */
+        val onPiece: suspend (Int, Long) -> Unit = { _, _ -> },
     )
 
     sealed interface Result {
@@ -175,6 +177,7 @@ class ChapterRenderer(
             var samples = 0L
             var synthMs = 0L
             var spokeAnything = false
+            var spokenChars = 0
             BufferedOutputStream(pcmFile.outputStream(), 65536).use { out ->
                 val bytes = ByteArray(8192)
                 fun write(pcm: ShortArray) {
@@ -204,7 +207,9 @@ class ChapterRenderer(
                             val t0 = clock()
                             val pcm = synth.synthesize(piece, key)
                             synthMs += clock() - t0
+                            spokenChars += piece.length
                             if (pcm.isNotEmpty()) { write(pcm); spokeAnything = true }
+                            req.onPiece(spokenChars, synthMs)
                         }
                     }
                     if (spokeAnything) silence(voice.paragraphPauseMs)

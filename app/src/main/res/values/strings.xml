@@ -172,6 +172,7 @@
     <string name="audio_exports_clear_finished">Clear finished</string>
     <string name="audio_exports_pause">Pause</string>
     <string name="audio_exports_resume">Resume</string>
+    <string name="audio_exports_try_now">Try now</string>
     <string name="audio_exports_retry">Retry</string>
     <string name="audio_exports_remove">Remove</string>
     <string name="audio_exports_move_up">Move up</string>
@@ -198,6 +199,7 @@
     <string name="audio_exports_wait_unknown">Waiting</string>
     <string name="audio_exports_remove_running_title">Stop this export?</string>
     <string name="audio_exports_remove_running_body">\"%1$s\" is being made right now. Removing it stops the export and discards the unfinished audiobook.</string>
+    <string name="audio_exports_eta_estimating">Estimating…</string>
     <string name="audio_exports_eta_almost_done">almost done</string>
     <string name="audio_exports_eta_min">about %1$d min left</string>
     <string name="audio_exports_eta_h">about %1$d h left</string>

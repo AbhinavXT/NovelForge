@@ -98,12 +98,12 @@ class AudioExportsViewModelTest {
         assertEquals("RUNNING", dao.getJob("r")!!.status) // the worker writes CANCELLED
     }
 
-    @Test fun removeQueuedCancelsAndRemoveFinishedArchives() = runBlocking {
+    @Test fun removeQueuedDeletesAtOnceAndRemoveFinishedArchives() = runBlocking {
         dao.upsertJob(job("q", "QUEUED", 0))
         dao.upsertJob(job("d", "DONE", 1))
         val vm = vm()
         vm.remove("q"); vm.remove("d"); settle()
-        assertEquals("CANCELLED", dao.getJob("q")!!.status)
+        assertNull(dao.getJob("q"))
         assertEquals("ARCHIVED", dao.getJob("d")!!.status)
     }
 

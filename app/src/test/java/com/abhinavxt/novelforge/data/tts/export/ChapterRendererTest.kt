@@ -42,6 +42,22 @@ class ChapterRendererTest {
     }
 
     @Test
+    fun reportsProgressAfterEveryPiece() = runBlocking {
+        val spec = ExportSpec(format = ExportFormat.WAV_CHAPTERS)
+        val seen = mutableListOf<Int>()
+        val r = ChapterRenderer(FakeSynth(), FakeEncoders(), FileSegmentStore(tmp.newFolder()), FakeTarget(), { _, _, _ -> })
+        r.render(
+            ChapterRenderer.Request(
+                "j", "c1", "T", 1, "Book", "One. Two.\nThree.", spec, ExportSpecHash.fingerprint(spec, "Chapter"),
+                ExportSpecHash.tagFingerprint(spec), AudioTags(), "Chapter", null, "c1", onPiece = { chars, _ -> seen += chars },
+            ),
+            { null },
+        )
+        assertTrue(seen.isNotEmpty())
+        assertEquals(seen.sorted(), seen)
+    }
+
+    @Test
     fun castVoicesGetTheirOwnSynthCalls() = runBlocking {
         val cast = VoiceCast(enabled = true, narrator = "0", otherDialogue = "7", characters = mapOf("Li Wei" to "5"))
         val spec = ExportSpec(

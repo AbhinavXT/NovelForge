@@ -90,7 +90,7 @@ class AudioExportsViewModel(
 ) : ViewModel() {
 
     val rows: Flow<List<ExportJobRow>> = dao.observeJobs().map { all ->
-        val jobs = all.filter { it.status != AudioExportJobEntity.STATUS_ARCHIVED }
+        val jobs = all.filter { it.status != AudioExportJobEntity.STATUS_ARCHIVED && it.status != AudioExportJobEntity.STATUS_CANCELLED }
         val ordered = orderForDisplay(jobs)
         val movable = ordered.filter { it.status in MOVABLE }.map { it.id }
         ordered.map { j ->
@@ -126,11 +126,15 @@ class AudioExportsViewModel(
     fun pause(id: String) { viewModelScope.launch { queue.pause(id) } }
     fun resume(id: String) { viewModelScope.launch { queue.resume(id) } }
 
-    /** Running job: only signals the worker (it writes CANCELLED). Finished job: drops its row. Others: cancelled. */
+    /** Running job: only signals the worker (it writes CANCELLED, which the list hides). Finished job: drops its row. Others: deleted. */
     fun remove(id: String) {
         viewModelScope.launch {
             val job = dao.getJob(id) ?: return@launch
-            if (job.status in ExportJobRow.FINISHED) queue.removeFinished(id) else queue.remove(id)
+            when {
+                job.status in ExportJobRow.FINISHED -> queue.removeFinished(id)
+                job.status == AudioExportJobEntity.STATUS_RUNNING || job.status == AudioExportJobEntity.STATUS_ASSEMBLING -> queue.remove(id)
+                else -> { queue.remove(id); dao.deleteJob(id) } // not running: gone at once, no leftover Cancelled row
+            }
         }
     }
 
