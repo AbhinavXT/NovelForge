@@ -24,6 +24,8 @@ enum class VoiceLoadFailure(val permanent: Boolean, @param:StringRes val reasonR
     /** The engine refused to open the model. */
     CREATE_FAILED(true, R.string.voice_failure_create),
     OUT_OF_MEMORY(false, R.string.voice_failure_memory),
+    /** The load took too long (a slow or overloaded device); worth trying again. */
+    TIMEOUT(false, R.string.voice_failure_timeout),
     /** The native speech library is missing or broken; it will not appear during this session. */
     LIBRARY(true, R.string.voice_failure_library),
     OTHER(false, R.string.voice_failure_other);

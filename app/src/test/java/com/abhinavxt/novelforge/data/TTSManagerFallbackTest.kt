@@ -47,8 +47,32 @@ class TTSManagerFallbackTest {
     }
 
     @After fun tearDown() {
+        voiceModelLoaderForTests = null
+        voiceLoadTimeoutMsForTests = null
         managers.forEach { runCatching { it.shutdown() } }
     }
+
+    /** A fake model load that blocks [gate]'s voices until released, and records overlap and order. */
+    private class FakeLoads(private val gated: Set<String?> = emptySet(), private val fail: Set<String?> = emptySet()) {
+        val gate = CountDownLatch(1)
+        val order = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        private val running = AtomicInteger()
+        val maxRunning = AtomicInteger()
+        fun load(id: String?): VoiceLoadFailure? {
+            order += id
+            val now = running.incrementAndGet()
+            maxRunning.accumulateAndGet(now, ::maxOf)
+            try {
+                if (id in gated) gate.await()
+                Thread.sleep(20)
+                return if (id in fail) VoiceLoadFailure.OTHER else null
+            } finally {
+                running.decrementAndGet()
+            }
+        }
+    }
+
+    private fun construct(): TTSManager = TTSManager(context).also { managers += it }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
@@ -238,5 +262,80 @@ class TTSManagerFallbackTest {
         assertEquals(SherpaOnnxEngine.ENGINE_ID, s.engineId)
         assertEquals(500L, prefs.getLong("tts_sentence_pause", 0))
         assertEquals(900L, prefs.getLong("tts_paragraph_pause", 0))
+    }
+
+    @Test fun `a successful pick is saved and becomes the speaking voice`() {
+        prefs.edit().putString("tts_engine", GoogleTTSEngine.ENGINE_ID).putString("tts_voice", null).commit()
+        val loads = FakeLoads()
+        voiceModelLoaderForTests = loads::load
+        val m = start()
+        m.setVoice(VoiceInfo(amy, "Piper: Amy", engineId = SherpaOnnxEngine.ENGINE_ID))
+        waitUntil("pick to end") { !m.engineLoading }
+        assertEquals(listOf<String?>(amy), loads.order)
+        assertEquals(SherpaOnnxEngine.ENGINE_ID, m.settings.value.engineId)
+        assertEquals(amy, m.settings.value.voiceName)
+        assertEquals(SherpaOnnxEngine.ENGINE_ID, m.activeEngineId.value)
+        assertNull(m.voiceNotice.value)
+        assertNotEquals(TTSState.LOADING, m.state.value)
+    }
+
+    @Test fun `a pick made during the startup load is queued, one load at a time, and read-aloud and exports wait`() {
+        val loads = FakeLoads(gated = setOf(ryan))
+        voiceModelLoaderForTests = loads::load
+        val m = construct()
+        waitUntil("startup load to begin") { loads.order.isNotEmpty() }
+        m.setVoice(VoiceInfo(amy, "Piper: Amy", engineId = SherpaOnnxEngine.ENGINE_ID))
+        idle()
+        assertTrue(m.engineLoading)
+        assertEquals(
+            com.abhinavxt.novelforge.data.tts.ExportVoiceStatus.LOADING,
+            com.abhinavxt.novelforge.data.tts.exportVoiceStatus(
+                m.settings.value.engineId, m.activeEngineId.value, m.engineLoading, m.fallback.value != null
+            )
+        )
+        m.speakText("One. Two.")
+        assertEquals("read-aloud waits for the queued pick", TTSState.LOADING, m.state.value)
+        assertFalse("a retry may not start beside them", m.retryPreferredVoice())
+        loads.gate.countDown()
+        waitUntil("loads to end") { !m.engineLoading }
+        assertEquals(1, loads.maxRunning.get())
+        assertEquals(listOf<String?>(ryan, amy), loads.order)
+        // The later pick wins over the startup voice.
+        assertEquals(amy, m.settings.value.voiceName)
+        assertEquals(SherpaOnnxEngine.ENGINE_ID, m.activeEngineId.value)
+    }
+
+    @Test fun `the latest pick wins over a neural load still running`() {
+        prefs.edit().putString("tts_engine", GoogleTTSEngine.ENGINE_ID).putString("tts_voice", null).commit()
+        val loads = FakeLoads(gated = setOf(amy))
+        voiceModelLoaderForTests = loads::load
+        val m = start()
+        m.setVoice(VoiceInfo(amy, "Piper: Amy", engineId = SherpaOnnxEngine.ENGINE_ID))
+        waitUntil("pick load to begin") { loads.order.isNotEmpty() }
+        m.setVoice(VoiceInfo("en-us-x-sfg-local", "US English", engineId = GoogleTTSEngine.ENGINE_ID))
+        idle()
+        loads.gate.countDown()
+        waitUntil("pick load to end") { !m.engineLoading }
+        assertEquals(GoogleTTSEngine.ENGINE_ID, m.settings.value.engineId)
+        assertEquals("en-us-x-sfg-local", m.settings.value.voiceName)
+        assertEquals(GoogleTTSEngine.ENGINE_ID, m.activeEngineId.value)
+        assertNotEquals(TTSState.LOADING, m.state.value)
+    }
+
+    @Test fun `a load that takes too long falls back for now instead of loading forever`() {
+        voiceLoadTimeoutMsForTests = 200
+        val loads = FakeLoads(gated = setOf(ryan))
+        voiceModelLoaderForTests = loads::load
+        try {
+            val m = start()
+            val fb = m.fallback.value
+            assertNotNull(fb)
+            assertEquals(VoiceLoadFailure.TIMEOUT, fb!!.failure)
+            assertFalse(fb.permanent)
+            assertNotNull(m.voiceNotice.value)
+            assertSavedChoiceIsRyan(m)
+        } finally {
+            loads.gate.countDown()
+        }
     }
 }

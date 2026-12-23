@@ -280,7 +280,9 @@ class AudioExporter(
         /** Character voices; when set it decides each line's voice instead of [speakerId]. */
         cast: VoiceCast? = null,
         /** A bulk export owns the "exporting" marker for this chapter (it is set before the text loads). */
-        bulk: Boolean = false
+        bulk: Boolean = false,
+        /** The voice a bulk export started with ([TTSManager.exportVoiceKey]); null pins the voice found now. */
+        pinnedVoice: String? = null
     ): Boolean = withContext(Dispatchers.Default) {
 
         // A voice load (startup, retry or a pick) may still be running; the engine is only settled after it.
@@ -298,6 +300,11 @@ class AudioExporter(
 
         voiceProblem(activeEngineId, voiceName)?.let { msg ->
             _exportState.value = ExportState.Error(chapterId, msg)
+            return@withContext false
+        }
+        val pin = pinnedVoice ?: ttsManager.exportVoiceKey()
+        if (ttsManager.exportVoiceKey() != pin) {
+            _exportState.value = ExportState.Error(chapterId, context.getString(R.string.audio_export_voice_changed))
             return@withContext false
         }
 
@@ -347,6 +354,8 @@ class AudioExporter(
 
                     for ((index, entry) in units.withIndex()) {
                         ensureActive()
+                        // One chapter, one voice: a voice picked meanwhile must not take over half-way.
+                        if (ttsManager.exportVoiceKey() != pin) throw VoiceChangedException()
 
                         val progress = sentencesDone.toFloat() / sentences.size
                         val shown = minOf(sentencesDone + 1, sentences.size)
@@ -490,6 +499,11 @@ class AudioExporter(
             // cancel() has already published the "cancelled" message; resetting here would erase it.
             dismissExportNotification()
             throw e
+        } catch (e: VoiceChangedException) {
+            Logger.w(TAG, "Voice changed during export of: $chapterTitle")
+            _exportState.value = ExportState.Error(chapterId, context.getString(R.string.audio_export_voice_changed))
+            dismissExportNotification()
+            return@withContext false
         } catch (e: Exception) {
             Logger.e(TAG, "Export failed for: $chapterTitle", e)
             _exportState.value = ExportState.Error(chapterId, "Export failed: ${e.message}")
@@ -551,7 +565,11 @@ class AudioExporter(
         }
         val job = exportScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val saved = bulkSaved.open(coroutineContext[Job]!!)
-            val result = withFastSynthesis {
+            // The whole book in one voice: pinned once the voice has settled, checked before and after each chapter.
+            ttsManager.awaitVoiceLoad()
+            val pin = ttsManager.exportVoiceKey()
+            var voiceChanged = false
+            val result = try { withFastSynthesis {
                 runBulkExport(
                     chapters = chapters,
                     alreadyExported = alreadyExported,
@@ -560,6 +578,7 @@ class AudioExporter(
                         _exportingChapters.update { if (on) it + id else it - id }
                     },
                     export = { info, text ->
+                        if (ttsManager.exportVoiceKey() != pin) { voiceChanged = true; throw CancellationException("voice changed") }
                         exportChapter(
                             chapterId = info.chapterId,
                             novelTitle = novelTitle,
@@ -569,12 +588,22 @@ class AudioExporter(
                             speakerId = speakerId,
                             speed = speed,
                             cast = cast,
-                            bulk = true
-                        )
+                            bulk = true,
+                            pinnedVoice = pin
+                        ).also {
+                            if (ttsManager.exportVoiceKey() != pin) { voiceChanged = true; throw CancellationException("voice changed") }
+                        }
                     },
                     onEachComplete = { id -> saved.incrementAndGet(); onEachComplete?.invoke(id) },
                     isOnline = ::isOnline
                 )
+            } } catch (e: CancellationException) {
+                if (!voiceChanged) throw e
+                val n = saved.get()
+                val savedText = if (n > 0) context.resources.getQuantityString(R.plurals.audio_export_saved, n, n) + " " else ""
+                _exportState.value = ExportState.Message(savedText + context.getString(R.string.audio_export_voice_changed), isError = true)
+                onAllDone?.invoke()
+                return@launch
             }
             _exportState.value = ExportState.Message(summaryText(result), isError = result.unavailable > 0 || result.failedExports > 0)
             onAllDone?.invoke()
@@ -974,3 +1003,6 @@ class AudioExporter(
 
     private fun sanitizeFilename(name: String) = sanitizeName(name)
 }
+
+/** The voice changed while an export was running; the export stops rather than mix voices. */
+class VoiceChangedException : IllegalStateException("The voice changed during the export")
