@@ -82,6 +82,12 @@ class ChapterDownloadWorker(
                 // made its rows claimable again and is picked up here.
                 if (manager.isPaused || queue.next() == null) break
             }
+            // Chapters may have landed for a book whose audiobook export was waiting for them.
+            runCatching {
+                val app = applicationContext as NovelReaderApplication
+                com.abhinavxt.novelforge.data.tts.export.ExportWiring
+                    .autoExporter(applicationContext, app.repository, manager).onContentLanded()
+            }
             val needBrowser = queue.waitingFor(held)
             if (failed.get() > 0 || needBrowser > 0) notifyResult(done.get(), failed.get(), needBrowser)
             return Result.success()

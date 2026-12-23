@@ -123,6 +123,9 @@
     <string name="make_audiobook_estimate_low_space">This may not fit: only %1$s free.</string>
     <string name="make_audiobook_estimate_none">Pick chapters to see an estimate.</string>
     <string name="make_audiobook_remember">Remember for this book</string>
+    <string name="make_audiobook_auto">Auto-export new chapters</string>
+    <string name="make_audiobook_auto_help">When an update check finds new chapters, they are downloaded and added to the queue with the settings above. Audiobook files get the new chapters appended when the voice and folder are unchanged.</string>
+    <string name="make_audiobook_err_save">Could not save the setting: %1$s</string>
     <string name="make_audiobook_create">Create audiobook</string>
     <string name="make_audiobook_working">Adding to the queue…</string>
     <string name="make_audiobook_queued">Queued. Progress shows in the notification; you can leave this screen.</string>

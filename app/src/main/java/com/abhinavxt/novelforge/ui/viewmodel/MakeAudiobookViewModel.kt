@@ -30,6 +30,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import com.abhinavxt.novelforge.data.tts.export.SpokenTextCleaner
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,6 +84,8 @@ interface MakeAudiobookGateway {
     suspend fun loadBook(novelId: String): BookInfo?
     suspend fun savedSettings(novelId: String): AudioBookSettingsEntity?
     suspend fun saveSettings(settings: AudioBookSettingsEntity)
+    /** Cancels the book's queued / waiting / paused auto-export job and asks a running one to stop. */
+    suspend fun cancelAutoExport(novelId: String)
     suspend fun voices(): List<VoiceOption>
     fun currentVoiceKey(): String?
     fun voiceDefaults(): VoiceDefaults
@@ -114,7 +117,7 @@ enum class AudiobookPreset(val speed: Float, val paragraphPauseMs: Int, val poli
 }
 
 enum class MakeError {
-    LOAD_FAILED, PREVIEW_NEEDS_PAUSE, FOLDER_LOST, BAD_YEAR, NO_BOOK, NO_VOICE, NO_CHAPTERS, BAD_RANGE, BAD_NAMING, NO_FOLDER, PERMISSION_DENIED, ENQUEUE_FAILED, PREVIEW_FAILED, FOLDER_ACCESS,
+    LOAD_FAILED, PREVIEW_NEEDS_PAUSE, FOLDER_LOST, BAD_YEAR, NO_BOOK, NO_VOICE, NO_CHAPTERS, BAD_RANGE, BAD_NAMING, NO_FOLDER, PERMISSION_DENIED, ENQUEUE_FAILED, SAVE_FAILED, PREVIEW_FAILED, FOLDER_ACCESS,
 }
 
 data class MakeAudiobookState(
@@ -161,6 +164,8 @@ data class MakeAudiobookState(
     val bookPattern: String = NamingPattern.DEFAULT_BOOK,
     val chapterPattern: String = NamingPattern.DEFAULT_CHAPTER,
     val remember: Boolean = true,
+    /** Make audio for new chapters of this book automatically (saved in the book's audiobook settings). */
+    val autoExport: Boolean = false,
     val estimate: ExportEstimate? = null,
     val freeBytes: Long? = null,
     val previewing: Boolean = false,
@@ -190,6 +195,8 @@ class MakeAudiobookViewModel(
     private val newId: () -> String = { UUID.randomUUID().toString() },
     /** Keeps the form that matters across process death. */
     private val handle: SavedStateHandle = SavedStateHandle(),
+    /** Edits made while auto-export is on are saved to the book's spec after this quiet period. */
+    private val autoSaveDelayMs: Long = 800L,
 ) : ViewModel() {
     private val scope: CoroutineScope by lazy { scopeOverride ?: viewModelScope }
     private val _state = MutableStateFlow(MakeAudiobookState())
@@ -199,6 +206,7 @@ class MakeAudiobookViewModel(
     private var previewJob: Job? = null
     private var previewGen = 0
     private var savedSettings: AudioBookSettingsEntity? = null
+    private var autoSaveJob: Job? = null
     private var cleanSource: FirstChapter? = null
 
     fun load() {
@@ -238,6 +246,7 @@ class MakeAudiobookViewModel(
             voiceKey = voices.firstOrNull { it.key == gateway.currentVoiceKey() }?.key ?: voices.firstOrNull()?.key,
             yearText = b.year?.toString().orEmpty(),
             downloadedChapters = b.downloadedChapters,
+            autoExport = saved?.autoExport == true,
         )
         if (spec != null) s = applySaved(s, spec, voices)
         s = restoreHandle(s)
@@ -308,6 +317,7 @@ class MakeAudiobookViewModel(
         val next = recompute(f(cur).copy(error = null, errorDetail = null))
         _state.value = next
         persist(next)
+        if (next.autoExport) scheduleAutoSave()
     }
 
     fun selectVoice(key: String) { stopPreview(); edit { it.copy(voiceKey = key) } }
@@ -324,6 +334,64 @@ class MakeAudiobookViewModel(
     fun setBookPattern(p: String) = edit { it.copy(bookPattern = p) }
     fun setChapterPattern(p: String) = edit { it.copy(chapterPattern = p) }
     fun setRemember(on: Boolean) = edit { it.copy(remember = on) }
+
+    /**
+     * Switches auto-export of new chapters for this book. Turning it on saves the current form as the book's spec (the
+     * auto job needs one); turning it off keeps the saved spec and only clears the flag. The change is stored at once.
+     */
+    fun setAutoExport(on: Boolean) { scope.launch { setAutoExportNow(on) } }
+
+    suspend fun setAutoExportNow(on: Boolean) {
+        val s = _state.value
+        if (s.working || s.autoExport == on || book == null) return
+        autoSaveJob?.cancel()
+        val old = freshSettings()
+        val entity = if (on) {
+            val (spec, err) = buildSpec(s)
+            if (spec == null) { fail(err ?: MakeError.NO_VOICE); return }
+            AudioBookSettingsEntity(
+                novelId = novelId, specJson = spec.toJson(), autoExport = true,
+                lastOutputsJson = old?.lastOutputsJson, updatedAt = clock(),
+            )
+        } else {
+            old?.copy(autoExport = false, updatedAt = clock())
+        }
+        try {
+            if (entity != null) { gateway.saveSettings(entity); savedSettings = entity }
+            // Off means off: a waiting auto job goes away and a running one is asked to stop.
+            if (!on) gateway.cancelAutoExport(novelId)
+            _state.value = _state.value.copy(autoExport = on, error = null, errorDetail = null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            fail(MakeError.SAVE_FAILED, e.message)
+        }
+    }
+
+    /** The stored row as it is now (the export worker may have recorded outputs since the screen loaded). */
+    private suspend fun freshSettings(): AudioBookSettingsEntity? =
+        try { gateway.savedSettings(novelId) ?: savedSettings } catch (e: CancellationException) { throw e } catch (_: Exception) { savedSettings }
+
+    /** While auto-export is on, the form is the book's spec: save it once the user stops editing. */
+    private fun scheduleAutoSave() {
+        autoSaveJob?.cancel()
+        autoSaveJob = scope.launch {
+            delay(autoSaveDelayMs)
+            saveAutoSpecNow()
+        }
+    }
+
+    internal suspend fun saveAutoSpecNow() {
+        val s = _state.value
+        if (!s.autoExport || book == null) return
+        val spec = buildSpec(s).first ?: return // an invalid form is not saved; the last good spec stays
+        val old = freshSettings()
+        val entity = AudioBookSettingsEntity(
+            novelId = novelId, specJson = spec.toJson(), autoExport = true, lastOutputsJson = old?.lastOutputsJson, updatedAt = clock(),
+        )
+        try { gateway.saveSettings(entity); savedSettings = entity } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+    }
+
     fun setTitle(v: String) = edit { it.copy(title = v) }
     fun setAuthor(v: String) = edit { it.copy(author = v) }
     fun setNarrator(v: String) = edit { it.copy(narratorOverride = v) }
@@ -468,9 +536,9 @@ class MakeAudiobookViewModel(
             )
             gateway.enqueue(job, rows.map { it.copy(jobId = jobId) })
             if (s.remember) {
-                val old = savedSettings
+                val old = freshSettings()
                 val entity = AudioBookSettingsEntity(
-                    novelId = novelId, specJson = spec.toJson(), autoExport = old?.autoExport ?: false,
+                    novelId = novelId, specJson = spec.toJson(), autoExport = s.autoExport,
                     lastOutputsJson = old?.lastOutputsJson, updatedAt = clock(),
                 )
                 // The job is already queued; a failure to remember must not turn that into an error.

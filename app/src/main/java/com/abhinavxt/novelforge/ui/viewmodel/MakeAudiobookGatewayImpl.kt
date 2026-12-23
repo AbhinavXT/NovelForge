@@ -59,6 +59,13 @@ class MakeAudiobookGatewayImpl(
     override suspend fun savedSettings(novelId: String) = db.audioExportDao().getBookSettings(novelId)
     override suspend fun saveSettings(settings: AudioBookSettingsEntity) = db.audioExportDao().upsertBookSettings(settings)
 
+    override suspend fun cancelAutoExport(novelId: String) {
+        val queue = AudioExportQueue.get(app)
+        db.audioExportDao().getJobsForNovel(novelId)
+            .filter { it.kind == AudioExportJobEntity.KIND_AUTO_NEW_CHAPTERS && it.status in AudioExportJobEntity.ACTIVE_STATUSES }
+            .forEach { queue.remove(it.id) } // a running job is asked to stop; the others are cancelled
+    }
+
     override suspend fun voices(): List<VoiceOption> {
         val current = tts.currentVoice.value
         val speaker = if (tts.activeEngineId.value == SherpaOnnxEngine.ENGINE_ID) tts.sherpaEngine.getCurrentSpeakerIdValue() else 0

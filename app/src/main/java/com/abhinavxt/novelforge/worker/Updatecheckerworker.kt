@@ -332,6 +332,13 @@ class UpdateCheckerWorker(
                         coverById[novel.id] = effectiveCover(novel.customCover, novel.coverUrl)
                         Logger.d(TAG, "${novel.title}: ${newChapters.size} new chapters")
 
+                        // Auto-export (P7): new chapters of a book with it switched on become one AUTO job.
+                        runCatching {
+                            com.abhinavxt.novelforge.data.tts.export.ExportWiring
+                                .autoExporter(context, app.repository, app.downloadManager)
+                                .onNewChapters(novel.id, novel.title, newChapters.map { it.id })
+                        }.onFailure { Logger.e(TAG, "Auto-export of ${novel.title} failed", it) }
+
                         // Auto-download: every title goes through the download queue, which honours
                         // Wi-Fi only, retries and shows progress.
                         if (autoDownloadSettings.enabled) {

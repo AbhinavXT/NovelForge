@@ -52,6 +52,37 @@ object ExportWiring {
             .flatMap { ExportOutput.listFromJson(it.outputsJson) }
             .filter { it.volume >= 1 && it.uri.isNotBlank() }
             .maxByOrNull { it.volume }
+            ?: lastRecorded(dao, job.novelId)?.takeIf { it.fingerprint == fp && it.output == spec.output }
+                ?.outputs?.filter { it.volume >= 1 && it.uri.isNotBlank() }?.maxByOrNull { it.volume }
+    }
+
+    /** Where a book's M4B volumes are, with the audio fingerprint and target they were made with. */
+    data class RecordedOutputs(val fingerprint: String, val output: OutputSpec, val outputs: List<ExportOutput>)
+
+    private val gson = com.google.gson.Gson()
+
+    private suspend fun lastRecorded(dao: AudioExportDao, novelId: String): RecordedOutputs? {
+        val json = dao.getBookSettings(novelId)?.lastOutputsJson ?: return null
+        return try {
+            gson.fromJson(json, RecordedOutputs::class.java)?.takeIf { (it.fingerprint as String?) != null && (it.outputs as List<*>?) != null }
+        } catch (_: Exception) { null }
+    }
+
+    /**
+     * Remembers a finished M4B job's volumes in the book's audiobook settings (when the book has a row), merged by volume
+     * with what was recorded for the same audio and target, so a later auto run can still append after "Clear finished".
+     */
+    suspend fun recordOutputs(
+        dao: AudioExportDao, novelId: String, spec: ExportSpec, outputs: List<ExportOutput>, chapterWord: String, now: Long,
+    ) {
+        if (spec.format != ExportFormat.M4B_BOOK) return
+        val settings = dao.getBookSettings(novelId) ?: return
+        val volumes = outputs.filter { it.volume >= 1 && it.uri.isNotBlank() }
+        if (volumes.isEmpty()) return
+        val fp = ExportSpecHash.fingerprint(spec, chapterWord)
+        val old = lastRecorded(dao, novelId)?.takeIf { it.fingerprint == fp && it.output == spec.output }
+        val merged = (old?.outputs.orEmpty().filter { o -> volumes.none { it.volume == o.volume } } + volumes).sortedBy { it.volume }
+        dao.upsertBookSettings(settings.copy(lastOutputsJson = gson.toJson(RecordedOutputs(fp, spec.output, merged)), updatedAt = now))
     }
 
     fun buildRunner(
@@ -81,6 +112,32 @@ object ExportWiring {
         return ExportJobRunner(
             dao = dao, synths = synths, encoders = encoders, segments = segments, targets = targets,
             chapterText = chapterText, covers = covers, assembly = assembler, tagger = chapterTagger, chapterWord = chapterWord,
+        )
+    }
+
+    /** Production auto-exporter: chapters from the repository, downloads through the app's download queue. */
+    fun autoExporter(context: Context, repository: NovelRepository, downloads: com.abhinavxt.novelforge.data.DownloadManager): AutoExporter {
+        val app = context.applicationContext
+        return AutoExporter(
+            dao = AppDatabase.getDatabase(app).audioExportDao(),
+            chapters = { id -> repository.getChaptersOnce(id).map { AutoChapter(it.id, it.title, it.isDownloaded) } },
+            download = { novelId, title, ids ->
+                val wanted = ids.toSet()
+                val list = repository.getChaptersOnce(novelId).filter { it.id in wanted }
+                // A download queue the user paused stays paused; the export just keeps waiting for the text.
+                downloads.enqueue(novelId, title, list, keepPaused = true)
+                // The worker may have nothing to do (e.g. all already queued); the queue is woken when downloads land.
+            },
+            kick = { AudioExportQueue.get(app).kick() },
+            notifyVoiceNeeded = { jobId, title ->
+                val seen = app.getSharedPreferences("auto_export_voice_notified", Context.MODE_PRIVATE)
+                if (!seen.getBoolean(jobId, false)) {
+                    seen.edit().putBoolean(jobId, true).apply()
+                    ExportNotifications(app).paused(
+                        jobId, title, ExportWaitReason.VOICE_MISSING, "Auto-export for $title needs a voice. Pick one in Make audiobook.",
+                    )
+                }
+            },
         )
     }
 

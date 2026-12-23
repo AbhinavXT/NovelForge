@@ -61,6 +61,8 @@ class AudioExportDeps(
     val promote: suspend (AudioExportWorker, ForegroundInfo) -> Unit = { w, info -> w.setForeground(info) },
     /** True when the job should park as WAITING(LOW_MEMORY) now (reader playing a heavy model, low memory). */
     val lowMemory: (AudioExportJobEntity) -> Boolean = { false },
+    /** The word in "Chapter N" titles; part of the audio fingerprint recorded for later appends. */
+    val chapterWord: String = "Chapter",
 )
 
 /**
@@ -98,6 +100,7 @@ class AudioExportWorker(
     /** Runs [job]. Returns true when the system stopped us and WorkManager should retry. */
     private suspend fun runOne(deps: AudioExportDeps, runner: JobRunner, job: AudioExportJobEntity): Boolean {
         val dao = deps.dao
+        if (job.kind == AudioExportJobEntity.KIND_AUTO_NEW_CHAPTERS && mergeIntoEarlierAutoJob(dao, job)) return false
         // Atomic claim: a job removed or paused since nextRunnable() (or taken by another worker) is skipped.
         if (dao.claimJob(job.id) == 0) return false
         ExportRunState.currentJobId = job.id
@@ -138,6 +141,9 @@ class AudioExportWorker(
             ExportRunState.currentJobId = null
         }
     }
+
+    /** Jobs sent back to the queue once in this run because rows were still PENDING when the runner said done. */
+    private val requeuedOnce = HashSet<String>()
 
     private suspend fun onCancelled(deps: AudioExportDeps, job: AudioExportJobEntity) {
         applyStop(deps, job, deps.stopReasonOf(this))
@@ -183,12 +189,23 @@ class AudioExportWorker(
         when (outcome) {
             is JobOutcome.Done -> {
                 val outputsJson = if (outcome.outputs.isNotEmpty()) ExportOutput.listToJson(outcome.outputs) else current.outputsJson
-                dao.updateJob(
-                    current.copy(
-                        status = AudioExportJobEntity.STATUS_DONE, waitReason = null, error = null,
-                        outputsJson = outputsJson, finishedAt = deps.clock(),
-                    )
-                )
+                // DONE only while no chapter is still PENDING (rows merged in late): otherwise the job runs again.
+                if (dao.markDoneIfComplete(job.id, outputsJson, deps.clock()) == 0) {
+                    if (requeuedOnce.add(job.id)) {
+                        dao.setStatus(job.id, AudioExportJobEntity.STATUS_QUEUED, null, null)
+                    } else {
+                        dao.setStatus(job.id, AudioExportJobEntity.STATUS_FAILED, null, "Some chapters were left unprocessed")
+                    }
+                    return
+                }
+                // Remember the finished M4B volumes for later appends (survives "Clear finished").
+                runCatching {
+                    val spec = ExportSpec.fromJson(current.specJson)
+                    val outs = ExportOutput.listFromJson(outputsJson)
+                    if (spec != null && outs.isNotEmpty()) {
+                        com.abhinavxt.novelforge.data.tts.export.ExportWiring.recordOutputs(dao, current.novelId, spec, outs, deps.chapterWord, deps.clock())
+                    }
+                }.onFailure { Logger.e(TAG, "Could not record outputs", it) }
                 // Only after DONE is persisted: a crash before this can still re-assemble from the segments.
                 runCatching { deps.afterDone(job.id) }.onFailure { Logger.e(TAG, "Segment cleanup failed", it) }
             }
@@ -256,10 +273,29 @@ class AudioExportWorker(
                 runner = ExportServices.runnerFactory?.invoke(app),
                 notifier = ExportNotifications(app),
                 segments = ExportServices.segmentStore(app),
+                chapterWord = app.getString(com.abhinavxt.novelforge.R.string.audio_export_chapter_word),
                 lowMemory = ExportServices.memoryGateFactory?.invoke(app)?.let { g -> { j: AudioExportJobEntity -> g.shouldPause(j.specJson) } } ?: { false },
             )
         }
     }
+}
+
+/**
+ * A follow-up auto job of a book about to run while an earlier auto job of the same book is not done (waiting, paused,
+ * failed): the follow-up's chapters move into the earlier job, which runs instead, so chapters always land in order.
+ */
+internal suspend fun mergeIntoEarlierAutoJob(dao: AudioExportDao, job: AudioExportJobEntity): Boolean {
+    val active = setOf(
+        AudioExportJobEntity.STATUS_QUEUED, AudioExportJobEntity.STATUS_WAITING, AudioExportJobEntity.STATUS_PAUSED,
+        AudioExportJobEntity.STATUS_FAILED,
+    )
+    val earlier = dao.getJobsForNovel(job.novelId)
+        .filter {
+            it.id != job.id && it.kind == AudioExportJobEntity.KIND_AUTO_NEW_CHAPTERS && it.status in active &&
+                (it.createdAt < job.createdAt || (it.createdAt == job.createdAt && it.position < job.position))
+        }
+        .minByOrNull { it.createdAt } ?: return false
+    return try { dao.mergeFollowUp(job.id, earlier.id) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
 }
 
 private suspend fun AudioExportDao.observeJobsSnapshot(): List<AudioExportJobEntity> =
