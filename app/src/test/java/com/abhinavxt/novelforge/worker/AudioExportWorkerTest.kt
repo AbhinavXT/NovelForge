@@ -107,7 +107,7 @@ class AudioExportWorkerTest {
 
     private fun status(id: String) = runBlocking { dao.getJob(id)!!.status }
 
-    private val doneRunner = JobRunner { _, _, _ -> JobOutcome.Done }
+    private val doneRunner = JobRunner { _, _, _ -> JobOutcome.Done() }
 
     private fun JobRunner(f: suspend (String, ExportHooks, StopSignal) -> JobOutcome) = object : JobRunner {
         override suspend fun run(jobId: String, hooks: ExportHooks, stop: StopSignal) = f(jobId, hooks, stop)
@@ -125,7 +125,7 @@ class AudioExportWorkerTest {
             order += id
             assertEquals(id, ExportRunState.currentJobId)
             active--
-            JobOutcome.Done
+            JobOutcome.Done()
         })
         assertEquals(ListenableWorker.Result.success(), runWorker())
         assertEquals(listOf("a", "b"), order)
@@ -141,7 +141,7 @@ class AudioExportWorkerTest {
         install(JobRunner { id, hooks, _ ->
             hooks.onProgress(JobProgress(id, "Book", 1, 2, "Ch 1", 600))
             if (id == "a") {
-                hooks.onJobDone(id, "Book a", ExportSpec(), emptyList()); JobOutcome.Done
+                hooks.onJobDone(id, "Book a", ExportSpec(), emptyList()); JobOutcome.Done()
             } else {
                 hooks.onJobStopped(id, "Book b", JobOutcome.Failed("boom")); JobOutcome.Failed("boom")
             }
@@ -154,7 +154,7 @@ class AudioExportWorkerTest {
 
     @Test fun `runner exception fails the job but the queue continues`() = runBlocking {
         dao.upsertJob(job("a", 1)); dao.upsertJob(job("b", 2))
-        install(JobRunner { id, _, _ -> if (id == "a") error("kaput") else JobOutcome.Done })
+        install(JobRunner { id, _, _ -> if (id == "a") error("kaput") else JobOutcome.Done() })
         runWorker()
         assertEquals("FAILED", status("a")); assertEquals("DONE", status("b"))
     }
@@ -213,7 +213,7 @@ class AudioExportWorkerTest {
         dao.upsertJob(job("a", 1))
         stopReason = WorkInfo.STOP_REASON_CONSTRAINT_CHARGING
         var first = true
-        install(JobRunner { _, _, _ -> if (first) { first = false; throw CancellationException() } else JobOutcome.Done })
+        install(JobRunner { _, _, _ -> if (first) { first = false; throw CancellationException() } else JobOutcome.Done() })
         try { runWorker() } catch (_: CancellationException) {}
         assertEquals("WAITING", status("a")); assertEquals("CONSTRAINTS", dao.getJob("a")!!.waitReason)
         stopReason = WorkInfo.STOP_REASON_NOT_STOPPED
@@ -225,7 +225,7 @@ class AudioExportWorkerTest {
         dao.upsertJob(job("a", 1))
         stopReason = WorkInfo.STOP_REASON_PREEMPT
         var first = true
-        install(JobRunner { _, _, _ -> if (first) { first = false; throw CancellationException() } else JobOutcome.Done })
+        install(JobRunner { _, _, _ -> if (first) { first = false; throw CancellationException() } else JobOutcome.Done() })
         try { runWorker() } catch (_: CancellationException) {}
         assertEquals("QUEUED", status("a"))
         stopReason = WorkInfo.STOP_REASON_NOT_STOPPED
@@ -239,7 +239,7 @@ class AudioExportWorkerTest {
             if (id == "a") {
                 AudioExportQueue(context, dao).pause("a")
                 JobOutcome.Waiting(stop.stopRequested() ?: error("pause not seen"))
-            } else JobOutcome.Done
+            } else JobOutcome.Done()
         })
         runWorker()
         val a = dao.getJob("a")!!
@@ -268,7 +268,7 @@ class AudioExportWorkerTest {
     @Test fun `a job removed before the worker picks it is not run`() = runBlocking {
         dao.upsertJob(job("a", 1)); dao.upsertJob(job("b", 2))
         var ran = mutableListOf<String>()
-        install(JobRunner { id, _, _ -> ran += id; JobOutcome.Done })
+        install(JobRunner { id, _, _ -> ran += id; JobOutcome.Done() })
         AudioExportQueue(context, dao).remove("a")
         runWorker()
         assertEquals(listOf("b"), ran); assertEquals("CANCELLED", status("a"))

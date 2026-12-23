@@ -21,4 +21,6 @@
     <string name="tile_continue_reading">Continue reading</string>
     <string name="highlight_widget_label">Highlight of the day</string>
     <string name="highlight_widget_description">A highlight from your books, a new one each day</string>
+    <!-- Spoken before each chapter title in audiobook exports, e.g. "Chapter 12." -->
+    <string name="audio_export_chapter_word">Chapter</string>
 </resources>

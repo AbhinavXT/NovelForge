@@ -216,6 +216,10 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         // even in debug builds.
         Logger.init(this)
 
+        com.abhinavxt.novelforge.data.tts.export.ExportServices.runnerFactory = { ctx ->
+            com.abhinavxt.novelforge.data.tts.export.ExportWiring.productionRunner(ctx, repository)
+        }
+
         // Audiobook export queue: kick the worker whenever the app comes to the foreground (resumes jobs parked by
         // Android's foreground-service time limit and any left over from a killed process). The job runner
         // (ExportJobRunner) is wired through ExportServices.runnerFactory.

@@ -54,6 +54,8 @@ class AudioExportDeps(
     /** Extra hooks (library registration, ...) called alongside the notification hooks. */
     val extraHooks: ExportHooks? = null,
     val clock: () -> Long = System::currentTimeMillis,
+    /** Called after DONE is persisted; deletes the job's staged segments. Defaults to the segment store. */
+    val afterDone: (String) -> Unit = { segments.delete(it) },
     val stopReasonOf: (AudioExportWorker) -> Int = { it.stopReason },
     /** Promotes the worker to the foreground; may throw when Android refuses a background start. */
     val promote: suspend (AudioExportWorker, ForegroundInfo) -> Unit = { w, info -> w.setForeground(info) },
@@ -177,9 +179,17 @@ class AudioExportWorker(
             return
         }
         when (outcome) {
-            JobOutcome.Done -> dao.updateJob(
-                current.copy(status = AudioExportJobEntity.STATUS_DONE, waitReason = null, error = null, finishedAt = deps.clock())
-            )
+            is JobOutcome.Done -> {
+                val outputsJson = if (outcome.outputs.isNotEmpty()) ExportOutput.listToJson(outcome.outputs) else current.outputsJson
+                dao.updateJob(
+                    current.copy(
+                        status = AudioExportJobEntity.STATUS_DONE, waitReason = null, error = null,
+                        outputsJson = outputsJson, finishedAt = deps.clock(),
+                    )
+                )
+                // Only after DONE is persisted: a crash before this can still re-assemble from the segments.
+                runCatching { deps.afterDone(job.id) }.onFailure { Logger.e(TAG, "Segment cleanup failed", it) }
+            }
             is JobOutcome.Failed -> dao.updateJob(
                 current.copy(status = AudioExportJobEntity.STATUS_FAILED, waitReason = null, error = outcome.message, finishedAt = deps.clock())
             )
@@ -217,7 +227,7 @@ class AudioExportWorker(
             when (outcome) {
                 is JobOutcome.Failed -> deps.notifier.failed(jobId, title, outcome.message)
                 is JobOutcome.Waiting -> deps.notifier.paused(jobId, title, outcome.reason, outcome.message)
-                JobOutcome.Done -> Unit
+                is JobOutcome.Done -> Unit
             }
             extra?.onJobStopped(jobId, title, outcome)
         }
