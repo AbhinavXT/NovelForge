@@ -253,6 +253,12 @@ class FileSegmentStore(private val root: File) : SegmentStore {
 fun interface StopSignal {
     /** Non-null when the runner should finish/abandon the current chapter and return [JobOutcome.Stopped]. */
     fun stopRequested(): ExportWaitReason?
+
+    /**
+     * Like [stopRequested], called only BETWEEN chapters. Reasons that must never interrupt a chapter in progress
+     * (low memory) are reported here only. Defaults to [stopRequested].
+     */
+    fun boundaryRequested(): ExportWaitReason? = stopRequested()
 }
 
 sealed interface JobOutcome {

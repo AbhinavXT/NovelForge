@@ -204,14 +204,16 @@ class AudioExportWorker(
         }
     }
 
-    private fun stopSignal(deps: AudioExportDeps, job: AudioExportJobEntity) = StopSignal {
-        val jobId = job.id
-        when {
-            ExportRunState.pauseRequested(jobId) -> ExportWaitReason.USER
-            isStopped -> (decideStop(deps.stopReasonOf(this)) as? StopDecision.Park)?.reason ?: ExportWaitReason.CONSTRAINTS
-            runCatching { deps.lowMemory(job) }.getOrDefault(false) -> ExportWaitReason.LOW_MEMORY
+    private fun stopSignal(deps: AudioExportDeps, job: AudioExportJobEntity) = object : StopSignal {
+        override fun stopRequested(): ExportWaitReason? = when {
+            ExportRunState.pauseRequested(job.id) -> ExportWaitReason.USER
+            isStopped -> (decideStop(deps.stopReasonOf(this@AudioExportWorker)) as? StopDecision.Park)?.reason ?: ExportWaitReason.CONSTRAINTS
             else -> null
         }
+
+        // Memory pressure only parks a job between chapters, never in the middle of one.
+        override fun boundaryRequested(): ExportWaitReason? = stopRequested()
+            ?: if (runCatching { deps.lowMemory(job) }.getOrDefault(false)) ExportWaitReason.LOW_MEMORY else null
     }
 
     private fun hooks(deps: AudioExportDeps, job: AudioExportJobEntity) = object : ExportHooks {

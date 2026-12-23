@@ -254,7 +254,8 @@ class AudioExportWorkerTest {
         install(JobRunner { id, _, stop ->
             if (id == "a") {
                 lowMemory = true
-                val r = stop.stopRequested() ?: error("low memory not seen")
+                assertNull(stop.stopRequested()) // mid-chapter polls never park for memory
+                val r = stop.boundaryRequested() ?: error("low memory not seen at the chapter boundary")
                 lowMemory = false
                 JobOutcome.Waiting(r)
             } else JobOutcome.Done()
@@ -263,6 +264,13 @@ class AudioExportWorkerTest {
         val a = dao.getJob("a")!!
         assertEquals("WAITING", a.status); assertEquals("LOW_MEMORY", a.waitReason)
         assertEquals("DONE", status("b"))
+    }
+
+    @Test fun `resumeLowMemory requeues only low-memory waits`() = runBlocking {
+        dao.upsertJob(job("a", 1, AudioExportJobEntity.STATUS_WAITING, "LOW_MEMORY"))
+        dao.upsertJob(job("b", 2, AudioExportJobEntity.STATUS_WAITING, "STORAGE_FULL"))
+        AudioExportQueue(context, dao).resumeLowMemory()
+        assertEquals("QUEUED", status("a")); assertEquals("WAITING", status("b"))
     }
 
     @Test fun `removing the running job cancels it and keeps CANCELLED`() = runBlocking {

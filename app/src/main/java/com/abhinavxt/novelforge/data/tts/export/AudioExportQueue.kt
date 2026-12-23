@@ -148,6 +148,16 @@ class AudioExportQueue(
         kick()
     }
 
+    /** The reader stopped speaking: jobs parked for low memory run again. */
+    suspend fun resumeLowMemory() {
+        for (j in dao.observeJobs().first()) {
+            if (j.status == AudioExportJobEntity.STATUS_WAITING && j.waitReason == AudioExportJobEntity.WAIT_LOW_MEMORY) {
+                dao.setStatus(j.id, AudioExportJobEntity.STATUS_QUEUED, null, null)
+            }
+        }
+        kick()
+    }
+
     /**
      * Makes sure a worker is scheduled when something is runnable. Safe to call from anywhere, any number of times.
      * Never cancels running work: while a worker runs, one follow-up is appended behind it (so a job enqueued just as it
