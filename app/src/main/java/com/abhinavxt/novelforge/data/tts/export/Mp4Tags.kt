@@ -23,48 +23,43 @@ import java.nio.ByteBuffer
  */
 object Mp4Tags {
 
-    /** Writes [chapters] (may be empty: then no chpl) and [tags] into [file]. Atomic when moov is not last. */
+    /**
+     * Writes [chapters] (may be empty: then no chpl) and [tags] into [file].
+     *
+     * Runs on the app's staged LOCAL copy (never on a MediaStore/SAF stream; see DECISIONS "M24 contracts"). The new
+     * file is always written to a sibling temp and renamed over [file], so a crash leaves the original intact.
+     */
     fun write(file: File, tags: AudioTags, chapters: List<ChapterMark>, asAudiobook: Boolean = true) {
         val chplAtom = if (chapters.isEmpty()) null else M4BAudiobookBuilder.buildChplAtom(
             chapters.map { M4BAudiobookBuilder.ChapterMark(it.title, it.startMs * 1000L) },
         )
         val meta = buildMeta(tags, asAudiobook)
-        RandomAccessFile(file, "r").use { raf ->
-            val boxes = topLevel(raf)
-            val moov = boxes.firstOrNull { it.type == "moov" } ?: throw java.io.IOException("No moov atom")
-            require(boxes.none { it.type == "moof" }) { "Fragmented MP4 is not supported" }
-            val oldMoov = ByteArray(moov.size.toInt()).also { raf.seek(moov.start); raf.readFully(it) }
-            val moovEnd = moov.start + moov.size
-            val moovIsLast = moovEnd == raf.length()
-            // Offsets move only when something follows moov and moov changes size.
-            val newBody = rebuildMoovBody(oldMoov.copyOfRange(moov.headerSize, oldMoov.size), chplAtom, meta)
-            val newMoov = box("moov", newBody)
-            val delta = newMoov.size - oldMoov.size
-            val shifted = if (!moovIsLast && delta != 0) shiftOffsets(newMoov, moovEnd, delta.toLong()) else newMoov
-            if (moovIsLast) {
-                raf.close()
-                RandomAccessFile(file, "rw").use { w ->
-                    w.setLength(moov.start)
-                    w.seek(moov.start)
-                    w.write(shifted)
-                }
-            } else {
-                val tmp = File(file.parentFile, file.name + ".tagtmp")
-                try {
-                    tmp.outputStream().buffered().use { out ->
-                        copyRange(raf, 0, moov.start, out)
-                        out.write(shifted)
-                        copyRange(raf, moovEnd, raf.length(), out)
-                    }
-                    raf.close()
-                    if (!tmp.renameTo(file)) {
-                        tmp.copyTo(file, overwrite = true)
-                        tmp.delete()
-                    }
-                } finally {
-                    tmp.delete()
+        val tmp = File(file.parentFile, file.name + ".tagtmp")
+        try {
+            RandomAccessFile(file, "r").use { raf ->
+                val boxes = topLevel(raf)
+                val moov = boxes.firstOrNull { it.type == "moov" } ?: throw java.io.IOException("No moov atom")
+                require(boxes.none { it.type == "moof" }) { "Fragmented MP4 is not supported" }
+                if (moov.size > Int.MAX_VALUE) throw java.io.IOException("moov too large")
+                val oldMoov = ByteArray(moov.size.toInt()).also { raf.seek(moov.start); raf.readFully(it) }
+                val moovEnd = moov.start + moov.size
+                val newBody = rebuildMoovBody(oldMoov.copyOfRange(moov.headerSize, oldMoov.size), chplAtom, meta)
+                val newMoov = box("moov", newBody)
+                // Offsets move only when something follows moov and moov changes size.
+                val shifted = if (moovEnd < raf.length() && newMoov.size != oldMoov.size) {
+                    shiftChunkOffsets(newMoov, moovEnd, oldMoov.size)
+                } else newMoov
+                tmp.outputStream().buffered().use { out ->
+                    copyRange(raf, 0, moov.start, out)
+                    out.write(shifted)
+                    copyRange(raf, moovEnd, raf.length(), out)
                 }
             }
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+            }
+        } finally {
+            tmp.delete()
         }
     }
 
@@ -82,7 +77,7 @@ object Mp4Tags {
         if (tags.narrator.isNotBlank()) items.write(freeform("com.apple.iTunes", "NARRATOR", tags.narrator))
         tags.year?.let { text(key("\u00A9day"), it.toString()) }
         tags.genre?.let { text(key("\u00A9gen"), it) }
-        tags.trackNumber?.let {
+        tags.trackNumber?.takeIf { it in 0..65535 }?.let {
             val b = ByteBuffer.allocate(8).putShort(0).putShort(it.toShort()).putShort(0).putShort(0).array()
             items.write(item(key("trkn"), dataBox(0, b)))
         }
@@ -118,15 +113,21 @@ object Mp4Tags {
         val udtaKept = ByteArrayOutputStream()
         forEachChild(oldBody) { type, hdr, start, end ->
             if (type == "udta") {
-                forEachChild(oldBody.copyOfRange(start + hdr, end)) { t2, _, s2, e2 ->
-                    if (t2 != "chpl" && t2 != "meta") {
-                        udtaKept.write(oldBody, start + hdr + s2, e2 - s2)
-                    }
+                val inner = oldBody.copyOfRange(start + hdr, end)
+                forEachChild(inner) { t2, _, s2, e2 ->
+                    if (t2 != "chpl" && t2 != "meta") udtaKept.write(explicitSize(inner, s2, e2))
                 }
-            } else out.write(oldBody, start, end - start)
+            } else out.write(explicitSize(oldBody, start, end))
         }
         out.write(box("udta", udtaKept.toByteArray() + (chpl ?: ByteArray(0)) + meta))
         return out.toByteArray()
+    }
+
+    /** Child bytes [start,end); a size-0 ("extends to end") header is rewritten with its real size so siblings can follow. */
+    private fun explicitSize(b: ByteArray, start: Int, end: Int): ByteArray {
+        val c = b.copyOfRange(start, end)
+        if (ByteBuffer.wrap(c).int == 0) ByteBuffer.wrap(c).putInt(c.size)
+        return c
     }
 
     /** Iterates 32-bit-size children of [body]: (type, headerSize, startOffset, endOffset). */
@@ -145,42 +146,67 @@ object Mp4Tags {
         }
     }
 
-    /** Adds [delta] to every stco/co64 entry >= [oldMoovEnd], in a copy of [moov]. */
-    private fun shiftOffsets(moov: ByteArray, oldMoovEnd: Long, delta: Long): ByteArray {
-        val m = moov.copyOf()
-        fun walk(start: Int, end: Int) {
-            var p = start
-            while (end - p >= 8) {
-                val size = ByteBuffer.wrap(m, p, 4).int.toLong() and 0xFFFFFFFFL
-                val type = String(m, p + 4, 4, Charsets.ISO_8859_1)
-                if (size < 8 || p + size > end) return
-                val e = p + size.toInt()
-                when (type) {
-                    "trak", "mdia", "minf", "stbl" -> walk(p + 8, e)
-                    "stco" -> {
-                        val n = ByteBuffer.wrap(m, p + 12, 4).int
-                        for (i in 0 until n) {
-                            val o = p + 16 + 4 * i
-                            val v = ByteBuffer.wrap(m, o, 4).int.toLong() and 0xFFFFFFFFL
-                            if (v >= oldMoovEnd) ByteBuffer.wrap(m, o, 4).putInt((v + delta).also {
-                                check(it <= 0xFFFFFFFFL) { "stco overflow" }
-                            }.toInt())
+    /**
+     * Re-emits [moov] (already the NEW moov) with every stco/co64 entry >= [oldMoovEnd] moved by the growth of moov
+     * ([oldMoovSize] is the size it replaces). If a shifted stco entry no longer fits 32 bits, every stco becomes co64
+     * (which makes moov bigger, so the shift is recomputed).
+     */
+    internal fun shiftChunkOffsets(moov: ByteArray, oldMoovEnd: Long, oldMoovSize: Int): ByteArray {
+        val plain = relocate(moov, oldMoovEnd, (moov.size - oldMoovSize).toLong(), upgrade = false)
+        if (plain != null) return plain
+        val upgradedSize = relocate(moov, oldMoovEnd, 0, upgrade = true)!!.size
+        return relocate(moov, oldMoovEnd, (upgradedSize - oldMoovSize).toLong(), upgrade = true)!!
+    }
+
+    /** Null when a 32-bit stco entry would overflow and [upgrade] is false. */
+    private fun relocate(moov: ByteArray, oldMoovEnd: Long, delta: Long, upgrade: Boolean): ByteArray? {
+        val containers = setOf("trak", "mdia", "minf", "stbl")
+        fun rewrite(body: ByteArray): ByteArray? {
+            val out = ByteArrayOutputStream()
+            var ok = true
+            forEachChild(body) { type, hdr, start, end ->
+                if (!ok) return@forEachChild
+                val payload = body.copyOfRange(start + hdr, end)
+                when {
+                    type in containers -> {
+                        val inner = rewrite(payload)
+                        if (inner == null) ok = false else out.write(box(type, inner))
+                    }
+                    type == "stco" -> {
+                        val bb = ByteBuffer.wrap(payload)
+                        val n = bb.getInt(4)
+                        val vals = LongArray(n) { i ->
+                            val v = bb.getInt(8 + 4 * i).toLong() and 0xFFFFFFFFL
+                            if (v >= oldMoovEnd) v + delta else v
+                        }
+                        if (upgrade) {
+                            val o = ByteBuffer.allocate(8 + 8 * n).putInt(0).putInt(n)
+                            vals.forEach { o.putLong(it) }
+                            out.write(box("co64", o.array()))
+                        } else if (vals.any { it > 0xFFFFFFFFL }) ok = false
+                        else {
+                            val o = ByteBuffer.allocate(8 + 4 * n).putInt(0).putInt(n)
+                            vals.forEach { o.putInt(it.toInt()) }
+                            out.write(box("stco", o.array()))
                         }
                     }
-                    "co64" -> {
-                        val n = ByteBuffer.wrap(m, p + 12, 4).int
+                    type == "co64" -> {
+                        val bb = ByteBuffer.wrap(payload)
+                        val n = bb.getInt(4)
+                        val o = ByteBuffer.allocate(8 + 8 * n).putInt(0).putInt(n)
                         for (i in 0 until n) {
-                            val o = p + 16 + 8 * i
-                            val v = ByteBuffer.wrap(m, o, 8).long
-                            if (v >= oldMoovEnd) ByteBuffer.wrap(m, o, 8).putLong(v + delta)
+                            val v = bb.getLong(8 + 8 * i)
+                            o.putLong(if (v >= oldMoovEnd) v + delta else v)
                         }
+                        out.write(box("co64", o.array()))
                     }
+                    else -> out.write(explicitSize(body, start, end))
                 }
-                p = e
             }
+            return if (ok) out.toByteArray() else null
         }
-        walk(8, m.size)
-        return m
+        val inner = rewrite(moov.copyOfRange(8, moov.size)) ?: return null
+        return box("moov", inner)
     }
 
     // ── file helpers ────────────────────────────────────────────────────────────

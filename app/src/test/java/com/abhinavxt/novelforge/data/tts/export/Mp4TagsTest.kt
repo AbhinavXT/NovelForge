@@ -174,4 +174,47 @@ class Mp4TagsTest {
         assertTrue(!String(f.readBytes(), Charsets.ISO_8859_1).contains("chpl"))
         assertArrayEquals(sample, readSample(f))
     }
+
+    @Test fun moovLastWithExistingUdta() {
+        val f = fixture(moovFirst = false, withUdta = true)
+        Mp4Tags.write(f, tags, marks)
+        assertArrayEquals(sample, readSample(f))
+        assertTrue(String(f.readBytes(), Charsets.ISO_8859_1).contains("keep"))
+        assertEquals("Ryan", str(ilst(f), "\u00A9wrt"))
+        assertTrue(!File(f.parentFile, f.name + ".tagtmp").exists())
+    }
+
+    @Test fun largeSizeAndSizeZeroMdatAfterMoov() {
+        for (zero in listOf(false, true)) {
+            val ftyp = box("ftyp", "M4B ".toByteArray() + ByteArray(4))
+            fun moov(off: Int) = box("moov", box("mvhd", ByteArray(8)) +
+                box("trak", box("mdia", box("minf", box("stbl",
+                    box("stco", ByteBuffer.allocate(12).putInt(0).putInt(1).putInt(off).array()))))))
+            val hdr = if (zero) ByteBuffer.allocate(8).putInt(0).put("mdat".toByteArray()).array()
+            else ByteBuffer.allocate(16).putInt(1).put("mdat".toByteArray()).putLong(16L + sample.size).array()
+            val off = ftyp.size + moov(0).size + hdr.size
+            val f = tmp.newFile().also { it.writeBytes(ftyp + moov(off) + hdr + sample) }
+            Mp4Tags.write(f, tags, marks)
+            assertArrayEquals("zero=$zero", sample, readSample(f))
+        }
+    }
+
+    @Test fun stcoUpgradedToCo64WhenOffsetsExceed32Bits() {
+        val old = box("moov", box("trak", box("mdia", box("minf", box("stbl",
+            box("stco", ByteBuffer.allocate(16).putInt(0).putInt(2).putInt(100).putInt(-16).array()))))))
+        val grown = old + ByteArray(0)
+        val r = Mp4Tags.shiftChunkOffsets(grown, 50L, old.size - 100) // pretend moov grew by 100
+        val s = String(r, Charsets.ISO_8859_1)
+        assertTrue(s.contains("co64") && !s.contains("stco"))
+        val i = s.indexOf("co64")
+        val bb = ByteBuffer.wrap(r)
+        assertEquals(2, bb.getInt(i + 8))
+        val delta = r.size - (old.size - 100)
+        assertEquals(100L + delta, bb.getLong(i + 12))
+        assertEquals(0xFFFFFFF0L + delta, bb.getLong(i + 20))
+    }
+
+    @Test(expected = IllegalArgumentException::class) fun tooManyChaptersThrows() {
+        Mp4Tags.write(fixture(true), tags, List(256) { ChapterMark(it * 1000L, "c$it") })
+    }
 }

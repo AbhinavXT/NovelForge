@@ -8,6 +8,8 @@ object Id3Writer {
     /** [startMs] is the chapter start; [endMs] its end. */
     data class Chap(val title: String, val startMs: Long, val endMs: Long)
 
+    const val MAX_CHAPTERS = 255
+
     /** Complete tag (10-byte header + frames), to be placed before the MP3 frames. No padding. */
     fun build(tags: AudioTags, chapters: List<Chap> = emptyList()): ByteArray {
         val frames = ByteArrayOutputStream()
@@ -18,6 +20,7 @@ object Id3Writer {
             // encoding 0, mime, NUL, picture type 3 (front cover), empty description, NUL
             frames.write(frame("APIC", byteArrayOf(0) + "image/jpeg".toByteArray() + byteArrayOf(0, 3, 0) + it))
         }
+        require(chapters.size <= MAX_CHAPTERS) { "ID3 CTOC holds at most $MAX_CHAPTERS chapters; split into volumes" }
         if (chapters.isNotEmpty()) {
             val ids = chapters.indices.map { "chp$it" }
             // CTOC: id, flags (top-level|ordered = 3), entry count, child ids
