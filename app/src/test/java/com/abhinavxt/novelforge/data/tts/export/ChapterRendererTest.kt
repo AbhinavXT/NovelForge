@@ -26,6 +26,22 @@ class ChapterRendererTest {
     }
 
     @Test
+    fun announcementUsesLocalisedChapterWord() = runBlocking {
+        val spec = ExportSpec(format = ExportFormat.WAV_CHAPTERS)
+        val synth = FakeSynth()
+        val r = ChapterRenderer(synth, FakeEncoders(), FileSegmentStore(tmp.newFolder()), FakeTarget(), { _, _, _ -> })
+        r.render(
+            ChapterRenderer.Request(
+                "j", "c1", "Der Anfang", 3, "Book", "Hallo.", spec, ExportSpecHash.fingerprint(spec, "Kapitel"),
+                ExportSpecHash.tagFingerprint(spec), AudioTags(), "Kapitel", null, "c1",
+            ),
+            { null },
+        )
+        assertTrue(synth.calls.first().first.startsWith("Kapitel 3"))
+        assertTrue(synth.calls.all { it.first.length <= ChapterRenderer.PIECE_CHARS })
+    }
+
+    @Test
     fun castVoicesGetTheirOwnSynthCalls() = runBlocking {
         val cast = VoiceCast(enabled = true, narrator = "0", otherDialogue = "7", characters = mapOf("Li Wei" to "5"))
         val spec = ExportSpec(
@@ -39,7 +55,7 @@ class ChapterRendererTest {
         val res = r.render(
             ChapterRenderer.Request(
                 "j", "c1", "T", null, "Book", "\"Go away,\" said Li Wei. He left.", spec,
-                ExportSpecHash.fingerprint(spec), AudioTags(), "c1",
+                ExportSpecHash.fingerprint(spec), ExportSpecHash.tagFingerprint(spec), AudioTags(), "Kapitel", null, "c1",
             ),
             { null },
         )

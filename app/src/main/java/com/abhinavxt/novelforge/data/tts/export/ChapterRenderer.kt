@@ -36,7 +36,7 @@ object ExportSpecHash {
      * File naming is not part of it. Tags and output location only count for per-chapter formats (an M4B is tagged
      * at assembly time). Not cryptographic; 16 hex chars of SHA-256.
      */
-    fun fingerprint(spec: ExportSpec): String {
+    fun fingerprint(spec: ExportSpec, chapterWord: String = "Chapter"): String {
         val v = spec.voice
         val c = spec.cleanup
         val p = spec.polish
@@ -49,19 +49,40 @@ object ExportSpecHash {
             .append(c.announceChapterTitles).append(c.skipRepeatedTitle).append(c.skipTranslatorNotes)
             .append(c.skipLinksAndWatermarks).append(c.separatorsToPause).append('|')
             .append(p.trimSilence).append('|').append(p.maxInternalSilenceMs).append('|')
-            .append(p.normalizeLoudness).append(p.peakLimiter)
-        if (spec.format.perChapter) {
-            val m = spec.meta
-            sb.append('|').append(spec.output.kind).append('|').append(spec.output.treeUri).append('|')
-                .append(m.title).append('|').append(m.author).append('|').append(m.narrator.ifBlank { v.label }).append('|')
-                .append(m.year).append('|').append(m.genre).append('|').append(m.coverSource)
-        }
+            .append(p.normalizeLoudness).append(p.peakLimiter).append('|').append(chapterWord)
+        if (spec.format.perChapter) sb.append('|').append(spec.output.kind).append('|').append(spec.output.treeUri)
         return hex(sb.toString(), 16)
     }
 
-    fun chapterHash(fingerprint: String, spokenText: String): String = fingerprint + "-" + hex(spokenText, 8)
+    /**
+     * Inputs that only change tags of a per-chapter file (author, narrator, year, genre, title, cover choice). A change
+     * re-tags and republishes the finished file without re-rendering. Constant for M4B (tagged at assembly).
+     */
+    fun tagFingerprint(spec: ExportSpec): String {
+        if (!spec.format.perChapter) return NO_TAGS
+        val m = spec.meta
+        val sb = StringBuilder()
+        sb.append(m.title).append('|').append(m.author).append('|').append(m.narrator.ifBlank { spec.voice.label }).append('|')
+            .append(m.year).append('|').append(m.genre).append('|').append(m.coverSource)
+        return hex(sb.toString(), 8)
+    }
+
+    const val NO_TAGS = "00000000"
+
+    /** `"<audio fp>-<tag fp>-<text hash>"`. */
+    fun chapterHash(fingerprint: String, tagFingerprint: String, spokenText: String): String =
+        fingerprint + "-" + tagFingerprint + "-" + hex(spokenText, 8)
 
     fun matchesFingerprint(rowHash: String?, fingerprint: String): Boolean = rowHash != null && rowHash.startsWith("$fingerprint-")
+
+    fun matchesTags(rowHash: String?, fingerprint: String, tagFingerprint: String): Boolean =
+        rowHash != null && rowHash.startsWith("$fingerprint-$tagFingerprint-")
+
+    /** Same audio and text, new tags. */
+    fun withTags(rowHash: String, tagFingerprint: String): String {
+        val parts = rowHash.split('-')
+        return if (parts.size == 3) parts[0] + "-" + tagFingerprint + "-" + parts[2] else rowHash
+    }
 
     private fun hex(s: String, chars: Int): String =
         MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
@@ -89,6 +110,8 @@ class ChapterRenderer(
     private val tagger: ChapterTagger = DefaultChapterTagger,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    private val publisher = ChapterPublisher(segments, target, tagger)
+
     data class Request(
         val jobId: String,
         val chapterId: String,
@@ -100,7 +123,12 @@ class ChapterRenderer(
         val text: String,
         val spec: ExportSpec,
         val fingerprint: String,
+        val tagFingerprint: String,
         val tags: AudioTags,
+        /** Word spoken before the number in the title announcement; the call site passes a localised string. */
+        val chapterWord: String = "Chapter",
+        /** Previously published file of this chapter (per-chapter formats): replaced in place, never duplicated. */
+        val replaceUri: String? = null,
         /** Output file name without extension (per-chapter formats only). */
         val fileName: String,
     )
@@ -136,10 +164,10 @@ class ChapterRenderer(
             pcmFile.delete(); polished.delete(); base.delete()
             val paragraphs = req.text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
             val cleaned = SpokenTextCleaner.clean(
-                paragraphs, req.chapterTitle, req.chapterNumber, req.novelTitle, optionsFor(spec.cleanup),
+                paragraphs, req.chapterTitle, req.chapterNumber, req.novelTitle, optionsFor(spec.cleanup, req.chapterWord),
             )
             val spokenKey = cleaned.spokenParagraphs.joinToString("\n") { it.kind.name + ":" + it.text }
-            val hash = ExportSpecHash.chapterHash(req.fingerprint, spokenKey)
+            val hash = ExportSpecHash.chapterHash(req.fingerprint, req.tagFingerprint, spokenKey)
             val chars = cleaned.spokenParagraphs.sumOf { it.text.length }
             val cast = parseCast(voice.castJson)
             val rate = synth.sampleRate
@@ -170,7 +198,7 @@ class ChapterRenderer(
                         continue
                     }
                     for ((key, runText) in runsOf(p, cast)) {
-                        for (piece in splitForSynth(runText, ExportSynth.MAX_SYNTH_CHARS)) {
+                        for (piece in splitForSynth(runText, PIECE_CHARS)) {
                             currentCoroutineContext().ensureActive()
                             stop.stopRequested()?.let { throw RenderStopped(it) }
                             val t0 = clock()
@@ -207,7 +235,7 @@ class ChapterRenderer(
             currentCoroutineContext().ensureActive()
             stop.stopRequested()?.let { throw RenderStopped(it) }
             val encoder = encoders.forFormat(if (isBook) ExportFormat.M4A_CHAPTERS else spec.format)
-            encodeFile(encoder, finalPcm, rate, spec.bitrateKbps, req.tags, base)
+            encodeFile(encoder, finalPcm, rate, spec.bitrateKbps, req.tags, base, stop)
 
             if (isBook) {
                 ok = true
@@ -215,7 +243,7 @@ class ChapterRenderer(
             }
             tagger.tag(base, spec.format, req.tags)
             val size = base.length()
-            val uri = publish(req, spec.format, base)
+            val uri = publisher.publish(req, spec.format, base, stop)
             ok = true
             return Result.Rendered(uri, durationMs, rate, size, chars, synthMs, hash)
         } finally {
@@ -224,7 +252,7 @@ class ChapterRenderer(
         }
     }
 
-    private suspend fun encodeFile(enc: AudioEncoder, pcm: File, rate: Int, kbps: Int, tags: AudioTags, out: File) {
+    private suspend fun encodeFile(enc: AudioEncoder, pcm: File, rate: Int, kbps: Int, tags: AudioTags, out: File, stop: StopSignal) {
         if (enc is AacEncoder) {
             enc.encodePcmFile(pcm, rate, kbps, out)
             return
@@ -244,37 +272,31 @@ class ChapterRenderer(
                     if (i < n) carry = buf[i].toInt() and 0xFF
                     if (s > 0) session.write(shorts, 0, s)
                     currentCoroutineContext().ensureActive()
+                    stop.stopRequested()?.let { throw RenderStopped(it) }
                 }
             }
             session.finish()
         }
     }
 
-    private fun publish(req: Request, format: ExportFormat, staged: File): String {
-        val temp = target.createTemp(req.jobId, req.fileName + "." + format.extension, format.mime)
-        try {
-            temp.stream().use { o -> staged.inputStream().use { it.copyTo(o) } }
-            return target.commit(temp, req.fileName + "." + format.extension)
-        } catch (e: Throwable) {
-            runCatching { target.abort(temp) }
-            throw e
-        }
-    }
-
     // ---- text helpers ----
 
-    private fun optionsFor(c: CleanupOptions) = SpokenTextCleaner.Options(
+    private fun optionsFor(c: CleanupOptions, chapterWord: String) = SpokenTextCleaner.Options(
         dropRepeatedTitle = c.skipRepeatedTitle,
         announceTitle = c.announceChapterTitles,
         separatorsToPause = c.separatorsToPause,
         dropNotes = c.skipTranslatorNotes,
         dropUrls = c.skipLinksAndWatermarks,
         dropWatermarks = c.skipLinksAndWatermarks,
+        chapterWord = chapterWord,
     )
 
     private fun parseCast(json: String?): VoiceCast? {
         if (json.isNullOrBlank()) return null
-        return try { Gson().fromJson(json, VoiceCast::class.java)?.takeIf { it.enabled } } catch (_: Exception) { null }
+        return try { Gson().fromJson(json, VoiceCast::class.java)?.takeIf { it.enabled } } catch (e: Exception) {
+            com.abhinavxt.novelforge.util.Logger.e("ChapterRenderer", "Unreadable cast, narrating with one voice: ${e.message}")
+            null
+        }
     }
 
     /** Consecutive pieces with the same voice are merged back into one synth call; null key = narrator. */
@@ -293,6 +315,8 @@ class ChapterRenderer(
     }
 
     companion object {
+        /** Synth calls stay short so a stop request is noticed within about a second of audio work. */
+        const val PIECE_CHARS = 800
         private val SENTENCE_GAP = Regex("(?<=[.!?。！？])\\s+")
 
         /** Splits [text] into pieces of at most [max] chars: at sentence ends, else at whitespace, else hard. */
@@ -321,6 +345,57 @@ class ChapterRenderer(
             }
             flush()
             return out.filter { it.isNotEmpty() }
+        }
+    }
+}
+
+/** Publishes staged chapter files and re-tags finished ones. Needs no synth, so tag-only changes cost no model load. */
+class ChapterPublisher(
+    private val segments: SegmentStore,
+    private val target: OutputTarget,
+    private val tagger: ChapterTagger,
+) {
+    /** Streams [staged] to the target; replaces [Request.replaceUri] in place when it still exists, else commits. */
+    suspend fun publish(req: ChapterRenderer.Request, format: ExportFormat, staged: File, stop: StopSignal): String {
+        val name = req.fileName + "." + format.extension
+        val temp = target.createTemp(req.jobId, name, format.mime)
+        try {
+            temp.stream().use { o ->
+                staged.inputStream().use { ins ->
+                    val buf = ByteArray(65536)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        o.write(buf, 0, n)
+                        currentCoroutineContext().ensureActive()
+                        stop.stopRequested()?.let { throw RenderStopped(it) }
+                    }
+                }
+            }
+            val old = req.replaceUri
+            return if (old != null && target.exists(old)) target.replace(old, temp) else target.commit(temp, name)
+        } catch (e: Throwable) {
+            runCatching { target.abort(temp) }
+            throw e
+        }
+    }
+
+    /**
+     * Tag-only change: copies the finished file [Request.replaceUri] locally, rewrites its tags and replaces it in place.
+     * Returns the (possibly new) URI and size. The old file is untouched until the replacement is complete.
+     */
+    suspend fun retag(req: ChapterRenderer.Request, stop: StopSignal): Pair<String, Long> {
+        val old = requireNotNull(req.replaceUri)
+        val format = req.spec.format
+        val base = segments.segmentFile(req.jobId, req.chapterId)
+        try {
+            base.delete()
+            target.copyToLocal(old, base)
+            tagger.tag(base, format, req.tags)
+            val size = base.length()
+            return publish(req, format, base, stop) to size
+        } finally {
+            base.delete()
         }
     }
 }

@@ -13,7 +13,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -77,14 +76,15 @@ class ExportJobRunnerTest {
         val done = ArrayList<Int>()
         val hooks = object : ExportHooks {
             override suspend fun onChapterDone(jobId: String, chapterId: String, ord: Int) { done += ord }
-            override suspend fun onJobDone(jobId: String, title: String, spec: ExportSpec, outputs: List<ExportOutput>) { done += 100 + outputs.size }
         }
-        assertEquals(JobOutcome.Done, runner({ synth }).run("j", hooks, noStop))
-        assertEquals(listOf(1, 2, 3, 103), done)
+        val outcome = runner({ synth }).run("j", hooks, noStop)
+        assertEquals(3, (outcome as JobOutcome.Done).outputs.size)
+        assertEquals(listOf(1, 2, 3), done)
         assertTrue(synth.closed)
         assertEquals(setOf("Title_1_Ryan.m4a", "Title_2_Ryan.m4a", "Title_3_Ryan.m4a"), target.files.keys)
         val job = dao.getJob("j")!!
-        assertEquals(Job.STATUS_DONE, job.status)
+        assertEquals(Job.STATUS_RUNNING, job.status) // the worker writes the final status
+        assertNull(job.finishedAt)
         assertEquals(3, job.doneChapters)
         assertEquals(3, ExportOutput.listFromJson(job.outputsJson).size)
         val rows = dao.getChapters("j")
@@ -104,13 +104,11 @@ class ExportJobRunnerTest {
             override suspend fun onChapterDone(jobId: String, chapterId: String, ord: Int) { if (ord == 2) stopAfter = true }
         }, StopSignal { if (stopAfter) ExportWaitReason.TIME_LIMIT else null })
         assertEquals(JobOutcome.Waiting(ExportWaitReason.TIME_LIMIT), first)
-        assertEquals(Job.STATUS_WAITING, dao.getJob("j")!!.status)
-        assertEquals(Job.WAIT_TIME_LIMIT, dao.getJob("j")!!.waitReason)
         assertEquals(listOf("DONE", "DONE", "PENDING", "PENDING"), dao.getChapters("j").map { it.status })
 
         val loaded = ArrayList<String>()
         val second = runner(loader = { _, id -> loaded += id; LoadedChapter(texts[id]) }).run("j", noHooks, noStop)
-        assertEquals(JobOutcome.Done, second)
+        assertTrue(second is JobOutcome.Done)
         assertEquals(listOf("c3", "c4"), loaded)
         assertEquals(4, target.files.size)
     }
@@ -125,10 +123,40 @@ class ExportJobRunnerTest {
         val changed = chaptersSpec.copy(voice = chaptersSpec.voice.copy(speed = 1.3f))
         dao.updateJob(job.copy(status = Job.STATUS_QUEUED, specJson = changed.toJson()))
         val loaded = ArrayList<String>()
-        assertEquals(JobOutcome.Done, runner(loader = { _, id -> loaded += id; LoadedChapter(texts[id]) }).run("j", noHooks, noStop))
+        assertTrue(runner(loader = { _, id -> loaded += id; LoadedChapter(texts[id]) }).run("j", noHooks, noStop) is JobOutcome.Done)
         assertEquals(listOf("c1", "c2"), loaded)
         assertEquals(2, target.files.size)
         assertEquals(old, target.files.keys.toSet()) // old removed, same names re-created
+    }
+
+    @Test
+    fun tagOnlyChangeRetagsInPlaceWithoutSynthesis() = runBlocking {
+        makeJob(chaptersSpec, n = 2)
+        runner().run("j", noHooks, noStop)
+        val names = target.files.keys.toSet()
+        val tagged = ArrayList<AudioTags>()
+        val job = dao.getJob("j")!!
+        dao.updateJob(job.copy(specJson = chaptersSpec.copy(meta = ExportMeta(author = "New Author")).toJson()))
+        val synth = FakeSynth()
+        val r = ExportJobRunner(
+            dao, { synth }, FakeEncoders(), segments, { target }, { _, id -> LoadedChapter(texts[id]) },
+            tagger = { _, _, t -> tagged += t }, io = Dispatchers.Unconfined,
+        )
+        assertTrue(r.run("j", noHooks, noStop) is JobOutcome.Done)
+        assertEquals(0, synth.calls.size)
+        assertEquals(listOf("New Author", "New Author"), tagged.map { it.artist })
+        assertEquals(names, target.files.keys.toSet())
+    }
+
+    @Test
+    fun resumedRunKeepsNamesAndFilesAreNeverDuplicated() = runBlocking {
+        makeJob(chaptersSpec, n = 2)
+        runner().run("j", noHooks, noStop)
+        // simulate: chapter 2 output exists but its row update was lost
+        val rows = dao.getChapters("j")
+        dao.updateChapter(rows[1].copy(status = Row.CHAPTER_PENDING))
+        assertTrue(runner().run("j", noHooks, noStop) is JobOutcome.Done)
+        assertEquals(setOf("Title_1_Ryan.m4a", "Title_2_Ryan.m4a"), target.files.keys.toSet())
     }
 
     @Test
@@ -139,19 +167,22 @@ class ExportJobRunnerTest {
         File(partial.path + ".pcm").writeBytes(ByteArray(10))
         var assembled: AssemblyRequest? = null
         var sizes = emptyList<Long>()
-        val out = runner(assembly = { req ->
+        val runnerForCleanup = runner(assembly = { req ->
             assembled = req
             sizes = req.chapters.map { File(it.fileUri!!).length() }
             req.onPart(1, 1)
             listOf(ExportOutput("u", 1, 1, 2, 5))
-        }).run("j", noHooks, noStop)
-        assertEquals(JobOutcome.Done, out)
+        })
+        val out = runnerForCleanup.run("j", noHooks, noStop)
+        assertTrue(out is JobOutcome.Done)
         val req = assembled!!
         assertEquals(listOf("c1", "c2"), req.chapters.map { it.chapterId })
         // segment was rewritten (the 3-byte partial is gone), and the .pcm sidecar removed
         assertTrue(sizes.all { it > 3 })
         assertFalse(File(partial.path + ".pcm").exists())
-        assertFalse(partial.exists()) // segments are cleaned after a finished book
+        assertTrue(partial.exists()) // the runner keeps segments; the worker calls cleanupAfterDone after persisting DONE
+        runnerForCleanup.cleanupAfterDone("j")
+        assertFalse(partial.exists())
     }
 
     @Test
@@ -173,8 +204,7 @@ class ExportJobRunnerTest {
         val out = runner(factory = { throw VoiceMissingException("Voice Ryan was deleted") }).run("j", noHooks, noStop)
         assertEquals(JobOutcome.Waiting(ExportWaitReason.VOICE_MISSING, "Voice Ryan was deleted"), out)
         val j = dao.getJob("j")!!
-        assertEquals(Job.STATUS_WAITING, j.status)
-        assertEquals(Job.WAIT_VOICE_MISSING, j.waitReason)
+        assertEquals(Job.STATUS_RUNNING, j.status)
         assertTrue(target.files.isEmpty())
     }
 
@@ -225,7 +255,6 @@ class ExportJobRunnerTest {
         var polls = 0
         val out = runner().run("j", noHooks, StopSignal { if (++polls > 4) ExportWaitReason.USER else null })
         assertTrue(out is JobOutcome.Waiting && out.reason == ExportWaitReason.USER)
-        assertEquals(Job.STATUS_PAUSED, dao.getJob("j")!!.status)
         assertEquals(0, tmp.root.walkTopDown().count { it.isFile })
     }
 
@@ -236,7 +265,6 @@ class ExportJobRunnerTest {
         val out = runner(loader = { _, _ -> calls++; throw java.io.IOException("offline") }).run("j", noHooks, noStop)
         assertTrue(out is JobOutcome.Waiting && out.reason == ExportWaitReason.CONTENT)
         assertEquals(3, calls)
-        assertEquals(Job.WAIT_CONTENT, dao.getJob("j")!!.waitReason)
     }
 
     @Test
@@ -250,7 +278,7 @@ class ExportJobRunnerTest {
         texts["c2"] = "Now it exists."
         val loaded = ArrayList<String>()
         dao.getJob("j")!!.let { dao.updateJob(it.copy(status = Job.STATUS_QUEUED)) }
-        assertEquals(JobOutcome.Done, runner(loader = { _, id -> loaded += id; LoadedChapter(texts[id]) }).run("j", noHooks, noStop))
+        assertTrue(runner(loader = { _, id -> loaded += id; LoadedChapter(texts[id]) }).run("j", noHooks, noStop) is JobOutcome.Done)
         assertEquals(listOf("c2"), loaded)
     }
 
@@ -264,14 +292,13 @@ class ExportJobRunnerTest {
         target.failCommitWith = FakeTarget.IOExceptionFactory { StoragePermissionRequired() }
         val perm = runner().run("j", noHooks, noStop)
         assertEquals(ExportWaitReason.USER, (perm as JobOutcome.Waiting).reason)
-        assertEquals(Job.STATUS_PAUSED, dao.getJob("j")!!.status)
     }
 
     @Test
     fun blankChapterIsSkippedAndAllBlankFails() = runBlocking {
         makeJob(chaptersSpec.copy(cleanup = CleanupOptions(announceChapterTitles = false)), n = 2)
         texts["c1"] = "   \n\n"
-        assertEquals(JobOutcome.Done, runner().run("j", noHooks, noStop))
+        assertTrue(runner().run("j", noHooks, noStop) is JobOutcome.Done)
         assertEquals(listOf("SKIPPED_EMPTY", "DONE"), dao.getChapters("j").map { it.status })
         assertEquals(1, target.files.size)
     }
@@ -281,8 +308,6 @@ class ExportJobRunnerTest {
         makeJob(ExportSpec(format = ExportFormat.M4B_BOOK), n = 1)
         val out = runner().run("j", noHooks, noStop)
         assertTrue(out is JobOutcome.Failed)
-        assertEquals(Job.STATUS_FAILED, dao.getJob("j")!!.status)
-        assertNotNull(dao.getJob("j")!!.error)
         assertTrue(runner().run("nope", noHooks, noStop) is JobOutcome.Failed)
         assertNull(dao.getJob("nope"))
     }
