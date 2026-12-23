@@ -172,6 +172,7 @@
     <string name="audio_exports_clear_finished">Clear finished</string>
     <string name="audio_exports_pause">Pause</string>
     <string name="audio_exports_resume">Resume</string>
+    <string name="audio_exports_try_now">Try now</string>
     <string name="audio_exports_retry">Retry</string>
     <string name="audio_exports_remove">Remove</string>
     <string name="audio_exports_move_up">Move up</string>

@@ -42,6 +42,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.getValue
+import com.abhinavxt.novelforge.data.tts.export.ExportLocation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -145,6 +150,12 @@ fun AudioExportsScreen(
     }
 }
 
+/** Waits that end on their own: the button says Try now instead of Resume. */
+private val AUTOMATIC_WAITS = setOf(
+    AudioExportJobEntity.WAIT_NETWORK, AudioExportJobEntity.WAIT_CONSTRAINTS,
+    AudioExportJobEntity.WAIT_LOW_MEMORY, AudioExportJobEntity.WAIT_TIME_LIMIT,
+)
+
 @Composable
 private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -202,7 +213,10 @@ private fun JobCard(
             }
             if (job.status == AudioExportJobEntity.STATUS_DONE) {
                 row.outputs.firstOrNull()?.let { out ->
-                    val name = Uri.decode(out.uri).substringAfterLast('/').substringAfterLast(':')
+                    val ctx = LocalContext.current
+                    val name by produceState(Uri.decode(out.uri).substringAfterLast('/').substringAfterLast(':'), out.uri) {
+                        value = withContext(Dispatchers.IO) { ExportLocation.describe(ctx, out.uri) }
+                    }
                     Text(stringResource(R.string.audio_exports_saved_to, name), style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -222,9 +236,12 @@ private fun JobCard(
                     AudioExportJobEntity.STATUS_RUNNING, AudioExportJobEntity.STATUS_QUEUED -> IconButton(onClick = onPause) {
                         Icon(Icons.Default.Pause, contentDescription = stringResource(R.string.audio_exports_pause))
                     }
-                    AudioExportJobEntity.STATUS_PAUSED, AudioExportJobEntity.STATUS_WAITING -> IconButton(onClick = onResume) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.audio_exports_resume))
-                    }
+                    AudioExportJobEntity.STATUS_PAUSED, AudioExportJobEntity.STATUS_WAITING ->
+                        if (job.status == AudioExportJobEntity.STATUS_WAITING && job.waitReason in AUTOMATIC_WAITS) {
+                            TextButton(onClick = onResume) { Text(stringResource(R.string.audio_exports_try_now)) }
+                        } else IconButton(onClick = onResume) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = stringResource(R.string.audio_exports_resume))
+                        }
                     AudioExportJobEntity.STATUS_FAILED -> TextButton(onClick = onResume) {
                         Text(stringResource(R.string.audio_exports_retry))
                     }
