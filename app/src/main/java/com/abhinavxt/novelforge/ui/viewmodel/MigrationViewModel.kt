@@ -103,6 +103,10 @@ class MigrationViewModel(
     fun search(query: String) {
         if (query.isBlank()) return
         job?.cancel()
+        if (SourceManager.getAllSources().isEmpty()) {
+            _state.value = MigrationState.Failed(SourceManager.NO_SOURCES_MESSAGE)
+            return
+        }
         _state.value = MigrationState.Searching
         job = sc.launch {
             val sources = SourceManager.getAllSources().filter { mergeMode || it.id != currentSourceId }

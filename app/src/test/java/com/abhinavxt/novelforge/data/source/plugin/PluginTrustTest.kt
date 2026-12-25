@@ -339,7 +339,8 @@ class PluginTrustTest {
 
     @Test
     fun `bundled and official installs need no approval`() = runBlocking {
-        // Bundled: registered on a fresh start with no trust record at all.
+        // Bundled: installs and registers with no trust record at all.
+        installBundled("royalroad")
         assertTrue(SourceManager.getSource("royalroad") is JsPluginSource)
         assertTrue(PluginManager.untrusted.value.isEmpty())
         assertEquals("", trustJson())

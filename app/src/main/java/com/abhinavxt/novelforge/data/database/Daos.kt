@@ -30,6 +30,13 @@ interface NovelDao {
     @Query("SELECT DISTINCT source, coverUrl FROM novels WHERE coverUrl LIKE 'http%'")
     suspend fun getRemoteCovers(): List<RemoteCoverRow>
 
+    /** The part before the first "_" of every novel and merge member id; see PluginManager.installForLibrary. */
+    @Query(
+        "SELECT substr(id, 1, instr(id, '_') - 1) FROM novels WHERE instr(id, '_') > 1 " +
+            "UNION SELECT substr(memberId, 1, instr(memberId, '_') - 1) FROM merge_members WHERE instr(memberId, '_') > 1"
+    )
+    suspend fun getIdPrefixes(): List<String>
+
     @Query("SELECT * FROM novels WHERE id = :novelId")
     suspend fun getNovelById(novelId: String): NovelEntity?
 

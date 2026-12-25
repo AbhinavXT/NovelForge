@@ -59,7 +59,9 @@ class PluginManagerTest {
         val dir = File(context.filesDir, "plugins")
         val royalRoadFile = File(dir, "royalroad.js")
 
-        // Fresh install: bundled plugins under their legacy source ids, files named after them.
+        // Bundled plugins install under their legacy source ids, files named after them.
+        installBundled("royalroad")
+        installBundled("wuxiaclick")
         assertTrue("royalroad should be a plugin source", SourceManager.getSource("royalroad") is JsPluginSource)
         assertTrue(royalRoadFile.isFile)
         assertNotNull(SourceManager.getSource("qwclick"))
@@ -85,5 +87,52 @@ class PluginManagerTest {
         assertNull(SourceManager.getSource("js-royalroad"))
         assertEquals(original, royalRoadFile.readText())
         assertNotNull(SourceManager.getSource("royalroad"))
+    }
+
+    private fun context() = ApplicationProvider.getApplicationContext<Application>()
+
+    @Test
+    fun `a fresh install has no extensions, only available ones`() = runBlocking {
+        PluginManager.init(context())
+        PluginManager.awaitInitForTests()
+        assertTrue(PluginManager.installed.value.isEmpty())
+        assertTrue(SourceManager.getAllSources().isEmpty())
+        assertNull(SourceManager.getDefaultSource())
+        assertTrue(PluginManager.available.value.any { it.id == "royalroad" })
+    }
+
+    @Test
+    fun `an installed bundled plugin still updates to the bundled version`() = runBlocking {
+        PluginManager.init(context())
+        val shipped = installBundled("royalroad").version
+        val record = File(context().filesDir, "plugins/installed.json")
+        record.writeText(record.readText().replace("\"version\":\"$shipped\"", "\"version\":\"0.1.0\""))
+        PluginManager.resetForTests()
+        PluginManager.init(context())
+        assertEquals(shipped, PluginManager.installed.value.single().version)
+    }
+
+    @Test
+    fun `library novels bring back their bundled source unless it was removed`() = runBlocking {
+        PluginManager.init(context())
+        PluginManager.installForLibrary(listOf("local", "rnf"))
+        assertTrue(PluginManager.installed.value.isEmpty())
+
+        PluginManager.installForLibrary(listOf("rr"))
+        assertEquals(listOf("royalroad"), PluginManager.installed.value.map { it.id })
+        assertNotNull(SourceManager.getSource("royalroad"))
+
+        PluginManager.uninstall("royalroad").getOrThrow()
+        PluginManager.installForLibrary(listOf("rr"))
+        assertTrue(PluginManager.installed.value.isEmpty())
+        assertNull(SourceManager.getSource("royalroad"))
+    }
+
+    @Test
+    fun `the last source can be uninstalled`() = runBlocking {
+        PluginManager.init(context())
+        installBundled("royalroad")
+        PluginManager.uninstall("royalroad").getOrThrow()
+        assertTrue(SourceManager.getAllSources().isEmpty())
     }
 }

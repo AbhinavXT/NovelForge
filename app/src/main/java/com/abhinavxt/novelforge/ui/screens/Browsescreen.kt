@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.abhinavxt.novelforge.data.model.NovelPreview
+import com.abhinavxt.novelforge.ui.components.NoExtensions
 import com.abhinavxt.novelforge.data.source.FilterOption
 import com.abhinavxt.novelforge.data.source.health.SourceHealthStore
 import com.abhinavxt.novelforge.ui.components.SourcePickerSheet
@@ -101,13 +102,31 @@ fun BrowseScreen(
     onBackClick: () -> Unit,
     onNovelClick: (NovelPreview) -> Unit,
     onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
+    onNavigateToPlugins: () -> Unit = {},
     viewModel: BrowseViewModel = viewModel(
         factory = BrowseViewModel.provideFactory(
             LocalContext.current.applicationContext
         )
     )
 ) {
-    val selectedSource by viewModel.selectedSource.collectAsState()
+    val currentSource by viewModel.selectedSource.collectAsState()
+    val selectedSource = currentSource ?: run {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Browse") },
+                    navigationIcon = {
+                        IconButton(onClick = onBackClick) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    }
+                )
+            }
+        ) { padding ->
+            NoExtensions(onNavigateToPlugins, Modifier.padding(padding))
+        }
+        return
+    }
     val filters by viewModel.filters.collectAsState()
     val selectedCategory by viewModel.selectedCategory.collectAsState()
     val selectedOrderBy by viewModel.selectedOrderBy.collectAsState()

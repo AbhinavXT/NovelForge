@@ -912,6 +912,15 @@ class BackupManager(
                 }
             }
 
+            // A restored library keeps its bundled sources, which a fresh install doesn't have.
+            try {
+                com.abhinavxt.novelforge.data.source.plugin.PluginManager.installForLibrary(repository.getNovelIdPrefixes())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e("BackupManager", "Installing the library's sources failed", e)
+            }
+
             Logger.d("BackupManager", "Restore completed successfully")
             BackupResult.Success(
                 "Restore completed!\n" +

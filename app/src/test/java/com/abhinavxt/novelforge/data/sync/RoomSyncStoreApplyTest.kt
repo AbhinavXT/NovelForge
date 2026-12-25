@@ -15,6 +15,8 @@ import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.data.database.ReadingProgressEntity
 import com.abhinavxt.novelforge.data.database.ReadingStatEvent
 import com.abhinavxt.novelforge.data.epub.LibraryFolder
+import com.abhinavxt.novelforge.data.source.SourceManager
+import com.abhinavxt.novelforge.data.source.plugin.PluginManager
 import com.google.gson.JsonObject
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -50,6 +52,7 @@ class RoomSyncStoreApplyTest {
 
     @After
     fun tearDown() {
+        PluginManager.resetForTests()
         a.close()
         b.close()
     }
@@ -134,6 +137,17 @@ class RoomSyncStoreApplyTest {
     private fun importedBook(fp: String = "FP", hash: String = "HASH") =
         up(SyncKind.BOOK, "t:$fp", "imported" to true, "title" to "T", "author" to "Au", "source" to "local",
             "textFingerprint" to fp, "contentHash" to hash, "addedToLibraryAt" to 1000L)
+
+    @Test
+    fun syncedBookBringsItsBundledSource() = runBlocking {
+        PluginManager.init(ApplicationProvider.getApplicationContext())
+        PluginManager.awaitInitForTests()
+        assertNull(SourceManager.getSource("royalroad"))
+
+        storeB.transaction { storeB.apply(listOf(onlineBook())) }
+
+        assertNotNull(SourceManager.getSource("royalroad"))
+    }
 
     @Test
     fun insertClaimsOutsideLike() = runBlocking {

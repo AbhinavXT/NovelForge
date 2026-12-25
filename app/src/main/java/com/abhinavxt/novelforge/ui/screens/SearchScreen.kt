@@ -67,6 +67,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.abhinavxt.novelforge.data.NovelRepository
 import com.abhinavxt.novelforge.data.model.NovelPreview
+import com.abhinavxt.novelforge.ui.components.NoExtensions
 import com.abhinavxt.novelforge.data.source.SearchTypeFilter
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.data.source.health.SourceHealthStore
@@ -92,6 +93,7 @@ fun SearchScreen(
     onChartsClick: () -> Unit = {},
     onWatchesClick: () -> Unit = {},
     onOpenWebView: (url: String, title: String) -> Unit = { _, _ -> },
+    onNavigateToPlugins: () -> Unit = {},
     viewModel: SearchViewModel = viewModel(
         factory = SearchViewModel.provideFactory(
             repository,
@@ -103,7 +105,7 @@ fun SearchScreen(
     val searchQuery by viewModel.searchQuery.collectAsState()
     val popularNovels by viewModel.popularNovels.collectAsState()
     val popularStatus by viewModel.popularStatus.collectAsState()
-    val selectedSource by viewModel.selectedSource.collectAsState()
+    val currentSource by viewModel.selectedSource.collectAsState()
     val allSourcesMode by viewModel.allSourcesMode.collectAsState()
     val byTitle by viewModel.byTitle.collectAsState()
     val filters by viewModel.filters.collectAsState()
@@ -191,7 +193,7 @@ fun SearchScreen(
                 )
                 FilterChip(
                     selected = false,
-                    enabled = !surprising,
+                    enabled = !surprising && currentSource != null,
                     onClick = { viewModel.surpriseMe() },
                     label = { Text(if (surprising) "Picking..." else "Surprise me") }
                 )
@@ -207,6 +209,12 @@ fun SearchScreen(
                     onClick = onCatalogsClick,
                     label = { Text("Catalogs") }
                 )
+            }
+            // Everything below searches installed sources.
+            val selectedSource = currentSource
+            if (selectedSource == null) {
+                NoExtensions(onNavigateToPlugins)
+                return@Column
             }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

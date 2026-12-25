@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/a7588bd9-af0d-4506-aa7c-577ba1e72662
 - Tracks reading stats locally (streaks, words, chapters, time)
 - Bookmarks and highlights with notes, exportable as JSON
 - Backup and restore as a single ZIP
-- Sources are plugins: 4 bundled, about 20 more one tap away, all kept up to date from [NovelForge-plugins](https://github.com/AbhinavXT/NovelForge-plugins), and you can add your own ([how](docs/PLUGINS.md))
+- Sources are plugins: none installed out of the box (4 ship in the app for offline install), about 80 more one tap away, all kept up to date from [NovelForge-plugins](https://github.com/AbhinavXT/NovelForge-plugins), and you can add your own ([how](docs/PLUGINS.md))
 
 [Full feature list →](docs/FEATURES.md)
 

@@ -40,7 +40,8 @@ class BrowseViewModel(
 
     // ── Source selection (last browsed source persisted) ─────────
     private val _selectedSource = MutableStateFlow(restoreLastSource())
-    val selectedSource: StateFlow<Source> = _selectedSource.asStateFlow()
+    /** Null when no source is installed. */
+    val selectedSource: StateFlow<Source?> = _selectedSource.asStateFlow()
 
     // Pinned/recents share the search picker's keys so pins stay in sync.
     private val _pinnedSourceIds = MutableStateFlow(
@@ -70,14 +71,15 @@ class BrowseViewModel(
 
     // ── Saved filter presets (per source) ────────────────────────
     private val sourcePrefs = SourcePrefs(appContext)
-    private val _presets = MutableStateFlow(sourcePrefs.presets(_selectedSource.value.id))
+    private val _presets = MutableStateFlow(presetsOf(_selectedSource.value))
     val presets: StateFlow<List<BrowsePreset>> = _presets.asStateFlow()
 
     /** Saves the current category/sort/genre under [name] for this source. */
     fun savePreset(name: String) {
         if (name.isBlank()) return
+        val sourceId = _selectedSource.value?.id ?: return
         _presets.value = sourcePrefs.savePreset(
-            _selectedSource.value.id,
+            sourceId,
             BrowsePreset(
                 name = name.trim(),
                 category = _selectedCategory.value,
@@ -88,7 +90,8 @@ class BrowseViewModel(
     }
 
     fun deletePreset(name: String) {
-        _presets.value = sourcePrefs.deletePreset(_selectedSource.value.id, name)
+        val sourceId = _selectedSource.value?.id ?: return
+        _presets.value = sourcePrefs.deletePreset(sourceId, name)
     }
 
     /** Applies a preset; values the source no longer offers fall back to the default. */
@@ -139,24 +142,43 @@ class BrowseViewModel(
         // Saving a source's settings makes its cached list stale.
         viewModelScope.launch {
             SourceManager.sourceChanges.collect { id ->
-                if (id == _selectedSource.value.id) reload()
+                if (id == _selectedSource.value?.id) reload()
             }
         }
+        // Sources can be installed or removed while this ViewModel lives.
+        viewModelScope.launch {
+            SourceManager.revision.collect { syncSelectedSource() }
+        }
+    }
+
+    private fun syncSelectedSource() {
+        val current = _selectedSource.value
+        val registered = current?.let { SourceManager.getSource(it.id) }
+        if (registered != null) {
+            _selectedSource.value = registered
+            return
+        }
+        val next = restoreLastSource()
+        if (next !== current) showSource(next)
     }
 
     // ── Actions ──────────────────────────────────────────────────
 
     fun selectSource(source: Source) {
-        if (source.id == _selectedSource.value.id) return
-        _selectedSource.value = source
+        if (source.id == _selectedSource.value?.id) return
         prefs.edit().putString(PREF_LAST_SOURCE, source.id).apply()
         recordRecent(source.id)
+        showSource(source)
+    }
+
+    private fun showSource(source: Source?) {
+        _selectedSource.value = source
         // Filter values are provider-specific — reset on source change.
         _filters.value = filtersOf(source)
         _selectedCategory.value = null
         _selectedOrderBy.value = null
         _selectedTag.value = null
-        _presets.value = sourcePrefs.presets(source.id)
+        _presets.value = presetsOf(source)
         clearSearch()
         reload()
     }
@@ -169,6 +191,11 @@ class BrowseViewModel(
         }
         val source = _selectedSource.value
         searchJob?.cancel()
+        if (source == null) {
+            _searchQuery.value = q
+            _searchResults.value = CatalogState(error = SourceManager.NO_SOURCES_MESSAGE)
+            return
+        }
         _searchQuery.value = q
         _searchResults.value = CatalogState(isLoadingInitial = true)
         searchJob = viewModelScope.launch {
@@ -244,7 +271,10 @@ class BrowseViewModel(
     }
 
     private fun loadNextPage() {
-        val source = _selectedSource.value
+        val source = _selectedSource.value ?: run {
+            _catalog.value = CatalogState(error = SourceManager.NO_SOURCES_MESSAGE)
+            return
+        }
         val nextPage = page + 1
         loadJob = viewModelScope.launch {
             try {
@@ -297,13 +327,16 @@ class BrowseViewModel(
 
     // ── Helpers ──────────────────────────────────────────────────
 
-    private fun filtersOf(source: Source): BrowseFilters =
+    private fun presetsOf(source: Source?): List<BrowsePreset> =
+        source?.let { sourcePrefs.presets(it.id) }.orEmpty()
+
+    private fun filtersOf(source: Source?): BrowseFilters =
         if (source is BrowseSource && source.canBrowse) source.filters else BrowseFilters()
 
-    private fun restoreLastSource(): Source {
+    private fun restoreLastSource(): Source? {
         val lastId = prefs.getString(PREF_LAST_SOURCE, null)
         return SourceManager.getAllSources().let { sources ->
-            sources.find { it.id == lastId } ?: sources.first()
+            sources.find { it.id == lastId } ?: sources.firstOrNull()
         }
     }
 

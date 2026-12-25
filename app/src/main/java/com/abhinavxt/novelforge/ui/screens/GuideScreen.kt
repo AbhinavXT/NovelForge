@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 /** Where each feature lives. Each line names the control a reader has to find. */
 private val sections = listOf(
     "Find novels" to "The Search tab searches all your sources at once, or one you pick. Tap a result to see the book, then add it to your library.",
-    "Add sources" to "Settings → Source plugins installs more sources from the official repository, or a plugin file of your own.",
+    "Add sources" to "No sources come pre-installed. Settings → Extensions installs them from the official repository, or from a plugin file of your own.",
     "Your own books" to "Library → + → Import book files takes EPUB, text and Markdown files. The same menu saves a web page, searches Anna's Archive and browses book catalogs.",
     "Comics" to "Library → + → Import books or comics takes CBZ, CBR, CB7, CBT and image EPUB files; Import comic folder takes a folder of images. In the reader, the settings button switches between webtoon scroll, paged and two-page spread. Pinch or double-tap the centre to zoom.",
     "Read offline" to "On a book's page, Download saves every chapter to your phone.",

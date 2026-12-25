@@ -15,10 +15,11 @@ package com.abhinavxt.novelforge.data.source.plugin
 // Bundled plugins
 // ---------------
 // The app ships its first-party sources as plugins in assets/plugins/
-// (index.json in the same format, "url" relative to that folder). They are
-// installed on first start and updated whenever the app ships a newer
-// version, unless the user removed them. They also stay listed under
-// "Available", so a removed one can be put back.
+// (index.json in the same format, "url" relative to that folder). None is
+// installed on a fresh install: they are listed under "Available" and install
+// offline. An installed one is updated whenever the app ships a newer version.
+// The only automatic install is for a library (restored or synced) that holds
+// novels from a bundled source the user never removed; see installForLibrary.
 //
 // Bundled entries may carry "sourceId": the id of the built-in Kotlin source
 // the plugin replaced. The plugin then registers under that id instead of
@@ -388,7 +389,7 @@ object PluginManager {
             when {
                 p.sha256 == null -> settle(p, true)?.let { sources += it }
                 cached != null -> settle(p, cached == p.sha256)?.let { sources += it }
-                // Bundled scripts are small and ship in the APK: never leave Browse/Search with zero sources.
+                // Bundled scripts are small and ship in the APK: register them without delay.
                 offMain || p.repo == BUNDLED -> settle(p, hashOnDisk(scriptFile(p)) == p.sha256)?.let { sources += it }
                 else -> deferred += p
             }
@@ -821,10 +822,6 @@ object PluginManager {
     suspend fun uninstall(pluginId: String): Result<Unit> = mutex.withLock {
         runCatchingIo {
             val plugin = _installed.value.find { it.id == pluginId } ?: return@runCatchingIo
-            val wasRegistered = _untrusted.value.none { it.id == pluginId }
-            if (wasRegistered && SourceManager.getAllSources().size <= 1) {
-                throw IllegalStateException("Can't remove the last source")
-            }
             SourceManager.unregisterSource(plugin.sourceId)
             // Don't quietly reinstall a bundled plugin the user removed.
             if (bundled.any { it.id == pluginId }) setDeclined(pluginId, true)
@@ -1092,44 +1089,67 @@ object PluginManager {
     }
 
     /**
-     * Installs bundled plugins that are missing (and not removed by the user)
-     * or older than the bundled copy. Trusts the bundled index for metadata
-     * instead of evaluating each script at startup; BundledPluginsTest checks
-     * that the two agree.
+     * Updates installed bundled plugins that are older than the bundled copy.
+     * Never installs one that isn't installed. Trusts the bundled index for
+     * metadata instead of evaluating each script at startup; BundledPluginsTest
+     * checks that the two agree.
      */
     private fun syncBundled() {
-        val declined = declinedIds()
         var changed = false
         for (entry in bundled) {
-            val current = _installed.value.find { it.id == entry.id }
-            val wanted = if (current == null) entry.id !in declined
-                else compareVersions(entry.version, current.version) > 0
-            if (!wanted) continue
-            try {
-                val bytes = readAssetBytes(entry.url)
-                val plugin = InstalledPlugin(
-                    id = entry.id,
-                    name = entry.name,
-                    version = entry.version,
-                    site = entry.site,
-                    lang = entry.lang,
-                    iconUrl = entry.iconUrl,
-                    scriptUrl = null,
-                    legacySourceId = entry.legacySourceId,
-                    repo = BUNDLED,
-                    sha256 = sha256Hex(bytes),
-                    nsfw = entry.nsfw,
-                    api = entry.api,
-                    installedAt = System.currentTimeMillis(),
-                )
-                writeScript(plugin, bytes)
-                _installed.value = _installed.value.filter { it.id != entry.id } + plugin
-                changed = true
-            } catch (e: Exception) {
-                Logger.e(TAG, "bundled plugin ${entry.id} failed to install: ${e.message}")
-            }
+            val current = _installed.value.find { it.id == entry.id } ?: continue
+            if (compareVersions(entry.version, current.version) <= 0) continue
+            if (writeBundled(entry) != null) changed = true
         }
         if (changed) writeInstalled()
+    }
+
+    /** Copies [entry] out of the APK and records it; the caller saves installed.json. Null if it failed. */
+    private fun writeBundled(entry: RepoPlugin): InstalledPlugin? = try {
+        val bytes = readAssetBytes(entry.url)
+        val plugin = InstalledPlugin(
+            id = entry.id,
+            name = entry.name,
+            version = entry.version,
+            site = entry.site,
+            lang = entry.lang,
+            iconUrl = entry.iconUrl,
+            scriptUrl = null,
+            legacySourceId = entry.legacySourceId,
+            repo = BUNDLED,
+            sha256 = sha256Hex(bytes),
+            nsfw = entry.nsfw,
+            api = entry.api,
+            installedAt = System.currentTimeMillis(),
+        )
+        writeScript(plugin, bytes)
+        _installed.value = _installed.value.filter { it.id != entry.id } + plugin
+        plugin
+    } catch (e: Exception) {
+        Logger.e(TAG, "bundled plugin ${entry.id} failed to install: ${e.message}")
+        null
+    }
+
+    /**
+     * Installs the bundled plugins that library novels came from, so a restored or synced library
+     * keeps its sources. [novelIdPrefixes] are the parts of the novel ids before the first "_".
+     * Skips plugins that are already installed or that the user removed. No-op before [init].
+     */
+    suspend fun installForLibrary(novelIdPrefixes: Collection<String>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (appContextField == null) return@withLock
+            val declined = declinedIds()
+            val added = bundled.filter { entry ->
+                val sourceId = entry.legacySourceId ?: sourceIdFor(entry.id)
+                (LEGACY_SOURCES[sourceId] ?: sourceId) in novelIdPrefixes &&
+                    entry.id !in declined &&
+                    _installed.value.none { it.id == entry.id || it.sourceId == sourceId }
+            }.mapNotNull { writeBundled(it) }
+            if (added.isEmpty()) return@withLock
+            writeInstalled()
+            added.forEach { register(it) }
+            recomputeUpdates()
+        }
     }
 
     /**
