@@ -174,6 +174,17 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.43.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "No extensions out of the box: A new install starts with no sources. Pick the ones you want on the welcome screen (nothing is pre-selected) or later from Settings → Extensions. Royal Road, Primordial Translation, WTR-Lab and WuxiaClick still ship in the app and install offline in one tap",
+            "Updating keeps every extension you already have",
+            "Restored backups and synced books bring back the built-in source they came from, unless you removed it",
+            "Browse, Search and Migrate say \"No extensions installed\" with a way to get some, instead of showing an empty list",
+            "You can now remove your last extension"
+        )
+    ),
+    VersionEntry(
         version = "v2.42.0",
         date = "Dec 2026",
         changes = listOf(
