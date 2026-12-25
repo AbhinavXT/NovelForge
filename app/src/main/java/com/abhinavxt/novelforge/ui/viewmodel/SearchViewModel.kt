@@ -162,7 +162,8 @@ class SearchViewModel(
 
     // Source selection
     private val _selectedSource = MutableStateFlow(SourceManager.getDefaultSource())
-    val selectedSource: StateFlow<Source> = _selectedSource.asStateFlow()
+    /** Null when no source is installed. */
+    val selectedSource: StateFlow<Source?> = _selectedSource.asStateFlow()
 
     // A getter, not a snapshot: plugins can be installed while this ViewModel lives.
     val availableSources: List<Source> get() = SourceManager.getAllSources()
@@ -465,7 +466,7 @@ class SearchViewModel(
             try {
                 val excl = withContext(Dispatchers.IO) { loadSurpriseExclusions(AppDatabase.getDatabase(appCtx), RecPrefs(appCtx).adultSources) }
                 val pick = if (_allSourcesMode.value) pickFromRandomSources(excl) else {
-                    val src = _selectedSource.value
+                    val src = _selectedSource.value ?: run { _surprise.value = SurpriseOutcome.Nothing; return@launch }
                     val comic = withContext(Dispatchers.Default) { sourceIsComic(src) == true }
                     val list = _popularNovels.value.ifEmpty { fetchPopularWithTimeout(src, 1) ?: run { _surprise.value = SurpriseOutcome.TimedOut; return@launch } }
                     pickSurprise(list, { if (comic) "MANGA" else "NOVEL" }, excl)
@@ -566,11 +567,35 @@ class SearchViewModel(
         // Saving a source's settings makes its popular list and results stale.
         viewModelScope.launch {
             SourceManager.sourceChanges.collect { id ->
-                if (!_allSourcesMode.value && id == _selectedSource.value.id) {
+                if (!_allSourcesMode.value && id == _selectedSource.value?.id) {
                     loadPopularNovels()
                     if (_searchQuery.value.isNotBlank()) searchNow()
                 }
             }
+        }
+        // Sources can be installed or removed while this ViewModel lives.
+        viewModelScope.launch {
+            SourceManager.revision.collect { syncSelectedSource() }
+        }
+    }
+
+    private fun syncSelectedSource() {
+        val current = _selectedSource.value
+        val registered = current?.let { SourceManager.getSource(it.id) }
+        if (registered != null) {
+            _selectedSource.value = registered
+            return
+        }
+        val next = SourceManager.getDefaultSource()
+        if (next === current) return
+        searchJob?.cancel()
+        popularJob?.cancel()
+        _selectedSource.value = next
+        _popularNovels.value = emptyList()
+        if (!_allSourcesMode.value) {
+            _searchQuery.value = ""
+            _uiState.value = SearchUiState.Initial
+            loadPopularNovels()
         }
     }
 
@@ -582,7 +607,7 @@ class SearchViewModel(
 
         // Re-selecting the same source is a no-op — unless we're leaving
         // all-sources mode, where it's a real mode switch.
-        if (!_allSourcesMode.value && _selectedSource.value.id == source.id) return
+        if (!_allSourcesMode.value && _selectedSource.value?.id == source.id) return
         _allSourcesMode.value = false
 
         // Cancel any ongoing requests
@@ -607,14 +632,18 @@ class SearchViewModel(
         _popularStatus.value = PopularStatus.Loading
         popularJob = viewModelScope.launch {
             // Capture the source at the start of the request
-            val requestSource = _selectedSource.value
+            val requestSource = _selectedSource.value ?: run {
+                _popularNovels.value = emptyList()
+                _popularStatus.value = PopularStatus.Error(SourceManager.NO_SOURCES_MESSAGE)
+                return@launch
+            }
 
             try {
                 val novels = repository.getPopularNovels(source = requestSource)
                 ensureActive()
 
                 // Only update if source hasn't changed during the request
-                if (_selectedSource.value.id == requestSource.id) {
+                if (_selectedSource.value?.id == requestSource.id) {
                     _popularNovels.value = novels
                     _popularStatus.value = if (emptyCatalogIsBlocked(novels, requestSource.baseUrl)) {
                         PopularStatus.Error(BROWSER_CHECK_MESSAGE)
@@ -625,7 +654,7 @@ class SearchViewModel(
             } catch (e: Exception) {
                 Logger.e("Error", e)
                 ensureActive()
-                if (_selectedSource.value.id == requestSource.id) {
+                if (_selectedSource.value?.id == requestSource.id) {
                     _popularNovels.value = emptyList()
                     _popularStatus.value = PopularStatus.Error(catalogErrorMessage(e, requestSource.baseUrl))
                 }
@@ -673,7 +702,10 @@ class SearchViewModel(
         _uiState.value = SearchUiState.Loading
 
         // Capture the source and a generation at the start of the request
-        val requestSource = _selectedSource.value
+        val requestSource = _selectedSource.value ?: run {
+            _uiState.value = SearchUiState.Error(SourceManager.NO_SOURCES_MESSAGE)
+            return
+        }
         val gen = searchGeneration.begin()
 
         try {
@@ -681,7 +713,7 @@ class SearchViewModel(
             currentCoroutineContext().ensureActive()
 
             // Only update if neither the source nor the search has changed during the request
-            if (_selectedSource.value.id == requestSource.id && searchGeneration.isCurrent(gen)) {
+            if (_selectedSource.value?.id == requestSource.id && searchGeneration.isCurrent(gen)) {
                 _uiState.value = if (emptyCatalogIsBlocked(results, requestSource.baseUrl)) {
                     SearchUiState.Error(BROWSER_CHECK_MESSAGE)
                 } else if (results.isEmpty()) {
@@ -694,7 +726,7 @@ class SearchViewModel(
             throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            if (_selectedSource.value.id == requestSource.id && searchGeneration.isCurrent(gen)) {
+            if (_selectedSource.value?.id == requestSource.id && searchGeneration.isCurrent(gen)) {
                 _uiState.value = SearchUiState.Error(catalogErrorMessage(e, requestSource.baseUrl))
             }
         }

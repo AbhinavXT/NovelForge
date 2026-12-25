@@ -589,12 +589,16 @@ NovelForge connects to publicly-accessible web novel sites. The app fetches the 
 
 ### Currently supported sources
 
-Every source is a plugin: a small JavaScript file that NovelForge runs in a sandbox. The app ships with four and keeps them updated from [NovelForge-plugins](https://github.com/AbhinavXT/NovelForge-plugins):
+Every source is a plugin: a small JavaScript file that NovelForge runs in a sandbox. A fresh install has no sources: nothing is installed until you choose it, and the Browse and Search screens show **Get extensions** until then. Importing and reading your own books needs none.
+
+Four are included in the app, so they install from **Settings → Extensions → Available** without a download, and installed ones stay updated from [NovelForge-plugins](https://github.com/AbhinavXT/NovelForge-plugins):
 
 - Royal Road
 - Primordial Translation
 - WTR-Lab
 - WuxiaClick
+
+If you restore a backup (or sync a library) with novels from one of these four, it is installed automatically, unless you removed it yourself.
 
 The rest install from the same repository in **Settings → Extensions → Available**: ReadNovelFull, FreeWebNovel, LibRead, NovelFull (novelfull.net and novelfull.com), PawRead, FanMTL, HiraethTranslation, Light Novel Translations, Inori (lnori.com), MtlNovel, NoBadNovel, Novel Light, Ranobes, ReadFrom.Net, ReadHive, SonicMTL, Wattpad and WuxiaBox. Manga and manhwa sources: MangaDex, Weeb Central, Mangapill, Manganato, Asura Scans, Flame Comics, Hive Toons, Vortex Scans, Rizz Fables, MangaRead and WEBTOON, plus 15 Madara and MangaThemesia sites: ManhuaPlus, Mangasushi, S2Manga, LH Translation, ManhwaReads, KS Group Scans, MangaEclipse, Tritinia, Lagoon Scans, Aster Scans, Rackus Reads, Scythe Scans, Akaza Scans, Rokari Comics and Thunder Scans. Each of these manga sources has a **Site address** setting for when the site moves (adult ones stay hidden until **Show NSFW** is on). Novels already in your library from one of them open again once it's installed.
 

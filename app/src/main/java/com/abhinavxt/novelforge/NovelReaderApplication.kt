@@ -251,6 +251,19 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         // Register installed JS source plugins. Reads one small JSON file;
         // the scripts themselves compile on first use.
         com.abhinavxt.novelforge.data.source.plugin.PluginManager.init(this)
+        // Nothing is installed on a fresh install, but a library that arrived by restore or sync gets
+        // the bundled sources it came from.
+        appScope.launch {
+            try {
+                com.abhinavxt.novelforge.data.source.plugin.PluginManager.installForLibrary(
+                    database.novelDao().getIdPrefixes()
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Logger.e("NovelReaderApp", "Installing the library's sources failed", e)
+            }
+        }
         com.abhinavxt.novelforge.data.server.ServerManager.init(this)
         com.abhinavxt.novelforge.data.Onboarding.init(this)
 

@@ -11,8 +11,8 @@ import kotlinx.coroutines.flow.update
 /**
  * Registry of the installed sources. Every source is a JavaScript plugin
  * (data/source/plugin); PluginManager registers them at start-up and on
- * install/uninstall. Former built-in sources live on as bundled plugins
- * under their old ids, which is why the id and URL tables below remain.
+ * install/uninstall. There may be none. Former built-in sources live on as
+ * bundled plugins under their old ids, which is why the id and URL tables below remain.
  */
 object SourceManager {
 
@@ -49,9 +49,14 @@ object SourceManager {
 
     fun getAllSources(): List<Source> = synchronized(sources) { sources.values.toList() }
 
-    /** Royal Road when it is installed, otherwise the first source. PluginManager never removes the last one. */
-    fun getDefaultSource(): Source =
-        getSource("royalroad") ?: getAllSources().firstOrNull() ?: error("no sources registered")
+    /** Shown wherever something needs a source and none is installed. */
+    const val NO_SOURCES_MESSAGE = "No extensions installed"
+
+    /** Royal Road when it is installed, otherwise the first source; null when none is installed. */
+    fun getDefaultSource(): Source? = getSource("royalroad") ?: getAllSources().firstOrNull()
+
+    /** [getDefaultSource], failing with [NO_SOURCES_MESSAGE] when there is none. */
+    fun requireDefaultSource(): Source = getDefaultSource() ?: throw IllegalStateException(NO_SOURCES_MESSAGE)
 
     fun getSourceFromNovelId(novelId: String): Source? = synchronized(sources) {
         val sourceId = novelId.substringBefore("_")

@@ -87,13 +87,16 @@ class NovelRepository(
     /** Operations of merged entries (sources sheet, merge flow). */
     val mergeRepository by lazy { com.abhinavxt.novelforge.data.merge.MergeRepository(database, this) }
 
+    /** Id prefixes of every novel and merge member; names the sources the library came from. */
+    suspend fun getNovelIdPrefixes(): List<String> = novelDao.getIdPrefixes()
+
     // ============ NETWORK OPERATIONS ============
 
-    suspend fun searchNovels(query: String, source: Source = SourceManager.getDefaultSource()): List<NovelPreview> {
+    suspend fun searchNovels(query: String, source: Source = SourceManager.requireDefaultSource()): List<NovelPreview> {
         return source.search(query)
     }
 
-    suspend fun getPopularNovels(page: Int = 1, source: Source = SourceManager.getDefaultSource()): List<NovelPreview> {
+    suspend fun getPopularNovels(page: Int = 1, source: Source = SourceManager.requireDefaultSource()): List<NovelPreview> {
         return source.getPopular(page)
     }
 

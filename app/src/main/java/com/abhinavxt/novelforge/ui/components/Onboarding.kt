@@ -44,14 +44,19 @@ fun WelcomeScreen(onFinish: (Onboarding.Action?) -> Unit) {
     val vm: PluginsViewModel = viewModel()
     val available by vm.available.collectAsState()
     val busy by vm.busy.collectAsState()
-    val official = available.filter { it.repo == PluginManager.OFFICIAL_REPO }
+    // First-party sources: the ones shipped in the APK (offline install) and
+    // the official repository's, one row per id, the APK copy first.
+    val official = available
+        .filter { it.repo == PluginManager.BUNDLED || it.repo == PluginManager.OFFICIAL_REPO }
+        .sortedBy { if (it.repo == PluginManager.BUNDLED) 0 else 1 }
+        .distinctBy { it.id }
     val repoLoaded by remember {
         PluginManager.available.map { all -> all.any { it.repo == PluginManager.OFFICIAL_REPO } }
     }.collectAsState(initial = false)
     // Loaded and nothing left to offer: every source is installed already.
     val offerSources = AppConfig.ONLINE_SOURCES_ENABLED && !(repoLoaded && official.isEmpty())
-    // The first-party sources that used to ship in the APK are the recommended ones.
-    var checked by rememberSaveable { mutableStateOf(PluginManager.OFFICIAL_ONLY.keys.toSet()) }
+    // Nothing is installed unless the user picks it.
+    var checked by rememberSaveable { mutableStateOf(emptySet<String>()) }
     var installing by rememberSaveable { mutableStateOf(emptySet<String>()) }
 
     var showGuide by rememberSaveable { mutableStateOf(false) }
@@ -81,13 +86,17 @@ fun WelcomeScreen(onFinish: (Onboarding.Action?) -> Unit) {
 
             if (offerSources) {
                 Text("Add sources", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "No sources come pre-installed. Add some now, or later from Settings > Extensions.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     if (official.isEmpty()) item {
                         if (PluginsViewModel.REFRESHING in busy) {
                             CircularProgressIndicator(Modifier.padding(16.dp))
                         } else {
                             Text(
-                                "Couldn't reach the plugin repository. You can add sources later in Settings > Source plugins.",
+                                "Couldn't reach the plugin repository.",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }

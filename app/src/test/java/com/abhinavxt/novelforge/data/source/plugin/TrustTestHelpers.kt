@@ -12,3 +12,7 @@ internal suspend fun installFileApproved(script: String, fileName: String = "plu
     val pending = PluginManager.prepareFromFile(script.toByteArray(Charsets.UTF_8), fileName).getOrElse { return Result.failure(it) }
     return PluginManager.confirm(pending)
 }
+
+/** Installs one of the plugins shipped in the APK, as "Available → Install" does. */
+internal suspend fun installBundled(id: String): InstalledPlugin =
+    PluginManager.install(PluginManager.available.value.single { it.id == id && it.repo == PluginManager.BUNDLED }).getOrThrow()

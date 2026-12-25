@@ -172,6 +172,7 @@ class PluginTrustRound2Test {
 
     @Test
     fun `tampered bundled script is restored from the assets at init`() = runBlocking {
+        installBundled("royalroad")
         val file = File(pluginDir, "royalroad.js")
         val original = file.readBytes()
         val recorded = PluginManager.installed.value.single { it.id == "royalroad" }.sha256
@@ -260,6 +261,7 @@ class PluginTrustRound2Test {
     @Test
     fun `unchanged scripts are not rehashed at start, changed ones are`() = runBlocking {
         installApproved(entry("tp", "1.0.0", repo)).getOrThrow()
+        installBundled("royalroad")
         val counter = PluginManager.hashCountForTests
 
         val before = counter.get()
@@ -305,6 +307,7 @@ class PluginTrustRound2Test {
 
     @Test
     fun `empty hash cache still registers bundled plugins immediately`() {
+        runBlocking { installBundled("royalroad") }
         File(pluginDir, "script_hashes.json").delete()
         reinit()
         // No awaitInitForTests: a Browse/Search opened right now must find a source.

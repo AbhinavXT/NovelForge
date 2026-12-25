@@ -496,7 +496,8 @@ fun NavigationHost(
                             onWatchesClick = { navController.navigate(Screen.Watches.route) },
                             onOpenWebView = { url, title ->
                                 navController.navigate(Screen.WebView.createRoute(url, title))
-                            }
+                            },
+                            onNavigateToPlugins = { navController.navigate(Screen.Plugins.route) }
                         )
                         }
                     }
@@ -550,6 +551,7 @@ fun NavigationHost(
                         com.abhinavxt.novelforge.ui.components.ProvideMergedMemberIds(repository) {
                         BrowseScreen(
                             onBackClick = { navController.popBackStack() },
+                            onNavigateToPlugins = { navController.navigate(Screen.Plugins.route) },
                             onNovelClick = { novelPreview ->
                                 val url = constructNovelUrl(novelPreview.id)
                                 navController.navigate(
