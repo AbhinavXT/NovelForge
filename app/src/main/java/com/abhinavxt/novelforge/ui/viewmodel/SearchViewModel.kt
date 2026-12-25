@@ -588,11 +588,12 @@ class SearchViewModel(
         }
         val next = SourceManager.getDefaultSource()
         if (next === current) return
-        searchJob?.cancel()
         popularJob?.cancel()
         _selectedSource.value = next
         _popularNovels.value = emptyList()
         if (!_allSourcesMode.value) {
+            // An all-sources search doesn't depend on the selected source, so it keeps running.
+            searchJob?.cancel()
             _searchQuery.value = ""
             _uiState.value = SearchUiState.Initial
             loadPopularNovels()

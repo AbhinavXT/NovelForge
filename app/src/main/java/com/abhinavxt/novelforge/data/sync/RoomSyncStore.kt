@@ -14,8 +14,11 @@ import com.abhinavxt.novelforge.data.database.ReadingStatEvent
 import com.abhinavxt.novelforge.data.database.NovelEntity
 import com.abhinavxt.novelforge.data.database.SyncRecordEntity
 import com.abhinavxt.novelforge.data.epub.LocalBookArchive
+import com.abhinavxt.novelforge.data.source.plugin.PluginManager
+import com.abhinavxt.novelforge.util.Logger
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
 
 /**
@@ -35,10 +38,28 @@ class RoomSyncStore(
     /** novelId -> book key as computed by the latest [snapshot] of this transaction; [apply] consumes it. */
     private var snapshotKeys: Map<String, String> = emptyMap()
 
+    /** Set by [apply] when it adds a book from an online source; [transaction] consumes it. */
+    private var addedSourceNovels = false
+
     override suspend fun <T> transaction(block: suspend () -> T): T {
         snapshotKeys = emptyMap()
         pendingLinks.clear() // links of a rolled-back transaction must not leak into the next one
-        return db.withTransaction { block() }
+        addedSourceNovels = false
+        val result = db.withTransaction { block() }
+        // Only after the commit: a book synced from another device needs its bundled source here.
+        if (addedSourceNovels) installSources()
+        return result
+    }
+
+    private suspend fun installSources() {
+        try {
+            PluginManager.installForLibrary(db.novelDao().getIdPrefixes())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The sync itself succeeded; the next app start tries again.
+            Logger.e("RoomSyncStore", "Installing the library's sources failed", e)
+        }
     }
 
     override suspend fun apply(changes: List<LocalChange>): ApplyReport {
@@ -256,6 +277,7 @@ class RoomSyncStore(
                         previousTotalChapters = total, language = p.str("language"),
                     )
                     novelDao.insertNovel(n)
+                    addedSourceNovels = true
                     db.claimOutsideLike(id)
                     novels[id] = n
                 } else if (BookIdentity.isImported(local)) {

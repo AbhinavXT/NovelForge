@@ -91,16 +91,6 @@ fun WelcomeScreen(onFinish: (Onboarding.Action?) -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                    if (official.isEmpty()) item {
-                        if (PluginsViewModel.REFRESHING in busy) {
-                            CircularProgressIndicator(Modifier.padding(16.dp))
-                        } else {
-                            Text(
-                                "Couldn't reach the plugin repository.",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                    }
                     items(official, key = { it.id }) { p ->
                         Row(
                             Modifier.fillMaxWidth()
@@ -122,6 +112,17 @@ fun WelcomeScreen(onFinish: (Onboarding.Action?) -> Unit) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                        }
+                    }
+                    // The bundled sources are listed either way; this is about the rest.
+                    if (!repoLoaded) item {
+                        if (PluginsViewModel.REFRESHING in busy) {
+                            CircularProgressIndicator(Modifier.padding(16.dp))
+                        } else {
+                            Text(
+                                "Couldn't reach the plugin repository.",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
                         }
                     }
                 }
