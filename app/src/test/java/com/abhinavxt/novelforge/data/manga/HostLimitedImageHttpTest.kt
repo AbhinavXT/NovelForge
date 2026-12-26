@@ -66,4 +66,40 @@ class HostLimitedImageHttpTest {
         }.awaitAll()
         assertTrue(peak["shared.example"]!!.get() <= HostLimitedImageHttp.MAX_PER_HOST)
     }
+
+    @Test fun urgentRequestOvertakesQueuedOnes(): Unit = runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val order = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val http = HostLimitedImageHttp({ r, _, _ ->
+            order += r.url.substringAfterLast('/')
+            if (r.url.endsWith("first")) gate.await()
+            ImageResult(200)
+        }, permits = 1)
+        fun go(name: String, urgent: Boolean) = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            kotlinx.coroutines.withContext(PagePriority { urgent }) { http.fetch(req("https://p.example/$name"), File("x"), 1) }
+        }
+        val all = listOf(go("first", false), go("download1", false), go("download2", false), go("reader", true))
+        gate.complete(Unit)
+        all.awaitAll()
+        assertEquals(listOf("first", "reader", "download1", "download2"), order.toList())
+    }
+
+    @Test fun cancelledWaiterDoesNotLeakThePermit(): Unit = runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val http = HostLimitedImageHttp({ r, _, _ -> if (r.url.endsWith("1")) gate.await(); ImageResult(200) }, permits = 1)
+        fun go(n: Int, then: () -> Unit = {}) = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            http.fetch(req("https://q.example/$n"), File("x"), 1)
+            then()
+        }
+        var late: kotlinx.coroutines.Job? = null
+        // The holder cancels "late" right after handing it the permit, before it can run.
+        val holder = go(1) { late!!.cancel() }
+        val waiting = go(2)
+        late = go(3)
+        waiting.cancel() // cancelled while still queued
+        gate.complete(Unit)
+        holder.await()
+        late.join()
+        assertEquals(200, kotlinx.coroutines.withTimeout(2000) { http.fetch(req("https://q.example/4"), File("x"), 1) }.status)
+    }
 }

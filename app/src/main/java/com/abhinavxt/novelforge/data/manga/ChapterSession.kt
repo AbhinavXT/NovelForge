@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.abhinavxt.novelforge.data.database.MangaPageEntity
 import com.abhinavxt.novelforge.data.source.PageRequest
 import com.abhinavxt.novelforge.data.source.PageSource
+import com.abhinavxt.novelforge.ui.viewmodel.networkErrorMessage
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -20,8 +21,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -78,7 +82,7 @@ open class ChapterSession internal constructor(
     private val lock = Any()
 
     // Guarded by the registry lock in RemoteChapterDownloader.
-    internal var holders = 0
+    @Volatile internal var holders = 0
     internal var readerSeen = false
     /** Workers (explicit holders) currently attached; guarded by the registry lock like [holders]. */
     @Volatile internal var explicitHolders = 0
@@ -93,7 +97,7 @@ open class ChapterSession internal constructor(
     // Guarded by [lock].
     private var requests: List<PageRequest> = emptyList()
     private var states = ArrayList<PageLoad>()
-    private var focus = 0
+    @Volatile private var focus = 0
     private var inFlight = 0
     private var paused = 0
     private var expired = false
@@ -125,7 +129,14 @@ open class ChapterSession internal constructor(
         _status.first { it == SessionStatus.COMPLETE || it == SessionStatus.INCOMPLETE || it == SessionStatus.FAILED }
 
     /** The reader reports the page on screen; the next page to start is the nearest one (forward first). */
-    open fun focus(index: Int) = synchronized(lock) { focus = index }
+    open fun focus(index: Int) = synchronized(lock) {
+        focus = index
+        onScreen = this
+    }
+
+    /** True while a reader is looking at (or just ahead of) page [index]: it jumps the host queue. */
+    private fun isOnScreen(index: Int): Boolean =
+        onScreen === this && holders > explicitHolders && index - focus in -1..URGENT_AHEAD
 
     /** Re-queues one failed page, or every failed page when [index] is null, and re-arms one more link re-resolve. */
     open fun retry(index: Int? = null) {
@@ -164,6 +175,7 @@ open class ChapterSession internal constructor(
     /** Cancels everything in flight and waits for it; optionally removes the files (delete, or a headless download that failed). */
     internal suspend fun stop(removeFiles: Boolean) {
         synchronized(lock) { stopped = true }
+        if (onScreen === this) onScreen = null
         job.cancelAndJoin()
         // A final status, so anyone awaiting this session is released.
         synchronized(lock) {
@@ -199,7 +211,7 @@ open class ChapterSession internal constructor(
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             Logger.e(TAG, "Could not resolve pages", e)
-            fail(e.message ?: "Could not load the chapter")
+            fail(networkErrorMessage(e) ?: e.message ?: "Could not load the chapter")
         }
     }
 
@@ -337,7 +349,7 @@ open class ChapterSession internal constructor(
             currentCoroutineContext().ensureActive()
             if (e is com.abhinavxt.novelforge.data.source.net.BrowserCheckRequiredException) browserCheckPages.add(i)
             Logger.e(TAG, "Page ${i + 1} failed", e)
-            result = PageLoad.Failed(e.message ?: "Page ${i + 1} failed", true)
+            result = PageLoad.Failed(networkErrorMessage(e) ?: e.message ?: "Page ${i + 1} failed", true)
         }
         synchronized(lock) {
             inFlight--
@@ -375,13 +387,29 @@ open class ChapterSession internal constructor(
                     synchronized(lock) { if (!stopped && states[index] is PageLoad.Loading) { states[index] = PageLoad.Loading(f); _pages.value = states.toList() } }
                 }
             }
-            var result = withContext(progress + browserMode()) { d.http.fetch(request, part, d.maxPageBytes) }
+            val context = progress + browserMode() + PagePriority { isOnScreen(index) }
+            // A dropped or stalled transfer is tried again; the wait is outside the fetch, so no host permit is held.
+            suspend fun attempt(): ImageResult {
+                var retries = 0
+                while (true) {
+                    try {
+                        return withContext(context) { d.http.fetch(request, part, d.maxPageBytes) }
+                    } catch (e: IOException) {
+                        currentCoroutineContext().ensureActive()
+                        if (retries >= RETRY_BACKOFF_MS.size || !isTransient(e)) throw e
+                        Logger.d(TAG, "Page ${index + 1} retrying after ${e.javaClass.simpleName}")
+                        d.pause(RETRY_BACKOFF_MS[retries++])
+                        last = -1f
+                    }
+                }
+            }
+            var result = attempt()
             if (result.status == 429) {
                 // Shared back-off: no new pages start while one waits.
                 last = -1f
                 synchronized(lock) { paused++ }
                 try { d.pause((result.retryAfterSeconds ?: 5).coerceIn(1, 30) * 1000) } finally { synchronized(lock) { paused-- } }
-                result = withContext(progress + browserMode()) { d.http.fetch(request, part, d.maxPageBytes) }
+                result = attempt()
             }
             when (result.status) {
                 in 200..299 -> Unit
@@ -476,6 +504,18 @@ open class ChapterSession internal constructor(
 
     companion object {
         private const val TAG = "ChapterSession"
+        private const val URGENT_AHEAD = 4
+        private val RETRY_BACKOFF_MS = longArrayOf(500, 1500)
+
+        /** The session the reader focused last. */
+        @Volatile private var onScreen: ChapterSession? = null
+
+        /** Network trouble that a second try can get past. */
+        private fun isTransient(e: IOException): Boolean =
+            e is SocketException || e is InterruptedIOException || e is EOFException ||
+                // OkHttp's HTTP/2 failures live in an internal package.
+                e.javaClass.simpleName.let { it == "StreamResetException" || it == "ConnectionShutdownException" } ||
+                e.message?.contains("unexpected end of stream", ignoreCase = true) == true
 
         /** A finished session over rows already in the database: no network, no registry. */
         internal fun completed(d: RemoteChapterDownloader, novelId: String, chapterId: String, rows: List<MangaPageEntity>) =

@@ -105,13 +105,13 @@ class ChapterSessionTest {
             g.await()
             dest.writeBytes(jpeg); ImageResult(200)
         }.open("n", "c1", "ch/1")
-        until("first three") { order.size == 3 }
-        assertEquals(setOf(1, 2, 3), order.toSet())
+        until("first four") { order.size == 4 }
+        assertEquals(setOf(1, 2, 3, 4), order.toSet())
         s.focus(8) // 0-based: page 9
         // Finish the in-flight pages one at a time, so each completion triggers exactly one pick and the
         // picker's order is observable (starts from parallel workers would otherwise be recorded racily).
-        val inFlight = ArrayDeque(listOf(1, 2, 3))
-        var started = 3
+        val inFlight = ArrayDeque(listOf(1, 2, 3, 4))
+        var started = 4
         while (inFlight.isNotEmpty()) {
             gates.getOrPut(inFlight.removeFirst()) { CompletableDeferred() }.complete(Unit)
             if (started < 12) {
@@ -123,7 +123,7 @@ class ChapterSessionTest {
         s.await()
         // M8_READER_DESIGN.md: focus page first, then forward before backward (backward counts double),
         // ties forward: 11 and 8 are both distance 2 and 11 goes first.
-        assertEquals(listOf(9, 10, 11, 8, 12, 7, 6, 5, 4), order.toList().drop(3))
+        assertEquals(listOf(9, 10, 11, 8, 12, 7, 6, 5), order.toList().drop(4))
         s.release()
     }
 
@@ -190,7 +190,7 @@ class ChapterSessionTest {
         val dl = d { _, dest, _ -> calls.incrementAndGet(); gate.await(); dest.writeBytes(jpeg); ImageResult(200) }
         val s = dl.open("n", "c1", "ch/1")
         val worker = async { dl.download("n", "c1", "ch/1") }
-        until("loading") { calls.get() == 3 }
+        until("loading") { calls.get() == 4 }
         gate.complete(Unit)
         assertTrue(worker.await().ok)
         assertEquals(12, calls.get())
@@ -205,12 +205,12 @@ class ChapterSessionTest {
         val gate = CompletableDeferred<Unit>()
         val dl = d { _, dest, _ -> calls.incrementAndGet(); gate.await(); dest.writeBytes(jpeg); ImageResult(200) }
         val s = dl.open("n", "c1", "ch/1")
-        until("started") { calls.get() == 3 }
+        until("started") { calls.get() == 4 }
         s.release()
         delay(200)
         gate.complete(Unit)
         delay(200)
-        assertEquals(3, calls.get())
+        assertEquals(4, calls.get())
         assertTrue(db.mangaPageDao().pagesForChapter("c1").isEmpty())
         assertFalse(db.chapterDao().isDownloaded("c1")!!)
     }
@@ -222,7 +222,7 @@ class ChapterSessionTest {
         val dl = d { _, dest, _ -> calls.incrementAndGet(); gate.await(); dest.writeBytes(jpeg); ImageResult(200) }
         val s = dl.open("n", "c1", "ch/1")
         val worker = async { dl.download("n", "c1", "ch/1") }
-        until("started") { calls.get() == 3 }
+        until("started") { calls.get() == 4 }
         s.release()
         delay(100)
         gate.complete(Unit)
@@ -235,11 +235,11 @@ class ChapterSessionTest {
         val calls = AtomicInteger()
         val stopAfter = CompletableDeferred<Unit>()
         val dl = d { _, dest, _ ->
-            if (calls.incrementAndGet() > 3) stopAfter.await()
+            if (calls.incrementAndGet() > 4) stopAfter.await()
             dest.writeBytes(jpeg); ImageResult(200)
         }
         val s = dl.open("n", "c1", "ch/1")
-        until("three ready") { s.pages.value.count { it is PageLoad.Ready } == 3 }
+        until("four ready") { s.pages.value.count { it is PageLoad.Ready } == 4 }
         s.release()
         delay(200)
         val s2 = d(ok).open("n", "c1", "ch/1")
@@ -254,11 +254,11 @@ class ChapterSessionTest {
         val calls = AtomicInteger()
         val dl = d { _, dest, _ -> calls.incrementAndGet(); gate.await(); dest.writeBytes(jpeg); ImageResult(200) }
         val s = dl.open("n", "c1", "ch/1")
-        until("started") { calls.get() == 3 }
+        until("started") { calls.get() == 4 }
         dl.delete("n", "c1")
         gate.complete(Unit)
         delay(100)
-        assertEquals(3, calls.get())
+        assertEquals(4, calls.get())
         assertEquals(SessionStatus.FAILED, s.status.value)
         assertTrue(db.mangaPageDao().pagesForChapter("c1").isEmpty())
         assertFalse(File(filesDir, "manga/n").exists())
@@ -341,7 +341,7 @@ class ChapterSessionTest {
         val dl = d { _, dest, _ -> calls.incrementAndGet(); gate.await(); dest.writeBytes(jpeg); ImageResult(200) }
         val a = dl.open("n", "c1", "ch/1")
         val worker = async { dl.download("n", "c1", "ch/1") }
-        until("started") { calls.get() == 3 }
+        until("started") { calls.get() == 4 }
         a.release(); a.release(); a.release()
         delay(100)
         gate.complete(Unit)
@@ -387,5 +387,61 @@ class ChapterSessionTest {
         assertTrue(withTimeout(10_000) { dl.download("n", "c1", "ch/1") }.ok)
         assertEquals(12, db.mangaPageDao().pagesForChapter("c1").size)
         s.release()
+    }
+
+    private fun retrying(pauses: MutableList<Long>, http: ImageHttp) =
+        RemoteChapterDownloader(filesDir, db, { source }, http, { 1 to 1 }, 1024, pause = { pauses += it })
+
+    @Test
+    fun transientFailureIsRetriedAndThePageBecomesReady() = runBlocking {
+        pageCount = 1
+        val calls = AtomicInteger()
+        val pauses = CopyOnWriteArrayList<Long>()
+        val s = retrying(pauses) { _, dest, _ ->
+            when (calls.incrementAndGet()) {
+                1 -> throw java.net.SocketException("Software caused connection abort")
+                2 -> throw java.net.SocketTimeoutException("timeout")
+                else -> { dest.writeBytes(jpeg); ImageResult(200) }
+            }
+        }.open("n", "c1", "ch/1")
+        assertEquals(SessionStatus.COMPLETE, s.await())
+        assertEquals(3, calls.get())
+        assertEquals(listOf(500L, 1500L), pauses.toList())
+        s.release()
+    }
+
+    @Test
+    fun retriesStopAfterTwoAndTheMessageIsFriendly() = runBlocking {
+        pageCount = 1
+        val calls = AtomicInteger()
+        val s = retrying(CopyOnWriteArrayList()) { _, _, _ ->
+            calls.incrementAndGet(); throw java.net.SocketException("Software caused connection abort")
+        }.open("n", "c1", "ch/1")
+        assertEquals(SessionStatus.INCOMPLETE, s.await())
+        assertEquals(3, calls.get())
+        assertEquals(com.abhinavxt.novelforge.ui.viewmodel.CONNECTION_DROPPED_MESSAGE, s.error)
+        s.release()
+    }
+
+    @Test
+    fun cancellationAndNotFoundAreNotRetried() = runBlocking {
+        pageCount = 1
+        val pauses = CopyOnWriteArrayList<Long>()
+        val calls = AtomicInteger()
+        val cancelled = retrying(pauses) { _, _, _ ->
+            calls.incrementAndGet(); throw kotlinx.coroutines.CancellationException("gone")
+        }.open("n", "c1", "ch/1")
+        until("called") { calls.get() == 1 }
+        delay(100)
+        assertEquals(1, calls.get())
+        cancelled.release()
+        RemoteChapterDownloader.resetLocksForTests()
+
+        calls.set(0)
+        val missing = retrying(pauses) { _, _, _ -> calls.incrementAndGet(); ImageResult(404) }.open("n", "c1", "ch/1")
+        assertEquals(SessionStatus.INCOMPLETE, missing.await())
+        assertEquals(2, calls.get()) // once per resolved link list, no per-page retry
+        assertTrue(pauses.isEmpty())
+        missing.release()
     }
 }

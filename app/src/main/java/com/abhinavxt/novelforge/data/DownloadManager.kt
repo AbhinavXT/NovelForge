@@ -206,7 +206,7 @@ class DownloadQueue(
         if (com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckError(e) ||
             com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor.wasChallengedSince(url, attemptStart)
         ) BROWSER_CHECK_MESSAGE
-        else e.message ?: e.javaClass.simpleName
+        else com.abhinavxt.novelforge.ui.viewmodel.networkErrorMessage(e) ?: e.message ?: e.javaClass.simpleName
 
     /** Holds [row] and every other waiting row of its source on [reason]; no attempt is used. */
     private suspend fun hold(row: DownloadQueueEntity, reason: String) {
@@ -251,7 +251,7 @@ class DownloadQueue(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return recordFailure(row, e.message ?: e.javaClass.simpleName)
+            return recordFailure(row, com.abhinavxt.novelforge.ui.viewmodel.networkErrorMessage(e) ?: e.message ?: e.javaClass.simpleName)
         }
         if (!result.ok) {
             // A page image still behind a browser check holds the source like a novel chapter does.
@@ -270,7 +270,9 @@ class DownloadQueue(
     /** A chapter gets [MAX_ATTEMPTS] tries; after that it stays FAILED until retried by hand. */
     suspend fun recordFailure(row: DownloadQueueEntity, message: String): Outcome {
         val attempts = row.attempts + 1
-        val error = message.take(200)
+        // Some callers only have the text; a raw socket message must not reach the Downloads screen.
+        val error = if (com.abhinavxt.novelforge.ui.viewmodel.isConnectionDroppedText(message))
+            com.abhinavxt.novelforge.ui.viewmodel.CONNECTION_DROPPED_MESSAGE else message.take(200)
         return if (attempts >= MAX_ATTEMPTS) {
             queueDao.markFailed(row.chapterId, attempts, error)
             Outcome.GaveUp(error)
