@@ -111,6 +111,11 @@ class MainActivity : ComponentActivity() {
         appLock.save(outState)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::appLock.isInitialized) appLock.promptIfLocked()
+    }
+
     // ── Deep-link intents delivered while the Activity is alive ─
     //
     // onNewIntent() fires when the app is already running (share

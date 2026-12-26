@@ -30,11 +30,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import com.abhinavxt.novelforge.data.ThemePreferences
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,11 +61,15 @@ class AppLock(
     // elapsedRealtime survives process death, so a restored activity still knows how long it was away.
     private var leftAt = saved?.getLong(KEY_LEFT_AT) ?: 0L
     private var prompting = false
+    // The user closed the prompt themselves: wait for the Unlock button rather than reopening it.
+    private var dismissed = false
+    // Automatic prompts this visit, so a prompt the system keeps cancelling can't reopen forever.
+    private var autoPrompts = 0
 
     private val credentialLauncher =
         activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             prompting = false
-            if (it.resultCode == Activity.RESULT_OK) _locked.value = false
+            if (it.resultCode == Activity.RESULT_OK) _locked.value = false else dismissed = true
         }
 
     init {
@@ -83,9 +87,27 @@ class AppLock(
         applyRecents()
     }
 
+    override fun onResume(owner: LifecycleOwner) = promptIfLocked()
+
     override fun onStop(owner: LifecycleOwner) {
         // The credential screen stops us too; that isn't leaving.
-        if (!prompting) leftAt = SystemClock.elapsedRealtime()
+        if (!prompting) {
+            leftAt = SystemClock.elapsedRealtime()
+            dismissed = false
+            autoPrompts = 0
+        }
+    }
+
+    /**
+     * Opens the prompt by itself when the app comes into view locked. Called on resume and when the
+     * window regains focus: a prompt opened while the keyguard or another window still had focus is
+     * cancelled by the system, and the lock screen must not then wait for a second tap on Unlock.
+     */
+    fun promptIfLocked() {
+        if (!_locked.value || prompting || dismissed || autoPrompts >= MAX_AUTO_PROMPTS) return
+        if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        autoPrompts++
+        unlock()
     }
 
     fun save(out: Bundle) {
@@ -145,6 +167,8 @@ class AppLock(
 
                         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                             prompting = false
+                            // Only a system cancel (screen off, focus lost) may reopen it on its own.
+                            if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) dismissed = true
                         }
                     })
         }
@@ -165,6 +189,7 @@ class AppLock(
 
     companion object {
         const val RELOCK_AFTER_MS = 60_000L
+        private const val MAX_AUTO_PROMPTS = 3
         private const val KEY_LOCKED = "app_lock_locked"
         private const val KEY_LEFT_AT = "app_lock_left_at"
 
@@ -177,7 +202,6 @@ class AppLock(
 @Composable
 fun LockScreen(onUnlock: () -> Unit, onLeave: () -> Unit) {
     BackHandler(onBack = onLeave)
-    LaunchedEffect(Unit) { onUnlock() }
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             modifier = Modifier.fillMaxSize(),
