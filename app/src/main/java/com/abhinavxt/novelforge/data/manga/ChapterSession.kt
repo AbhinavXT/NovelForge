@@ -51,7 +51,7 @@ enum class SessionStatus {
 /**
  * One remote chapter being fetched, shared app-wide (see [RemoteChapterDownloader.open]).
  * The page list is resolved first and exposed at once; pages are then fetched current page first,
- * outward with a forward bias, [RemoteChapterDownloader.PARALLEL] at a time. Pages land in the final
+ * outward with a forward bias, [HostLimitedImageHttp.cap] at a time. Pages land in the final
  * chapter directory; rows and the downloaded flag are written once, when every page is on disk.
  * Holders (reader, worker) are ref-counted by the registry; when the last one leaves, fetching stops.
  */
@@ -268,7 +268,7 @@ open class ChapterSession internal constructor(
         var finish = false
         synchronized(lock) {
             if (stopped || _status.value != SessionStatus.LOADING) return
-            while (inFlight < RemoteChapterDownloader.PARALLEL && paused == 0 && !expired && fatal == null) {
+            while (inFlight < HostLimitedImageHttp.cap && paused == 0 && !expired && fatal == null) {
                 val i = pick() ?: break
                 states[i] = PageLoad.Loading(null)
                 inFlight++

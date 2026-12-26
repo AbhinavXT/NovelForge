@@ -1,6 +1,7 @@
 package com.abhinavxt.novelforge.data
 
 import android.content.Context
+import com.abhinavxt.novelforge.data.manga.HostLimitedImageHttp
 import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkManager
 import com.abhinavxt.novelforge.data.database.AppDatabase
@@ -520,6 +521,17 @@ class DownloadManager(
         _sourcesAtOnce.value = value
     }
 
+    private val _pagesPerSite = MutableStateFlow(readPagesPerSite(context))
+    val pagesPerSite: StateFlow<Int> = _pagesPerSite.asStateFlow()
+
+    /** Takes effect for page requests that have not started yet, reader and downloads alike. */
+    fun setPagesPerSite(count: Int) {
+        val value = count.coerceIn(HostLimitedImageHttp.MIN_PER_HOST, HostLimitedImageHttp.MAX_PER_HOST)
+        prefs.edit().putInt(PREF_PAGES_PER_SITE, value).apply()
+        HostLimitedImageHttp.cap = value
+        _pagesPerSite.value = value
+    }
+
     /** Chapters read without downloading that are kept only temporarily. */
     suspend fun tempCacheChapterCount(): Int = withContext(Dispatchers.IO) {
         chapterDao.novelIdsWithCachedChapters().sumOf { chapterDao.getCachedChapterIds(it).size }
@@ -646,5 +658,14 @@ class DownloadManager(
         const val PREF_WIFI_ONLY = "wifi_only"
         const val PREF_SOURCES_AT_ONCE = "sources_at_once"
         const val PREF_DELETE_AFTER_READING = "delete_after_reading"
+        const val PREF_PAGES_PER_SITE = "pages_per_site"
+
+        fun readPagesPerSite(context: Context): Int =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(PREF_PAGES_PER_SITE, HostLimitedImageHttp.DEFAULT_PER_HOST)
+                .coerceIn(HostLimitedImageHttp.MIN_PER_HOST, HostLimitedImageHttp.MAX_PER_HOST)
+
+        /** Applies the saved "Pages at once per site". Call at startup. */
+        fun applyPagesPerSite(context: Context) { HostLimitedImageHttp.cap = readPagesPerSite(context) }
     }
 }

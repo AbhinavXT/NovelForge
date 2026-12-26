@@ -64,10 +64,15 @@ class PagePriority(val urgent: () -> Boolean) : kotlin.coroutines.AbstractCorout
     companion object Key : kotlin.coroutines.CoroutineContext.Key<PagePriority>
 }
 
-/** A semaphore that hands a freed permit to the first urgent waiter, else to the oldest one. */
-internal class PriorityGate(private var free: Int) {
+/**
+ * A semaphore that hands a freed permit to the first urgent waiter, else to the oldest one. [cap] is read on
+ * every grant, so it may change while permits are held: nothing new starts until the count is back under it.
+ * Call [grant] after raising it.
+ */
+internal class PriorityGate(private val cap: () -> Int) {
     private class Waiter(val urgent: () -> Boolean) { val granted = CompletableDeferred<Unit>() }
     private val waiters = ArrayList<Waiter>()
+    private var held = 0
 
     suspend fun <T> withPermit(urgent: () -> Boolean, block: suspend () -> T): T {
         acquire(urgent)
@@ -75,10 +80,9 @@ internal class PriorityGate(private var free: Int) {
     }
 
     private suspend fun acquire(urgent: () -> Boolean) {
-        val waiter = synchronized(this) {
-            if (free > 0) { free--; return }
-            Waiter(urgent).also { waiters += it }
-        }
+        val waiter = Waiter(urgent)
+        synchronized(this) { waiters += waiter }
+        grant()
         try {
             waiter.granted.await()
         } catch (e: CancellationException) {
@@ -89,26 +93,50 @@ internal class PriorityGate(private var free: Int) {
     }
 
     private fun release() {
-        val next = synchronized(this) {
-            val i = waiters.indexOfFirst { it.urgent() }.coerceAtLeast(0)
-            if (waiters.isEmpty()) { free++; null } else waiters.removeAt(i)
+        synchronized(this) { held-- }
+        grant()
+    }
+
+    /** Hands out every permit the cap currently allows. */
+    fun grant() {
+        val next = ArrayList<Waiter>()
+        synchronized(this) {
+            while (held < cap() && waiters.isNotEmpty()) {
+                next += waiters.removeAt(waiters.indexOfFirst { it.urgent() }.coerceAtLeast(0))
+                held++
+            }
         }
-        next?.granted?.complete(Unit)
+        next.forEach { it.granted.complete(Unit) }
     }
 }
 
-/** Caps in-flight requests per image host, process-wide (sessions for reader, prefetch and downloads share it). */
-class HostLimitedImageHttp(private val inner: ImageHttp, private val permits: Int = MAX_PER_HOST) : ImageHttp {
+/**
+ * Caps in-flight requests per image host, process-wide (sessions for reader, prefetch and downloads share it).
+ * The cap is [cap], the user's "Pages at once per site"; [permits] fixes it instead (tests).
+ */
+class HostLimitedImageHttp(private val inner: ImageHttp, private val permits: Int? = null) : ImageHttp {
     override suspend fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult {
         val host = request.url.toHttpUrlOrNull()?.host ?: return inner.fetch(request, dest, maxBytes)
         val urgent = currentCoroutineContext()[PagePriority]?.urgent ?: { false }
-        return gates.getOrPut("$permits@$host") { PriorityGate(permits) }.withPermit(urgent) { inner.fetch(request, dest, maxBytes) }
+        val gate = if (permits == null) gates.getOrPut(host) { PriorityGate { cap } }
+        else gates.getOrPut("$permits@$host") { PriorityGate { permits } }
+        return gate.withPermit(urgent) { inner.fetch(request, dest, maxBytes) }
     }
 
     companion object {
-        const val MAX_PER_HOST = 4
+        const val MIN_PER_HOST = 1
+        const val MAX_PER_HOST = 8
+        const val DEFAULT_PER_HOST = 4
         // Shared by every instance: the reader, the download worker and DownloadManager each build their own downloader.
         private val gates = ConcurrentHashMap<String, PriorityGate>()
+
+        /** Current cap, also how many pages one chapter fetches at once. Applies to requests not yet started. */
+        @Volatile
+        var cap: Int = DEFAULT_PER_HOST
+            set(value) {
+                field = value.coerceIn(MIN_PER_HOST, MAX_PER_HOST)
+                gates.values.forEach { it.grant() }
+            }
     }
 }
 
@@ -476,8 +504,6 @@ class RemoteChapterDownloader(
         const val STORAGE_RESERVE_BYTES = 100L * 1024 * 1024
         const val READ_TIMEOUT_SECONDS = 15L
         const val CALL_TIMEOUT_SECONDS = 60L
-
-        internal const val PARALLEL = 4
 
         // Process-wide, so the reader, the worker and delete() share one session per chapter
         // whichever downloader instance they use. Guarded by its own monitor.

@@ -64,6 +64,9 @@ import com.abhinavxt.novelforge.ui.viewmodel.isBrowserCheckMessage
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.abhinavxt.novelforge.util.NetworkMonitor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.abhinavxt.novelforge.data.manga.HostLimitedImageHttp
 
 data class NovelDownloadInfo(
     val novelId: String,
@@ -149,6 +152,8 @@ fun DownloadsScreen(
                     .padding(16.dp)
             ) {
                 QueueSection(viewModel, onOpenWebView)
+
+                PagesPerSiteSetting(viewModel)
 
                 // Storage info
                 Card(
@@ -324,6 +329,33 @@ fun DownloadsScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+}
+
+// Comic page requests in flight per image host, for the reader and downloads.
+@Composable
+private fun PagesPerSiteSetting(viewModel: DownloadsViewModel) {
+    val pages by viewModel.pagesPerSite.collectAsState()
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Pages at once per site", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            TextButton(
+                onClick = { viewModel.setPagesPerSite(pages - 1) },
+                enabled = pages > HostLimitedImageHttp.MIN_PER_HOST,
+                modifier = Modifier.semantics { contentDescription = "Fewer pages at once" }
+            ) { Text("−") }
+            Text("$pages", style = MaterialTheme.typography.titleSmall)
+            TextButton(
+                onClick = { viewModel.setPagesPerSite(pages + 1) },
+                enabled = pages < HostLimitedImageHttp.MAX_PER_HOST,
+                modifier = Modifier.semantics { contentDescription = "More pages at once" }
+            ) { Text("+") }
+        }
+        Text(
+            "Comic pages. Higher values can make some sites slow you down or block you.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.outline
         )
     }
 }
