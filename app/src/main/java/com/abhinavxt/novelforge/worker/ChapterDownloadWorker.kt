@@ -106,7 +106,8 @@ class ChapterDownloadWorker(
     /** Keeps the Wi-Fi radio out of power saving while chapters download; null when the system won't give one. */
     @Suppress("DEPRECATION")
     private fun acquireWifiLock(): WifiManager.WifiLock? = runCatching {
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        // Low latency only works with the app in front; high performance also covers screen-off downloads until 34.
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
         else WifiManager.WIFI_MODE_FULL_HIGH_PERF
         applicationContext.getSystemService(WifiManager::class.java)?.createWifiLock(mode, WORK_NAME)?.apply {
             setReferenceCounted(false)

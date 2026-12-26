@@ -444,4 +444,18 @@ class ChapterSessionTest {
         assertTrue(pauses.isEmpty())
         missing.release()
     }
+
+    @Test
+    fun serverErrorIsRetriedBySession() = runBlocking {
+        pageCount = 1
+        val calls = AtomicInteger()
+        val pauses = CopyOnWriteArrayList<Long>()
+        val s = retrying(pauses) { _, dest, _ ->
+            if (calls.incrementAndGet() == 1) ImageResult(503) else { dest.writeBytes(jpeg); ImageResult(200) }
+        }.open("n", "c1", "ch/1")
+        assertEquals(SessionStatus.COMPLETE, s.await())
+        assertEquals(2, calls.get())
+        assertEquals(listOf(500L), pauses.toList())
+        s.release()
+    }
 }

@@ -393,14 +393,16 @@ open class ChapterSession internal constructor(
                 var retries = 0
                 while (true) {
                     try {
-                        return withContext(context) { d.http.fetch(request, part, d.maxPageBytes) }
+                        val result = withContext(context) { d.http.fetch(request, part, d.maxPageBytes) }
+                        if (retries >= RETRY_BACKOFF_MS.size || result.status !in TRANSIENT_STATUSES) return result
+                        Logger.d(TAG, "Page ${index + 1} retrying after HTTP ${result.status}")
                     } catch (e: IOException) {
                         currentCoroutineContext().ensureActive()
                         if (retries >= RETRY_BACKOFF_MS.size || !isTransient(e)) throw e
                         Logger.d(TAG, "Page ${index + 1} retrying after ${e.javaClass.simpleName}")
-                        d.pause(RETRY_BACKOFF_MS[retries++])
-                        last = -1f
                     }
+                    d.pause(RETRY_BACKOFF_MS[retries++])
+                    last = -1f
                 }
             }
             var result = attempt()
@@ -506,6 +508,7 @@ open class ChapterSession internal constructor(
         private const val TAG = "ChapterSession"
         private const val URGENT_AHEAD = 4
         private val RETRY_BACKOFF_MS = longArrayOf(500, 1500)
+        private val TRANSIENT_STATUSES = setOf(500, 502, 503, 504)
 
         /** The session the reader focused last. */
         @Volatile private var onScreen: ChapterSession? = null

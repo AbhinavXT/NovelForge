@@ -8,6 +8,7 @@ import com.abhinavxt.novelforge.data.database.MangaPageEntity
 import com.abhinavxt.novelforge.data.source.PageRequest
 import com.abhinavxt.novelforge.data.source.PageSource
 import com.abhinavxt.novelforge.data.source.Source
+import com.abhinavxt.novelforge.data.source.SourceHttp
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.data.source.plugin.DEFAULT_USER_AGENT
 import com.abhinavxt.novelforge.data.source.plugin.PluginManager
@@ -112,6 +113,9 @@ class HostLimitedImageHttp(private val inner: ImageHttp, private val permits: In
 }
 
 class OkHttpImageHttp(private val client: () -> OkHttpClient) : ImageHttp {
+    /** The interceptors of the shared source client, which is only its retry. */
+    private val sharedRetry = SourceHttp.client.interceptors.map { it.javaClass }.toSet()
+
     override suspend fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult {
         val builder = Request.Builder().url(request.url)
         request.headers.forEach { (k, v) -> builder.header(k, v) }
@@ -122,6 +126,8 @@ class OkHttpImageHttp(private val client: () -> OkHttpClient) : ImageHttp {
         val call = client().newBuilder()
             .readTimeout(RemoteChapterDownloader.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .callTimeout(RemoteChapterDownloader.CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            // ChapterSession retries pages with the host permit released; the shared retry would sleep while holding it.
+            .apply { interceptors().removeAll { it.javaClass in sharedRetry } }
             .build().newCall(builder.build())
         // A blocked socket read ignores thread interrupts; cancelling the call is what unblocks it.
         return coroutineScope {
