@@ -97,4 +97,13 @@ class CatalogErrorsTest {
         assertEquals(BROWSER_CHECK_MESSAGE, catalogErrorMessage(e, "https://blocked2.catalog.test"))
         assertEquals("The site returned an error (403).", catalogErrorMessage(e, "https://fine.catalog.test"))
     }
+
+    @Test fun `dropped connection never shows the raw socket text`() {
+        val e = java.net.SocketException("Software caused connection abort")
+        assertEquals(CONNECTION_DROPPED_MESSAGE, friendlyCatalogError(e))
+        assertEquals(CONNECTION_DROPPED_MESSAGE, networkErrorMessage(e))
+        assertEquals(CONNECTION_DROPPED_MESSAGE, networkErrorMessage(IOException("Connection reset")))
+        assertEquals("The source took too long to respond.", networkErrorMessage(java.io.InterruptedIOException("timeout")))
+        assertEquals(null, networkErrorMessage(IOException("page larger than 25 MB")))
+    }
 }

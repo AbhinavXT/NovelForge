@@ -150,18 +150,18 @@ class MangaReaderRemoteTest {
         permits = slots
         val vm = vm()
         await("Ready") { vm.state.value is MangaReaderUiState.Ready }
-        await("first three in flight") { requested.size >= 3 }
+        await("first four in flight") { requested.size >= 4 }
         // A fling past pages 4..7 settles on page 8: only the settled page counts.
         (4..8).forEach { vm.onPosition(it, 0f) }
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
         gate[0].countDown()
         slots.release(1)
-        await("one more page started") { requested.size >= 4 }
+        await("one more page started") { requested.size >= 5 }
         fun at(i: Int) = requested.indexOfFirst { it.endsWith("/${i + 1}.jpg") }
-        assertEquals(3, at(8))
+        assertEquals(4, at(8))
         slots.release(1000)
         await("all pages") { (vm.state.value as MangaReaderUiState.Ready).pageLoads.all { it is PageLoad.Ready } }
-        assertTrue(at(8) < at(3))
+        assertTrue(at(8) < at(4))
     }
 
     @Test

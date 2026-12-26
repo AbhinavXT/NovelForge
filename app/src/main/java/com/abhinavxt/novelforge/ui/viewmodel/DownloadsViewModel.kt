@@ -69,6 +69,9 @@ class DownloadsViewModel(
     val sourcesAtOnce: StateFlow<Int> = downloadManager.sourcesAtOnce
     fun setSourcesAtOnce(count: Int) = downloadManager.setSourcesAtOnce(count)
 
+    val pagesPerSite: StateFlow<Int> = downloadManager.pagesPerSite
+    fun setPagesPerSite(count: Int) = downloadManager.setPagesPerSite(count)
+
     // Storage manager: sort, selection and the temporary reader cache
     private val _sortBySize = MutableStateFlow(true)
     val sortBySize: StateFlow<Boolean> = _sortBySize.asStateFlow()

@@ -270,6 +270,7 @@ class NovelReaderApplication : Application(), ImageLoaderFactory {
         // Comic page location and shrink setting, before anything reads a page; then resume an interrupted move.
         com.abhinavxt.novelforge.data.manga.ComicStoragePrefs(this).apply(filesDir)
         com.abhinavxt.novelforge.worker.MangaStorageMoveWorker.resumeIfPending(this)
+        com.abhinavxt.novelforge.data.DownloadManager.applyPagesPerSite(this)
 
         // Chapters the manga reader fetched are temporary; drop the ones a previous run left behind.
         appScope.launch {

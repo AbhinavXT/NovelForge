@@ -670,7 +670,7 @@ class ReaderViewModel(
             } catch (e: java.net.UnknownHostException) {
                 handleLoadError("No internet connection. Please check your network.")
             } catch (e: java.io.IOException) {
-                handleLoadError(if (isBrowserCheckError(e, currentChapterUrl)) BROWSER_CHECK_MESSAGE else "Network error: ${e.message ?: "Connection failed"}")
+                handleLoadError(if (isBrowserCheckError(e, currentChapterUrl)) BROWSER_CHECK_MESSAGE else networkErrorMessage(e) ?: "Network error: ${e.message ?: "Connection failed"}")
             } catch (e: Exception) {
                 e.printStackTrace()
                 handleLoadError(if (isBrowserCheckError(e, currentChapterUrl)) BROWSER_CHECK_MESSAGE else "Error: ${e.message ?: "Something went wrong"}")

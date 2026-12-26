@@ -8,9 +8,11 @@ import com.abhinavxt.novelforge.data.database.MangaPageEntity
 import com.abhinavxt.novelforge.data.source.PageRequest
 import com.abhinavxt.novelforge.data.source.PageSource
 import com.abhinavxt.novelforge.data.source.Source
+import com.abhinavxt.novelforge.data.source.SourceHttp
 import com.abhinavxt.novelforge.data.source.SourceManager
 import com.abhinavxt.novelforge.data.source.plugin.DEFAULT_USER_AGENT
 import com.abhinavxt.novelforge.data.source.plugin.PluginManager
+import com.abhinavxt.novelforge.ui.viewmodel.networkErrorMessage
 import com.abhinavxt.novelforge.util.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -25,9 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -56,29 +56,107 @@ fun interface ImageHttp {
     suspend fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult
 }
 
-/** Caps in-flight requests per image host, process-wide (sessions for reader, prefetch and downloads share it). */
-class HostLimitedImageHttp(private val inner: ImageHttp, private val permits: Int = MAX_PER_HOST) : ImageHttp {
+/**
+ * Marks a page request's place in the queue for a [HostLimitedImageHttp] permit. [urgent] is asked each time a
+ * permit frees up, so a page the reader scrolls to while it waits moves ahead of downloads and prefetch.
+ */
+class PagePriority(val urgent: () -> Boolean) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<PagePriority>
+}
+
+/**
+ * A semaphore that hands a freed permit to the first urgent waiter, else to the oldest one. [cap] is read on
+ * every grant, so it may change while permits are held: nothing new starts until the count is back under it.
+ * Call [grant] after raising it.
+ */
+internal class PriorityGate(private val cap: () -> Int) {
+    private class Waiter(val urgent: () -> Boolean) { val granted = CompletableDeferred<Unit>() }
+    private val waiters = ArrayList<Waiter>()
+    private var held = 0
+
+    suspend fun <T> withPermit(urgent: () -> Boolean, block: suspend () -> T): T {
+        acquire(urgent)
+        try { return block() } finally { release() }
+    }
+
+    private suspend fun acquire(urgent: () -> Boolean) {
+        val waiter = Waiter(urgent)
+        synchronized(this) { waiters += waiter }
+        grant()
+        try {
+            waiter.granted.await()
+        } catch (e: CancellationException) {
+            // Already off the list means the permit was handed over just as we were cancelled: pass it on.
+            if (!synchronized(this) { waiters.remove(waiter) }) release()
+            throw e
+        }
+    }
+
+    private fun release() {
+        synchronized(this) { held-- }
+        grant()
+    }
+
+    /** Hands out every permit the cap currently allows. */
+    fun grant() {
+        val next = ArrayList<Waiter>()
+        synchronized(this) {
+            while (held < cap() && waiters.isNotEmpty()) {
+                next += waiters.removeAt(waiters.indexOfFirst { it.urgent() }.coerceAtLeast(0))
+                held++
+            }
+        }
+        next.forEach { it.granted.complete(Unit) }
+    }
+}
+
+/**
+ * Caps in-flight requests per image host, process-wide (sessions for reader, prefetch and downloads share it).
+ * The cap is [cap], the user's "Pages at once per site"; [permits] fixes it instead (tests).
+ */
+class HostLimitedImageHttp(private val inner: ImageHttp, private val permits: Int? = null) : ImageHttp {
     override suspend fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult {
         val host = request.url.toHttpUrlOrNull()?.host ?: return inner.fetch(request, dest, maxBytes)
-        return semaphores.getOrPut("$permits@$host") { Semaphore(permits) }.withPermit { inner.fetch(request, dest, maxBytes) }
+        val urgent = currentCoroutineContext()[PagePriority]?.urgent ?: { false }
+        val gate = if (permits == null) gates.getOrPut(host) { PriorityGate { cap } }
+        else gates.getOrPut("$permits@$host") { PriorityGate { permits } }
+        return gate.withPermit(urgent) { inner.fetch(request, dest, maxBytes) }
     }
 
     companion object {
-        const val MAX_PER_HOST = 4
+        const val MIN_PER_HOST = 1
+        const val MAX_PER_HOST = 8
+        const val DEFAULT_PER_HOST = 4
         // Shared by every instance: the reader, the download worker and DownloadManager each build their own downloader.
-        private val semaphores = ConcurrentHashMap<String, Semaphore>()
+        private val gates = ConcurrentHashMap<String, PriorityGate>()
+
+        /** Current cap, also how many pages one chapter fetches at once. Applies to requests not yet started. */
+        @Volatile
+        var cap: Int = DEFAULT_PER_HOST
+            set(value) {
+                field = value.coerceIn(MIN_PER_HOST, MAX_PER_HOST)
+                gates.values.forEach { it.grant() }
+            }
     }
 }
 
 class OkHttpImageHttp(private val client: () -> OkHttpClient) : ImageHttp {
+    /** The interceptors of the shared source client, which is only its retry. */
+    private val sharedRetry = SourceHttp.client.interceptors.map { it.javaClass }.toSet()
+
     override suspend fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult {
         val builder = Request.Builder().url(request.url)
         request.headers.forEach { (k, v) -> builder.header(k, v) }
         if (request.headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
             builder.header("User-Agent", DEFAULT_USER_AGENT)
         }
-        // callTimeout bounds the whole request, so a server trickling bytes cannot hold the worker.
-        val call = client().newBuilder().callTimeout(RemoteChapterDownloader.CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS).build().newCall(builder.build())
+        // A stalled transfer must give its host permit back quickly; callTimeout also bounds a server trickling bytes.
+        val call = client().newBuilder()
+            .readTimeout(RemoteChapterDownloader.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .callTimeout(RemoteChapterDownloader.CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            // ChapterSession retries pages with the host permit released; the shared retry would sleep while holding it.
+            .apply { interceptors().removeAll { it.javaClass in sharedRetry } }
+            .build().newCall(builder.build())
         // A blocked socket read ignores thread interrupts; cancelling the call is what unblocks it.
         return coroutineScope {
             // UNDISPATCHED: a watcher cancelled before its first run would skip the finally and never cancel the call.
@@ -223,7 +301,7 @@ class RemoteChapterDownloader(
                 throw e
             } catch (e: Exception) {
                 Logger.e(TAG, "Chapter download failed", e)
-                Outcome(false, e.message ?: "Download failed")
+                Outcome(false, networkErrorMessage(e) ?: e.message ?: "Download failed")
             } finally {
                 if (session != null) {
                     listener?.let { session.removeListener(it) }
@@ -424,9 +502,8 @@ class RemoteChapterDownloader(
         const val MAX_CHAPTER_BYTES = 500L * 1024 * 1024
         /** Free space that must remain after a page, so the device is never filled to the brim. */
         const val STORAGE_RESERVE_BYTES = 100L * 1024 * 1024
-        const val CALL_TIMEOUT_SECONDS = 120L
-
-        internal const val PARALLEL = 3
+        const val READ_TIMEOUT_SECONDS = 15L
+        const val CALL_TIMEOUT_SECONDS = 60L
 
         // Process-wide, so the reader, the worker and delete() share one session per chapter
         // whichever downloader instance they use. Guarded by its own monitor.

@@ -324,6 +324,16 @@ class RemoteChapterDownloaderTest {
     }
 
     @Test
+    fun imageCallSkipsTheSharedRetry() {
+        val attempts = AtomicInteger()
+        val client = com.abhinavxt.novelforge.data.source.SourceHttp.client.newBuilder()
+            .addInterceptor { attempts.incrementAndGet(); throw IOException("reset") }.build()
+        val http = OkHttpImageHttp { client }
+        assertThrows(IOException::class.java) { runBlocking { http.fetch(PageRequest("https://img/a.jpg"), File(filesDir, "r.part"), 1024) } }
+        assertEquals(1, attempts.get())
+    }
+
+    @Test
     fun okHttpImageHttpReadsRetryAfter() = runBlocking {
         val http = OkHttpImageHttp { fakeClient { it.reply(429, StreamBody(ByteArray(0), 0), "Retry-After" to " 7 ") } }
         val r = http.fetch(PageRequest("https://img/a.jpg"), File(filesDir, "y.part"), 1024)

@@ -3,6 +3,7 @@ package com.abhinavxt.novelforge.ui.viewmodel
 import com.abhinavxt.novelforge.data.source.net.CloudflareInterceptor
 import java.io.InterruptedIOException
 import java.net.ConnectException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
@@ -31,6 +32,24 @@ fun catalogErrorMessage(e: Throwable, baseUrl: String): String =
 fun emptyCatalogIsBlocked(items: List<*>, baseUrl: String): Boolean =
     items.isEmpty() && CloudflareInterceptor.wasChallengedRecentlyUrl(baseUrl)
 
+const val CONNECTION_DROPPED_MESSAGE = "Connection dropped. Check your connection and retry."
+private const val TIMEOUT_MESSAGE = "The source took too long to respond."
+
+/** True for the text of a socket torn down under a request, e.g. "Software caused connection abort". */
+fun isConnectionDroppedText(text: String): Boolean =
+    text.contains("connection abort", ignoreCase = true) || text.contains("connection reset", ignoreCase = true)
+
+/** The message for a dropped or stalled connection, or null when [e] is something else. */
+fun networkErrorMessage(e: Throwable): String? {
+    val chain = generateSequence(e) { it.cause }.take(6).toList()
+    return when {
+        chain.any { it is SocketTimeoutException || (it is InterruptedIOException && it.message == "timeout") } -> TIMEOUT_MESSAGE
+        chain.any { (it is SocketException && it !is ConnectException) || isConnectionDroppedText(it.message.orEmpty()) } ->
+            CONNECTION_DROPPED_MESSAGE
+        else -> null
+    }
+}
+
 private val URL_RE =Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 private val HTTP_STATUS_RE = Regex("""\bHTTP[ /]?(\d{3})\b""", RegexOption.IGNORE_CASE)
 private const val MAX_DETAIL = 120
@@ -54,13 +73,14 @@ fun friendlyCatalogError(e: Throwable): String {
     }
     if (chain.any { it is SocketTimeoutException } ||
         (chain.any { it is InterruptedIOException } && text.contains("timeout", ignoreCase = true))
-    ) return "The source took too long to respond."
+    ) return TIMEOUT_MESSAGE
     if (text.contains("timed out", ignoreCase = true) || text.contains("SocketTimeout", ignoreCase = true))
-        return "The source took too long to respond."
+        return TIMEOUT_MESSAGE
     CONNECT_HOST_RE.find(text)?.groupValues?.get(1)?.let { return "Couldn't reach $it." }
     if (chain.any { it is ConnectException }) {
         return if (host != null) "Couldn't reach $host." else "Couldn't connect to the source."
     }
+    if (isConnectionDroppedText(text) || chain.any { it is SocketException }) return CONNECTION_DROPPED_MESSAGE
     if (chain.any { it is SSLException }) return "A secure connection to the source couldn't be made."
 
     val status = HTTP_STATUS_RE.find(text)?.groupValues?.get(1)

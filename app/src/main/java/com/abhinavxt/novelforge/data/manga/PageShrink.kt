@@ -4,6 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import com.abhinavxt.novelforge.data.source.PageRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -16,7 +20,7 @@ object PageShrink {
     val CHOICES = listOf(0, 1080, 1440)
     const val MAX_DECODE_HEIGHT = 16_384
     const val QUALITY = 80
-    /** Largest decoded bitmap (~96 MB as ARGB_8888); three lanes shrink at once. */
+    /** Largest decoded bitmap (~96 MB as ARGB_8888); [ShrinkingImageHttp] runs at most three at once. */
     const val MAX_DECODE_PIXELS = 24_000_000L
 
     /** Active limit in px; 0 = off. Set from [ComicStoragePrefs] at startup and when the setting changes. */
@@ -98,7 +102,12 @@ object PageShrink {
 class ShrinkingImageHttp(private val inner: ImageHttp, private val shrink: (File) -> Unit = { PageShrink.shrinkInPlace(it) }) : ImageHttp {
     override suspend fun fetch(request: PageRequest, dest: File, maxBytes: Long): ImageResult {
         val r = inner.fetch(request, dest, maxBytes)
-        if (r.status in 200..299 && dest.isFile) shrink(dest)
+        // Outside the host permit (inner has returned). Decoding and encoding are CPU work, and bounded to limit memory.
+        if (r.status in 200..299 && dest.isFile) lanes.withPermit { withContext(Dispatchers.Default) { shrink(dest) } }
         return r
+    }
+
+    private companion object {
+        val lanes = Semaphore(3)
     }
 }

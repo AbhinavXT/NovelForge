@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -71,6 +72,7 @@ class ChapterDownloadWorker(
         // Sources that asked for a browser check this run, for the result notification only. The hold itself is
         // stored on the rows (see DownloadQueue.holdSource), so it survives the run and nothing restarts it.
         val held: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        val wifiLock = acquireWifiLock()
         try {
             // Rows added after the last lane left but before we return would wait until the next launch,
             // so look again before finishing.
@@ -93,12 +95,25 @@ class ChapterDownloadWorker(
             return Result.success()
         } finally {
             // Paused, cancelled, the network went or a lane crashed: every chapter in flight goes back in line.
+            runCatching { wifiLock?.release() }
             withContext(NonCancellable) {
                 runCatching { queue.requeueInterrupted() }
                 NotificationManagerCompat.from(applicationContext).cancel(PROGRESS_ID)
             }
         }
     }
+
+    /** Keeps the Wi-Fi radio out of power saving while chapters download; null when the system won't give one. */
+    @Suppress("DEPRECATION")
+    private fun acquireWifiLock(): WifiManager.WifiLock? = runCatching {
+        // Low latency only works with the app in front; high performance also covers screen-off downloads until 34.
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        applicationContext.getSystemService(WifiManager::class.java)?.createWifiLock(mode, WORK_NAME)?.apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }.onFailure { Logger.e(TAG, "Could not take a Wi-Fi lock", it) }.getOrNull()
 
     private suspend fun runLanes(
         done: AtomicInteger, failed: AtomicInteger, foreground: AtomicBoolean, held: MutableSet<String>
@@ -196,8 +211,8 @@ class ChapterDownloadWorker(
             }
         }
 
-        // Be polite to the source.
-        delay(POLITENESS_DELAY_MS)
+        // Be polite to the source. Comic pages are already held to the per-host connection cap.
+        if (!isManga) delay(POLITENESS_DELAY_MS)
     }
 
     private suspend fun fetch(row: com.abhinavxt.novelforge.data.database.DownloadQueueEntity): String? =
