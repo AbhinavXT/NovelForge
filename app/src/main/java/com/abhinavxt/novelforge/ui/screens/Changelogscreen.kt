@@ -174,6 +174,17 @@ private data class VersionEntry(
 
 private val changelogEntries = listOf(
     VersionEntry(
+        version = "v2.44.0",
+        date = "Dec 2026",
+        changes = listOf(
+            "Faster comics and manhwa: Pages you are looking at load before pages being downloaded, and a chapter downloads more pages at once",
+            "Pages at once per site: A new setting in Downloads (1 to 8, default 4). Higher is faster, but some sites may slow you down or block you",
+            "Dropped connections no longer fail a whole chapter: each page retries on its own, stalled pages give up sooner, and Wi-Fi stays awake while downloading with the screen off",
+            "Clearer errors: \"Connection dropped\" instead of \"Software caused connection abort\"",
+            "App lock: The fingerprint prompt opens by itself when you return to the app, so you no longer have to tap Unlock after unlocking your phone"
+        )
+    ),
+    VersionEntry(
         version = "v2.43.0",
         date = "Dec 2026",
         changes = listOf(
